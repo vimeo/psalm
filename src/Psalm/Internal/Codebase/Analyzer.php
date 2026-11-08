@@ -411,7 +411,7 @@ final class Analyzer
             await($pool->runAll(new InitAnalyzerTask));
             Perf\Collector::poolStep('init_us');
             try {
-                $pool->run($this->files_to_analyze, AnalyzerTask::class, $task_done_closure);
+                $pool->run($this->getFilesInPoolOrder($pool_size), AnalyzerTask::class, $task_done_closure);
             } catch (TaskCrashedException $e) {
                 $this->throwUnlessFileChanged($codebase, $e);
             }
@@ -601,6 +601,24 @@ final class Analyzer
                 . ', which changed while Psalm was running. Run Psalm again (--debug shows the crash).',
             0,
             $crash,
+        );
+    }
+
+    /**
+     * The order in which the analysis pool receives the files: the 2 × $pool_size files with the most complex
+     * function first, so that none of them is picked up last and becomes the tail of the phase, then the rest in
+     * path order. Analysis without a pool keeps path order.
+     *
+     * @return array<string, string>
+     */
+    public function getFilesInPoolOrder(int $pool_size): array
+    {
+        return AnalysisOrder::mostExpensiveFirst(
+            $this->files_to_analyze,
+            2 * $pool_size,
+            fn(string $file_path): int => $this->file_storage_provider->has($file_path)
+                ? $this->file_storage_provider->get($file_path)->max_function_branches
+                : 0,
         );
     }
 
