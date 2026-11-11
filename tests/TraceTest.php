@@ -111,6 +111,15 @@ final class TraceTest extends TestCase
                     }',
                 'error_message' => 'UndefinedTrace',
             ],
+            'traceMessageEndingInNonWordCharacterIsMatchedInFull' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        /** @psalm-trace $a */
+                        echo 1;
+                    }',
+                'error_message' => '$a: array<string, int>',
+            ],
             'undefinedTraceVariable' => [
                 'code' => '<?php
                     /** @psalm-trace $b */
