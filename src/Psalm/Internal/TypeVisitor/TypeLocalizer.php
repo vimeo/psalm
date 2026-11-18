@@ -6,6 +6,7 @@ namespace Psalm\Internal\TypeVisitor;
 
 use Override;
 use Psalm\Internal\Codebase\Methods;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Type;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TMixed;
@@ -17,6 +18,8 @@ use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
+
+use function array_values;
 
 /**
  * @internal
@@ -51,10 +54,19 @@ final class TypeLocalizer extends MutableTypeVisitor
                 && ($atomic_type->defining_class === $this->base_fq_class_name
                     || isset($this->extends[$atomic_type->defining_class]))
             ) {
-                $types_to_add = Methods::getExtendedTemplatedTypes(
-                    $atomic_type,
-                    $this->extends,
-                );
+                $types_to_add = $atomic_type->extra_types
+                    ? array_values(TemplateInferredTypeReplacer::replaceIntersectedTemplate(
+                        $atomic_type,
+                        fn(TTemplateParam $template): ?Union
+                            => ($types = Methods::getExtendedTemplatedTypes($template, $this->extends))
+                                ? new Union($types)
+                                : null,
+                        null,
+                    )?->getAtomicTypes() ?? [])
+                    : Methods::getExtendedTemplatedTypes(
+                        $atomic_type,
+                        $this->extends,
+                    );
             } elseif ($atomic_type instanceof TTemplateParamClass
                 && isset($this->extends[$atomic_type->defining_class][$atomic_type->param_name])
             ) {
