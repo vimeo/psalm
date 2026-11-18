@@ -12,6 +12,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ConditionalSubjectReplacer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -120,11 +121,15 @@ final class TemplateInferredTypeReplacer
 
             $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
 
-            $atomic_type = $codebase
+            $atomic_type = self::replaceTemplateKeys(
+                $codebase
                 && $atomic_type instanceof TGenericObject
                 && $replaced_type instanceof TGenericObject
-                ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
-                : $replaced_type;
+                    ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
+                    : $replaced_type,
+                $template_result,
+                $codebase,
+            );
 
             if ($atomic_type instanceof TTemplateParam) {
                 $template_type = self::replaceTemplateParam(
@@ -303,16 +308,51 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * $atomic_type with the shape properties that templates name under what $template_result binds the templates to
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function replaceTemplateKeys(
+        Atomic $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): Atomic {
+        $template_keys = TemplateShapeKeys::getTemplateKeys($atomic_type);
+
+        if (!$template_keys) {
+            return $atomic_type;
+        }
+
+        $names = [];
+
+        foreach ($template_keys as $key => $template) {
+            // a key is named by what a type variable is inferred to be so far
+            $names[$key] = TypeVariableResolver::resolveTopLevel(
+                self::replace(new Union([$template]), $template_result, $codebase),
+                $codebase,
+            );
+        }
+
+        return TemplateShapeKeys::rename(
+            $atomic_type,
+            $names,
+            static fn(Union $type): Union => self::replace($type, $template_result, $codebase),
+            $template_result->require_resolved_shape_keys,
+        );
+    }
+
+    /**
      * What a template intersected with other types (`T&object{k: U}`, the param of an `@extends`) stands for, given
      * what $resolve binds each template it names to: null if the template itself isn't bound
      *
-     * @param Closure(TTemplateParam): ?Union $resolve
+     * @param Closure[read-props|write-this-props|write-props|write-refs](TTemplateParam): ?Union $resolve
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function replaceIntersectedTemplate(
         TTemplateParam $template,
         Closure $resolve,
         ?Codebase $codebase,
+        bool $in_param = false,
     ): ?Union {
         $lower_bounds = [];
 
@@ -328,7 +368,10 @@ final class TemplateInferredTypeReplacer
             return null;
         }
 
-        return self::replace(new Union([$template]), new TemplateResult([], $lower_bounds), $codebase);
+        $template_result = new TemplateResult([], $lower_bounds);
+        $template_result->require_resolved_shape_keys = $in_param;
+
+        return self::replace(new Union([$template]), $template_result, $codebase);
     }
 
     /**

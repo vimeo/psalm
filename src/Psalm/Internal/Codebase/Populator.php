@@ -1368,7 +1368,9 @@ final class Populator
                         null,
                     );
 
-                    foreach (($intersected_type ?? $referenced_type)->getAtomicTypes() as $intersected_atomic_type) {
+                    assert($intersected_type !== null);
+
+                    foreach ($intersected_type->getAtomicTypes() as $intersected_atomic_type) {
                         $extended_types[] = $intersected_atomic_type;
                     }
                 } elseif ($referenced_type) {
