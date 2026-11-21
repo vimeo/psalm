@@ -11,7 +11,6 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\Properties;
@@ -203,7 +202,12 @@ final class PropertyAccessAnalyzer
 
         // a class reaching the properties it declares, also from a trait, can't break their restriction
         if (strtolower($declaring_class_storage->name) !== strtolower($context->self ?? '')
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $property_storage->internal)
+            && !$codebase->classlikes->mayUseInternal(
+                $caller_identifier,
+                $statements_analyzer->getFilePath(),
+                $property_storage->internal,
+                $property_storage->unshipped_internal,
+            )
         ) {
             IssueBuffer::maybeAdd(
                 new InternalProperty(

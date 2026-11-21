@@ -15,7 +15,6 @@ use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
-use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
@@ -972,7 +971,12 @@ final class NewAnalyzer extends CallAnalyzer
 
                 $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
                 if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
-                    && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
+                    && !$codebase->classlikes->mayUseInternal(
+                        $caller_identifier,
+                        $statements_analyzer->getFilePath(),
+                        $method_storage->internal,
+                        $method_storage->unshipped_internal,
+                    )
                 ) {
                     IssueBuffer::maybeAdd(
                         new InternalMethod(
