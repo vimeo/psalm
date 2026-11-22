@@ -120,6 +120,9 @@ final class TypeChecker extends TypeVisitor
      *                                 assertion types
      * @param bool $from_overridden_method whether the type is one a method takes from the method it overrides,
      *                                     where its templates are checked
+     * @param bool $covariance_only whether to report only the covariant templates in a position they are not allowed
+     *                              in, for a type that no analysis visits (a `@method` parameter) and that never
+     *                              had the classes in it reported
      * @psalm-mutation-free
      */
     public function __construct(
@@ -133,6 +136,7 @@ final class TypeChecker extends TypeVisitor
         private readonly ?Context $context = null,
         private readonly bool $only_contravariant = false,
         private readonly bool $from_overridden_method = false,
+        private readonly bool $covariance_only = false,
     ) {
     }
 
@@ -154,7 +158,9 @@ final class TypeChecker extends TypeVisitor
         }
 
         if ($type instanceof TNamedObject) {
-            $param_variances = $this->checkNamedObject($type);
+            $param_variances = $this->covariance_only
+                ? $this->getTypeParamVariances($type)
+                : $this->checkNamedObject($type);
 
             if ($type instanceof TGenericObject && $param_variances !== null) {
                 // each type param is checked with its own variance, and the siblings with the outer one
@@ -184,6 +190,10 @@ final class TypeChecker extends TypeVisitor
                 $this->markChecked($type);
 
                 return self::DONT_TRAVERSE_CHILDREN;
+            }
+        } elseif ($this->covariance_only) {
+            if ($type instanceof TTemplateParam) {
+                $this->checkTemplateParam($type);
             }
         } elseif ($type instanceof TClassConstant) {
             $this->checkScalarClassConstant($type);
@@ -311,7 +321,7 @@ final class TypeChecker extends TypeVisitor
     {
         // in server mode, the types outlive the analysis of the file: the classes in them can be deleted, and each
         // analysis records their references
-        if ($this->source->getCodebase()->server_mode) {
+        if ($this->covariance_only || $this->source->getCodebase()->server_mode) {
             return;
         }
 
@@ -319,6 +329,36 @@ final class TypeChecker extends TypeVisitor
         $type->checked = true;
         $this->checked_types[] = $type;
         $this->checked_positions[spl_object_id($type)] = [$this->position, $this->bound_position];
+    }
+
+    /**
+     * @return list<TemplateVariance>|null the variance of each type param of a generic object, as
+     *                                     checkGenericParams() does without reporting what is wrong with them
+     */
+    private function getTypeParamVariances(TNamedObject $atomic): ?array
+    {
+        if (!$atomic instanceof TGenericObject) {
+            return null;
+        }
+
+        $class_storage_provider = $this->source->getCodebase()->classlike_storage_provider;
+
+        if (!$class_storage_provider->has($atomic->value)) {
+            return null;
+        }
+
+        $class_storage = $class_storage_provider->get($atomic->value);
+        $variances = [];
+
+        foreach ($atomic->type_params as $i => $_) {
+            $variances[] = match ($atomic->getProjection($i)) {
+                TypeArgumentProjection::Covariant => TemplateVariance::Covariant,
+                TypeArgumentProjection::Contravariant => TemplateVariance::Contravariant,
+                default => $class_storage->getTemplateVariance($i),
+            };
+        }
+
+        return $variances;
     }
 
     /**
@@ -795,6 +835,13 @@ final class TypeChecker extends TypeVisitor
             return;
         }
 
+        if ($this->covariance_only
+            && ($variance !== TemplateVariance::Covariant
+                || isset($class_storage->purity_templates[$atomic->param_name]))
+        ) {
+            return;
+        }
+
         if ($variance === TemplateVariance::Covariant) {
             if ($this->only_contravariant) {
                 return;
@@ -820,7 +867,7 @@ final class TypeChecker extends TypeVisitor
                     . ' and cannot be used here',
                 $this->code_location,
             ),
-            $this->source->getSuppressedIssues(),
+            $this->source->getSuppressedIssues() + $this->suppressed_issues,
         );
     }
 
