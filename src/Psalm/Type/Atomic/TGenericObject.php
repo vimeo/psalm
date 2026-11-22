@@ -411,10 +411,11 @@ final class TGenericObject extends TNamedObject
     /**
      * The arguments that mention a template the receiver bound to a `*`, `covariant` or `contravariant` argument
      * (`Box<T>`, `Box<Box<T>>` read from a `Box<*>`): what is read from the receiver is as unknown as the receiver, at
-     * the outermost such argument. A covariant argument reads the bound and needs no marker. An invariant argument
-     * of a named class is `covariant X` (`Box<covariant X>`), X being what is read from the receiver for the
-     * templates it mentions; a contravariant one, or one of `static<T>`, is a `*`, which holds the bound of the
-     * template of the class (see StarProjection::readStars()).
+     * the outermost such argument. A covariant argument reads the bound and needs no marker, unless the types are
+     * replaced for a receiver (see star_receiver): then it is a `*`. An invariant argument of a named class is
+     * `covariant X` (`Box<covariant X>`), X being what is read from the receiver for the templates it mentions; a
+     * contravariant one, or one of `static<T>`, is a `*`, which holds the bound of the template of the class (see
+     * StarProjection::readStars()).
      *
      * @return array<int, TypeArgumentProjection>
      * @psalm-mutation-free
@@ -437,7 +438,7 @@ final class TGenericObject extends TNamedObject
                 : $class_storage?->getTemplateVariance($offset);
 
             // a covariant argument reads what the template is read as
-            if ($variance === TemplateVariance::Covariant
+            if (($variance === TemplateVariance::Covariant && !$template_result->star_receiver)
                 || $this->getProjection($offset) === TypeArgumentProjection::Covariant
             ) {
                 continue;
@@ -454,6 +455,7 @@ final class TGenericObject extends TNamedObject
                 }
 
                 if ($variance === TemplateVariance::Contravariant
+                    || $variance === TemplateVariance::Covariant
                     || ($binding !== TypeArgumentProjection::Covariant && $class_storage === null)
                 ) {
                     $projections[$offset] = TypeArgumentProjection::Star;
