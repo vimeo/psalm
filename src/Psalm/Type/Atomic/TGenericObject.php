@@ -286,7 +286,7 @@ final class TGenericObject extends TNamedObject
             $other_projection = $other_type->getProjection($i);
 
             // a left out argument is the type it holds; the type of a `*` is a function of the class and the other
-            // arguments
+            // arguments (a bound mixin's `*` may hold a refinement of it, see StarProjection, which this ignores)
             if (($projection !== $other_projection
                     && ($projection?->isUnknown() || $other_projection?->isUnknown()))
                 || ($projection !== TypeArgumentProjection::Star
