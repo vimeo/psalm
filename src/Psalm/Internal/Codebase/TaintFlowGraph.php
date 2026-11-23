@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\TaintSink;
 use Psalm\Internal\DataFlow\TaintSource;
+use Psalm\Internal\Perf;
 use Psalm\Issue\TaintedCallable;
 use Psalm\Issue\TaintedCookie;
 use Psalm\Issue\TaintedCustom;
@@ -205,6 +206,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
     public function connectSinksAndSources(): void
     {
+        Perf\Collector::step('taint.prepare');
+
         $visited_source_ids = [];
 
         $sources = $this->sources;
@@ -212,6 +215,14 @@ final class TaintFlowGraph extends DataFlowGraph
 
         ksort($this->specializations);
         ksort($this->forward_edges);
+
+        Perf\Collector::step('taint.resolve');
+        Perf\Collector::taint(
+            count($this->nodes),
+            count($this->sources),
+            count($this->sinks),
+            count($this->specializations),
+        );
 
         // reprocess resolved descendants up to a maximum nesting level of 40
         for ($i = 0; count($sinks) && count($sources) && $i < 40; $i++) {
@@ -238,6 +249,10 @@ final class TaintFlowGraph extends DataFlowGraph
             }
 
             $sources = $new_sources;
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::taintRound();
+            }
         }
     }
 

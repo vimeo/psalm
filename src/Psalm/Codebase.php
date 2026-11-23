@@ -43,6 +43,7 @@ use Psalm\Internal\DataFlow\TaintSource;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -439,14 +440,23 @@ final class Codebase
 
     /**
      * Scans all files their related files
+     *
+     * @param string $step what the round scans, for the performance summary: `scan.project`, `scan.stubs` or
+     *        `scan.extra`
      */
-    public function scanFiles(int $threads = 1): void
+    public function scanFiles(int $threads = 1, string $step = 'scan.extra'): void
     {
+        $previous_stage = Perf\Collector::stage('scan.files');
+        Perf\Collector::step($step);
         $has_changes = $this->scanner->scanFiles($this->classlikes, $threads);
+
+        Perf\Collector::stage('scan.populate');
 
         if ($has_changes) {
             $this->populator->populateCodebase();
         }
+
+        Perf\Collector::stage($previous_stage);
     }
 
     public function getFileContents(string $file_path): string

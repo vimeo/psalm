@@ -8,6 +8,7 @@ use Closure;
 use PhpParser\Node\Arg;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ParamsProvider\ArrayFilterParamsProvider;
 use Psalm\Internal\Provider\ParamsProvider\ArrayMultisortParamsProvider;
 use Psalm\Internal\Provider\ParamsProvider\ArrayUArrayParamsProvider;
@@ -57,7 +58,9 @@ final class FunctionParamsProvider
      */
     public function registerClosure(string $fq_classlike_name, Closure $c): void
     {
-        self::$handlers[strtolower($fq_classlike_name)][] = $c;
+        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
+            ? Perf\Collector::wrap($c, 'FunctionParams')
+            : $c;
     }
 
     public function has(string $fq_classlike_name): bool

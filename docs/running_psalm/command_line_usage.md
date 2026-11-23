@@ -31,6 +31,16 @@ Add `--shepherd` to send information about your build to https://shepherd.dev.
 
 Currently, Shepherd tracks type coverage (the percentage of types Psalm can infer) on `master` branches.
 
+## Finding out why Psalm is slow
+
+`--debug-performance` prints the stages of a run, the slowest files and the hottest statements and functions. `--debug-performance=PATH` also writes the measurements as JSON (the path needs the `=`):
+
+```bash
+./vendor/bin/psalm --no-cache --debug-performance=psalm-perf.json
+```
+
+See [Finding out why Psalm is slow](performance.md) for how to read the dump.
+
 ## Running Psalm faster
 
 Psalm has a couple of command-line options that will result in faster builds:

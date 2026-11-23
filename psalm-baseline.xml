@@ -292,9 +292,6 @@
       <code><![CDATA[$signature_type]]></code>
       <code><![CDATA[$this->function->name]]></code>
     </ImplicitToStringCast>
-    <InvalidOperand>
-      <code><![CDATA[$time_taken / $node_counter->count]]></code>
-    </InvalidOperand>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$context->calling_method_id]]></code>
       <code><![CDATA[!$storage->cased_name]]></code>
@@ -302,7 +299,6 @@
       <code><![CDATA[!strpos($cased_method_id, '__construct')]]></code>
       <code><![CDATA[$appearing_class_storage->template_types]]></code>
       <code><![CDATA[$appearing_class_storage->template_types]]></code>
-      <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
       <code><![CDATA[$cased_method_id]]></code>
@@ -2373,10 +2369,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/IssueBuffer.php">
-    <InvalidOperand>
-      <code><![CDATA[1_000 * $time]]></code>
-      <code><![CDATA[round(1_000 * $time, 2)]]></code>
-    </InvalidOperand>
     <PossiblyUnusedMethod>
       <code><![CDATA[getServer]]></code>
     </PossiblyUnusedMethod>

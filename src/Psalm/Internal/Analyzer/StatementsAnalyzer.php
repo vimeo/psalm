@@ -45,6 +45,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -81,6 +82,7 @@ use function assert;
 use function count;
 use function explode;
 use function fwrite;
+use function hrtime;
 use function in_array;
 use function is_string;
 use function preg_split;
@@ -218,7 +220,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         foreach ($stmts as $stmt) {
-            if (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
+            if (Perf\Collector::$enabled) {
+                $perf_outer_child_ns = Perf\Collector::$child_ns;
+                Perf\Collector::$child_ns = 0;
+                $perf_start_ns = (int) hrtime(true);
+                $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
+                Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+
+                if ($analysis_result === false) {
+                    return false;
+                }
+            } elseif (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
                 return false;
             }
         }

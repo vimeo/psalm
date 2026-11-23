@@ -11,6 +11,8 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
+use Psalm\Internal\Perf;
+use Psalm\Internal\Perf\DumpWriter;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
@@ -49,7 +51,6 @@ use function array_search;
 use function array_splice;
 use function array_sum;
 use function array_values;
-use function arsort;
 use function count;
 use function debug_print_backtrace;
 use function dirname;
@@ -68,7 +69,6 @@ use function number_format;
 use function ob_get_clean;
 use function ob_start;
 use function preg_match;
-use function round;
 use function sha1;
 use function sprintf;
 use function str_repeat;
@@ -684,6 +684,8 @@ final class IssueBuffer
             }
         }
 
+        Perf\Collector::step('output');
+
         echo self::getOutput(
             $issues_data,
             $project_analyzer->stdout_report_options,
@@ -700,6 +702,7 @@ final class IssueBuffer
             }
         }
 
+        Perf\Collector::step('plugins.after_analysis');
 
         if ($codebase->config->eventDispatcher->after_analysis) {
             $source_control_info = null;
@@ -722,6 +725,8 @@ final class IssueBuffer
             $codebase->config->eventDispatcher->dispatchAfterAnalysis($event);
         }
 
+        Perf\Collector::step('report_files');
+
         foreach ($project_analyzer->generated_report_options as $report_options) {
             if (!$report_options->output_path) {
                 throw new UnexpectedValueException('Output path should not be null here');
@@ -740,6 +745,11 @@ final class IssueBuffer
                 ),
             );
         }
+
+        Perf\Collector::step('summary');
+
+        $prints_performance_summary = false;
+        $printed_peak_bytes = null;
 
         if (in_array(
             $project_analyzer->stdout_report_options->format,
@@ -791,8 +801,10 @@ final class IssueBuffer
             echo str_repeat('-', 30) . "\n" . "\n";
 
             if ($start_time) {
+                $printed_peak_bytes = memory_get_peak_usage();
+
                 echo 'Checks took ' . number_format(microtime(true) - $start_time, 2) . ' seconds';
-                echo ' and used ' . number_format(memory_get_peak_usage() / (1_024 * 1_024), 3) . 'MB of memory' . "\n";
+                echo ' and used ' . number_format($printed_peak_bytes / (1_024 * 1_024), 3) . 'MB of memory' . "\n";
 
                 $analysis_summary = $codebase->analyzer->getTypeInferenceSummary($codebase);
                 echo $analysis_summary . "\n";
@@ -803,27 +815,7 @@ final class IssueBuffer
                     echo "\n";
                 }
 
-                if ($project_analyzer->debug_performance) {
-                    echo '-----------------' . "\n";
-                    echo 'Slow-to-analyze functions' . "\n";
-                    echo '-----------------' . "\n\n";
-
-                    $function_timings = $codebase->analyzer->getFunctionTimings();
-
-                    arsort($function_timings);
-
-                    $i = 0;
-
-                    foreach ($function_timings as $function_id => $time) {
-                        if (++$i > 10) {
-                            break;
-                        }
-
-                        echo $function_id . ': ' . round(1_000 * $time, 2) . 'ms per node' . "\n";
-                    }
-
-                    echo "\n";
-                }
+                $prints_performance_summary = Perf\Collector::$enabled;
             }
 
             if ($codebase->config->find_unused_issue_handler_suppression && (!$is_full || $codebase->diff_run)) {
@@ -836,8 +828,16 @@ final class IssueBuffer
             }
         }
 
+        Perf\Collector::step('cache.write');
+
         if ($is_full && $start_time) {
             $project_analyzer->finish($start_time, PSALM_VERSION);
+        }
+
+        // after everything that takes time, so that the report stage and the totals cover the whole run
+        $performance = Perf\Collector::finish($error_count, $info_count, $printed_peak_bytes);
+        if ($performance !== null) {
+            DumpWriter::emit($performance, $project_analyzer, $prints_performance_summary);
         }
 
         if ($error_count

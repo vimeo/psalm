@@ -14,6 +14,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Diff\FileDiffer;
 use Psalm\Internal\Diff\FileStatementsDiffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\PhpTraverser\CustomTraverser;
 use Psalm\Internal\PhpVisitor\CloningVisitor;
 use Psalm\Internal\PhpVisitor\PartialParserVisitor;
@@ -104,7 +105,13 @@ final class StatementsProvider
 
             $has_errors = false;
 
-            return self::parseStatements($file_contents, $analysis_php_version_id, $has_errors, $file_path);
+            $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $has_errors, $file_path);
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::parsed();
+            }
+
+            return $stmts;
         }
 
         $stmts = $this->parser_cache_provider->loadStatementsFromCache(
@@ -113,6 +120,10 @@ final class StatementsProvider
         );
 
         if ($stmts !== null) {
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::parserCacheHit();
+            }
+
             $this->diff_map[$file_path] = [];
             $this->deletion_ranges[$file_path] = [];
 
@@ -135,6 +146,10 @@ final class StatementsProvider
 
             // Race condition, another thread wrote the same data we already have
             if ($existing_file_contents === $file_contents && $existing_statements !== null) {
+                if (Perf\Collector::$enabled) {
+                    Perf\Collector::parserCacheHit();
+                }
+
                 $this->diff_map[$file_path] = [];
                 $this->deletion_ranges[$file_path] = [];
 
@@ -174,6 +189,10 @@ final class StatementsProvider
             $existing_statements_copy,
             $file_changes,
         );
+
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::parsed();
+        }
 
         if ($existing_file_contents !== null && $existing_statements !== null && (!$has_errors || $stmts)) {
             [$unchanged_members, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
