@@ -12,6 +12,7 @@ use function array_column;
 use function array_diff;
 use function array_filter;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_sum;
 use function array_unique;
@@ -19,6 +20,7 @@ use function array_values;
 use function assert;
 use function closedir;
 use function copy;
+use function explode;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
@@ -29,15 +31,20 @@ use function json_decode;
 use function ksort;
 use function mkdir;
 use function opendir;
+use function preg_match;
 use function preg_match_all;
 use function readdir;
 use function realpath;
 use function rmdir;
+use function rtrim;
 use function sort;
 use function str_repeat;
 use function str_replace;
+use function str_starts_with;
+use function strpos;
 use function sys_get_temp_dir;
 use function tempnam;
+use function trim;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -104,7 +111,7 @@ final class PsalmDebugPerformanceEndToEndTest extends TestCase
     #[Override]
     public function tearDown(): void
     {
-        // a dump left by this test would let assertFileExists() of the next one pass
+        // a profile left by this test would let assertFileExists() of the next one pass
         @unlink(self::$tmpDir . '/perf.json');
         @unlink(self::$tmpDir . '/psalm.xml');
 
@@ -281,7 +288,25 @@ final class PsalmDebugPerformanceEndToEndTest extends TestCase
         $this->assertMatchesRegularExpression('/^Peak memory [\d.]+ MB\. Counts: \d+ class-likes, /m', $result['STDOUT']);
         // a stage that comes back is one row
         $this->assertSame(1, preg_match_all('/^  scan\.files /m', $result['STDOUT']));
-        $this->assertStringNotContainsString('Performance dump written', $result['STDERR']);
+
+        // stages and their steps share the columns: wall, cpu and the share start at the same offsets
+        $this->assertSame(1, preg_match('/^Stages\n((?:  .*\n)+)/m', $result['STDOUT'], $stages_block));
+        $rows = explode("\n", rtrim($stages_block[1], "\n"));
+        $this->assertNotEmpty(array_filter($rows, static fn(string $row): bool => str_starts_with($row, '    ')));
+
+        foreach ($rows as $row) {
+            $this->assertMatchesRegularExpression('/^ +\S+ +[\d.]+ s wall +[\d.]+ s cpu +[\d.]+%$/', $row);
+        }
+
+        foreach ([' wall ', ' cpu ', '%'] as $needle) {
+            $this->assertCount(
+                1,
+                array_unique(array_map(static fn(string $row): int => (int) strpos($row, $needle), $rows)),
+                'The "' . trim($needle) . '" column is not aligned in: ' . "\n" . $stages_block[1],
+            );
+        }
+
+        $this->assertStringNotContainsString('Performance profile written', $result['STDERR']);
         $this->assertSame($files_before, glob(self::$tmpDir . '/*'));
     }
 
