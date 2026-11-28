@@ -304,8 +304,9 @@ final class Clause implements Stringable
      * of it. Where the variable may be unset and the clause only holds if it is set, it says that instead.
      *
      * @param array<string, bool> $mixed_vars whether each mixed variable may be unset
-     * @param array<string, mixed> $tracked_var_ids the variables in scope: an item of a mixed variable the scope
-     *                                              holds is tracked, as a narrowing of it (`isset($a[$k])`) is
+     * @param array<string, mixed> $tracked_var_ids the variables in scope before the condition: an item of a mixed
+     *                                              variable held there is tracked, as an earlier narrowing of it
+     *                                              (`isset($a[$k])`) is
      */
     public function forgetItemsOfMixedVars(
         array $mixed_vars,

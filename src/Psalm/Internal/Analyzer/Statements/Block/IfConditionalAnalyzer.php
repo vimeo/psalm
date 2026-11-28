@@ -342,6 +342,7 @@ final class IfConditionalAnalyzer
             $cond_referenced_var_ids,
             $assigned_in_conditional_var_ids,
             $entry_clauses,
+            $pre_condition_vars_in_scope,
         );
     }
 
@@ -353,6 +354,7 @@ final class IfConditionalAnalyzer
      * @param list<string|int> $pre_cond_reconciled_clauses
      * @param array<string, int> $pre_cond_remove_vars
      * @param array<string, int> $assigned_in_conditional_var_ids
+     * @param array<string, Union> $pre_condition_vars_in_scope
      */
     public static function applyConditionClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -365,6 +367,7 @@ final class IfConditionalAnalyzer
         array $pre_cond_reconciled_clauses,
         array $pre_cond_remove_vars,
         array $assigned_in_conditional_var_ids,
+        array $pre_condition_vars_in_scope,
     ): void {
         $cond_object_id = spl_object_id($cond);
 
@@ -376,6 +379,7 @@ final class IfConditionalAnalyzer
             $context,
             $codebase,
             true,
+            $pre_condition_vars_in_scope,
         );
 
         $entry_clauses = $context->clauses;
@@ -477,6 +481,7 @@ final class IfConditionalAnalyzer
      * The clauses of the condition, where a clause on an offset or a property of a variable that is mixed in the body
      * is unknown, and a function returning those of its negation
      *
+     * @param array<string, Union> $pre_condition_vars_in_scope
      * @return array{list<Clause>, Closure(): list<Clause>}
      */
     public static function getConditionClauses(
@@ -487,6 +492,7 @@ final class IfConditionalAnalyzer
         Context $context,
         Codebase $codebase,
         bool $rebuild_when_too_complicated,
+        array $pre_condition_vars_in_scope,
     ): array {
         // whether each mixed variable may be unset
         $mixed_vars = [];
@@ -517,7 +523,7 @@ final class IfConditionalAnalyzer
             $if_clauses[] = $clause->forgetItemsOfMixedVars(
                 $mixed_vars,
                 $cond_object_id,
-                $context->vars_in_scope,
+                $pre_condition_vars_in_scope,
             );
         }
 
