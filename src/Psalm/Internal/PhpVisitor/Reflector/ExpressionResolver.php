@@ -38,6 +38,7 @@ use Psalm\Type;
 use ReflectionClass;
 use ReflectionFunction;
 
+use function array_key_last;
 use function array_merge;
 use function array_values;
 use function assert;
@@ -386,6 +387,65 @@ final class ExpressionResolver
         }
 
         return null;
+    }
+
+    /**
+     * Whether a statement of the file is an `if` that leaves the file (a return or a throw) and that is known to be
+     * taken, so that the statements after it never run: `if (!interface_exists(X::class)) { return; }` without X
+     */
+    public static function isTakenFileReturnGuard(
+        Codebase $codebase,
+        string $file_path,
+        PhpParser\Node\Stmt $stmt,
+    ): bool {
+        return $stmt instanceof PhpParser\Node\Stmt\If_
+            && $stmt->else === null
+            && $stmt->elseifs === []
+            && $stmt->stmts !== []
+            && self::leavesTheFile($stmt->stmts[array_key_last($stmt->stmts)])
+            // only a symbol check: what the scanner knows of constants (`!defined('ABSPATH')`) says nothing here
+            && $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
+            && $stmt->cond->expr instanceof PhpParser\Node\Expr\FuncCall
+            && $stmt->cond->expr->name instanceof PhpParser\Node\Name
+            && in_array(
+                strtolower($stmt->cond->expr->name->toString()),
+                ['class_exists', 'interface_exists', 'enum_exists', 'trait_exists'],
+                true,
+            )
+            && self::enterConditional($codebase, $file_path, $stmt->cond) === true;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function leavesTheFile(PhpParser\Node\Stmt $stmt): bool
+    {
+        return $stmt instanceof PhpParser\Node\Stmt\Return_
+            || ($stmt instanceof PhpParser\Node\Stmt\Expression && $stmt->expr instanceof PhpParser\Node\Expr\Throw_);
+    }
+
+    /**
+     * Whether PHP declares the class-like when its statement runs, not when the file is compiled: one that extends,
+     * implements or uses another
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isDeclaredAtRuntime(PhpParser\Node\Stmt\ClassLike $stmt): bool
+    {
+        if (($stmt instanceof PhpParser\Node\Stmt\Class_ && ($stmt->extends !== null || $stmt->implements !== []))
+            || ($stmt instanceof PhpParser\Node\Stmt\Interface_ && $stmt->extends !== [])
+            || ($stmt instanceof PhpParser\Node\Stmt\Enum_ && $stmt->implements !== [])
+        ) {
+            return true;
+        }
+
+        foreach ($stmt->stmts as $class_stmt) {
+            if ($class_stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static function enterConditional(
