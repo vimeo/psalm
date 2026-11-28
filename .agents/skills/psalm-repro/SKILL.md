@@ -19,7 +19,9 @@ metadata:
    ```
 
    - Extension stubs (mongodb, …) need
-     `<enableExtensions><extension name="mongodb"/></enableExtensions>`.
+     `<enableExtensions><extension name="mongodb"/></enableExtensions>`. Tests differ:
+     `TestConfig` enables an extension left unset in its config when the scanned code uses it,
+     so cover the call-map path with `TestConfig::disableExtension()`.
    - A stubbed library goes in `vendor/` + `<extraFiles>`, never in `<projectFiles>`:
      stubs don't override project-dir classes.
    - For taint modes see skill `taint-analysis`.
