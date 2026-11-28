@@ -52,6 +52,7 @@ use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_search;
+use function array_slice;
 use function array_splice;
 use function array_sum;
 use function array_values;
@@ -218,9 +219,10 @@ final class IssueBuffer
     {
         $recorded_count = self::$recording_level > 0 ? count(self::$recorded_issues[self::$recording_level]) : null;
 
+        // a plugin may report other issues while this one is checked (BeforeAddIssueEvent)
         return self::accepts($e, $suppressed_issues)
             || ($recorded_count !== null
-                && count(self::$recorded_issues[self::$recording_level]) > $recorded_count
+                && in_array($e, array_slice(self::$recorded_issues[self::$recording_level], $recorded_count), true)
                 && ProjectAnalyzer::getInstance()->show_issues
                 && Config::getInstance()->getReportingLevelForIssue($e) === Config::REPORT_ERROR);
     }
