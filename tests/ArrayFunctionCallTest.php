@@ -190,6 +190,48 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayDiffKeyWithASealedShapeRemovesItsKeysFromTheShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string, c: bool} $x
+                     * @return array{a: int, b: string}
+                     */
+                    function strip(array $x): array {
+                        return array_diff_key($x, ["c" => true]);
+                    }
+
+                    /**
+                     * @param array{a: int, b?: string} $x
+                     * @param array{a?: true} $o
+                     */
+                    function optional(array $x, array $o): void {
+                        $y = array_diff_key($x, $o, ["b" => 1]);
+                        /** @psalm-check-type-exact $y = array{a?: int} */;
+                    }
+
+                    /** @param list{int, string} $l */
+                    function fromAList(array $l): void {
+                        $y = array_diff_key($l, [0 => 1]);
+                        /** @psalm-check-type-exact $y = array{1: string} */;
+                    }
+
+                    /** @param array{a: int, ...<string, int>} $x */
+                    function unsealed(array $x): void {
+                        $y = array_diff_key($x, ["a" => 1]);
+                        /** @psalm-check-type-exact $y = array<string, int> */;
+                    }',
+            ],
+            'arrayDiffKeyWithAGenericArrayKeepsTheGenericType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $x
+                     * @param array<string, int> $o
+                     */
+                    function f(array $x, array $o): void {
+                        $y = array_diff_key($x, $o);
+                        /** @psalm-check-type-exact $y = array<\'a\'|\'b\', int|string> */;
+                    }',
+            ],
             'arrayFilterWithTheArrayPassedByPositionNameOrUnpackingIsNotTooFewArguments' => [
                 'code' => '<?php
                     /** @param list<mixed> $args */
