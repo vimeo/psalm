@@ -3571,9 +3571,30 @@ final class Config
         return $project_packages;
     }
 
+    /**
+     * The directory with the composer.json of the project: the one of the config file, or the nearest above it that
+     * has one (a config kept in `build/` or `ci/`)
+     */
+    private function getProjectRoot(): string
+    {
+        $dir = $this->base_dir;
+
+        while (!is_file(Composer::getJsonFilePath($dir))) {
+            $parent = dirname($dir);
+
+            if ($parent === $dir) {
+                return $this->base_dir;
+            }
+
+            $dir = $parent;
+        }
+
+        return $dir;
+    }
+
     private function readProjectComposerJson(): ?array
     {
-        $composer_json_path = Composer::getJsonFilePath($this->base_dir);
+        $composer_json_path = Composer::getJsonFilePath($this->getProjectRoot());
         $composer_json = is_file($composer_json_path)
             ? json_decode((string) file_get_contents($composer_json_path), true)
             : null;
@@ -3599,7 +3620,7 @@ final class Config
                     : 'vendor';
         }
 
-        return Path::makeAbsolute($vendor_dir, $this->base_dir);
+        return Path::makeAbsolute($vendor_dir, $this->getProjectRoot());
     }
 
     /**
