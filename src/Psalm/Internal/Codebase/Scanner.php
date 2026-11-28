@@ -50,6 +50,7 @@ use function ksort;
 use function ltrim;
 use function min;
 use function realpath;
+use function str_contains;
 use function str_ends_with;
 use function strlen;
 use function strtolower;
@@ -850,21 +851,23 @@ final class Scanner
                     }
                 }
             }
-            if ($this->codebase->register_autoload_files
-                || $this->codebase->all_constants_global
-            ) {
-                foreach ($file_storage->constants as $name => $type) {
-                    // like on a fresh scan (see ReflectorVisitor, ExpressionScanner), a declaration that doesn't tell
-                    // its type doesn't replace the constant defined in this process: native, or by the autoloader
-                    if ($type->isMixed() && defined($name)) {
-                        continue;
-                    }
+            $all_constants_global = $this->codebase->register_autoload_files
+                || $this->codebase->all_constants_global;
 
-                    $this->codebase->addGlobalConstantType($name, $type);
+            foreach ($file_storage->constants as $name => $type) {
+                // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
+                // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
+                // defined in this process (native, or by the autoloader)
+                if ((!$all_constants_global && !str_contains($name, '\\'))
+                    || ($type->isMixed() && defined($name))
+                ) {
+                    continue;
+                }
 
-                    if (isset($file_storage->unresolved_constants[$name])) {
-                        $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
-                    }
+                $this->codebase->addGlobalConstantType($name, $type);
+
+                if (isset($file_storage->unresolved_constants[$name])) {
+                    $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
                 }
             }
 
