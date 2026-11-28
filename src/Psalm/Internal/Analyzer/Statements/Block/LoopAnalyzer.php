@@ -154,7 +154,8 @@ final class LoopAnalyzer
         $does_always_break = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
 
         // whether an iteration can go on to the next one from the end of the body, not only from a `continue`
-        $body_end_is_reached = in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true);
+        $body_end_is_reached = $loop_scope->iterations_are_closure_calls
+            || in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true);
 
         if ($assignment_map) {
             $first_var_id = array_keys($assignment_map)[0];
@@ -1112,6 +1113,7 @@ final class LoopAnalyzer
         }
 
         $loop_scope = new LoopScope($for_context, $context);
+        $loop_scope->iterations_are_closure_calls = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE) === true;
 
         $loop_scope->protected_var_ids = array_merge(
             $assigned_var_ids,
