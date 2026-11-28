@@ -485,7 +485,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         if ($targets_vars) {
-            $context->vars_in_scope = self::combineTargetVars($targets_vars, $statements_analyzer->getCodebase());
+            $context->vars_in_scope = self::combineTargetVars(
+                $call_vars,
+                $targets_vars,
+                $statements_analyzer->getCodebase(),
+            );
         }
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
