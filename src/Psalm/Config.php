@@ -313,6 +313,12 @@ final class Config
     public ?string $source_filename = null;
 
     /**
+     * The PHP version of the `--php-version` option: what a scan reports depends on it like on the `phpVersion` of
+     * the config file, so it is part of the hash of the cache
+     */
+    public ?string $cli_php_version = null;
+
+    /**
      * The PHP version to assume as declared in the config file
      */
     private ?string $configured_php_version = null;
@@ -885,7 +891,10 @@ final class Config
      */
     public function computeHash(): string
     {
-        return hash('xxh3', $this->hash . ':' . $this->level);
+        return hash(
+            'xxh3',
+            $this->hash . ':' . $this->level . ($this->cli_php_version !== null ? ':' . $this->cli_php_version : ''),
+        );
     }
 
     /**

@@ -188,6 +188,42 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No errors found!', $analysis->getOutput());
     }
 
+    public function testTheScanCacheOfAnotherCliPhpVersionIsNotReused(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndCliPhpVersion_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\ntrait T {\n    public const C = 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1"><projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $outputs = [];
+
+            foreach (['8.2', '8.1', '8.2', '8.1'] as $version) {
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress', '--php-version=' . $version],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $outputs[] = $analysis->getOutput();
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertStringNotContainsString('ConstantDeclarationInTrait', $outputs[0]);
+        $this->assertStringContainsString('ConstantDeclarationInTrait', $outputs[1]);
+        $this->assertStringNotContainsString('ConstantDeclarationInTrait', $outputs[2]);
+        $this->assertStringContainsString('ConstantDeclarationInTrait', $outputs[3]);
+    }
+
     /**
      * @param list<string> $args
      */

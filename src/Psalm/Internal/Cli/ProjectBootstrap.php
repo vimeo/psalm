@@ -64,6 +64,11 @@ final class ProjectBootstrap
 
             $config->level = $config_level;
         }
+
+        if (isset($options['php-version']) && is_string($options['php-version'])) {
+            $config->cli_php_version = $options['php-version'];
+        }
+
         return $config;
     }
 
