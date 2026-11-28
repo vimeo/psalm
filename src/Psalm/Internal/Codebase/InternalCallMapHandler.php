@@ -122,6 +122,13 @@ final class InternalCallMapHandler
     private static ?array $callmap_introductions = null;
 
     /**
+     * The callmaps of the versions that introduced a symbol missing from the callmap of the analysed version
+     *
+     * @var array<int, non-empty-array<string, array<int|string, string>>>
+     */
+    private static array $introducing_call_maps = [];
+
+    /**
      * @param  list<PhpParser\Node\Arg>   $args
      */
     public static function getCallableFromCallMapById(
@@ -312,6 +319,41 @@ final class InternalCallMapHandler
             return null;
         }
 
+        return self::$call_map_callables[$call_map_key] = self::createCallables($call_map, $call_map_key);
+    }
+
+    /**
+     * The callables of a native method that the callmap of the analysed version doesn't have because a later PHP
+     * version introduced it, from the callmap of that version: `ReflectionClass::isEnum()` of PHP 8.1 is a bool
+     * under PHP 8.0 too, where it is only reachable in a branch guarded by the version
+     *
+     * @return non-empty-list<TCallable>|null
+     */
+    public static function getCallablesFromIntroducingCallMap(string $method_id): ?array
+    {
+        $call_map_key = strtolower($method_id);
+
+        if (self::getIntroducingPhpVersionId($call_map_key) === null) {
+            return null;
+        }
+
+        /** @var array<lowercase-string, int> $introductions */
+        $introductions = self::$callmap_introductions;
+        $version = $introductions[$call_map_key];
+
+        $introducing_call_map = self::$introducing_call_maps[$version] ??= self::getCallMap($version);
+
+        return isset($introducing_call_map[$call_map_key])
+            ? self::createCallables($introducing_call_map, $call_map_key)
+            : null;
+    }
+
+    /**
+     * @param array<string, array<int|string, string>> $call_map
+     * @return non-empty-list<TCallable>
+     */
+    private static function createCallables(array $call_map, string $call_map_key): array
+    {
         $call_map_functions = [];
         $call_map_functions[] = $call_map[$call_map_key];
 
@@ -402,8 +444,6 @@ final class InternalCallMapHandler
             $possible_callables[] = new TCallable($function_params, $return_type);
         }
 
-        self::$call_map_callables[$call_map_key] = $possible_callables;
-
         return $possible_callables;
     }
 
@@ -414,14 +454,21 @@ final class InternalCallMapHandler
      * [-1] is the signature; [-2] marks tentative signatures or confirmed absence.
      * Only string keys describe parameters.
      *
+     * With $version it is the callmap of that PHP version (`81`), read apart from the one of the analysed version.
+     *
      * @return non-empty-array<string, array<int|string, string>>
      * @psalm-assert !null self::$taint_sink_map
      * @psalm-assert !null self::$call_map
      * @psalm-suppress UnresolvableInclude
      * @psalm-external-mutation-free
      */
-    public static function getCallMap(): array
+    public static function getCallMap(?int $version = null): array
     {
+        if ($version !== null) {
+            /** @var non-empty-array<lowercase-string, array<int|string, string>> */
+            return require(dirname(__DIR__, 4) . "/dictionaries/CallMap_$version.php");
+        }
+
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         $analyzer_major_version = $codebase->getMajorAnalysisPhpVersion();
         $analyzer_minor_version = $codebase->getMinorAnalysisPhpVersion();

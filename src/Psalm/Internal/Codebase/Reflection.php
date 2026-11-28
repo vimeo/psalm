@@ -347,7 +347,8 @@ final class Reflection
             ? ClassLikeAnalyzer::VISIBILITY_PRIVATE
             : ($method->isProtected() ? ClassLikeAnalyzer::VISIBILITY_PROTECTED : ClassLikeAnalyzer::VISIBILITY_PUBLIC);
 
-        $callables = InternalCallMapHandler::getCallablesFromCallMap($method_id);
+        $callables = InternalCallMapHandler::getCallablesFromCallMap($method_id)
+            ?? InternalCallMapHandler::getCallablesFromIntroducingCallMap($method_id);
         $this->setSignatureReturnType($storage, $method, $method_id);
 
         if ($callables && $callables[0]->params !== null && $callables[0]->return_type !== null) {
