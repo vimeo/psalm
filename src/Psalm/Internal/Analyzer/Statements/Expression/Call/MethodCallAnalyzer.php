@@ -47,11 +47,9 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
-use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_reduce;
-use function array_values;
 use function count;
 use function implode;
 use function in_array;
@@ -611,14 +609,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $possible_new_class_types = [];
 
-        // each target is analysed from the context the call starts in: the arguments are evaluated once
+        // each target is analysed from the context the call starts in: the arguments are evaluated once. What a
+        // constructor's callees initialize is collected from any target, as the callee is analysed once.
+        $several_targets = $call_count > 1 && !$context->collect_initializations;
         $call_vars = $context->vars_in_scope;
         $targets_vars = [];
         $target_index = 0;
 
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
-                if ($call_count > 1 && $target_index++ > 0) {
+                if ($several_targets && $target_index++ > 0) {
                     $context->vars_in_scope = $call_vars;
                 }
 
@@ -649,9 +649,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
                 // a receiver without the method (null, false, a missing method) never returns
                 $found_method = $result->existent_method_ids || $result->has_mixed_method_call;
-                // receivers calling the same methods (`A&callable-object|A`) are one target
-                $target_key = implode('|', array_keys($result->existent_method_ids))
-                    . ($result->has_mixed_method_call ? '|mixed' : '');
                 $correlated_call = $correlated && $method_name instanceof PhpParser\Node\Identifier;
 
                 if ($correlated_call) {
@@ -677,8 +674,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $result->addBackFoundMethods($aside, $correlated_call);
 
                 if ($call_count > 1) {
-                    if ($found_method && !isset($targets_vars[$target_key])) {
-                        $targets_vars[$target_key] = $context->vars_in_scope;
+                    if ($found_method && $several_targets) {
+                        $targets_vars[] = $context->vars_in_scope;
                     }
 
                     if ($found_method) {
@@ -701,7 +698,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($targets_vars) {
-            $context->vars_in_scope = self::combineTargetVars($call_vars, array_values($targets_vars), $codebase);
+            $context->vars_in_scope = self::combineTargetVars($targets_vars, $codebase);
         }
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
