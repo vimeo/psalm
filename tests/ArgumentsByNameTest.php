@@ -14,6 +14,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ArgumentsByNameTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
