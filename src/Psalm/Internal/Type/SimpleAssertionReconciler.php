@@ -3316,6 +3316,25 @@ final class SimpleAssertionReconciler extends Reconciler
         Atomic $existing_type_part,
         Atomic $new_type_part,
     ): Atomic|false|null {
+        // the values of two arrays are compared loosely too: `[1] == ["1"]`
+        if (($existing_type_part instanceof TArray || $existing_type_part instanceof TKeyedArray)
+            && ($new_type_part instanceof TArray || $new_type_part instanceof TKeyedArray)
+        ) {
+            $existing_value_type = $existing_type_part instanceof TArray
+                ? $existing_type_part->type_params[1]
+                : $existing_type_part->getGenericValueType();
+            $new_value_type = $new_type_part instanceof TArray
+                ? $new_type_part->type_params[1]
+                : $new_type_part->getGenericValueType();
+
+            if (!$existing_value_type->isNever()
+                && !$new_value_type->isNever()
+                && $existing_value_type->getId() !== $new_value_type->getId()
+            ) {
+                return $existing_type_part;
+            }
+        }
+
         // every value is loosely equal to true or to false
         if ($existing_type_part instanceof TBool) {
             return $new_type_part instanceof TBool ? null : $existing_type_part;

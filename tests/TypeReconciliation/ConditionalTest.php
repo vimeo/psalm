@@ -196,6 +196,24 @@ final class ConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'looseEqualityOfArraysOfDifferentValueTypesKeepsBoth' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $li
+                     * @param list<string> $ls
+                     * @param array<string, float> $af
+                     */
+                    function f(array $li, array $ls, array $af): void {
+                        if ($li == $ls) {
+                            /** @psalm-check-type-exact $li = list<int> */;
+                            /** @psalm-check-type-exact $ls = list<string> */;
+                        }
+
+                        if ($af != $ls) {
+                            /** @psalm-check-type-exact $af = array<string, float> */;
+                        }
+                    }',
+            ],
             'strictFalseComparisonOfACoalesceWithNullIsReachableAfterATruthyCoalesce' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $context */
