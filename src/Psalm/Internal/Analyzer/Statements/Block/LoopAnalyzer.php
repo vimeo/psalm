@@ -153,6 +153,9 @@ final class LoopAnalyzer
 
         $does_always_break = $final_actions === [ScopeAnalyzer::ACTION_BREAK];
 
+        // whether an iteration can go on to the next one from the end of the body, not only from a `continue`
+        $body_end_is_reached = in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true);
+
         if ($assignment_map) {
             $first_var_id = array_keys($assignment_map)[0];
 
@@ -329,6 +332,9 @@ final class LoopAnalyzer
             for ($i = 0; $i < $max_passes; ++$i) {
                 $vars_to_remove = [];
 
+                // what the post-expressions (`$i++`) assign starts the next iteration, after the continues
+                $post_expression_var_ids = self::getAssignedVarIds($post_expressions, $continue_context->self);
+
                 $loop_scope->iteration_count++;
 
                 $has_changes = false;
@@ -349,6 +355,14 @@ final class LoopAnalyzer
                         // foreach value `$v`) is not restored
                         && isset($pre_loop_context->vars_in_scope[$var_id])
                     ) {
+                        // the end of a body that returns or throws doesn't go on to the next iteration: only its
+                        // continues do, with what they redefined
+                        if (!$body_end_is_reached && !isset($post_expression_var_ids[$var_id])) {
+                            $type = $loop_scope->possibly_redefined_loop_vars[$var_id]
+                                ?? $original_parent_context->vars_in_scope[$var_id];
+                            $continue_context->vars_in_scope[$var_id] = $type;
+                        }
+
                         if (!$type->equals($original_parent_context->vars_in_scope[$var_id])) {
                             $has_changes = true;
 
