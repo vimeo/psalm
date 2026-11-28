@@ -129,6 +129,35 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureOnlyReadingAByRefCaptureKeepsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function created(?Bag $x): void {
+                        $has = $x !== null;
+                        $reader = function () use (&$x): void {
+                            echo $x !== null ? 1 : 0;
+                        };
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }
+
+                    function called(?Bag $x): void {
+                        $has = $x !== null;
+                        $reader = function () use (&$x): void {
+                            echo $x !== null ? 1 : 0;
+                        };
+                        $reader();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
             'closureParamTypedForOneCallableOfAUnionKeepsItsTypeForEveryReceiver' => [
                 'code' => '<?php
                     interface Item {}
@@ -3607,6 +3636,81 @@ final class ClosureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'closureWritingAByRefCaptureThroughAByRefArgumentDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param-out null $v */
+                    function nullify(mixed &$v): void {
+                        $v = null;
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { nullify($x); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param-out null $v */
+                    function nullify(mixed &$v): void {
+                        $v = null;
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $g = function () use (&$x): void { $x = null; }; $g(); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAByRefCaptureThroughAReferenceDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param-out null $v */
+                    function nullify(mixed &$v): void {
+                        $v = null;
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $y = &$x; $y = null; };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'closureFromAnAssertionIsCoercedToASpecificClosure' => [
                 'code' => '<?php
                     /**

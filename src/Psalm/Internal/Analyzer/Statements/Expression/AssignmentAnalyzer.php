@@ -1439,6 +1439,33 @@ final class AssignmentAnalyzer
         return true;
     }
 
+    /**
+     * `use (&$x)`: a closure writing the variable it captured by reference, or handing it out by reference, may change
+     * it for the enclosing scope (see ClosureAnalyzer::analyzeExpression())
+     */
+    public static function markCapturedByRefWrite(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        $closure = $statements_analyzer->getSource();
+
+        if (!$closure instanceof ClosureAnalyzer) {
+            return;
+        }
+
+        while ($expr instanceof ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Variable
+            && is_string($expr->name)
+            && isset($context->captured_by_ref['$' . $expr->name])
+        ) {
+            $closure->captured_by_ref_writes['$' . $expr->name] = true;
+        }
+    }
+
     public static function analyzeAssignmentRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\AssignRef $stmt,
@@ -1446,6 +1473,8 @@ final class AssignmentAnalyzer
         ?PhpParser\Node\Stmt $from_stmt,
     ): bool {
         self::checkConstantObjectWrite($statements_analyzer, $stmt->expr);
+        self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->var);
+        self::markCapturedByRefWrite($statements_analyzer, $context, $stmt->expr);
 
         // Usage through a reference held by a property or array item can't be tracked, so the referenced
         // variable counts as used, like the value of a regular assignment to one.
@@ -2196,6 +2225,7 @@ final class AssignmentAnalyzer
     ): void {
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
+        self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
 
         if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
             && ($prop_name = InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $stmt)) !== null
