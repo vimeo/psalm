@@ -42,7 +42,10 @@ use function array_merge;
 use function array_values;
 use function assert;
 use function class_exists;
+use function count;
+use function defined;
 use function enum_exists;
+use function explode;
 use function file_get_contents;
 use function function_exists;
 use function get_defined_constants;
@@ -50,20 +53,29 @@ use function in_array;
 use function interface_exists;
 use function is_array;
 use function ltrim;
+use function str_starts_with;
+use function strlen;
 use function strrpos;
 use function strtolower;
 use function substr;
 use function token_get_all;
 
+use const T_CASE;
 use const T_CLASS;
 use const T_COMMENT;
+use const T_CONST;
+use const T_CURLY_OPEN;
 use const T_DOC_COMMENT;
+use const T_DOLLAR_OPEN_CURLY_BRACES;
 use const T_DOUBLE_COLON;
 use const T_ENUM;
+use const T_EXTENDS;
+use const T_IMPLEMENTS;
 use const T_INTERFACE;
 use const T_NEW;
 use const T_STRING;
 use const T_TRAIT;
+use const T_USE;
 use const T_WHITESPACE;
 
 /**
@@ -510,6 +522,18 @@ final class ExpressionResolver
 
         if ($function->name->getParts() === ['defined']
             && isset($function->getArgs()[0])
+            && ($class_constant = self::getClassConstantOfDefined($function->getArgs()[0]->value)) !== null
+        ) {
+            return self::isClassConstantDefinedElsewhere(
+                $codebase,
+                $class_constant[0],
+                $class_constant[1],
+                $file_path,
+            );
+        }
+
+        if ($function->name->getParts() === ['defined']
+            && isset($function->getArgs()[0])
             && $function->getArgs()[0]->value instanceof PhpParser\Node\Scalar\String_
         ) {
             $predefined_constants = get_defined_constants(true);
@@ -519,6 +543,166 @@ final class ExpressionResolver
             $predefined_constants = array_merge(...array_values($predefined_constants));
 
             return isset($predefined_constants[$function->getArgs()[0]->value->value]);
+        }
+
+        return null;
+    }
+
+    /**
+     * The class-like and the name of the class constant a `defined()` argument names: `'Foo::BAR'`,
+     * `Foo::class . '::BAR'`
+     *
+     * @return array{string, string}|null
+     */
+    private static function getClassConstantOfDefined(PhpParser\Node\Expr $arg): ?array
+    {
+        if ($arg instanceof PhpParser\Node\Scalar\String_) {
+            $parts = explode('::', $arg->value);
+
+            return count($parts) === 2 && $parts[0] !== '' && $parts[1] !== '' ? [$parts[0], $parts[1]] : null;
+        }
+
+        if ($arg instanceof PhpParser\Node\Expr\BinaryOp\Concat
+            && $arg->left instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $arg->left->class instanceof PhpParser\Node\Name
+            && $arg->left->name instanceof PhpParser\Node\Identifier
+            && strtolower($arg->left->name->name) === 'class'
+            && $arg->right instanceof PhpParser\Node\Scalar\String_
+            && str_starts_with($arg->right->value, '::')
+            && strlen($arg->right->value) > 2
+        ) {
+            return [(string) $arg->left->class->getAttribute('resolvedName'), substr($arg->right->value, 2)];
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether a class-like declared outside the scanned file has the constant or enum case: what PHP says of a native
+     * one, and for one Composer finds a file for, whether the file declares it in the class-like; unknown where the
+     * class-like may inherit it. A class Psalm's own process loaded from a library may be another version of it than
+     * the project's, so it is not asked.
+     */
+    private static function isClassConstantDefinedElsewhere(
+        Codebase $codebase,
+        string $name,
+        string $constant_name,
+        string $file_path,
+    ): ?bool {
+        $name = ltrim($name, '\\');
+
+        if ($name === '') {
+            return null;
+        }
+
+        if ((class_exists($name, false) || interface_exists($name, false) || enum_exists($name, false))
+            && (new ReflectionClass($name))->isInternal()
+        ) {
+            return defined($name . '::' . $constant_name);
+        }
+
+        $defining_file = $codebase->config->getComposerFilePathForClassLike($name);
+
+        if ($defining_file === false || $defining_file === $file_path) {
+            return null;
+        }
+
+        return self::fileDeclaresClassConstant($defining_file, $name, $constant_name);
+    }
+
+    /**
+     * Whether the declaration of the class-like in the file declares the constant or enum case: null when the file has
+     * no such declaration, or when the class-like extends, implements or uses another that may declare it
+     */
+    private static function fileDeclaresClassConstant(string $file_path, string $name, string $constant_name): ?bool
+    {
+        $contents = @file_get_contents($file_path);
+
+        if ($contents === false) {
+            return null;
+        }
+
+        $short_name = strtolower(($pos = strrpos($name, '\\')) === false ? $name : substr($name, $pos + 1));
+
+        $declaration_tokens = [T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM];
+
+        $previous = null;
+        $in_declaration = false;
+        $may_inherit = false;
+        $depth = null;
+        $in_constant_statement = false;
+        // the parentheses and brackets open in a value of the body (`const A = [B, C];`)
+        $nesting = 0;
+        // in a `const` or `case` statement of the body, where the name of a constant or case comes
+        $declares = false;
+
+        foreach (token_get_all($contents) as $token) {
+            if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                continue;
+            }
+
+            $token_id = is_array($token) ? $token[0] : $token;
+
+            if ($depth === null) {
+                if ($in_declaration) {
+                    if ($token_id === T_EXTENDS || $token_id === T_IMPLEMENTS) {
+                        $may_inherit = true;
+                    } elseif ($token_id === '{') {
+                        $depth = 1;
+                    }
+                } elseif ($previous !== null
+                    && in_array($previous, $declaration_tokens, true)
+                    && $token_id === T_STRING
+                    && is_array($token)
+                    && strtolower($token[1]) === $short_name
+                ) {
+                    $in_declaration = true;
+                }
+
+                // `Foo::class` and `new class` are not declarations
+                $previous = in_array($token_id, $declaration_tokens, true)
+                    && $previous !== T_DOUBLE_COLON
+                    && $previous !== T_NEW
+                    ? $token_id
+                    : ($token_id === T_DOUBLE_COLON || $token_id === T_NEW ? $token_id : null);
+
+                continue;
+            }
+
+            if ($token_id === '{' || $token_id === T_CURLY_OPEN || $token_id === T_DOLLAR_OPEN_CURLY_BRACES) {
+                $depth++;
+            } elseif ($token_id === '}') {
+                $depth--;
+
+                if ($depth === 0) {
+                    return $may_inherit ? null : false;
+                }
+            } elseif ($depth === 1) {
+                if ($token_id === '(' || $token_id === '[') {
+                    $nesting++;
+                } elseif ($token_id === ')' || $token_id === ']') {
+                    $nesting--;
+                } elseif ($token_id === T_CONST || $token_id === T_CASE) {
+                    $in_constant_statement = $token_id === T_CONST;
+                    $declares = true;
+                } elseif ($token_id === T_USE) {
+                    $may_inherit = true;
+                } elseif ($token_id === '=') {
+                    $declares = false;
+                } elseif ($token_id === ';') {
+                    $in_constant_statement = false;
+                    $declares = false;
+                } elseif ($token_id === ',' && $in_constant_statement && $nesting === 0) {
+                    // the next constant of `const A = 1, B = 2;`
+                    $declares = true;
+                } elseif ($declares
+                    && $token_id === T_STRING
+                    && is_array($token)
+                    && $token[1] === $constant_name
+                ) {
+                    return true;
+                }
+            }
         }
 
         return null;

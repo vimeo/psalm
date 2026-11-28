@@ -163,6 +163,70 @@ final class ClassLikeStringTest extends TestCase
         }
     }
 
+    /**
+     * `defined(X::class . '::C')` of a class Composer maps to a file reads the declaration of the class in the file
+     */
+    public function testDefinedGuardOfAClassConstantReadsTheComposerMappedDeclaration(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm_guard_' . uniqid();
+        mkdir($dir);
+
+        $declarations = [
+            'Declared' => 'final class Declared { public const ASC = "ASC"; }',
+            'NotDeclared' => 'final class NotDeclared { public const DESC = "DESC"; public function asc(): void {} }',
+            'SecondOfAStatement' => 'final class SecondOfAStatement { const A = 1, ASC = 2; }',
+            'OnlyInAValue' => 'final class OnlyInAValue { const A = [self::B, ASC]; const B = 1; }',
+            'Typed' => 'final class Typed { const string ASC = "ASC"; }',
+            'EnumCase' => 'enum EnumCase { case ASC; }',
+        ];
+        $class_map = [];
+        $code = '<?php namespace App;';
+
+        foreach ($declarations as $name => $declaration) {
+            $file = $dir . DIRECTORY_SEPARATOR . $name . '.php';
+            $class_map['Mapped\\' . $name] = $file;
+            file_put_contents($file, "<?php\nnamespace Mapped;\n" . $declaration);
+            $code .= "\n" . 'if (defined(\\Mapped\\' . $name . '::class . "::ASC")) {'
+                . ' final class ' . $name . ' { public function v(): bool { return true; } }'
+                . ' } else { final class ' . $name . ' { public function v(): int { return 1; } } }';
+        }
+
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = $class_map;
+
+        try {
+            $this->addFile('somefile.php', $code);
+            $this->project_analyzer->setPhpVersion('8.3', 'tests');
+            $this->analyzeFile('somefile.php', new Context());
+
+            $kept = [];
+            $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+
+            foreach (array_keys($declarations) as $name) {
+                $kept[$name] = $storage_provider->get('App\\' . $name)->methods['v']->return_type?->getId();
+            }
+
+            self::assertSame(
+                [
+                    'Declared' => 'bool',
+                    'NotDeclared' => 'int',
+                    'SecondOfAStatement' => 'bool',
+                    'OnlyInAValue' => 'int',
+                    'Typed' => 'bool',
+                    'EnumCase' => 'bool',
+                ],
+                $kept,
+            );
+        } finally {
+            foreach ($class_map as $file) {
+                unlink($file);
+            }
+
+            rmdir($dir);
+        }
+    }
+
     public function testAllowBuiltinClassStringStandInForNewClass(): void
     {
         $this->expectNotToPerformAssertions();
