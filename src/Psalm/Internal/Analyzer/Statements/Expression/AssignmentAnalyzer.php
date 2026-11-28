@@ -1156,6 +1156,33 @@ final class AssignmentAnalyzer
         return $from_phpstan;
     }
 
+    /**
+     * The variables a destructuring (`['a' => $a, [$b]] = ...`) assigns
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getDestructuredVarIds(PhpParser\Node $target): array
+    {
+        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
+            return [];
+        }
+
+        $var_ids = [];
+
+        foreach ($target->items as $item) {
+            $value = $item?->value;
+
+            if ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
+                $var_ids['$' . $value->name] = true;
+            } elseif ($value instanceof PhpParser\Node\Expr\List_ || $value instanceof PhpParser\Node\Expr\Array_) {
+                $var_ids += self::getDestructuredVarIds($value);
+            }
+        }
+
+        return $var_ids;
+    }
+
     public static function assignTypeFromVarDocblock(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node $stmt,
@@ -1246,6 +1273,8 @@ final class AssignmentAnalyzer
                 && isset($context->vars_in_scope[$var_comment->var_id])
                 && $context->vars_in_scope[$var_comment->var_id]->getId() === $var_comment_type->getId()
                 && !$var_comment_type->isMixed()
+                // a variable the destructuring assigns holds what an earlier run of a loop left in it
+                && !isset(self::getDestructuredVarIds($stmt)[$var_comment->var_id])
             ) {
                 if ($codebase->alter_code
                     && isset($project_analyzer->getIssuesToFix()['UnnecessaryVarAnnotation'])

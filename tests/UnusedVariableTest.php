@@ -58,6 +58,27 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'varAnnotationOnATargetOfADestructuringInALoopIsNecessary' => [
+                'code' => '<?php
+                    /** @param list<array<array-key, string|null>> $rows */
+                    function a(array $rows): void {
+                        foreach ($rows as $row) {
+                            /** @var string $a */
+                            [\'a\' => $a] = $row;
+                            echo $a;
+                        }
+                    }
+
+                    /** @param list<iterable<int, array<array-key, string|null>>> $sets */
+                    function g(array $sets): void {
+                        foreach ($sets as $rows) {
+                            /** @var string $a */
+                            foreach ($rows as [\'a\' => $a]) {
+                                echo $a;
+                            }
+                        }
+                    }',
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
