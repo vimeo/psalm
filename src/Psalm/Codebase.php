@@ -1715,6 +1715,17 @@ final class Codebase
             $this->classlikes->removeClassLike($fq_classlike_name);
         }
 
+        // the scan of the new contents declares again the global constants the file still has
+        foreach ($file_storage->declaring_constants as $const_id => $declaring_file_path) {
+            if ($declaring_file_path === $file_path) {
+                unset(
+                    self::$stubbed_constants[$const_id],
+                    self::$unresolved_stubbed_constants[$const_id],
+                    self::$deprecated_stubbed_constants[$const_id],
+                );
+            }
+        }
+
         $this->file_storage_provider->remove($file_path);
         $this->global_constant_types_by_wildcard = [];
     }
