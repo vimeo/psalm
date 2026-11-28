@@ -77,6 +77,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_filter;
 use function array_keys;
 use function array_shift;
@@ -2131,6 +2132,28 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The elements of an unpacked array that may hold more than its shape tells have no data flow of their own: what
+     * flows into the array flows into each of them
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function withDataFlowOfUnpackedArray(Union $element_type, ?Union $unpacked_type): Union
+    {
+        if ($unpacked_type === null
+            || !$unpacked_type->parent_nodes
+            || !array_any(
+                $unpacked_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                    || ($atomic instanceof TKeyedArray && $atomic->fallback_params !== null),
+            )
+        ) {
+            return $element_type;
+        }
+
+        return $element_type->setParentNodes($element_type->parent_nodes + $unpacked_type->parent_nodes);
+    }
+
+    /**
      * The argument with the objects its parameter converts to strings converted: their __toString calls are signalled,
      * and what they return goes into the argument. A builtin (named by $builtin_id) without a string parameter that
      * takes an array of strings (vsprintf, str_replace) converts the objects among its values, and one in
@@ -2250,6 +2273,13 @@ final class ArgumentAnalyzer
 
         if (!$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             return;
+        }
+
+        if ($unpacked_argument_offset !== null) {
+            $input_type = self::withDataFlowOfUnpackedArray(
+                $input_type,
+                $statements_analyzer->node_data->getType($expr),
+            );
         }
 
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();

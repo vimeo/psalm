@@ -3531,6 +3531,20 @@ final class TaintTest extends TestCase
                         $receiver->go(...["sink" => "", "other" => (string) $_GET["x"]]);
                     }',
             ],
+            'guardAnUnpackedListOfUnknownShapeWithoutTaintIsSafe' => [
+                'code' => '<?php // --taint-analysis
+                    function f(string $first, string $second = ""): void {
+                        echo $first;
+                    }
+
+                    function g(string ...$all): void {
+                        echo $all[0];
+                    }
+
+                    $l = explode(",", "a,b");
+                    f(...$l);
+                    g(...$l);',
+            ],
             'guardAnUnpackedElementTakesNoTaintOfAnotherElement' => [
                 'code' => '<?php // --taint-analysis
                     function safe(): string {
@@ -9497,6 +9511,26 @@ final class TaintTest extends TestCase
 
                     v("", "", tainted());',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintOfAListOfUnknownShapeUnpackedIntoAParameterReachesItsSink' => [
+                'code' => '<?php
+                    function f(string $first, string $second = ""): void {
+                        echo $first;
+                    }
+
+                    $l = explode(",", (string) $_GET["x"]);
+                    f(...$l);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAListOfUnknownShapeUnpackedIntoAVariadicReachesItsSink' => [
+                'code' => '<?php
+                    function g(string ...$all): void {
+                        echo $all[0];
+                    }
+
+                    $l = explode(",", (string) $_GET["x"]);
+                    g(...$l);',
+                'error_message' => 'TaintedHtml',
             ],
             'taintOfAnUnpackedLiteralAfterAPositionalOneReachesAnInternalVariadic' => [
                 'code' => '<?php
