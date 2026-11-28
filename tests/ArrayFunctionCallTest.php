@@ -190,6 +190,18 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayFilterWithTheArrayPassedByPositionNameOrUnpackingIsNotTooFewArguments' => [
+                'code' => '<?php
+                    /** @param list<mixed> $args */
+                    function f(array $args): void {
+                        array_filter([1], callback: fn(int $x): bool => true);
+                        array_filter(array: [1], callback: fn(int $x): bool => true);
+                        array_filter(callback: fn(int $x): bool => true, array: [1]);
+                        array_filter(...$args);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedFunctionCall', 'MixedArgument'],
+            ],
             'implodeOfAShapeWithAUnionOfLiterals' => [
                 'code' => '<?php
                     $a = implode(",", ["x", rand(0, 1) ? "a" : "b"]);
@@ -5981,6 +5993,14 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_message' => 'Too few arguments for array_find_key',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'arrayFilterWithOnlyANamedCallbackIsTooFewArguments' => [
+                'code' => '<?php
+                    function f(): void {
+                        array_filter(callback: fn(int $x): bool => true);
+                    }',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
             ],
             'arrayMapTooFewArgs' => [
                 'code' => '<?php
