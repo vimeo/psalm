@@ -431,6 +431,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $targets_if_true_assertions = [];
         $targets_if_false_assertions = [];
 
+        $several_targets = count($lhs_type_parts) * count($method_names) > 1;
+
+        if ($several_targets) {
+            self::startTargetAssertions($stmt);
+        }
+
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
                 $stmt->name = $method_name;
@@ -457,7 +463,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $found_method = $has_existing_method;
                 $has_existing_method = $had_existing_method || $found_method;
 
-                if (count($lhs_type_parts) * count($method_names) > 1) {
+                if ($several_targets) {
+                    self::endTargetAssertions($stmt, $found_method);
+
                     // a class without the method never returns
                     if ($found_method) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
@@ -470,6 +478,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
                 }
             }
+        }
+
+        if ($several_targets) {
+            self::applyCommonTargetAssertions($stmt, $context, $statements_analyzer->getCodebase());
         }
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {

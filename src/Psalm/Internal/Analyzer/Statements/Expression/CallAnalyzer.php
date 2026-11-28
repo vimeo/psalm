@@ -87,6 +87,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_count_values;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -117,6 +118,19 @@ abstract class CallAnalyzer
 {
     /** Set on the instance call a static call is analysed as, to the static call */
     public const FORWARDED_STATIC_CALL_ATTRIBUTE = 'psalmForwardedStaticCall';
+
+    /**
+     * Of each call with several possible targets being analysed, by the id of its node: what the assertions of the
+     * target analysed now leave in the variables they narrow, and the same for each target done. The node is kept, so
+     * that its id isn't reused while the analysis is left unfinished by an exception
+     *
+     * @var array<int, array{
+     *     stmt: PhpParser\Node\Expr,
+     *     current: array<string, Union>,
+     *     done: list<array<string, Union>>,
+     * }>
+     */
+    private static array $target_assertion_types = [];
 
     public static function collectSpecialInformation(
         FunctionLikeAnalyzer $source,
@@ -1428,6 +1442,58 @@ abstract class CallAnalyzer
     }
 
     /**
+     * Starts the analysis of a call with several possible targets: the assertions of each narrow a copy of the context
+     * (see applyMethodAssertions()), and applyCommonTargetAssertions() applies what they all narrow
+     */
+    public static function startTargetAssertions(PhpParser\Node\Expr $stmt): void
+    {
+        self::$target_assertion_types[spl_object_id($stmt)] = ['stmt' => $stmt, 'current' => [], 'done' => []];
+    }
+
+    /**
+     * Ends the analysis of a target of a call started with startTargetAssertions(): a target the call can't run (a
+     * missing method, a null receiver) asserts nothing, since the call doesn't return through it
+     */
+    public static function endTargetAssertions(PhpParser\Node\Expr $stmt, bool $runs): void
+    {
+        $call_id = spl_object_id($stmt);
+
+        if ($runs) {
+            self::$target_assertion_types[$call_id]['done'][] = self::$target_assertion_types[$call_id]['current'];
+        }
+
+        self::$target_assertion_types[$call_id]['current'] = [];
+    }
+
+    /**
+     * Narrows each variable that the assertions of every target of the call started with startTargetAssertions()
+     * narrow, to what any of them leaves in it: a target that asserts nothing about it leaves it as it is
+     */
+    public static function applyCommonTargetAssertions(
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+        Codebase $codebase,
+    ): void {
+        $call_id = spl_object_id($stmt);
+        $targets = self::$target_assertion_types[$call_id]['done'] ?? [];
+        unset(self::$target_assertion_types[$call_id]);
+
+        if ($targets === []) {
+            return;
+        }
+
+        foreach (array_intersect_key(...$targets) as $var_id => $_) {
+            $type = null;
+
+            foreach ($targets as $target_types) {
+                $type = Type::combineUnionTypes($type, $target_types[$var_id], $codebase);
+            }
+
+            $context->vars_in_scope[$var_id] = $type;
+        }
+    }
+
+    /**
      * Applies the assertions of the called method to the context, and records its conditional ones on the call
      *
      * @param list<PhpParser\Node\Arg> $args
@@ -1465,6 +1531,12 @@ abstract class CallAnalyzer
 
         $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
 
+        /** @var PhpParser\Node\Expr\StaticCall|null $written_stmt set by AtomicStaticCallAnalyzer */
+        $written_stmt = $stmt->getAttribute(self::FORWARDED_STATIC_CALL_ATTRIBUTE);
+        $call_id = spl_object_id($written_stmt ?? $stmt);
+        // one of several targets narrows a copy of the context (see applyCommonTargetAssertions())
+        $assertion_context = isset(self::$target_assertion_types[$call_id]) ? clone $context : $context;
+
         if ($assertions) {
             self::applyAssertionsToContext(
                 $stmt_name,
@@ -1485,11 +1557,19 @@ abstract class CallAnalyzer
                 ),
                 $args,
                 $template_result,
-                $context,
+                $assertion_context,
                 $statements_analyzer,
                 $context_static_type,
                 $trait_self_class,
             );
+
+            if ($assertion_context !== $context) {
+                foreach ($assertion_context->vars_in_scope as $var_id => $type) {
+                    if (($context->vars_in_scope[$var_id] ?? null) !== $type) {
+                        self::$target_assertion_types[$call_id]['current'][$var_id] = $type;
+                    }
+                }
+            }
         }
 
         self::setConditionalAssertions(
