@@ -96,6 +96,12 @@ final class AtomicTypeComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $atomic_comparison_result,
+            ) && self::areIntersectionTypeParamsContainedBy(
+                $codebase,
+                $input_type_part,
+                [$container_type_part->setIntersectionTypes([]), ...array_values($container_type_part->extra_types)],
+                $allow_interface_equality,
+                $atomic_comparison_result,
             );
         }
 
@@ -556,13 +562,42 @@ final class AtomicTypeComparator
             )
         ) {
             if ($container_type_part instanceof TGenericObject || $container_type_part instanceof TIterable) {
+                if ($input_type_part->extra_types) {
+                    return self::areIntersectionTypeParamsContainedBy(
+                        $codebase,
+                        $input_type_part,
+                        [
+                            $container_type_part->setIntersectionTypes([]),
+                            ...array_values($container_type_part->extra_types),
+                        ],
+                        $allow_interface_equality,
+                        $atomic_comparison_result,
+                    );
+                }
+
                 return GenericTypeComparator::isContainedBy(
                     $codebase,
                     $input_type_part,
                     $container_type_part,
                     $allow_interface_equality,
                     $atomic_comparison_result,
+                ) && self::areIntersectionTypeParamsContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    array_values($container_type_part->extra_types),
+                    $allow_interface_equality,
+                    $atomic_comparison_result,
                 );
+            }
+
+            if (!self::areIntersectionTypeParamsContainedBy(
+                $codebase,
+                $input_type_part,
+                array_values($container_type_part->extra_types),
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            )) {
+                return false;
             }
 
             if ($container_type_part instanceof TNamedObject
@@ -1555,5 +1590,75 @@ final class AtomicTypeComparator
                 $shape->from_docblock,
             ),
         ]);
+    }
+
+    /**
+     * Each generic type of an intersection holds the type params of the part of the input that extends it
+     *
+     * @param TNamedObject|TTemplateParam|TIterable $input_type_part
+     * @param list<Atomic> $container_type_parts
+     */
+    private static function areIntersectionTypeParamsContainedBy(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        array $container_type_parts,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $input_type_parts = [
+            $input_type_part->setIntersectionTypes([]),
+            ...array_values($input_type_part->extra_types),
+        ];
+
+        foreach ($container_type_parts as $container_type_part) {
+            if (!$container_type_part instanceof TGenericObject && !$container_type_part instanceof TIterable) {
+                continue;
+            }
+
+            $failed_result = null;
+
+            foreach ($input_type_parts as $input_part) {
+                if ((!$input_part instanceof TNamedObject && !$input_part instanceof TIterable)
+                    || !ObjectComparator::isShallowlyContainedBy(
+                        $codebase,
+                        $input_part,
+                        $container_type_part,
+                        false,
+                        null,
+                    )
+                ) {
+                    continue;
+                }
+
+                $part_comparison_result = new TypeComparisonResult();
+
+                // the input is each of its parts: one holding the params is enough
+                if (GenericTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_part,
+                    $container_type_part,
+                    $allow_interface_equality,
+                    $part_comparison_result,
+                )) {
+                    $atomic_comparison_result?->addTypeVariableBounds($part_comparison_result);
+
+                    continue 2;
+                }
+
+                if ($failed_result) {
+                    $failed_result->mergeFailedPart($part_comparison_result);
+                } else {
+                    $failed_result = $part_comparison_result;
+                }
+            }
+
+            if ($failed_result) {
+                $atomic_comparison_result?->mergeFailedPart($failed_result);
+
+                return false;
+            }
+        }
+
+        return true;
     }
 }
