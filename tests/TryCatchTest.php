@@ -13,6 +13,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 
+use const DIRECTORY_SEPARATOR;
+
 final class TryCatchTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -80,6 +82,28 @@ final class TryCatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'flagKeepsItsNarrowingAfterAnAssignmentRightBeforeAReturnInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): void {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                return;
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
             'finallySeesAVariableSetBeforeAReturnInTheTry' => [
                 'code' => '<?php
                     function foo(int $a): bool
@@ -1188,6 +1212,54 @@ final class TryCatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'flagLosesItsNarrowingAfterAnAssignmentBeforeAThrowInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): ?int {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                throw new RuntimeException("x");
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+            ],
+            'flagLosesItsNarrowingAfterAnAssignmentBeforeAReturnThatMayThrowInATry' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x, bool $c): ?int {
+                        $has = $x !== null;
+                        try {
+                            if ($c) {
+                                $x = null;
+                                return strlen("a") > 1 ? 1 : null;
+                            }
+                        } catch (Exception $e) {
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                        return null;
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+            ],
             'variableUnsetInAConditionOfAFinallyBlockIsPossiblyUndefinedAfterTheTry' => [
                 'code' => '<?php
                     function g(): void {}
