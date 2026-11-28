@@ -2609,13 +2609,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class_storage = $codebase->classlike_storage_provider->get($declaring_class_name);
             }
 
-            $return_type = self::localizeReturnType(
+            $localized_return_type = self::localizeReturnType(
                 $codebase,
                 $return_type,
                 $class_storage,
                 $original_fq_classlike_name,
                 strtolower($stmt->name->name),
             );
+
+            // the body of a method of a trait is shared by the classes using the trait, so it returns in either
+            // terms, as a closure does (see localizeClosureReturnType()): a `@param T` value in those of the trait,
+            // `$this->make()` in those of the class
+            $return_type = $class_storage->is_trait && $localized_return_type->getId() !== $return_type->getId()
+                ? Type::combineUnionTypes($return_type, $localized_return_type, $codebase)
+                : $localized_return_type;
         }
 
         $overridden_method_ids = $class_storage->overridden_method_ids[strtolower($stmt->name->name)] ?? [];

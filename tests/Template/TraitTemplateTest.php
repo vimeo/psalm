@@ -84,6 +84,37 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
             ],
+            'traitMethodMayReturnItsTemplatedParamInAClassGivingTheTemplate' => [
+                'code' => '<?php
+                    interface a {}
+                    final class b implements a {}
+
+                    /** @template T of a */
+                    trait e {
+                        /**
+                         * @param T $p
+                         * @return T
+                         */
+                        public function id($p): a { return $p; }
+
+                        /** @return T */
+                        public function made(): a { return $this->make(); }
+
+                        /** @return T */
+                        abstract public function make(): a;
+                    }
+
+                    final class f {
+                        /** @use e<b> */
+                        use e;
+
+                        #[\Override]
+                        public function make(): b { return new b; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'traitMethodNarrowsItsTemplateWhateverTheUseTypeIs' => [
                 'code' => '<?php
                     function takesString(string $s): void {
@@ -1314,6 +1345,27 @@ final class TraitTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'traitMethodReturningNeitherItsTemplateNorTheUseTypeIsStillReported' => [
+                'code' => '<?php
+                    interface a {}
+                    final class b implements a {}
+                    final class c implements a {}
+
+                    /** @template T of a */
+                    trait e {
+                        /**
+                         * @param T $p
+                         * @return T
+                         */
+                        public function id($p): a { return new c; }
+                    }
+
+                    final class f {
+                        /** @use e<b> */
+                        use e;
+                    }',
+                'error_message' => 'InvalidReturnType',
+            ],
             'traitMethodParamIsNotAcceptedWhereTheUseTypeDoesNotFit' => [
                 'code' => '<?php
                     /** @template T of object */
