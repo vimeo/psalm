@@ -505,6 +505,52 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentAssigningNullToTheReceiverLeavesItNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public function foo(mixed $_x): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @param-out null $x */
+                    function clear(mixed &$x): int {
+                        $x = null;
+                        return 1;
+                    }
+
+                    function assigned(Box $h): void {
+                        $h->foo($h = null);
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    function nullsafe(?Box $h): void {
+                        $h?->foo($h = null);
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    function byReference(Box $h): void {
+                        $h->foo(clear($h));
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    final class Conn {
+                        public function close(mixed $_x = null): void {}
+                    }
+
+                    final class Holder {
+                        public ?Conn $conn = null;
+
+                        public function shut(): void {
+                            if ($this->conn) {
+                                $this->conn->close($this->conn = null);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'psalmOverloadOfAConstructorOfAGenericClass' => [
                 'code' => '<?php
                     /** @template T */
@@ -4549,6 +4595,30 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'argumentAssigningANullableValueToTheReceiverLeavesItNullable' => [
+                'code' => '<?php
+                    final class Box {
+                        public function foo(mixed $_x): self {
+                            return $this;
+                        }
+
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function maybe(): ?Box {
+                        return rand(0, 1) ? new Box() : null;
+                    }
+
+                    function f(Box $h): void {
+                        $h->foo($h = maybe());
+                        $h->get();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'staticOfThisNotReboundByCallOnTemplatedResult' => [
                 'code' => '<?php
                     /** @template T */
