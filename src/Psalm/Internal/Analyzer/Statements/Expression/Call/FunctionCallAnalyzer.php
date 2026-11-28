@@ -507,7 +507,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->function_id,
         );
 
-        $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];
+        // a template with a lower bound keeps what the check inferred for it (TypeTemplateLowerBounds::infer()), which
+        // the first pass over the arguments did not join with the lower bound
+        foreach ($already_inferred_lower_bounds as $template_name => $bounds) {
+            if (!array_any(
+                array_keys($bounds),
+                static fn(string $defining_id): bool
+                    => $codebase->type_template_lower_bounds->get($defining_id, $template_name) !== null,
+            )) {
+                $template_result->lower_bounds[$template_name] = $bounds;
+            }
+        }
 
         if ($function_call_info->callable_return_type !== null) {
             $statements_analyzer->node_data->setType(
