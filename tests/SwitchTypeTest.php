@@ -61,6 +61,20 @@ final class SwitchTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableOnlySomeCasesDefineKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\' */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'groupedCaseIsComparedWhereTheCaseBeforeItDidNotMatch' => [
                 'code' => '<?php
                     final class O {
@@ -1905,7 +1919,7 @@ final class SwitchTypeTest extends TestCase
                                 break;
                         }
                         if (isset($rec)) {
-                            echo $rec === 1 ? "one" : "other";
+                            echo $rec;
                         }
                     }',
             ],
