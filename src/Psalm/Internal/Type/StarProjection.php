@@ -113,11 +113,17 @@ final class StarProjection
         $bindings = [];
 
         foreach ($type_params as $offset => $type_param) {
-            if (isset($template_names[$offset])
-                && $type->getProjection($offset) !== TypeArgumentProjection::Contravariant
-            ) {
-                $bindings[$template_names[$offset]][$storage->name] = $type_param;
+            if (!isset($template_names[$offset])) {
+                continue;
             }
+
+            // a `contravariant X` or `*` sibling holds an unknown type within the bound of its template: a bound
+            // naming it reads that bound
+            $projection = $type->getProjection($offset);
+            $bindings[$template_names[$offset]][$storage->name] = $projection === TypeArgumentProjection::Contravariant
+                || $projection === TypeArgumentProjection::Star
+                ? reset($template_types[$template_names[$offset]])
+                : $type_param;
         }
 
         $read_type_params = [];

@@ -70,6 +70,31 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'boundNamingAContravariantSiblingReadsTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template U of Animal
+                     * @template T of U
+                     */
+                    final class Pair2 {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair2<contravariant Dog, contravariant Dog> $p */
+                    function b(Pair2 $p): void {
+                        $g = $p->get();
+                        /** @psalm-check-type-exact $g = Animal */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'covariantArgumentAcceptsAnImplementationOfASubtype' => [
                 'code' => '<?php
                     class Node {}
