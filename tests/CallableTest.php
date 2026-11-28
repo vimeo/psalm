@@ -155,6 +155,27 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
+                'code' => '<?php
+                    class Open {}
+                    abstract class Abs {}
+
+                    function a(callable $c, Open $o): array {
+                        $viaOpen = $c instanceof Open ? $c : null;
+                        $viaAbs = $c instanceof Abs ? $c : null;
+                        $viaIdentity = $c === $o ? $c : null;
+
+                        return [$viaOpen, $viaAbs, $viaIdentity];
+                    }
+
+                    /** @var callable $c */
+                    $c = null;
+                    $narrowed = $c instanceof Open ? $c : null;',
+                'assertions' => [
+                    '$narrowed===' => 'Open&callable-object|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'callOfACallableArrayOrMethodStringReturnsWhatTheMethodReturns' => [
                 'code' => '<?php
                     final class A {
@@ -5116,6 +5137,17 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Fin {}
+
+                    function a(callable $c): void {
+                        if ($c instanceof Fin) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Cannot resolve types for $c - callable[impure] does not contain Fin',
+            ],
             'untypedFunctionParamNamedLikeACallableParam' => [
                 'code' => '<?php
                     /**

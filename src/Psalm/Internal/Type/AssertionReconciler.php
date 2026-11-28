@@ -1491,7 +1491,9 @@ final class AssertionReconciler extends Reconciler
                     $type_2_atomic,
                     $codebase,
                     $any_scalar_type_match_found,
-                );
+                )
+                // a child of a non-final class may declare __invoke(), as an implementation of an interface may
+                ?? self::getCallableObject($codebase, $type_1_atomic, $type_2_atomic);
 
             return $refined_type ? [$refined_type] : [];
         }
