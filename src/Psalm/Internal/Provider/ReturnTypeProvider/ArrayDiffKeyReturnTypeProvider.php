@@ -84,6 +84,10 @@ final class ArrayDiffKeyReturnTypeProvider implements FunctionReturnTypeProvider
                 : new Union([new TArray($array->fallback_params)]);
         }
 
-        return new Union([TKeyedArray::make($properties, null, $array->fallback_params)]);
+        // a list stays one where only its last keys may be left out, which make() checks; with values after the known
+        // keys, leaving one out makes a gap
+        $is_list = $array->is_list && ($array->fallback_params === null || $properties === $array->properties);
+
+        return new Union([TKeyedArray::make($properties, null, $array->fallback_params, $is_list)]);
     }
 }

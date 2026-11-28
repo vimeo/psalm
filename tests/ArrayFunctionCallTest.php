@@ -221,6 +221,29 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $y = array<string, int> */;
                     }',
             ],
+            'arrayDiffKeyLeavingOutTheLastKeysOfAListKeepsAList' => [
+                'code' => '<?php
+                    /** @param list{int, string, bool} $l */
+                    function lastKey(array $l): void {
+                        $y = array_diff_key($l, [2 => 1]);
+                        /** @psalm-check-type-exact $y = list{int, string} */;
+                    }
+
+                    /**
+                     * @param list{int, string, bool} $l
+                     * @param array{2?: true} $o
+                     */
+                    function possiblyTheLastKey(array $l, array $o): void {
+                        $y = array_diff_key($l, $o);
+                        /** @psalm-check-type-exact $y = list{0: int, 1: string, 2?: bool} */;
+                    }
+
+                    /** @param list{int, string, ...<bool>} $l */
+                    function beforeTheRest(array $l): void {
+                        $y = array_diff_key($l, [1 => 1]);
+                        /** @psalm-check-type-exact $y = array{0: int, ...<int<0, max>, bool>} */;
+                    }',
+            ],
             'arrayDiffKeyWithAGenericArrayKeepsTheGenericType' => [
                 'code' => '<?php
                     /**
