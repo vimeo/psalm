@@ -426,7 +426,8 @@ final class GeneratorTest extends TestCase
                     $_a = function() { return [yield "a"]; };
                     ',
                 'assertions' => [
-                    '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, list{string}>',
+                    // what `yield` gives is what is sent to the generator
+                    '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, list{mixed}>',
                 ],
             ],
             'generatorReturnNullOrNothingWithIterableReturnType' => [
