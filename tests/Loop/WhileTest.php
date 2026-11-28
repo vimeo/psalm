@@ -2986,6 +2986,33 @@ final class WhileTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'whileGenericPropertyNotInScopeCarriesTheTypeAssignedToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $box = new Box(0);
+                        $a = $c = 0;
+
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $box->value;
+                            $box->value = $c;
+                            $c = true;
+                        }
+
+                        takesInt($a);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:34 - Argument 1 of takesInt expects int, but 0|true provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'whileAnonymousClassPropertyNotSetInConstructor' => [
                 'code' => <<<'PHP'
                     <?php

@@ -22,6 +22,7 @@ use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
@@ -57,6 +58,8 @@ use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strrpos;
+use function substr;
 
 use const PHP_INT_MAX;
 
@@ -2578,8 +2581,7 @@ final class LoopAnalyzer
             }
 
             if (!isset($vars_at_start[$var_id])) {
-                // a property not in scope is read with its declared type, which covers what the loop assigns to it
-                if (!str_contains($var_id, '->') && !str_contains($var_id, '::')) {
+                if (!self::isReadWithItsDeclaredType($var_id, $vars_at_start, $vars_at_end)) {
                     $changed_var_ids[$var_id] = true;
                 }
 
@@ -2595,6 +2597,37 @@ final class LoopAnalyzer
         }
 
         return $changed_var_ids;
+    }
+
+    /**
+     * Whether a property not in scope is read with its declared type, which covers what the loop assigns to it. The
+     * type of a property of an object with type variables (`new Box(0)`) is their bounds, which an assignment widens.
+     *
+     * @param array<string, Union> $vars_at_start
+     * @param array<string, Union> $vars_at_end
+     * @psalm-pure
+     */
+    private static function isReadWithItsDeclaredType(string $var_id, array $vars_at_start, array $vars_at_end): bool
+    {
+        if (!str_contains($var_id, '->') && !str_contains($var_id, '::')) {
+            return false;
+        }
+
+        while (($arrow = strrpos($var_id, '->')) !== false) {
+            $var_id = substr($var_id, 0, $arrow);
+            $object_type = $vars_at_end[$var_id] ?? $vars_at_start[$var_id] ?? null;
+
+            if ($object_type !== null) {
+                $visitor = new ContainsTypeVariableVisitor();
+                $visitor->traverse($object_type);
+
+                if ($visitor->matches()) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
