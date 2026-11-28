@@ -407,11 +407,7 @@ final class ExpressionResolver
             && $stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
             && $stmt->cond->expr instanceof PhpParser\Node\Expr\FuncCall
             && $stmt->cond->expr->name instanceof PhpParser\Node\Name
-            && in_array(
-                strtolower($stmt->cond->expr->name->toString()),
-                ['class_exists', 'interface_exists', 'enum_exists', 'trait_exists'],
-                true,
-            )
+            && isset(self::EXISTS_FUNCTION_KINDS[$stmt->cond->expr->name->toString()])
             && self::enterConditional($codebase, $file_path, $stmt->cond) === true;
     }
 
