@@ -952,6 +952,40 @@ final class FormulaGenerator
     }
 
     /**
+     * The clauses of a condition without what they say of an offset or a property of a variable that is mixed in
+     * $context, which isn't tracked (see Clause::forgetItemsOfMixedVars()), unless a clause of the condition is about
+     * the variable itself (`is_array($a) && isset($a["k"])`)
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    public static function forgetItemsOfMixedVarsOf(array $clauses, Context $context, int $conditional_object_id): array
+    {
+        // whether each mixed variable may be unset
+        $mixed_vars = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if ($type->isMixed()) {
+                $mixed_vars[$var_id] = $type->possibly_undefined || $type->possibly_undefined_from_try;
+            }
+        }
+
+        foreach ($clauses as $clause) {
+            $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
+        }
+
+        if ($mixed_vars === []) {
+            return $clauses;
+        }
+
+        return array_map(
+            static fn(Clause $clause): Clause => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id),
+            $clauses,
+        );
+    }
+
+    /**
      * Where the negation of a condition only holds if a mixed variable that may be unset is set
      * (`if (!isset($a["k"])) return;`), clauses saying it is set: the negation of a clause on its offset is otherwise
      * unknown

@@ -2444,13 +2444,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     ): void {
         $first_arg_value_id = spl_object_id($first_arg->value);
 
-        $assert_clauses = FormulaGenerator::getFormula(
+        $assert_clauses = FormulaGenerator::forgetItemsOfMixedVarsOf(
+            FormulaGenerator::getFormula(
+                $first_arg_value_id,
+                $first_arg_value_id,
+                $first_arg->value,
+                $context->self,
+                $statements_analyzer,
+                $codebase,
+            ),
+            $context,
             $first_arg_value_id,
-            $first_arg_value_id,
-            $first_arg->value,
-            $context->self,
-            $statements_analyzer,
-            $codebase,
         );
 
         AlgebraAnalyzer::checkForParadox(

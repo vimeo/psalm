@@ -23,6 +23,27 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'offsetOfAVariableTheConditionAlsoNarrowsIsKnownInAWhileAndAndAssert' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p, mixed $q, mixed $r): void {
+                        while (is_array($p) && !empty($p["a"])) {
+                            g($p["a"]);
+                            break;
+                        }
+
+                        $_ = is_array($q) && !empty($q["a"]) && g($q["a"]);
+
+                        assert(is_array($r) && !empty($r["a"]));
+                        g($r["a"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'emptyOnRequiredKeyOfANestedShape' => [
                 'code' => '<?php
                     /**
@@ -911,6 +932,49 @@ final class EmptyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nonEmptyOffsetInAWhileConditionLeavesAMixedVariableMixed' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p): void {
+                        while (!empty($p["a"])) {
+                            g($p["b"]);
+                            break;
+                        }
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31 - Cannot access array value on mixed variable $p',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nonEmptyOffsetInTheLeftOperandOfAndLeavesAMixedVariableMixed' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p): void {
+                        $_ = !empty($p["a"]) && g($p["b"]);
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:51 - Cannot access array value on mixed variable $p',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertedNonEmptyOffsetLeavesAMixedVariableMixed' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p): void {
+                        assert(!empty($p["a"]));
+                        g($p["b"]);
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:27 - Cannot access array value on mixed variable $p',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'emptyOnDefinedBool' => [
                 'code' => '<?php
                     function f(bool $c): bool {

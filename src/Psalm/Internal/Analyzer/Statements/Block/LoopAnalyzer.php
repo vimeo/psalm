@@ -131,14 +131,18 @@ final class LoopAnalyzer
                 $pre_condition_id = spl_object_id($pre_condition);
 
                 // built again once the condition is analysed (see applyPreConditionToLoopContext()), so not cached
-                $pre_condition_clauses[$i] = FormulaGenerator::getFormula(
+                $pre_condition_clauses[$i] = FormulaGenerator::forgetItemsOfMixedVarsOf(
+                    FormulaGenerator::getFormula(
+                        $pre_condition_id,
+                        $pre_condition_id,
+                        $pre_condition,
+                        $loop_context->self,
+                        $statements_analyzer,
+                        $codebase,
+                        cache: false,
+                    ),
+                    $loop_context,
                     $pre_condition_id,
-                    $pre_condition_id,
-                    $pre_condition,
-                    $loop_context->self,
-                    $statements_analyzer,
-                    $codebase,
-                    cache: false,
                 );
             }
         } else {
@@ -2121,14 +2125,18 @@ final class LoopAnalyzer
 
         if ($pre_condition_clauses !== []) {
             // not cached: the types of the operands can change from one pass to the next
-            $pre_condition_clauses = FormulaGenerator::getFormula(
+            $pre_condition_clauses = FormulaGenerator::forgetItemsOfMixedVarsOf(
+                FormulaGenerator::getFormula(
+                    spl_object_id($pre_condition),
+                    spl_object_id($pre_condition),
+                    $pre_condition,
+                    $loop_context->self,
+                    $statements_analyzer,
+                    $statements_analyzer->getCodebase(),
+                    cache: false,
+                ),
+                $loop_context,
                 spl_object_id($pre_condition),
-                spl_object_id($pre_condition),
-                $pre_condition,
-                $loop_context->self,
-                $statements_analyzer,
-                $statements_analyzer->getCodebase(),
-                cache: false,
             );
         }
 
