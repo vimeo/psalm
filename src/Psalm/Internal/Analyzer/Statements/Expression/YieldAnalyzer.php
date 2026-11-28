@@ -259,25 +259,23 @@ final class YieldAnalyzer
 
             $storage = $source->getFunctionLikeStorage($statements_analyzer);
 
+            if (!$yield_type) {
+                // the value of `yield` is what the caller sends: unknown without a declared Generator
+                $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            }
+
             if ($storage->return_type && !$yield_type) {
                 foreach ($storage->return_type->getAtomicTypes() as $atomic_return_type) {
                     if ($atomic_return_type instanceof TNamedObject
                         && $atomic_return_type->value === 'Generator'
                     ) {
                         if ($atomic_return_type instanceof TGenericObject) {
-                            if (!$atomic_return_type->type_params[2]->isVoid()) {
-                                $statements_analyzer->node_data->setType(
-                                    $stmt,
-                                    $atomic_return_type->type_params[2],
-                                );
-                            }
-                        } else {
+                            // nothing is sent to a generator of a void send type: `yield` is null there
                             $statements_analyzer->node_data->setType(
                                 $stmt,
-                                Type::combineUnionTypes(
-                                    Type::getMixed(),
-                                    $expression_type,
-                                ),
+                                $atomic_return_type->type_params[2]->isVoid()
+                                    ? Type::getNull()
+                                    : $atomic_return_type->type_params[2],
                             );
                         }
                     }
