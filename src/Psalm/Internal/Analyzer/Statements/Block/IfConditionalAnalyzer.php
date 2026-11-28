@@ -514,7 +514,11 @@ final class IfConditionalAnalyzer
         foreach ($cond_clauses as $clause) {
             $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
 
-            $if_clauses[] = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id);
+            $if_clauses[] = $clause->forgetItemsOfMixedVars(
+                $mixed_vars,
+                $cond_object_id,
+                $context->vars_in_scope,
+            );
         }
 
         $get_negated_clauses = static fn(): array => [
