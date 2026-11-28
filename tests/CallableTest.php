@@ -170,9 +170,19 @@ final class CallableTest extends TestCase
 
                     /** @var callable $c */
                     $c = null;
-                    $narrowed = $c instanceof Open ? $c : null;',
+                    $narrowed = $c instanceof Open ? $c : null;
+
+                    /** @var int|callable $i */
+                    $i = null;
+                    $narrowedIntOr = $i instanceof Open ? $i : null;
+
+                    /** @var Open|callable $o */
+                    $o = null;
+                    $narrowedOpenOr = $o instanceof Open ? $o : null;',
                 'assertions' => [
                     '$narrowed===' => 'Open&callable-object|null',
+                    '$narrowedIntOr===' => 'Open&callable-object|null',
+                    '$narrowedOpenOr===' => 'Open|null',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
