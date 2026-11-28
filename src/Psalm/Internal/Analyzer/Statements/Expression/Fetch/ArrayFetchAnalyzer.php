@@ -2674,7 +2674,7 @@ final class ArrayFetchAnalyzer
      * The values of the shape an offset that is not a literal may read: an int offset never reads a string key, which
      * PHP would have made an int key if it were numeric
      *
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     private static function getValueTypeForOffset(TKeyedArray $type, Union $offset_type): Union
     {
