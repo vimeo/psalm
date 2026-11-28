@@ -137,6 +137,13 @@ abstract class CallAnalyzer
                     $context->self,
                     $fq_class_name,
                 )
+                // code of a trait is analysed as part of each class using it
+                || (
+                    $source->getSource() instanceof TraitAnalyzer
+                    && isset($codebase->classlike_storage_provider->get($context->self)->used_traits[
+                        strtolower($fq_class_name)
+                    ])
+                )
             ) &&
             $source->getMethodName() !== $method_name
         ) {
