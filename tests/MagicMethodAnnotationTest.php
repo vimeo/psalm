@@ -503,12 +503,12 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$r===' => 'M',
                 ],
             ],
-            'methodParamsWithASpaceAfterTheByReferenceMarkerOrNoneBeforeTheEllipsis' => [
+            'methodParamsWithNoSpaceBeforeTheEllipsis' => [
                 'code' => '<?php
                     interface I1 {}
 
                     /**
-                     * @method void byRef(I1 & $x)
+                     * @method void byRef(I1 &$x)
                      * @method void variadic(I1...$x)
                      * @method void spacedVariadic(I1 ...$x)
                      */
@@ -2773,12 +2773,12 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'methodParamWithASpaceAfterTheByReferenceMarkerIsPassedByReference' => [
+            'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
                 'code' => '<?php
                     interface I1 {}
 
                     /**
-                     * @method void byRef(I1 & $x)
+                     * @method void byRef(I1 &$x)
                      */
                     final class C {
                         public function __call(string $name, array $args) {

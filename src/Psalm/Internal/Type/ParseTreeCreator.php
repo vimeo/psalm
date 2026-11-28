@@ -312,12 +312,6 @@ final class ParseTreeCreator
             ++$this->t;
             $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
 
-            // `I1 & $x`
-            if ($current_token && $current_token[0] === ' ') {
-                ++$this->t;
-                $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
-            }
-
             // `&...$args`
             if ($current_token && $current_token[0] === '...') {
                 $variadic = true;
