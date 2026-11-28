@@ -186,7 +186,8 @@ final class InstancePropertyFetchAnalyzer
 
             return !IssueBuffer::accepts(
                 new MixedPropertyFetch(
-                    'Cannot fetch property on empty var ' . $stmt_var_id,
+                    'Cannot fetch property on empty var '
+                        . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var),
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -205,7 +206,8 @@ final class InstancePropertyFetchAnalyzer
 
             IssueBuffer::maybeAdd(
                 new MixedPropertyFetch(
-                    'Cannot fetch property on mixed var ' . $stmt_var_id,
+                    'Cannot fetch property on mixed var '
+                        . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var),
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -386,7 +388,9 @@ final class InstancePropertyFetchAnalyzer
             if ($has_valid_fetch_type) {
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidPropertyFetch(
-                        'Cannot fetch property on possible non-object ' . $stmt_var_id . ' of type ' . $lhs_type_part,
+                        'Cannot fetch property on possible non-object '
+                            . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var)
+                            . ' of type ' . $lhs_type_part,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -394,7 +398,9 @@ final class InstancePropertyFetchAnalyzer
             } else {
                 IssueBuffer::maybeAdd(
                     new InvalidPropertyFetch(
-                        'Cannot fetch property on non-object ' . $stmt_var_id . ' of type ' . $lhs_type_part,
+                        'Cannot fetch property on non-object '
+                            . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var)
+                            . ' of type ' . $lhs_type_part,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
