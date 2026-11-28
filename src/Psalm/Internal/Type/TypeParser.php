@@ -2753,7 +2753,10 @@ final class TypeParser
         }
 
         if (!$properties) {
-            $fallback_params ??= [$is_list ? Type::getListKey() : Type::getArrayKey(), Type::getMixed()];
+            $fallback_params ??= [
+                $is_list ? Type::getListKey($from_docblock) : Type::getArrayKey($from_docblock),
+                Type::getMixed(false, $from_docblock),
+            ];
 
             return $is_list
                 ? Type::getListAtomic($fallback_params[1], $from_docblock)

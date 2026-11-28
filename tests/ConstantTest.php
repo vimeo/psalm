@@ -2125,6 +2125,58 @@ final class ConstantTest extends TestCase
                         }
                     }',
             ],
+            'wildcardInMethodTemplateBoundResolvesTraitUser' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        /**
+                         * @template B of self::REF_*
+                         * @param B $b
+                         */
+                        public function get(int $b): void {}
+                    }
+                    final class UsesT
+                    {
+                        use T;
+
+                        public const REF_A = 1;
+                        public const REF_B = 2;
+                    }
+                    final class Caller
+                    {
+                        public const REF_Z = 9;
+
+                        public function f(UsesT $u): void
+                        {
+                            $u->get(2);
+                        }
+                    }',
+            ],
+            'wildcardInMethodTemplateBoundResolvesStaticReceiver' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public const REF_A = 1;
+
+                        /**
+                         * @template B of static::REF_*
+                         * @param B $b
+                         */
+                        public function g(int $b): void {}
+                    }
+                    final class Child extends Base
+                    {
+                        public const REF_B = 2;
+                    }
+                    final class Kernel2
+                    {
+                        public function f(Base $b, Child $c): void
+                        {
+                            $b->g(1);
+                            $c->g(2);
+                        }
+                    }',
+            ],
             'wildcardEnumAnyTemplateExtendConstant' => [
                 'code' => '<?php
                     /**
@@ -3814,6 +3866,56 @@ final class ConstantTest extends TestCase
                         public function f(CI $c): void
                         {
                             $c->get(3);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardInMethodTemplateBoundTraitUserBadValue' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        /**
+                         * @template B of self::REF_*
+                         * @param B $b
+                         */
+                        public function get(int $b): void {}
+                    }
+                    final class UsesT
+                    {
+                        use T;
+
+                        public const REF_A = 1;
+                        public const REF_B = 2;
+                        public const OTHER = 3;
+                    }
+                    final class Caller
+                    {
+                        public const REF_Z = 9;
+
+                        public function f(UsesT $u): void
+                        {
+                            $u->get(3);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardInMethodTemplateBoundStaticReceiverBadValue' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public const REF_A = 1;
+
+                        /**
+                         * @template B of static::REF_*
+                         * @param B $b
+                         */
+                        public function g(int $b): void {}
+                    }
+                    final class Kernel2
+                    {
+                        public function f(Base $b): void
+                        {
+                            $b->g(5);
                         }
                     }',
                 'error_message' => 'InvalidArgument',
