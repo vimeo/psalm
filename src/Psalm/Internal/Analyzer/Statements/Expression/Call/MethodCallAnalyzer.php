@@ -609,6 +609,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $possible_new_class_types = [];
 
+        if ($call_count > 1) {
+            self::startTargetAssertions($stmt);
+        }
+
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
                 $aside = $result->setAsideFoundMethods();
@@ -663,6 +667,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $result->addBackFoundMethods($aside, $correlated_call);
 
                 if ($call_count > 1) {
+                    self::endTargetAssertions($stmt, $found_method);
+
                     if ($found_method) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
@@ -680,6 +686,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 && !$possible_new_class_type->equals($class_type)) {
                 $possible_new_class_types[] = $context->vars_in_scope[$lhs_var_id];
             }
+        }
+
+        if ($call_count > 1) {
+            self::applyCommonTargetAssertions($stmt, $context, $codebase);
         }
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
