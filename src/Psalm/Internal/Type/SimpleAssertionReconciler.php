@@ -2023,6 +2023,23 @@ final class SimpleAssertionReconciler extends Reconciler
         $intersection = Type::intersectUnionTypes($new_var_type, $existing_var_type, $codebase);
 
         if ($intersection === null) {
+            // arrays that can both be empty are identical as the empty array, whatever their values are
+            $any_scalar_type_match_found = false;
+            $filtered_existing_type = $existing_var_type;
+            $identical_type = AssertionReconciler::filterTypeWithAnother(
+                $codebase,
+                $filtered_existing_type,
+                $new_var_type,
+                $any_scalar_type_match_found,
+                true,
+            );
+
+            if ($identical_type !== null && !$identical_type->isNever()) {
+                return $identical_type;
+            }
+        }
+
+        if ($intersection === null) {
             if ($key && $code_location) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,

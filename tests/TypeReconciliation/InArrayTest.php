@@ -51,6 +51,27 @@ final class InArrayTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'strictInArrayOfArraysThatCanBeEmptyMatchesOnlyTheEmptyArray' => [
+                'code' => '<?php
+                    final class FA {}
+                    final class FB {}
+
+                    /**
+                     * @param array<int, string> $is
+                     * @param array<string, int> $si
+                     * @param array<FA> $fa
+                     * @param list<array<FB>> $fbs
+                     */
+                    function f(array $is, array $si, array $fa, array $fbs): void {
+                        if (in_array($is, [$si], true)) {
+                            /** @psalm-check-type-exact $is = array<never, never> */;
+                        }
+
+                        if (in_array($fa, $fbs, true)) {
+                            /** @psalm-check-type-exact $fa = array<never, never> */;
+                        }
+                    }',
+            ],
             'stringCastOfAScalarFoundInAListOfWords' => [
                 'code' => '<?php
                     /** @return string|int|null */
@@ -671,6 +692,22 @@ final class InArrayTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'strictInArrayOfNonEmptyArraysOfUnrelatedValuesIsImpossible' => [
+                'code' => '<?php
+                    final class FA {}
+                    final class FB {}
+
+                    /**
+                     * @param non-empty-array<FA> $fa
+                     * @param list<non-empty-array<FB>> $fbs
+                     */
+                    function f(array $fa, array $fbs): void {
+                        if (in_array($fa, $fbs, true)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'typeNotChangedAfterNegatedAssertionAgainstUnsealedArrayOfMixed' => [
                 'code' => '<?php
                     /**
