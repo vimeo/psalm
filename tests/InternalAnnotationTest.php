@@ -1091,6 +1091,36 @@ final class InternalAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfAnInternalFunction' => [
+                'code' => '<?php
+                    namespace A {
+                        /** @internal */
+                        function inter(): void {}
+                    }
+
+                    namespace B {
+                        $f = \\A\\inter(...);
+                    }',
+                'error_message' => 'InternalFunction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInternalMethod' => [
+                'code' => '<?php
+                    namespace A {
+                        final class M {
+                            /** @internal */
+                            public function run(): void {}
+                        }
+                    }
+
+                    namespace B {
+                        $f = (new \\A\\M())->run(...);
+                    }',
+                'error_message' => 'InternalMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'traitInstantiatesTheClassUsingItThroughAnInternalConstructorOfItsParent' => [
                 'code' => '<?php
                     namespace App {

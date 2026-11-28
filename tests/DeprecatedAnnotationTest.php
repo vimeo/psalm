@@ -153,6 +153,40 @@ final class DeprecatedAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfADeprecatedFunction' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    function dep(): void {}
+
+                    $f = dep(...);',
+                'error_message' => 'DeprecatedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedMethod' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public function d(): void {}
+                    }
+
+                    $f = (new M())->d(...);',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedStaticMethod' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public static function d(): void {}
+                    }
+
+                    $f = M::d(...);',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'deprecatedClassReturnedByAMethodOfAnotherTrait' => [
                 'code' => '<?php
                     /** @deprecated */
