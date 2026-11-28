@@ -430,6 +430,18 @@ final class AnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'unionAndIntersectionBeforeTheNameOfACallableParamAreValid' => [
+                'code' => '<?php
+                    /** @return Closure(int|string $value, Countable&Traversable $both, int|null ...$rest): void */
+                    function makeHandler(): Closure {
+                        return function (int|string $value, Countable&Traversable $both, int|null ...$rest): void {
+                            echo $value, count($both), count($rest);
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'invalidInlineDocblockIsSuppressedByTheFunction' => [
                 'code' => '<?php
                     /** @psalm-suppress InvalidDocblock */
@@ -2733,6 +2745,28 @@ final class AnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unionAfterTheNameOfACallableParamIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    /** @return Closure(int $value|string): void */
+                    function makeHandler(): Closure {
+                        return function (int|string $value): void {};
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21'
+                    . ' - Unexpected token | in docblock for makeHandler',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intersectionAfterTheNameOfACallableParamIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    /** @return Closure(int $value&Countable): void */
+                    function makeHandler(): Closure {
+                        return function (int $value): void {};
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21'
+                    . ' - Unexpected & in docblock for makeHandler',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'invalidArrayKeyTypeIsShownWhole' => [
                 'code' => '<?php
                     /**

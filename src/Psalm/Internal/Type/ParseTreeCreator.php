@@ -907,7 +907,8 @@ final class ParseTreeCreator
 
     private function handleBar(): void
     {
-        if ($this->current_leaf instanceof Root) {
+        // the name of a callable param ends it: `Closure(int $value|string)`
+        if ($this->current_leaf instanceof Root || $this->current_leaf instanceof CallableParamTree) {
             throw new TypeParseTreeException('Unexpected token |');
         }
 
@@ -958,7 +959,8 @@ final class ParseTreeCreator
 
     private function handleAmpersand(): void
     {
-        if ($this->current_leaf instanceof Root) {
+        // the name of a callable param ends it: `Closure(int $value&Foo)`
+        if ($this->current_leaf instanceof Root || $this->current_leaf instanceof CallableParamTree) {
             throw new TypeParseTreeException(
                 'Unexpected &',
             );
