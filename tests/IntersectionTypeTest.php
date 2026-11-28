@@ -22,6 +22,48 @@ final class IntersectionTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'intersectionNarrowedByItsOwnMainTypeIsNotRepeated' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    /** @template T */
+                    interface G {}
+
+                    /**
+                     * @param A&B $ab
+                     * @param list<A> $a
+                     * @param list<C> $c
+                     * @param array<A&B> $y
+                     * @param list<array<A>> $arrays
+                     * @param G<int>&B $gi
+                     * @param list<G<int>> $listGi
+                     */
+                    function f($ab, array $a, array $c, array $y, array $arrays, $gi, array $listGi): array {
+                        $sameMain = in_array($ab, $a, true) ? $ab : null;
+                        $other = in_array($ab, $c, true) ? $ab : null;
+                        $shape = in_array($y, $arrays, true) ? $y : null;
+                        $generic = in_array($gi, $listGi, true) ? $gi : null;
+
+                        return [$sameMain, $other, $shape, $generic];
+                    }
+
+                    /** @var A&B $ab */
+                    $ab = null;
+                    /** @var list<A> $a */
+                    $a = [];
+                    /** @var array<A&B> $y */
+                    $y = [];
+                    /** @var list<array<A>> $arrays */
+                    $arrays = [];
+                    $sameMain = in_array($ab, $a, true) ? $ab : null;
+                    $shape = in_array($y, $arrays, true) ? $y : null;',
+                'assertions' => [
+                    '$sameMain===' => 'A&B|null',
+                    '$shape===' => 'array<array-key, A&B>|null',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'InvalidArgument', 'RedundantCondition', 'RedundantConditionGivenDocblockType', 'DocblockTypeContradiction'],
+            ],
             'objectShapesOfAnIntersectionAreMerged' => [
                 'code' => '<?php
                     class Card {}

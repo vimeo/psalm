@@ -1624,12 +1624,26 @@ abstract class Type
         // the class is already the intersection's own type
         if ($intersection_atomic instanceof TNamedObject
             && $wider_type instanceof TNamedObject
-            && self::areSameClassWithObjectShapes($intersection_atomic, $wider_type)
+            && (self::areSameClassWithObjectShapes($intersection_atomic, $wider_type)
+                || self::isSameNamedObject($intersection_atomic, $wider_type))
         ) {
             unset($final_intersection[$wider_type_clone->getKey()]);
         }
 
         return $intersection_atomic->setIntersectionTypes($final_intersection);
+    }
+
+    /**
+     * Whether both are the same class with the same type arguments, whatever they are intersected with
+     *
+     * @psalm-pure
+     */
+    private static function isSameNamedObject(TNamedObject $type_1, TNamedObject $type_2): bool
+    {
+        return $type_1::class === $type_2::class
+            && strtolower($type_1->value) === strtolower($type_2->value)
+            && substr($type_1->getKey(false), strlen($type_1->value))
+                === substr($type_2->getKey(false), strlen($type_2->value));
     }
 
     /**
