@@ -55,6 +55,7 @@ use function array_search;
 use function array_splice;
 use function array_sum;
 use function array_values;
+use function count;
 use function debug_print_backtrace;
 use function dirname;
 use function explode;
@@ -205,6 +206,23 @@ final class IssueBuffer
         }
 
         return self::add($e, $is_fixable);
+    }
+
+    /**
+     * Like accepts(), but also true for an issue recorded (in a loop) to be added once the recording ends: for a
+     * caller whose analysis goes on differently once the issue is reported, which must not depend on the recording
+     *
+     * @param string[] $suppressed_issues
+     */
+    public static function acceptsOrRecords(CodeIssue $e, array $suppressed_issues = []): bool
+    {
+        $recorded_count = self::$recording_level > 0 ? count(self::$recorded_issues[self::$recording_level]) : null;
+
+        return self::accepts($e, $suppressed_issues)
+            || ($recorded_count !== null
+                && count(self::$recorded_issues[self::$recording_level]) > $recorded_count
+                && ProjectAnalyzer::getInstance()->show_issues
+                && Config::getInstance()->getReportingLevelForIssue($e) === Config::REPORT_ERROR);
     }
 
     /**
