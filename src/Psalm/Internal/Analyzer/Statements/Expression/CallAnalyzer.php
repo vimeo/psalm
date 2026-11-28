@@ -86,8 +86,8 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_count_values;
-use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -1429,34 +1429,25 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The variables after a call with several possible targets, each of them analysed from the variables $call_vars
-     * the call starts with: what any target that can run leaves in a variable. A variable of $call_vars that a target
-     * drops is forgotten; one that only some targets add (a property a constructor's callee initializes, which is
-     * analysed once for several targets) is kept.
+     * The variables after a call with several possible targets, each of them analysed from the context the call
+     * starts in: what any target that can run leaves in a variable they all have
      *
-     * @param array<string, Union> $call_vars
      * @param non-empty-list<array<string, Union>> $targets_vars
      * @return array<string, Union>
      * @psalm-external-mutation-free
      */
-    public static function combineTargetVars(array $call_vars, array $targets_vars, Codebase $codebase): array
+    public static function combineTargetVars(array $targets_vars, Codebase $codebase): array
     {
         $vars = [];
 
-        foreach ($targets_vars as $target_vars) {
-            foreach ($target_vars as $var_id => $type) {
-                if (!isset($vars[$var_id])) {
-                    $vars[$var_id] = $type;
-                } elseif ($vars[$var_id] !== $type) {
-                    $vars[$var_id] = Type::combineUnionTypes($vars[$var_id], $type, $codebase, false, false);
+        foreach (array_intersect_key(...$targets_vars) as $var_id => $type) {
+            foreach ($targets_vars as $target_vars) {
+                if ($target_vars[$var_id] !== $type) {
+                    $type = Type::combineUnionTypes($type, $target_vars[$var_id], $codebase, false, false);
                 }
             }
-        }
 
-        foreach ($targets_vars as $target_vars) {
-            foreach (array_diff_key($call_vars, $target_vars) as $var_id => $_) {
-                unset($vars[$var_id]);
-            }
+            $vars[$var_id] = $type;
         }
 
         return $vars;

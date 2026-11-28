@@ -432,6 +432,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $targets_if_false_assertions = [];
 
         $several_targets = count($lhs_type_parts) * count($method_names) > 1;
+        // what a constructor's callees initialize is collected from any target, as the callee is analysed once
+        $separate_targets = $several_targets && !$context->collect_initializations;
 
         // each target is analysed from the context the call starts in: the arguments are evaluated once
         $call_vars = $context->vars_in_scope;
@@ -440,7 +442,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
-                if ($several_targets && $target_index++ > 0) {
+                if ($separate_targets && $target_index++ > 0) {
                     $context->vars_in_scope = $call_vars;
                 }
 
@@ -470,8 +472,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
                 if ($several_targets) {
                     // a class without the method never returns
-                    if ($found_method) {
+                    if ($found_method && $separate_targets) {
                         $targets_vars[] = $context->vars_in_scope;
+                    }
+
+                    if ($found_method) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
                         $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
@@ -485,11 +490,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         if ($targets_vars) {
-            $context->vars_in_scope = self::combineTargetVars(
-                $call_vars,
-                $targets_vars,
-                $statements_analyzer->getCodebase(),
-            );
+            $context->vars_in_scope = self::combineTargetVars($targets_vars, $statements_analyzer->getCodebase());
         }
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
