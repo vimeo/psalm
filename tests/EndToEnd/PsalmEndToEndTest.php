@@ -132,10 +132,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 '{"autoload": {"psr-4": {"App\\\\": "missing/"}}}',
             );
             mkdir($project_dir . '/vendor');
-            file_put_contents(
-                $project_dir . '/vendor/autoload.php',
-                "<?php\nrequire_once __DIR__ . '/acme/helpers/src/helpers.php';\n",
-            );
+            file_put_contents($project_dir . '/vendor/autoload.php', "<?php\n");
 
             $process = self::newProcess([PHP_BINARY, $this->psalm, '--init'], $project_dir, self::agentEnvVarsToUnset());
             $process->run();
@@ -219,8 +216,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $package_dir = $work_dir . '/pkg';
             $project_dir = $work_dir . '/proj';
             mkdir($package_dir . '/src', 0777, true);
-            mkdir($project_dir . '/src', 0777, true);
             mkdir(dirname($project_dir . '/' . $config_path), 0777, true);
+            mkdir($project_dir . '/src');
 
             file_put_contents(
                 $package_dir . '/composer.json',
