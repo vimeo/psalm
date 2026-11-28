@@ -6,6 +6,9 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Type;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Union;
 
@@ -129,14 +132,33 @@ final class StarProjection
         $read_type_params = [];
 
         foreach ($type_params as $offset => $type_param) {
-            $read_type_params[] = isset($template_names[$offset])
-                && $type->getProjection($offset) === TypeArgumentProjection::Contravariant
-                ? TemplateInferredTypeReplacer::replace(
-                    reset($template_types[$template_names[$offset]]),
-                    new TemplateResult([], $bindings),
-                    $codebase,
-                )
-                : $type_param;
+            if (!isset($template_names[$offset])
+                || $type->getProjection($offset) !== TypeArgumentProjection::Contravariant
+            ) {
+                $read_type_params[] = $type_param;
+
+                continue;
+            }
+
+            $bound = reset($template_types[$template_names[$offset]]);
+            $slot_bindings = $bindings;
+
+            // a `covariant X` sibling holds some type within `X`: a callable of the bound takes only what every such
+            // type accepts
+            foreach ($type_params as $sibling_offset => $_) {
+                if (isset($template_names[$sibling_offset])
+                    && $type->getProjection($sibling_offset) === TypeArgumentProjection::Covariant
+                    && self::isInACallableParam($bound, $template_names[$sibling_offset])
+                ) {
+                    $slot_bindings[$template_names[$sibling_offset]][$storage->name] = Type::getNever();
+                }
+            }
+
+            $read_type_params[] = TemplateInferredTypeReplacer::replace(
+                $bound,
+                new TemplateResult([], $slot_bindings),
+                $codebase,
+            );
         }
 
         return $read_type_params;
@@ -206,5 +228,29 @@ final class StarProjection
         }
 
         return array_values($type_params);
+    }
+
+    /**
+     * Whether the template is in a parameter of a callable of the type
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isInACallableParam(Union $type, string $template_name): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure) {
+                continue;
+            }
+
+            foreach ($atomic_type->params ?? [] as $param) {
+                foreach ($param->type?->getTemplateTypes() ?? [] as $template) {
+                    if ($template->param_name === $template_name) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 }

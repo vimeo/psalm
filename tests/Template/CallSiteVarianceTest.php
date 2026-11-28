@@ -70,6 +70,28 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'boundReturningACovariantSiblingReadsItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(): T
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function maker(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(): Dog> $p */
+                    function a(Pair $p): void {
+                        $m = $p->maker();
+                        /** @psalm-check-type-exact $m = callable():Dog */;
+                    }',
+            ],
             'boundNamingAContravariantSiblingReadsTheBoundOfItsTemplate' => [
                 'code' => '<?php
                     class Animal {}
@@ -620,6 +642,29 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'boundCallingACovariantSiblingTakesNoValueOfItsHeldType' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @template U of callable(T): void
+                     */
+                    final class Pair {
+                        /** @return U */
+                        public function handler(): callable {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param Pair<covariant Dog, contravariant callable(Animal): void> $p */
+                    function a(Pair $p): void {
+                        $h = $p->handler();
+                        $h(new Dog());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:28',
+            ],
             'contravariantArgumentOfAWrappedUnboundedTemplateIsUnknown' => [
                 'code' => '<?php
                     /** @template-covariant T */
