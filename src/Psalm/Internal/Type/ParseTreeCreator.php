@@ -312,6 +312,12 @@ final class ParseTreeCreator
             ++$this->t;
             $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
 
+            // `I1 & $x`
+            if ($current_token && $current_token[0] === ' ') {
+                ++$this->t;
+                $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+            }
+
             // `&...$args`
             if ($current_token && $current_token[0] === '...') {
                 $variadic = true;
@@ -406,6 +412,12 @@ final class ParseTreeCreator
             $by_ref = true;
             ++$this->t;
             $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+
+            // `I1 & $x`
+            if ($current_token && $current_token[0] === ' ') {
+                ++$this->t;
+                $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+            }
 
             // `&...$args`
             if ($current_token && $current_token[0] === '...') {
@@ -707,6 +719,23 @@ final class ParseTreeCreator
         if ($this->current_leaf instanceof MethodTree && $type_token[0] === '...') {
             $this->createMethodParam($type_token, $this->current_leaf);
             return;
+        }
+
+        // `m(I1...$x)`: the ellipsis follows the type of a param, as in `m(I1 ...$x)`
+        if ($type_token[0] === '...' && !$this->current_leaf instanceof KeyedArrayTree) {
+            $leaf = $this->current_leaf;
+            $param_parent = $leaf->parent;
+
+            while ($param_parent && !$param_parent instanceof MethodTree && !$param_parent instanceof CallableTree) {
+                $leaf = $param_parent;
+                $param_parent = $param_parent->parent;
+            }
+
+            if ($param_parent instanceof MethodTree) {
+                $this->current_leaf = $leaf;
+                $this->createMethodParam($type_token, $param_parent);
+                return;
+            }
         }
 
         if ($this->current_leaf instanceof KeyedArrayTree && $type_token[0] === '...') {
@@ -1111,7 +1140,9 @@ final class ParseTreeCreator
         if ($next_token !== null
             && ($next_token[0][0] === '$'
                 // `m(string & $x)` is rejected as the param it looks like
-                || ($next_token[0] === ' ' && $current_parent instanceof MethodTree)
+                || ($next_token[0] === ' ' && ($current_parent instanceof MethodTree
+                    || ($token_after_next !== null
+                        && ($token_after_next[0][0] === '$' || $token_after_next[0] === '...'))))
                 || ($next_token[0] === '...' && ($current_parent instanceof MethodTree
                     || ($token_after_next !== null && $token_after_next[0][0] === '$'))))
         ) {

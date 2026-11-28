@@ -1188,6 +1188,18 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testCallableWithASpaceAfterTheByReferenceMarkerIsTheSameAsWithout(): void
+    {
+        $expected = (string) Type::parseString('callable(I1 &$x):void');
+
+        $this->assertSame('callable[impure](I1 &$_):void', $expected);
+        $this->assertSame($expected, (string) Type::parseString('callable(I1 & $x):void'));
+        $this->assertSame(
+            (string) Type::parseString('callable(I1 &...$x):void'),
+            (string) Type::parseString('callable(I1 & ...$x):void'),
+        );
+    }
+
     public function testCallableWithByReferenceOptionalParam(): void
     {
         $this->assertSame(
