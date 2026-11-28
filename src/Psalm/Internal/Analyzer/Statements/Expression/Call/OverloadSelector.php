@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
@@ -122,6 +123,9 @@ final class OverloadSelector
                 foreach ($param_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
                     $atomic_types[] = $bound_atomic_type;
                 }
+            } elseif ($param_atomic_type instanceof TNamedObject && $param_atomic_type->is_static) {
+                // `static` may be a subclass: an object of the class itself is only a coercion in a declared method
+                $atomic_types[] = $param_atomic_type->setIsStatic(false);
             } else {
                 $atomic_types[] = $param_atomic_type;
             }
