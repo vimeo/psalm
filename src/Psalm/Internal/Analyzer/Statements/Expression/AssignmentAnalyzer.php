@@ -607,9 +607,10 @@ final class AssignmentAnalyzer
             $context->inside_general_use = $was_inside_general_use;
 
             // the offsets an array union keeps are those still known once its right side has run
+            /** @var string|null $union_var_id */
             $union_var_id = $assign_value->getAttribute('unionKeepsOffsetsOf');
 
-            if (is_string($union_var_id)) {
+            if ($union_var_id !== null) {
                 $kept_offsets = [];
 
                 foreach ($context->vars_in_scope as $offset_var_id => $offset_type) {

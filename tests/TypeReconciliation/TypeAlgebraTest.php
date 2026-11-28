@@ -4844,6 +4844,44 @@ final class TypeAlgebraTest extends TestCase
                     $s = $y;
                     /** @psalm-check-type-exact $s = 1 */',
             ],
+            'referenceToAnOffsetEveryBranchBindsAgainFollowsTheNewOffset' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $r = &$a["x"];
+                    } else {
+                        $a = ["x" => 3];
+                        $r = &$a["x"];
+                    }
+
+                    $a["x"] = 7;
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 7 */',
+            ],
+            'referenceToAPropertyIsDetachedWhenABranchReassignsTheObject' => [
+                'code' => '<?php
+                    final class O {
+                        public int $p = 1;
+                    }
+
+                    function f(O $o): void {
+                        $o->p = 1;
+                        $r = &$o->p;
+
+                        if (rand(0, 1)) {
+                            $o = new O();
+                            $o->p = 2;
+                        } else {
+                            $o->p = 3;
+                        }
+
+                        $s = $r;
+                        /** @psalm-check-type-exact $s = 1|3 */
+                    }',
+            ],
             'offsetKnownFromTheConditionIsKeptWhenTheArrayIsOnlyUnioned' => [
                 'code' => '<?php
                     $a = ["test" => rand(0, 1) ? null : "x"];
