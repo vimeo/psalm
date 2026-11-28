@@ -22,6 +22,31 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'theValueOfAYieldIsWhatIsSentToTheGenerator' => [
+                'code' => '<?php
+                    $f = fn() => yield 1;
+
+                    function noDeclaredGenerator() {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = mixed */;
+                    }
+
+                    /** @return Generator<int, int, string, void> */
+                    function sendsString(): Generator {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = string */;
+                    }
+
+                    /** @return Generator<int, int, void, void> */
+                    function sendsNothing(): Generator {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = null */;
+                    }',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, mixed>',
+                ],
+                'ignored_issues' => ['MissingReturnType', 'MissingClosureReturnType', 'MixedAssignment'],
+            ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneSentNull' => [
                 'code' => '<?php
                     /** @return Generator<int, string, null, void> */
@@ -392,6 +417,8 @@ final class GeneratorTest extends TestCase
                 'assertions' => [
                     '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, RuntimeException>',
                 ],
+                // what `yield` gives is what is sent to the generator
+                'ignored_issues' => ['MixedArgument'],
             ],
             'detectYieldInArray' => [
                 'code' => '<?php
