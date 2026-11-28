@@ -16,6 +16,7 @@ use function assert;
 use function file_put_contents;
 use function implode;
 use function mkdir;
+use function realpath;
 use function rmdir;
 use function spl_autoload_register;
 use function spl_autoload_unregister;
@@ -177,6 +178,7 @@ final class ClassLikeStringTest extends TestCase
             'SecondOfAStatement' => 'final class SecondOfAStatement { const A = 1, ASC = 2; }',
             'OnlyInAValue' => 'final class OnlyInAValue { const A = [self::B, ASC]; const B = 1; }',
             'Typed' => 'final class Typed { const string ASC = "ASC"; }',
+            'OnlyAsAType' => 'final class OnlyAsAType { const ?ASC DESC = null; }',
             'EnumCase' => 'enum EnumCase { case ASC; }',
         ];
         $class_map = [];
@@ -214,6 +216,7 @@ final class ClassLikeStringTest extends TestCase
                     'SecondOfAStatement' => 'bool',
                     'OnlyInAValue' => 'int',
                     'Typed' => 'bool',
+                    'OnlyAsAType' => 'int',
                     'EnumCase' => 'bool',
                 ],
                 $kept,
@@ -223,6 +226,95 @@ final class ClassLikeStringTest extends TestCase
                 unlink($file);
             }
 
+            rmdir($dir);
+        }
+    }
+
+    /**
+     * A class-like of the scanned file answers a `defined()` guard of its constant only by a declaration above the
+     * guard: one inside the guard is not known yet
+     */
+    public function testDefinedGuardOfAClassConstantOfTheScannedFileReadsTheDeclarationAboveIt(): void
+    {
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = ['App\\Foo' => 'somefile.php', 'App\\Guarded' => 'somefile.php'];
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                final class Foo {
+                    public const ASC = 1;
+                }
+
+                if (defined(Foo::class . "::ASC")) {
+                    final class A { public function v(): bool { return true; } }
+                } else {
+                    final class A { public function v(): int { return 1; } }
+                }
+
+                if (defined(Foo::class . "::DESC")) {
+                    final class B { public function v(): bool { return true; } }
+                } else {
+                    final class B { public function v(): int { return 1; } }
+                }
+
+                if (!defined(Guarded::class . "::X")) {
+                    final class Guarded {
+                        public const X = 1;
+                        public function v(): bool { return true; }
+                    }
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $kept = [];
+        $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+
+        foreach (['A', 'B', 'Guarded'] as $name) {
+            $kept[$name] = $storage_provider->get('App\\' . $name)->methods['v']->return_type?->getId();
+        }
+
+        self::assertSame(['A' => 'bool', 'B' => 'int', 'Guarded' => 'bool'], $kept);
+    }
+
+    /**
+     * A PSR-4 lookup gives a path like `vendor/composer/../../src/Foo.php`: the class-like guarded in its own file is
+     * still the scanned file's
+     */
+    public function testExistsGuardOfTheScannedFileItselfKeepsItsDeclarationWithAnUnnormalizedComposerPath(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm_guard_' . uniqid();
+        mkdir($dir . DIRECTORY_SEPARATOR . 'sub', 0777, true);
+        $dir = (string) realpath($dir);
+        $file = $dir . DIRECTORY_SEPARATOR . 'SelfGuarded.php';
+        $code = '<?php
+            namespace Mapped;
+
+            if (!class_exists(SelfGuarded::class)) {
+                final class SelfGuarded {}
+            }';
+        file_put_contents($file, $code);
+
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = [
+            'Mapped\\SelfGuarded' => $dir . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . '..'
+                . DIRECTORY_SEPARATOR . 'SelfGuarded.php',
+        ];
+
+        try {
+            $this->addFile($file, $code);
+            $this->analyzeFile($file, new Context());
+
+            self::assertTrue(
+                $this->project_analyzer->getCodebase()->classlike_storage_provider->has('Mapped\\SelfGuarded'),
+            );
+        } finally {
+            unlink($file);
+            rmdir($dir . DIRECTORY_SEPARATOR . 'sub');
             rmdir($dir);
         }
     }

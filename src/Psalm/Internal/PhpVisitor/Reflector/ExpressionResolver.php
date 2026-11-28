@@ -53,6 +53,7 @@ use function in_array;
 use function interface_exists;
 use function is_array;
 use function ltrim;
+use function realpath;
 use function str_starts_with;
 use function strlen;
 use function strrpos;
@@ -601,13 +602,51 @@ final class ExpressionResolver
             return defined($name . '::' . $constant_name);
         }
 
-        $defining_file = $codebase->config->getComposerFilePathForClassLike($name);
+        $defining_file = self::getComposerFilePath($codebase, $name);
 
-        if ($defining_file === false || $defining_file === $file_path) {
+        if ($defining_file === null) {
             return null;
         }
 
+        if ($defining_file === $file_path) {
+            return self::isClassConstantDeclaredEarlierInTheFile($codebase, $name, $constant_name, $file_path);
+        }
+
         return self::fileDeclaresClassConstant($defining_file, $name, $constant_name);
+    }
+
+    /**
+     * For a class-like of the scanned file, whether its declaration already scanned (above the guard) has the constant
+     * or enum case: unknown when it comes later, as the guard may be the one around it, or when it may inherit it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isClassConstantDeclaredEarlierInTheFile(
+        Codebase $codebase,
+        string $name,
+        string $constant_name,
+        string $file_path,
+    ): ?bool {
+        if (!$codebase->classlike_storage_provider->has($name)) {
+            return null;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($name);
+
+        if ($storage->location === null || $storage->location->file_path !== $file_path) {
+            return null;
+        }
+
+        if (isset($storage->constants[$constant_name]) || isset($storage->enum_cases[$constant_name])) {
+            return true;
+        }
+
+        return $storage->parent_class !== null
+            || $storage->direct_class_interfaces
+            || $storage->direct_interface_parents
+            || $storage->used_traits
+            ? null
+            : false;
     }
 
     /**
@@ -635,6 +674,8 @@ final class ExpressionResolver
         $nesting = 0;
         // in a `const` or `case` statement of the body, where the name of a constant or case comes
         $declares = false;
+        // the last identifier there: a typed constant (`const string A = ...`) has its type before the name
+        $declared_name = null;
 
         foreach (token_get_all($contents) as $token) {
             if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
@@ -685,22 +726,25 @@ final class ExpressionResolver
                 } elseif ($token_id === T_CONST || $token_id === T_CASE) {
                     $in_constant_statement = $token_id === T_CONST;
                     $declares = true;
+                    $declared_name = null;
                 } elseif ($token_id === T_USE) {
                     $may_inherit = true;
-                } elseif ($token_id === '=') {
-                    $declares = false;
-                } elseif ($token_id === ';') {
-                    $in_constant_statement = false;
+                } elseif ($token_id === '=' || $token_id === ';') {
+                    if ($declares && $declared_name === $constant_name) {
+                        return true;
+                    }
+
+                    if ($token_id === ';') {
+                        $in_constant_statement = false;
+                    }
+
                     $declares = false;
                 } elseif ($token_id === ',' && $in_constant_statement && $nesting === 0) {
                     // the next constant of `const A = 1, B = 2;`
                     $declares = true;
-                } elseif ($declares
-                    && $token_id === T_STRING
-                    && is_array($token)
-                    && $token[1] === $constant_name
-                ) {
-                    return true;
+                    $declared_name = null;
+                } elseif ($declares && is_array($token)) {
+                    $declared_name = $token[1];
                 }
             }
         }
@@ -735,9 +779,9 @@ final class ExpressionResolver
             /** @var class-string $name */
             $defining_file = (new ReflectionClass($name))->getFileName();
         } else {
-            $defining_file = $codebase->config->getComposerFilePathForClassLike($name);
+            $defining_file = self::getComposerFilePath($codebase, $name);
 
-            if ($defining_file === false || !self::fileDeclaresKind($defining_file, $name, $kind)) {
+            if ($defining_file === null || !self::fileDeclaresKind($defining_file, $name, $kind)) {
                 return false;
             }
         }
@@ -749,6 +793,23 @@ final class ExpressionResolver
         $codebase->scanner->queueClassLikeForScanning($name);
 
         return true;
+    }
+
+    /**
+     * Composer's path of the file of a class-like, comparable with the path of the scanned file (a PSR-4 lookup gives
+     * `vendor/composer/../../src/Foo.php`)
+     */
+    private static function getComposerFilePath(Codebase $codebase, string $name): ?string
+    {
+        $file_path = $codebase->config->getComposerFilePathForClassLike($name);
+
+        if ($file_path === false) {
+            return null;
+        }
+
+        $real_path = realpath($file_path);
+
+        return $real_path !== false ? $real_path : $file_path;
     }
 
     /**
