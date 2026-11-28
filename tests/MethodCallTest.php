@@ -9,11 +9,16 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
+use Psalm\Plugin\EventHandler\MethodExistenceProviderInterface;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -22,6 +27,74 @@ final class MethodCallTest extends TestCase
     use InvalidCodeAnalysisWithIssuesTestTrait;
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testMethodConfirmedByAnExistenceProviderIsNotUndefinedOnASealedClass(): void
+    {
+        $this->project_analyzer->getCodebase()->config->seal_all_methods = true;
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Sealed {
+                    public function __call(string $name, array $args): mixed {
+                        return null;
+                    }
+                }
+
+                function f(Sealed $s): void {
+                    $s->hello();
+                    $s->nothere();
+                    $callable = $s->hello(...);
+                    $other = $s->nothere(...);
+                }',
+        );
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $provider = new class implements MethodExistenceProviderInterface {
+            /**
+             * @return array<string>
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Sealed'];
+            }
+
+            /**
+             * @psalm-mutation-free
+             */
+            #[Override]
+            public static function doesMethodExist(MethodExistenceProviderEvent $event): ?bool
+            {
+                return $event->getMethodNameLowercase() === 'hello' ? true : null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($provider::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                'UndefinedMagicMethod: Magic method Sealed::nothere does not exist at line 10',
+                'UndefinedMagicMethod: Magic method Sealed::nothere does not exist at line 12',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message
+                    . ' at line ' . $issue->line_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'UndefinedMagicMethod',
+                )),
+            ),
+        );
+    }
 
     public function testExtendDocblockParamType(): void
     {

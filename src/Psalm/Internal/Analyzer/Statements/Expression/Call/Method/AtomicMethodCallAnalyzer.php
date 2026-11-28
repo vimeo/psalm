@@ -465,6 +465,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $pseudo_method_mixin,
                     $provided_return_type,
                     $return_type_provider_asked,
+                    $fake_method_exists,
                 );
 
                 if ($new_call_context) {

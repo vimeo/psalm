@@ -138,6 +138,7 @@ final class MissingMethodCallHandler
         ?array $mixin,
         ?Union $provided_return_type = null,
         bool $return_type_provider_asked = false,
+        bool $confirmed_by_existence_provider = false,
     ): ?AtomicCallContext {
         $fq_class_name = $method_id->fq_class_name;
         $method_name_lc = $method_id->method_name;
@@ -158,6 +159,7 @@ final class MissingMethodCallHandler
                 $result,
                 $lhs_type_part,
                 $mixin_type,
+                $confirmed_by_existence_provider,
             );
 
             return null;
@@ -359,7 +361,10 @@ final class MissingMethodCallHandler
 
                 return null;
             }
-        } elseif ($all_intersection_return_type === null && $class_storage->hasSealedMethods($config)) {
+        } elseif ($all_intersection_return_type === null
+            && !$confirmed_by_existence_provider
+            && $class_storage->hasSealedMethods($config)
+        ) {
             $result->non_existent_magic_method_ids[] = $method_id->__toString();
 
             return null;
@@ -414,6 +419,7 @@ final class MissingMethodCallHandler
         AtomicMethodCallAnalysisResult $result,
         ?Atomic $lhs_type_part,
         ?TNamedObject $mixin_type,
+        bool $confirmed_by_existence_provider,
     ): void {
         $fq_class_name = $method_id->fq_class_name;
         $method_name_lc = $method_id->method_name;
@@ -441,7 +447,7 @@ final class MissingMethodCallHandler
                 $pseudo_method_class_storage,
                 $mixin_type ?? $lhs_type_part,
             );
-        } elseif (!$class_storage->hasSealedMethods($config)) {
+        } elseif ($confirmed_by_existence_provider || !$class_storage->hasSealedMethods($config)) {
             // PHP creates the callable of a method the class forwards to `__call`
             $result->has_valid_method_call_type = true;
             $result->existent_method_ids[$method_id->__toString()] = true;
