@@ -808,6 +808,48 @@ final class ForTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'varUnsetBeforeContinueAndAssignedOnTheRightOfAnAndOfThePostExpressionIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $c, bool $gate): void {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, $gate && ($x = 1)) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+            ],
+            'varUnsetBeforeContinueAndAssignedInTheValueOfACoalesceAssignmentOfThePostExpressionIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $c, ?int $gate): void {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, $gate ??= ($x = 1)) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+            ],
+            'varUnsetBeforeContinueAndAssignedInABranchOfATernaryOfThePostExpressionIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $c, bool $gate): void {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, $y = $gate ? ($x = 1) : 2) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+            ],
             'forToAnEndItsStartMayExceedMayNotBeEntered' => [
                 'code' => '<?php
                     /**
