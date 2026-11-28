@@ -505,6 +505,40 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentsOfACallWithSeveralTargetsAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        public static function f(int $i): void {}
+                        public function g(int $i): void {}
+                    }
+
+                    final class B {
+                        public static function f(int $i): void {}
+                        public function g(int $i): void {}
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+                        public function m(int $_x): void {}
+                    }
+
+                    $items = [1];
+                    (random_int(0, 1) ? A::class : B::class)::f(array_pop($items));
+
+                    $other_items = [1];
+                    (random_int(0, 1) ? new A() : new B())->g(array_pop($other_items));
+
+                    $box = random_int(0, 1) ? new Box(1) : new Box("a");
+                    $i = 0;
+                    $box->m(++$i);',
+                'assertions' => [
+                    '$i===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'psalmOverloadOfAConstructorOfAGenericClass' => [
                 'code' => '<?php
                     /** @template T */

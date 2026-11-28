@@ -609,12 +609,17 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $possible_new_class_types = [];
 
-        if ($call_count > 1) {
-            self::startTargetAssertions($stmt);
-        }
+        // each target is analysed from the context the call starts in: the arguments are evaluated once
+        $call_vars = $context->vars_in_scope;
+        $targets_vars = [];
+        $target_index = 0;
 
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
+                if ($call_count > 1 && $target_index++ > 0) {
+                    $context->vars_in_scope = $call_vars;
+                }
+
                 $aside = $result->setAsideFoundMethods();
 
                 $stmt->name = $method_name;
@@ -667,9 +672,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $result->addBackFoundMethods($aside, $correlated_call);
 
                 if ($call_count > 1) {
-                    self::endTargetAssertions($stmt, $found_method);
-
                     if ($found_method) {
+                        $targets_vars[] = $context->vars_in_scope;
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
                         $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
@@ -688,8 +692,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($call_count > 1) {
-            self::applyCommonTargetAssertions($stmt, $context, $codebase);
+        if ($targets_vars) {
+            $context->vars_in_scope = self::combineTargetVars($targets_vars, $codebase);
         }
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {

@@ -433,12 +433,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $several_targets = count($lhs_type_parts) * count($method_names) > 1;
 
-        if ($several_targets) {
-            self::startTargetAssertions($stmt);
-        }
+        // each target is analysed from the context the call starts in: the arguments are evaluated once
+        $call_vars = $context->vars_in_scope;
+        $targets_vars = [];
+        $target_index = 0;
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
+                if ($several_targets && $target_index++ > 0) {
+                    $context->vars_in_scope = $call_vars;
+                }
+
                 $stmt->name = $method_name;
                 $had_existing_method = $has_existing_method;
                 $has_existing_method = false;
@@ -464,10 +469,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $has_existing_method = $had_existing_method || $found_method;
 
                 if ($several_targets) {
-                    self::endTargetAssertions($stmt, $found_method);
-
                     // a class without the method never returns
                     if ($found_method) {
+                        $targets_vars[] = $context->vars_in_scope;
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
                         $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
@@ -480,8 +484,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($several_targets) {
-            self::applyCommonTargetAssertions($stmt, $context, $statements_analyzer->getCodebase());
+        if ($targets_vars) {
+            $context->vars_in_scope = self::combineTargetVars($targets_vars, $statements_analyzer->getCodebase());
         }
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
