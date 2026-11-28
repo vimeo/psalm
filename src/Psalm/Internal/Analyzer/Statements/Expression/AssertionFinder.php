@@ -4719,19 +4719,6 @@ final class AssertionFinder
             }
         }
 
-        // an object that is an instance of a native class proves the class, and its extension, is loaded
-        foreach ($instanceof_assertions as $instanceof_assertion) {
-            $instanceof_type = $instanceof_assertion instanceof IsType ? $instanceof_assertion->type : null;
-
-            if ($instanceof_type instanceof TNamedObject) {
-                $extensions = InternalCallMapHandler::getExtensions($instanceof_type->value, true);
-
-                foreach (array_keys($extensions) as $extension) {
-                    $if_types[Context::getExtensionVarId($extension)] = [[new IsType(new TTrue())]];
-                }
-            }
-        }
-
         return $if_types ? [$if_types] : [];
     }
 
