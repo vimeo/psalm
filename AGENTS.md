@@ -183,6 +183,7 @@ workaround explicitly in the report.
     `taint-analysis`).
 - Put a new provider case next to the cases it relates to, not at the top of the provider:
   pull requests that all add there conflict with each other and need repeated rebases.
+- Revert each `src/` hunk of a change on its own: some test must fail without it.
 - Data-provider entries are passed **by position**; string keys are ignored. To pin a PHP
   version write `'assertions' => [], 'ignored_issues' => [], 'php_version' => '8.1'`
   (valid) or `'error_levels' => [], 'php_version' => ...` (invalid). `'php_version'`
