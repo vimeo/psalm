@@ -3651,6 +3651,19 @@ final class TaintTest extends TestCase
 
                     f(...values());',
             ],
+            'guardASparseIntegerKeyOfAnUnpackedDeclaredShapeTaintsNoOtherParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{1: string, 5: string} */
+                    function values(): array {
+                        return [1 => (string) $_GET["x"], 5 => "safe"];
+                    }
+
+                    function f(string $first, string $second = ""): void {
+                        echo $second;
+                    }
+
+                    f(...values());',
+            ],
             'guardEachReceiverOfAnUnpackedShapeTakesTheKeyOfItsOwnParameter' => [
                 'code' => '<?php // --taint-analysis
                     final class A {
@@ -11439,6 +11452,20 @@ final class TaintTest extends TestCase
                     /** @return array{1: string, ...<int, string>} */
                     function values(): array {
                         return [0 => (string) $_GET["x"], 1 => "safe"];
+                    }
+
+                    function f(string $first, string $second = ""): void {
+                        echo $first;
+                    }
+
+                    f(...values());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfASparseIntegerKeyOfAnUnpackedDeclaredShape' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{1: string, 5: string} */
+                    function values(): array {
+                        return [1 => (string) $_GET["x"], 5 => "safe"];
                     }
 
                     function f(string $first, string $second = ""): void {

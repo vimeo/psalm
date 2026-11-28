@@ -2164,7 +2164,12 @@ final class ArgumentAnalyzer
     ): Union {
         $unpacked_type = $statements_analyzer->node_data->getType($expr);
 
-        if (!$statements_analyzer->data_flow_graph || !$unpacked_type || !$unpacked_type->hasArray()) {
+        // an element with a flow of its own (a known item of the array) keeps it
+        if (!$statements_analyzer->data_flow_graph
+            || $element_type->parent_nodes
+            || !$unpacked_type
+            || !$unpacked_type->hasArray()
+        ) {
             return $element_type;
         }
 
