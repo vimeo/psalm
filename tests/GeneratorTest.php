@@ -22,6 +22,34 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'generatorWhoseEndIsUnreachableNeverReturns' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, never> */
+                    function forever(): Generator {
+                        while (true) {
+                            yield 1;
+                        }
+                    }
+
+                    $a = function () {
+                        while (true) {
+                            yield 1;
+                        }
+                    };
+
+                    $c = function (bool $x) {
+                        if ($x) {
+                            return 1;
+                        }
+
+                        yield 2;
+                    };',
+                'assertions' => [
+                    '$a===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, never>',
+                    '$c===' => 'Closure[pure](bool):Generator[pure]<int, 2, mixed, 1|null>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneSentNull' => [
                 'code' => '<?php
                     /** @return Generator<int, string, null, void> */
