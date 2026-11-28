@@ -2072,6 +2072,36 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'assigningThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+
+                        public function f(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "a"; // $other may be $this
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+
+                        public function g(C $other): void {
+                            if ($this->p === "ab") {
+                                return;
+                            }
+
+                            $other->p .= "b";
+
+                            if ($this->p === "ab") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -2260,6 +2290,25 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'assigningThePropertyOfAnotherObjectKeepsWhatHoldsForTheOldAndTheNewValue' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
+
+                        public function f(C $other): void {
+                            if ($this->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "b";
+
+                            if ($this->p === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+            ],
             'notIdenticalToTrueOfATemplateBoundedByInt' => [
                 'code' => '<?php
                     /**
