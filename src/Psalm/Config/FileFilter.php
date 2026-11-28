@@ -677,7 +677,7 @@ class FileFilter
      * What the filter selects by, as written in the config: files, directories, classes, methods, properties,
      * class constants and variables
      *
-     * @return list<string>
+     * @return array<string>
      * @psalm-mutation-free
      */
     public function getSelectors(): array

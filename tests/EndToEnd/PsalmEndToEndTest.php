@@ -189,6 +189,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
+     * @psalm-pure
      * @return iterable<string, array{string, string}>
      */
     public static function providerUnusedIssueHandlerSuppressionMessage(): iterable
