@@ -11,12 +11,14 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -242,10 +244,10 @@ final class NamedFunctionCallHandler
 
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
 
-        $first_arg = $stmt->getArgs()[0] ?? null;
+        $first_arg = self::getArgOfParam($stmt, $function_id, 0);
 
         if ($function_id === 'method_exists') {
-            $second_arg = $stmt->getArgs()[1] ?? null;
+            $second_arg = self::getArgOfParam($stmt, $function_id, 1);
 
             if ($first_arg
                 && $first_arg->value instanceof PhpParser\Node\Expr\Variable
@@ -261,7 +263,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'class_alias') {
-            $alias_name = self::getClassNameOfArgument($stmt->getArgs()[1] ?? null);
+            $alias_name = self::getClassNameOfArgument(self::getArgOfParam($stmt, $function_id, 1));
             $alias_name_parts = explode('\\', (string) $alias_name);
             $alias_message = PhpDeprecations::getClassLikeNameMessage('an alias', array_pop($alias_name_parts), false);
 
@@ -511,8 +513,9 @@ final class NamedFunctionCallHandler
                     );
                 }
 
-                if ($fq_const_name !== null && isset($stmt->getArgs()[1])) {
-                    $second_arg = $stmt->getArgs()[1];
+                $second_arg = self::getArgOfParam($stmt, $function_id, 1);
+
+                if ($fq_const_name !== null && $second_arg !== null) {
                     $was_in_call = $context->inside_call;
                     $context->inside_call = true;
                     ExpressionAnalyzer::analyze($statements_analyzer, $second_arg->value, $context);
@@ -705,7 +708,7 @@ final class NamedFunctionCallHandler
             $first_arg_type = $statements_analyzer->node_data->getType($first_arg->value);
 
             if ($first_arg_type && $first_arg_type->isString()) {
-                $third_arg = $stmt->getArgs()[2] ?? null;
+                $third_arg = self::getArgOfParam($stmt, $function_id, 2);
                 if ($third_arg) {
                     $third_arg_type = $statements_analyzer->node_data->getType($third_arg->value);
                 } else {
@@ -915,7 +918,7 @@ final class NamedFunctionCallHandler
         string $function_id,
         Context $context,
     ): void {
-        $first_arg = $stmt->getArgs()[0] ?? null;
+        $first_arg = self::getArgOfParam($stmt, $function_id, 0);
 
         if ($first_arg) {
             $var = $first_arg->value;
@@ -1029,7 +1032,7 @@ final class NamedFunctionCallHandler
         string $function_id,
         Context $context,
     ): void {
-        $class_name = self::getClassNameOfArgument($stmt->getArgs()[0] ?? null);
+        $class_name = self::getClassNameOfArgument(self::getArgOfParam($stmt, $function_id, 0));
 
         if ($class_name === null) {
             return;
@@ -1038,7 +1041,7 @@ final class NamedFunctionCallHandler
         if ($function_id === 'class_alias') {
             // the alias is declared from here on, whatever was checked about it before, unless the class it aliases
             // may not exist: then class_alias() fails
-            $alias_arg = $stmt->getArgs()[1] ?? null;
+            $alias_arg = self::getArgOfParam($stmt, $function_id, 1);
 
             if (($codebase->classlikes->classOrInterfaceOrEnumExists($class_name, null, $context)
                     || $codebase->classlikes->traitExists($class_name, null, $context))
@@ -1060,6 +1063,23 @@ final class NamedFunctionCallHandler
         if (!$exists) {
             $context->addPhantomClass(strtolower($class_name));
         }
+    }
+
+    /**
+     * The argument of the parameter at the offset of a builtin function: the one named after the parameter, or else
+     * the one at that position
+     */
+    private static function getArgOfParam(
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        int $offset,
+    ): ?PhpParser\Node\Arg {
+        $args = $stmt->getArgs();
+        $params = InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params ?? [];
+
+        return isset($params[$offset])
+            ? ArgumentsAnalyzer::getArgForParam($args, $params, $params[$offset]->name)
+            : ($args[$offset] ?? null);
     }
 
     /**

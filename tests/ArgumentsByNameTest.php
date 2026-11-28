@@ -255,6 +255,31 @@ final class ArgumentsByNameTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayWalkWithTheCallbackNamedFirst' => [
+                'code' => '<?php
+                    /** @param list<string> $values */
+                    function f(array $values): void {
+                        array_walk(callback: static function (string $v): void {
+                            echo $v;
+                        }, array: $values);
+                        array_walk_recursive(callback: static function (string $v): void {
+                            echo $v;
+                        }, array: $values);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isAWithTheClassNamedFirst' => [
+                'code' => '<?php
+                    /** @param class-string $class */
+                    function f(string $class, object $o): bool {
+                        return is_a(class: $class, object_or_class: $o);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'optionalArgumentsByName' => [
                 'code' => '<?php
                     /** @optional-arguments-by-name */
@@ -446,6 +471,18 @@ final class ArgumentsByNameTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayWalkOfAnObjectWithTheCallbackNamedFirst' => [
+                'code' => '<?php
+                    function f(object $o): void {
+                        array_walk(callback: static function (mixed $v): void {
+                            echo json_encode($v);
+                        }, array: $o);
+                    }',
+                'error_message' => 'DeprecatedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25'
+                    . ' - Passing an object as the array argument of array_walk',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'optionalArgumentByPosition' => [
                 'code' => '<?php
                     /** @optional-arguments-by-name */
