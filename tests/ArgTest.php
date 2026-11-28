@@ -722,6 +722,42 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'unpackedShapeWithAnOptionalKeyKeepsTheParameterDefault' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|null
+                     * @param T $fragment
+                     * @return (T is null ? "none" : "some")
+                     */
+                    function frag(?string $fragment = null): string {
+                        return "none";
+                    }
+
+                    /** @var array{0?: string} $args */
+                    $args = [];
+                    $r = frag(...$args);',
+                'assertions' => [
+                    '$r===' => '\'none\'|\'some\'',
+                ],
+            ],
+            'unpackedListWithAnOptionalElementKeepsTheParameterDefault' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|null
+                     * @param T $fragment
+                     * @return (T is null ? "none" : "some")
+                     */
+                    function frag(?string $fragment = null): string {
+                        return "none";
+                    }
+
+                    /** @var list{0?: string} $args */
+                    $args = [];
+                    $r = frag(...$args);',
+                'assertions' => [
+                    '$r===' => '\'none\'|\'some\'',
+                ],
+            ],
             'nonEmptyScalarParamAcceptsTruthyScalars' => [
                 'code' => '<?php
                     /** @param non-empty-scalar $n */

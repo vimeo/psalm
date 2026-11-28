@@ -70,6 +70,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
@@ -3087,12 +3088,30 @@ final class ArgumentsAnalyzer
                                     return;
                                 }
 
-                                if (!$atomic_arg_type->allShapeKeysAlwaysDefined()) {
+                                $optional_keys = count(array_filter(
+                                    $atomic_arg_type->properties,
+                                    static fn(Union $property): bool => $property->possibly_undefined,
+                                ));
+
+                                // an optional key passes one more argument, or none: the parameters it may fill
+                                // are passed as often as they are not, so they keep their default as well
+                                if ($optional_keys > 0
+                                    && (!$arg_value_type->isSingleAtomic()
+                                        || array_any(
+                                            array_slice(
+                                                $function_params,
+                                                count($atomic_arg_type->properties) - $optional_keys,
+                                                $optional_keys,
+                                            ),
+                                            static fn(FunctionLikeParameter $param): bool
+                                                => !$param->is_optional && !$param->is_variadic,
+                                        ))
+                                ) {
                                     return;
                                 }
 
                                 //we did not return. The number of packed params is the number of properties
-                                $packed_var_definite_args_tmp[] = count($atomic_arg_type->properties);
+                                $packed_var_definite_args_tmp[] = count($atomic_arg_type->properties) - $optional_keys;
                             } elseif ($atomic_arg_type instanceof TNonEmptyArray) {
                                 if ($atomic_arg_type->count === null) {
                                     return;
