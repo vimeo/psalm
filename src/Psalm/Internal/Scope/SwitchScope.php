@@ -34,6 +34,13 @@ final class SwitchScope
     public array $new_vars_possibly_in_scope = [];
 
     /**
+     * The types of the variables some cases define, possibly undefined after the switch
+     *
+     * @var array<string, Union>
+     */
+    public array $partial_new_vars = [];
+
+    /**
      * @var array<string, Union>|null
      */
     public ?array $redefined_vars = null;

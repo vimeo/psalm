@@ -414,6 +414,15 @@ final class SwitchCaseAnalyzer
                 ...$switch_scope->new_vars_possibly_in_scope,
             ];
 
+            foreach ($case_scope->break_vars as $var_id => $type) {
+                if (!isset($context->vars_in_scope[$var_id])) {
+                    $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $switch_scope->partial_new_vars[$var_id] ?? null,
+                    );
+                }
+            }
+
             if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
                 $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
             } elseif ($switch_scope->new_vars_in_scope !== null) {
