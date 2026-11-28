@@ -189,6 +189,13 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $throw_intersections = [];
 
     /**
+     * The thrown classes that are also declared on their own (`@throws A` beside `@throws A&B`)
+     *
+     * @var array<string, true>
+     */
+    public array $throws_alone = [];
+
+    /**
      * What the function declares as `@throws`, one entry per thrown type: a class alone, or the classes of an
      * intersection (`A&B`)
      *
@@ -204,6 +211,10 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
                 $groups[] = [$exception_name];
 
                 continue;
+            }
+
+            if (isset($this->throws_alone[$exception_name])) {
+                $groups[$exception_name] = [$exception_name];
             }
 
             foreach ($this->throw_intersections[$exception_name] as $other_members) {
