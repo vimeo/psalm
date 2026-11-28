@@ -61,6 +61,33 @@ final class SwitchTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'switchOnNumericStringsComparesThemAsNumbers' => [
+                'code' => '<?php
+                    /** @param "01"|"1"|"x" $a */
+                    function f(string $a): void {
+                        switch ($a) {
+                            case "1":
+                                /** @psalm-check-type-exact $a = "01"|"1" */;
+                                break;
+                            default:
+                                /** @psalm-check-type-exact $a = "x" */;
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c" $a */
+                    function g(string $a): void {
+                        switch ($a) {
+                            case "a":
+                                /** @psalm-check-type-exact $a = "a" */;
+                                break;
+                            case "b":
+                                /** @psalm-check-type-exact $a = "b" */;
+                                break;
+                            default:
+                                /** @psalm-check-type-exact $a = "c" */;
+                        }
+                    }',
+            ],
             'groupedCaseIsComparedWhereTheCaseBeforeItDidNotMatch' => [
                 'code' => '<?php
                     final class O {
@@ -2157,6 +2184,19 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'defaultOfASwitchOnNumericStringsEqualToTheCasesIsImpossible' => [
+                'code' => '<?php
+                    /** @param "01"|"1" $a */
+                    function f(string $a): void {
+                        switch ($a) {
+                            case "1":
+                                break;
+                            default:
+                                echo "never";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+            ],
             'switchTrueCaseThatReassignsAVariableDropsTheEarlierNegations' => [
                 'code' => '<?php
                     final class O {

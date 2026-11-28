@@ -858,10 +858,11 @@ final class SwitchCaseAnalyzer
         $switch_condition_type = $statements_analyzer->node_data->getType($switch_condition);
         $case_cond_type = $statements_analyzer->node_data->getType($case_cond);
 
+        // two strings are compared as numbers when both are numeric (`"01" == "1"`): the reconciler of `==` decides
+        // when that is the same as `===`
         $is_identical = $switch_condition_type
             && $case_cond_type
-            && (($switch_condition_type->isString() && $case_cond_type->isString())
-                || ($switch_condition_type->isInt() && $case_cond_type->isInt())
+            && (($switch_condition_type->isInt() && $case_cond_type->isInt())
                 || ($switch_condition_type->isFloat() && $case_cond_type->isFloat())
             );
 
