@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
@@ -512,7 +513,13 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && $real_method_call
             // what an argument writes into the receiver's variable (`$h->foo($h = null)`) is not the object the method
             // was called on
-            && !self::argumentsWriteVar($statements_analyzer, $stmt, $lhs_var_id)
+            && !FormulaGenerator::argumentsMayReassign(
+                $stmt,
+                $lhs_var_id,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+                $statements_analyzer->node_data,
+            )
         ) {
             // the method call may have written a bare type variable back into
             // scope; resolve it again so the narrowed type keeps a concrete
@@ -559,61 +566,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         return true;
-    }
-
-    /**
-     * Whether an argument of the call assigns the variable, or passes it to a parameter that writes it
-     */
-    private static function argumentsWriteVar(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\MethodCall $stmt,
-        string $var_id,
-    ): bool {
-        if ($stmt->isFirstClassCallable()) {
-            return false;
-        }
-
-        $arg_values = array_map(
-            static fn(PhpParser\Node\Arg $arg): PhpParser\Node\Expr => $arg->value,
-            $stmt->getArgs(),
-        );
-
-        $writes = (new PhpParser\NodeFinder())->find(
-            $arg_values,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
-                || $node instanceof PhpParser\Node\Expr\AssignRef
-                || $node instanceof PhpParser\Node\Expr\AssignOp,
-        );
-
-        foreach ($writes as $write) {
-            if (($write instanceof PhpParser\Node\Expr\Assign
-                    || $write instanceof PhpParser\Node\Expr\AssignRef
-                    || $write instanceof PhpParser\Node\Expr\AssignOp)
-                && ExpressionIdentifier::getExtendedVarId(
-                    $write->var,
-                    $statements_analyzer->getFQCLN(),
-                    $statements_analyzer,
-                ) === $var_id
-            ) {
-                return true;
-            }
-        }
-
-        foreach ($arg_values as $arg_value) {
-            foreach ((new PhpParser\NodeFinder())->findInstanceOf($arg_value, PhpParser\Node\Expr::class) as $expr) {
-                if ($statements_analyzer->node_data->isWrittenByReference($expr)
-                    && ExpressionIdentifier::getExtendedVarId(
-                        $expr,
-                        $statements_analyzer->getFQCLN(),
-                        $statements_analyzer,
-                    ) === $var_id
-                ) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     /**
