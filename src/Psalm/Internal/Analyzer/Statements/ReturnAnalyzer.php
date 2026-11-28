@@ -493,7 +493,7 @@ final class ReturnAnalyzer
                     $declared_return_type = $storage->signature_return_type;
                 }
 
-                if ($declared_return_type && !$declared_return_type->hasMixed()) {
+                if ($declared_return_type && !$declared_return_type->hasUnconstrainedMixed()) {
                     $local_return_type = $source->getLocalReturnType(
                         $declared_return_type,
                         $storage instanceof MethodStorage && $storage->final,
@@ -582,7 +582,7 @@ final class ReturnAnalyzer
                         );
                     }
 
-                    if ($local_return_type->isMixed()) {
+                    if ($local_return_type->isMixed() && $local_return_type->hasUnconstrainedMixed()) {
                         return;
                     }
 

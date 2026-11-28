@@ -430,6 +430,37 @@ final class AnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nonEmptyMixedTakesTruthyValuesAndMixedReturnsAnything' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    /** @param mixed $m */
+                    function anything($m): void {
+                        echo json_encode($m);
+                    }
+
+                    /** @return non-empty-mixed */
+                    function truthy() {
+                        return 1;
+                    }
+
+                    /** @return mixed */
+                    function whatever() {
+                        return null;
+                    }
+
+                    nem(1);
+                    nem("a");
+                    nem([1]);
+                    nem(truthy());
+                    anything(null);
+                    anything(false);',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'invalidInlineDocblockIsSuppressedByTheFunction' => [
                 'code' => '<?php
                     /** @psalm-suppress InvalidDocblock */
@@ -2733,6 +2764,44 @@ final class AnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nonEmptyMixedParamDoesNotTakeNull' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem(null);',
+                'error_message' => 'NullArgument',
+            ],
+            'nonEmptyMixedParamDoesNotTakeFalse' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem(false);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'nonEmptyMixedParamMayNotTakeZeroOrAnEmptyArray' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem([]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'nonEmptyMixedReturnDoesNotTakeNull' => [
+                'code' => '<?php
+                    /** @return non-empty-mixed */
+                    function r() {
+                        return null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'invalidArrayKeyTypeIsShownWhole' => [
                 'code' => '<?php
                     /**
