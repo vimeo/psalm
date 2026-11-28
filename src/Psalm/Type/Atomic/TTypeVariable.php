@@ -9,7 +9,6 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
-use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
@@ -244,7 +243,8 @@ final class TTypeVariable extends Atomic
     }
 
     /**
-     * A type variable has no docblock syntax: it is written with its name
+     * A type variable has no docblock syntax: it is written as the type it stands for, and as
+     * `mixed` where that type mentions the variable again
      *
      * @param array<lowercase-string, string> $aliased_classes
      */
@@ -255,12 +255,30 @@ final class TTypeVariable extends Atomic
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        // the variable is an internal name: what is written into code is the type it stands for
-        return ($this->getResolvedType(null, false) ?? Type::getMixed())->toNamespacedString(
-            $namespace,
-            $aliased_classes,
-            $this_class,
-            $use_phpdoc_format,
-        );
+        /**
+         * @var array<string, true> $rendering
+         * @psalm-suppress ImpureStaticVariable only tracks the variables being
+         *      rendered on the current call stack
+         */
+        static $rendering = [];
+
+        $resolved = isset($rendering[$this->name]) ? null : $this->getResolvedType(null, false);
+
+        if ($resolved === null) {
+            return 'mixed';
+        }
+
+        $rendering[$this->name] = true;
+
+        try {
+            return $resolved->toNamespacedString(
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                $use_phpdoc_format,
+            );
+        } finally {
+            unset($rendering[$this->name]);
+        }
     }
 }
