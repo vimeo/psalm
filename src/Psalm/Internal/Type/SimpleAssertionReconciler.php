@@ -2829,7 +2829,11 @@ final class SimpleAssertionReconciler extends Reconciler
     private static function getCallableArray(Codebase $codebase, TArray|TKeyedArray $type): ?TKeyedArray
     {
         if ($type instanceof TArray) {
-            if (Type::intersectUnionTypes($type->type_params[0], Type::getInt(), $codebase) === null) {
+            if (Type::intersectUnionTypes(
+                self::withTemplatesAsTheirBounds($type->type_params[0]),
+                Type::getInt(),
+                $codebase,
+            ) === null) {
                 return null;
             }
 
@@ -2875,7 +2879,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $properties = [];
 
         foreach ($callable_array->properties as $offset => $property) {
-            $value = $offset === 0 ? $values[0] : $values[1];
+            $value = self::withTemplatesAsTheirBounds($offset === 0 ? $values[0] : $values[1]);
             $item = Type::intersectUnionTypes($value, $property, $codebase)
                 // e.g. a literal-string, which may be the name of a class though Psalm has no type for both
                 ?? Type::intersectUnionTypes(
@@ -3459,6 +3463,30 @@ final class SimpleAssertionReconciler extends Reconciler
             && !$type instanceof TDependentGetClass
             && !$type instanceof TDependentGetType
             && !$type instanceof TDependentGetDebugType;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function withTemplatesAsTheirBounds(Union $type): Union
+    {
+        if (!$type->hasTemplate()) {
+            return $type;
+        }
+
+        $atomic_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                foreach (self::getTemplateBound($atomic_type)->getAtomicTypes() as $bound_atomic_type) {
+                    $atomic_types[] = $bound_atomic_type;
+                }
+            } else {
+                $atomic_types[] = $atomic_type;
+            }
+        }
+
+        return $type->setTypes($atomic_types);
     }
 
     /**
