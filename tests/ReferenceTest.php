@@ -3125,6 +3125,60 @@ final class ReferenceTest extends TestCase
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25',
             ],
+            'referenceReuseOfVariableMadeStaticSinceALoopRebindingItDetachedIt' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $a = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$keys;
+                        }
+                        static $x;
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z, $a];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25',
+            ],
+            'referenceReuseOfVariableBoundByAForeachAndReleasedSinceALoopRebindingItDetachedIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $keys
+                     * @param non-empty-list<int> $arr
+                     */
+                    function f(array $keys, array $arr): array {
+                        $a = $m = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$m;
+                        }
+                        foreach ($arr as &$x) {}
+                        unset($x);
+                        $x = 1;
+                        $z = 2;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        foreach ($keys as $_k) {
+                            $x = &$z;
+                        }
+                        $x = "z";
+                        return [$out, $z, $a, $m, $arr];
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:23:25',
+            ],
         ];
     }
 
