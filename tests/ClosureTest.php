@@ -3686,6 +3686,21 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'closureUnsettingAnElementOfAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    /** @param array{a?: int} $y */
+                    function f(array $y): void {
+                        $has = isset($y["a"]);
+                        $f = function () use (&$y): void { unset($y["a"]); };
+                        $f();
+                        if ($has) {
+                            echo $y["a"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'closureWritingAByRefCaptureThroughAReferenceDropsTheClausesOnIt' => [
                 'code' => '<?php
                     final class Bag {
