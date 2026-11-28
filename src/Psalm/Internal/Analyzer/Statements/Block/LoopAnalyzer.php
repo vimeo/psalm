@@ -2577,12 +2577,19 @@ final class LoopAnalyzer
                 continue;
             }
 
-            if (!isset($vars_at_start[$var_id])
-                || self::differ(
-                    Type::combineUnionTypes($vars_at_start[$var_id], $vars_at_end[$var_id]),
-                    $vars_at_start[$var_id],
-                )
-            ) {
+            if (!isset($vars_at_start[$var_id])) {
+                // a property not in scope is read with its declared type, which covers what the loop assigns to it
+                if (!str_contains($var_id, '->') && !str_contains($var_id, '::')) {
+                    $changed_var_ids[$var_id] = true;
+                }
+
+                continue;
+            }
+
+            if (self::differ(
+                Type::combineUnionTypes($vars_at_start[$var_id], $vars_at_end[$var_id]),
+                $vars_at_start[$var_id],
+            )) {
                 $changed_var_ids[$var_id] = true;
             }
         }
