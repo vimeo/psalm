@@ -4176,6 +4176,21 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'arrayMapNullUnpackedOrSingleArray' => [
+                'code' => '<?php
+                    /** @var list{list<int>, list<string>} */
+                    $pair = [[], []];
+                    /** @var array<string, int> */
+                    $map = [];
+                    $unpacked = array_map(null, ...$pair);
+                    $single = array_map(null, $map);',
+                'assertions' => [
+                    '$unpacked===' => 'array<array-key, mixed>',
+                    '$single===' => 'array<string, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'arrayMapExplicitZip' => [
                 'code' => '<?php
                     $as = ["key"];
