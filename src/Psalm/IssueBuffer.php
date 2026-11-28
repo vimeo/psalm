@@ -930,11 +930,13 @@ final class IssueBuffer
                             sprintf(
                                 'Suppressed issue type "%s" for %s was not thrown.',
                                 $type,
-                                str_replace(
-                                    $codebase->config->base_dir,
-                                    '',
-                                    implode(', ', [...$filter->getFiles(), ...$filter->getDirectories()]),
-                                ),
+                                $filter->getSelectors() === []
+                                    ? 'paths that do not exist'
+                                    : str_replace(
+                                        $codebase->config->base_dir,
+                                        '',
+                                        implode(', ', $filter->getSelectors()),
+                                    ),
                             ),
                             $codebase->config->source_filename ?? '',
                             '',

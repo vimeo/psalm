@@ -674,6 +674,27 @@ class FileFilter
     }
 
     /**
+     * What the filter selects by, as written in the config: files, directories, classes, methods, properties,
+     * class constants and variables
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getSelectors(): array
+    {
+        return [
+            ...$this->files,
+            ...$this->directories,
+            ...$this->fq_classlike_names,
+            ...$this->fq_classlike_patterns,
+            ...$this->method_ids,
+            ...$this->property_ids,
+            ...$this->class_constant_ids,
+            ...$this->var_names,
+        ];
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addFile(string $file_name): void
