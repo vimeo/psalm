@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
@@ -254,6 +255,12 @@ final class TTypeVariable extends Atomic
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        return $this->name;
+        // the variable is an internal name: what is written into code is the type it stands for
+        return ($this->getResolvedType(null, false) ?? Type::getMixed())->toNamespacedString(
+            $namespace,
+            $aliased_classes,
+            $this_class,
+            $use_phpdoc_format,
+        );
     }
 }
