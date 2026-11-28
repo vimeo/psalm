@@ -20,6 +20,43 @@ final class AssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableOnlyABranchOfATernaryOrACoalesceAssignmentDefinesKeepsItsType' => [
+                'code' => '<?php
+                    function t(bool $c): void {
+                        $c ? ($t = 1) : 2;
+
+                        /** @psalm-check-type-exact $t? = 1 */;
+                    }
+
+                    function c(?string $q): void {
+                        $q ??= ($u = "a");
+
+                        /** @psalm-check-type-exact $u? = \'a\' */;
+                    }
+
+                    final class Cfg {}
+
+                    final class L {
+                        public function __construct(Cfg $_c) {}
+                    }
+
+                    final class P {
+                        public function __construct(Cfg $_c) {}
+                    }
+
+                    final class A {
+                        private ?L $l = null;
+                        private ?P $p = null;
+
+                        public function f(): void {
+                            $this->l ??= new L($config = new Cfg());
+
+                            /** @psalm-check-type-exact $config? = Cfg */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable', 'UnusedProperty'],
+            ],
             'nestedAssignment' => [
                 'code' => '<?php
                     $a = $b = $c = 5;',

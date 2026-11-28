@@ -31,6 +31,7 @@ use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function spl_object_id;
+use function str_contains;
 
 /**
  * @internal
@@ -303,6 +304,24 @@ final class TernaryAnalyzer
             ...$if_context->vars_possibly_in_scope,
             ...$t_else_context->vars_possibly_in_scope,
         ];
+
+        // a variable only one branch defines keeps the type it has there, possibly undefined
+        $branches = [[$if_context, $t_else_context], [$t_else_context, $if_context]];
+
+        foreach ($branches as [$branch_context, $other_context]) {
+            foreach ($branch_context->vars_in_scope as $var_id => $type) {
+                if (isset($context->vars_in_scope[$var_id])
+                    || isset($other_context->vars_in_scope[$var_id])
+                    || str_contains($var_id, '[')
+                    || str_contains($var_id, '->')
+                    || str_contains($var_id, '::')
+                ) {
+                    continue;
+                }
+
+                $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+            }
+        }
 
         // every way past the ternary goes through one of its branches
         $context->null_array_offsets_read = array_intersect_key(
