@@ -110,6 +110,10 @@ function names(): Collection { … }
   `fn(int $x): int => $x` is not accepted for `Closure<T>(T): T`. Its templates hide templates of the same name
   and can't have the name of a type alias (`InvalidDocblock`). A union of callables calls it with its templates at their bounds. Details:
   `docs/annotating_code/type_syntax/callable_types.md`.
+- A lower bound: `@template T super Cat` (with `of Animal` before or after it). A `Cat` fits `T` inside the
+  class or function, a type argument must be a supertype of `Cat`, and a call joins `Cat` with what the
+  arguments give (`keep(1)` is `1|Cat`). A method template `@template U super T` lets a method add to an
+  immutable `@template-covariant T` collection: `with(U $item): ImmutableList<U>`.
 - Details: `docs/annotating_code/templated_annotations.md`.
 
 ## Assertions
