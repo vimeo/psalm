@@ -51,6 +51,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -2849,6 +2850,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 false,
             );
 
+            (new GeneratedParamNamer($storage->params))->traverse($replace_type);
+
             $codebase->classlikes->handleDocblockTypeInMigration(
                 $codebase,
                 $this,
@@ -2872,6 +2875,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getParentFQCLN(),
                     false,
                 );
+
+                (new GeneratedParamNamer($storage->params))->traverse($replace_type);
 
                 $codebase->classlikes->handleDocblockTypeInMigration(
                     $codebase,

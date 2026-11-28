@@ -97,6 +97,71 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInTheConditionalReturnTypeOnAParameter' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @return ($flag is true ? A : string)
+                     */
+                    function foo(bool $flag) {
+                        return $flag ? new A() : "a";
+                    }
+
+                    class C {
+                        /**
+                         * @param int|null $count
+                         * @return ($count is null ? A : ($other is true ? list<A> : string))
+                         */
+                        public function bar(?int $count, bool $other) {
+                            return $count === null ? new A() : ($other ? [new A()] : "a");
+                        }
+                    }
+
+                    /**
+                     * @template T of bool
+                     * @param T $own
+                     * @return (T is true ? A : string)
+                     */
+                    function baz(bool $own) {
+                        return $own ? new A() : "a";
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @return ($flag is true ? B : string)
+                     */
+                    function foo(bool $flag) {
+                        return $flag ? new B() : "a";
+                    }
+
+                    class C {
+                        /**
+                         * @param int|null $count
+                         * @return ($count is null ? B : ($other is true ? list<B> : string))
+                         */
+                        public function bar(?int $count, bool $other) {
+                            return $count === null ? new B() : ($other ? [new B()] : "a");
+                        }
+                    }
+
+                    /**
+                     * @template T of bool
+                     * @param T $own
+                     * @return (T is true ? B : string)
+                     */
+                    function baz(bool $own) {
+                        return $own ? new B() : "a";
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameEmptyClass' => [
                 'input' => '<?php
                     namespace Ns;
