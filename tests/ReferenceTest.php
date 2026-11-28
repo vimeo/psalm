@@ -1117,25 +1117,65 @@ final class ReferenceTest extends TestCase
                         return $total + $sub;
                     }',
             ],
-            'referenceThatWasOneBeforeTheLoopIsReboundThenBoundBackInAnIfAndReboundInAnother' => [
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnotherLoopAfterTheVariableItWasBoundToIsReleased' => [
                 'code' => '<?php
                     /** @param list<int> $keys */
                     function f(array $keys): int {
                         $a = 1;
                         $b = 2;
                         $c = 3;
+                        $x = 0;
                         $x = &$a;
                         foreach ($keys as $_) {
                             $x = &$b;
                         }
-                        if (rand(0, 1)) {
-                            $x = &$a;
+                        unset($a);
+                        foreach ($keys as $_k) {
+                            $x = &$c;
                         }
+                        $x = 4;
+                        return $b + $c;
+                    }',
+            ],
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnotherLoopAfterTheVariableItWasBoundToIsRebound' => [
+                'code' => '<?php
+                    /** @param list<int> $keys */
+                    function f(array $keys): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $o = 5;
+                        $x = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$b;
+                        }
+                        $a = &$o;
+                        foreach ($keys as $_k) {
+                            $x = &$c;
+                        }
+                        $x = 4;
+                        return $b + $c + $o;
+                    }',
+            ],
+            'referenceThatWasOneBeforeTheLoopIsReboundInAnIfAfterTheVariableItWasBoundToIsReleased' => [
+                'code' => '<?php
+                    /** @param list<int> $keys */
+                    function f(array $keys): int {
+                        $a = 1;
+                        $b = 2;
+                        $c = 3;
+                        $x = 0;
+                        $x = &$a;
+                        foreach ($keys as $_) {
+                            $x = &$b;
+                        }
+                        unset($a);
                         if (rand(0, 1)) {
                             $x = &$c;
                         }
                         $x = 4;
-                        return $a + $b + $c;
+                        return $b + $c;
                     }',
             ],
             'referenceThatWasOneBeforeTheIfIsReboundToTheSameTargetInBothBranches' => [
