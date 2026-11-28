@@ -1663,7 +1663,6 @@ final class FormulaGenerator
 
         $receiver = null;
         $nullsafe_links = 0;
-        // the calls whose arguments are evaluated after the receiver
         $calls = [];
         $link = $chain;
 
@@ -1672,9 +1671,8 @@ final class FormulaGenerator
             || $link instanceof PhpParser\Node\Expr\MethodCall
             || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
         ) {
-            if ($receiver === null
-                && ($link instanceof PhpParser\Node\Expr\MethodCall
-                    || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+            if ($link instanceof PhpParser\Node\Expr\MethodCall
+                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
             ) {
                 $calls[] = $link;
             }
