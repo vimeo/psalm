@@ -1230,6 +1230,16 @@ final class FunctionLikeDocblockScanner
                 $new_param_type->from_docblock = false;
             }
 
+            // what a shape or list adds to a native `array` is the docblock's (see Reconciler)
+            if (isset($storage_param_atomic_types['array'])
+                && $storage_param_atomic_types['array'] instanceof TArray
+                && ($docblock_array = $new_param_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+            ) {
+                $new_param_type = $new_param_type->getBuilder()
+                    ->addType($docblock_array->setRefinesNativeArray(true))
+                    ->freeze();
+            }
+
             if ($existing_param_type_nullable && !$new_param_type->isNullable()) {
                 $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
             }
