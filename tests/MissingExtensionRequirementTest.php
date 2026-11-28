@@ -412,6 +412,35 @@ final class MissingExtensionRequirementTest extends TestCase
                         return class_exists(ZipArchive::class) ? new ZipArchive() : null;
                     }',
             ],
+            'classOfTheExtensionIsAnInstanceCheck' => [
+                'code' => '<?php
+                    function a(object $o): int {
+                        if ($o instanceof ZipArchive) {
+                            return ZipArchive::CREATE;
+                        }
+                        return 0;
+                    }
+
+                    function b(object $o): int {
+                        if (!$o instanceof ZipArchive) {
+                            return 0;
+                        }
+                        return ZipArchive::CREATE;
+                    }',
+            ],
+            'classConstantOfTheExtensionIsDefined' => [
+                'code' => '<?php
+                    function f(): int {
+                        return defined("ZipArchive::CREATE") ? ZipArchive::CREATE : 0;
+                    }
+
+                    function g(): int {
+                        if (!defined("\\ZipArchive::CREATE")) {
+                            return 0;
+                        }
+                        return ZipArchive::CREATE;
+                    }',
+            ],
             'closureOfAGuardedBranch' => [
                 'code' => '<?php
                     function f(): ?Closure {
@@ -452,6 +481,37 @@ final class MissingExtensionRequirementTest extends TestCase
                     }',
                 'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32'
                     . ' - mb_strlen is part of the ext-mbstring extension',
+            ],
+            'classOfTheExtensionIsUsedBeforeTheInstanceCheck' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        $before = ZipArchive::CREATE;
+                        if ($o instanceof ZipArchive) {
+                            return 1;
+                        }
+                        return $before;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:35'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'classOfTheExtensionIsUsedWhereTheInstanceCheckFails' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if ($o instanceof ZipArchive) {
+                            return 1;
+                        }
+                        return ZipArchive::CREATE;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32'
+                    . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'classConstantOfTheExtensionIsUsedWhereItIsNotDefined' => [
+                'code' => '<?php
+                    function f(): int {
+                        return defined("ZipArchive::CREATE") ? 0 : ZipArchive::CREATE;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:68'
+                    . ' - ZipArchive is part of the ext-zip extension',
             ],
             'extensionCheckedOnlyInAnIf' => [
                 'code' => '<?php
