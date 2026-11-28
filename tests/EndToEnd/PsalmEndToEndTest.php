@@ -207,7 +207,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ],
             'existing directory' => [
                 '<InvalidGlobal><errorLevel type="suppress"><directory name="src"/></errorLevel></InvalidGlobal>',
-                'Suppressed issue type "InvalidGlobal" for /src/ was not thrown.',
+                'Suppressed issue type "InvalidGlobal" for ' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
+                    . ' was not thrown.',
             ],
         ];
     }
