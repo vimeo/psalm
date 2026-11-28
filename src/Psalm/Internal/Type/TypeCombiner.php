@@ -1723,7 +1723,7 @@ final class TypeCombiner
                         $combination->value_types['string'] = new TNonEmptyString();
                     } elseif ($type::class === TNonEmptyNonspecificLiteralString::class
                         && (
-                            $combination->value_types['string'] instanceof TNonEmptyString
+                            $combination->value_types['string']::class === TNonEmptyString::class
                             || $combination->value_types['string'] instanceof TNonspecificLiteralString
                         )
                     ) {
@@ -1732,6 +1732,13 @@ final class TypeCombiner
                         && $combination->value_types['string']::class === TNonEmptyNonspecificLiteralString::class
                     ) {
                         $combination->value_types['string'] = $type;
+                    } elseif (($type instanceof TNonEmptyString || $type instanceof TNonEmptyNonspecificLiteralString)
+                        && ($combination->value_types['string'] instanceof TNonEmptyString
+                            || $combination->value_types['string'] instanceof TNonEmptyNonspecificLiteralString)
+                    ) {
+                        // two refinements of a non-empty string that don't contain one another
+                        // (`numeric-string|non-empty-lowercase-string`)
+                        $combination->value_types['string'] = new TNonEmptyString();
                     } else {
                         $combination->value_types['string'] = new TString();
                     }
