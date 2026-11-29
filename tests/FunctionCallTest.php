@@ -6788,7 +6788,7 @@ final class FunctionCallTest extends TestCase
                     function f(array $arr): void {
                         assert(array_is_list($arr));
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantConditionGivenDocblockType',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
