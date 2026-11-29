@@ -1744,6 +1744,22 @@ final class ArrayAccessTest extends TestCase
                     }
 
                     /**
+                     * @template K
+                     * @template V
+                     * @param array<K, V> $array
+                     * @return array<K, V>
+                     */
+                    function keyOfAnArray(array $array): array
+                    {
+                        $result = [];
+                        foreach ($array as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }
+
+                    /**
                      * @template T
                      * @param T $k
                      * @return array<array-key, int>
