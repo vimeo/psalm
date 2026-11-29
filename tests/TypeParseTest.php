@@ -11,8 +11,10 @@ use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
@@ -1585,6 +1587,18 @@ final class TypeParseTest extends TestCase
         yield 'optional marker, name without a space and an index' => ['callable(int=$x[0]): void'];
         yield 'optional marker, name without a space and a union' => ['callable(int=$x|string): void'];
         yield 'variadic marker, name without a space and a conditional' => ['callable(int...$a is int): void'];
+        yield 'default value after a variadic marker and a name without a space' => ['callable(int...$x=): void'];
+        yield 'optional marker after a spread name' => ['callable(int ...$x=): void'];
+        yield 'optional marker after a variadic marker and a name' => ['callable(int... $x=): void'];
+        yield 'optional marker after a by-reference spread name' => ['callable(int &...$x=): void'];
+        yield 'second optional marker after a name' => ['callable(int= $x=): void'];
+        yield 'second optional marker after a name without a space' => ['callable(int=$x=): void'];
+        yield 'expression as a name after a space' => ['callable(int $a+1): void'];
+        yield 'expression as a name after the optional marker' => ['callable(int= $a+1): void'];
+        yield 'expression as a name after the optional marker without a space' => ['callable(int=$a+1): void'];
+        yield 'spread without a type followed by a union' => ['callable(...|string): void'];
+        yield 'spread without a type followed by array brackets' => ['callable(...[]): void'];
+        yield 'spread without a type after a param followed by a union' => ['callable(int, ...|string): void'];
     }
 
     #[DataProvider('invalidCallableParamProvider')]
@@ -1608,6 +1622,15 @@ final class TypeParseTest extends TestCase
         yield 'variadic with a name' => ['callable(int... $a)', 'callable[impure](int...)'];
         yield 'variadic with a name and no space' => ['callable(int...$a): void', 'callable[impure](int...):void'];
         yield 'optional with a name and no space' => ['callable(int=$a): void', 'callable[impure](int=):void'];
+        yield 'spread before the type' => ['callable(...int): void', 'callable[impure](int...):void'];
+        yield 'spread before the type in a nested callable' => [
+            'callable(callable(...int)): void',
+            'callable[impure](callable[impure](int...)):void',
+        ];
+        yield 'spread before the type after a param in a nested callable' => [
+            'callable(callable(int, ...string)): void',
+            'callable[impure](callable[impure](int, string...)):void',
+        ];
         yield 'optional and variadic names' => [
             'callable(int=$a, string... $b): void',
             'callable[impure](int=, string...):void',
@@ -1630,6 +1653,17 @@ final class TypeParseTest extends TestCase
     public function testCallableParamMarkers(string $type, string $expected): void
     {
         $this->assertSame($expected, (string) Type::parseString($type));
+    }
+
+    public function testCallableParamNamesAreKept(): void
+    {
+        $callable = Type::parseString('callable(int=$a, string... $b, float $c=, bool &$d): void')->getSingleAtomic();
+
+        $this->assertInstanceOf(TCallable::class, $callable);
+        $this->assertSame(
+            ['a', 'b', 'c', 'd'],
+            array_map(static fn(FunctionLikeParameter $param): string => $param->name, $callable->params ?? []),
+        );
     }
 
     public function testBadVariadic(): void
