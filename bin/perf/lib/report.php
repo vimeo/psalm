@@ -75,6 +75,12 @@ function fmtInt(int $n): string
     return number_format($n, 0, '', "\u{A0}");
 }
 
+/** Megabytes with one decimal and NBSP thousands separator. */
+function fmtMb(float $mb): string
+{
+    return number_format($mb, 1, '.', "\u{A0}");
+}
+
 function inlineCode(string $text): string
 {
     return '`' . str_replace('`', "'", $text) . '`';
@@ -217,7 +223,7 @@ function memoryCell(array $p): string
         return '–';
     }
 
-    $cell = fmtInt((int) round($p['head']['psalm_mb']));
+    $cell = fmtMb((float) $p['head']['psalm_mb']);
 
     return isOkPair($p) ? $cell . pctBadge($p['mb_delta'], MB_FAIL_PCT, MB_FAIL_PCT) : $cell;
 }
@@ -319,7 +325,7 @@ function totalRow(array $projects, bool $deadCode): ?string
 
     return '| ' . implode(' | ', [
         '**Total**',
-        fmtInt((int) round($mb['head'])) . pctBadge(pctDelta($mb['base'], $mb['head']), MB_FAIL_PCT, MB_FAIL_PCT),
+        fmtMb($mb['head']) . pctBadge(pctDelta($mb['base'], $mb['head']), MB_FAIL_PCT, MB_FAIL_PCT),
         sprintf('%.1f', $wall['head'])
             . pctBadge(pctDelta($wall['base'], $wall['head']), TOTAL_WALL_WARN_PCT, TOTAL_WALL_WARN_PCT),
         fmtInt($issues['head']) . addedRemovedBadge($issues['added'], $issues['removed']),
@@ -506,8 +512,8 @@ function detailsBody(array $p): string
     if (isOkPair($p)) {
         array_unshift($parts, sprintf(
             '**Memory** %s → %s MB (%s) · **Wall** %.1f → %.1f s (%s)',
-            fmtInt((int) round($p['base']['psalm_mb'])),
-            fmtInt((int) round($p['head']['psalm_mb'])),
+            fmtMb((float) $p['base']['psalm_mb']),
+            fmtMb((float) $p['head']['psalm_mb']),
             fmtPct($p['mb_delta']),
             $p['base']['wall'],
             $p['head']['wall'],
