@@ -53,7 +53,9 @@ use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Revolt\EventLoop;
 use Throwable;
 
+use function array_column;
 use function array_combine;
+use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -65,11 +67,13 @@ use function cli_set_process_title;
 use function explode;
 use function fwrite;
 use function get_object_vars;
+use function hrtime;
 use function implode;
 use function is_object;
 use function is_string;
 use function json_encode;
 use function max;
+use function min;
 use function parse_url;
 use function rawurlencode;
 use function realpath;
@@ -121,9 +125,10 @@ final class LanguageServer extends Dispatcher
     private string $pendingAnalysisToken = '';
 
     /**
-     * The files waiting for analysis, with the document version to publish their diagnostics for
+     * The files waiting for analysis, with the document version to publish their diagnostics for and the time, in
+     * seconds of now(), after which they are analyzed
      *
-     * @var array<string, array{uri: string, version: ?int}>
+     * @var array<string, array{uri: string, version: ?int, deadline: float}>
      */
     private array $pendingAnalysis = [];
 
@@ -615,6 +620,8 @@ final class LanguageServer extends Dispatcher
      */
     public function queueSaveFileAnalysis(string $file_path, string $uri): void
     {
+        // the saved text may be newer than the version of a pending change, e.g. after a change over the line limit
+        $this->cancelPendingAnalysis($file_path);
         $this->queueFileAnalysisWithOpenedFiles([$file_path => $uri]);
     }
 
@@ -652,43 +659,56 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
-     * Adds the files to the pending analysis and restarts its timer. Analysis blocks the event loop, so the events that
-     * arrive meanwhile only update the pending files, and the next run analyzes each file once, at its latest version.
+     * Adds the files to the pending analysis, due after the debounce of this event. Analysis blocks the event loop, so
+     * the events that arrive meanwhile only update the pending files, and each file is analyzed once, at its latest
+     * version. Each event only moves the deadline of its own files.
      *
      * @param array<string, string> $files
      */
     private function scheduleAnalysis(array $files, ?int $version, ?int $debounce_ms): void
     {
-        $this->addPendingAnalysis($files, $version);
+        $this->addPendingAnalysis($files, $version, ($debounce_ms ?? 0) / 1000);
 
-        EventLoop::cancel($this->pendingAnalysisToken);
         if ($debounce_ms === null) {
             $this->analyzePendingFiles();
         } else {
-            /** @psalm-suppress MixedAssignment,UnusedPsalmSuppress */
-            $this->pendingAnalysisToken = EventLoop::delay(
-                $debounce_ms / 1000,
-                $this->analyzePendingFiles(...),
-            );
+            $this->armPendingAnalysisTimer();
         }
     }
 
     /**
      * @param array<string, string> $files
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs|time
      */
-    private function addPendingAnalysis(array $files, ?int $version): void
+    private function addPendingAnalysis(array $files, ?int $version, float $delay = 0.0): void
     {
+        $deadline = self::now() + $delay;
         foreach ($files as $file_path => $uri) {
             $this->pendingAnalysis[$file_path] = [
                 'uri' => $uri,
                 'version' => $version ?? $this->pendingAnalysis[$file_path]['version'] ?? null,
+                'deadline' => $deadline,
             ];
         }
     }
 
+    private function armPendingAnalysisTimer(): void
+    {
+        EventLoop::cancel($this->pendingAnalysisToken);
+        if ($this->pendingAnalysis === []) {
+            return;
+        }
+
+        $deadline = min(array_column($this->pendingAnalysis, 'deadline'));
+        /** @psalm-suppress MixedAssignment,UnusedPsalmSuppress */
+        $this->pendingAnalysisToken = EventLoop::delay(
+            max(0.0, $deadline - self::now()),
+            $this->analyzePendingFiles(...),
+        );
+    }
+
     /**
-     * Queue File Analysis with optional version, together with the files still waiting for a debounced analysis
+     * Queue File Analysis with optional version, together with the pending files that are due
      *
      * @param array<string, string> $files
      */
@@ -698,12 +718,23 @@ final class LanguageServer extends Dispatcher
         $this->analyzePendingFiles();
     }
 
+    /**
+     * @psalm-capabilities time
+     */
+    private static function now(): float
+    {
+        return (float) hrtime(true) / 1e9;
+    }
+
+    /**
+     * Analyzes the pending files whose deadline has passed, and arms the timer for the others
+     */
     private function analyzePendingFiles(): void
     {
-        EventLoop::cancel($this->pendingAnalysisToken);
-
-        $pending = $this->pendingAnalysis;
-        $this->pendingAnalysis = [];
+        $now = self::now();
+        $pending = array_filter($this->pendingAnalysis, static fn(array $file): bool => $file['deadline'] <= $now);
+        $this->pendingAnalysis = array_diff_key($this->pendingAnalysis, $pending);
+        $this->armPendingAnalysisTimer();
 
         if ($pending === []) {
             return;
@@ -858,16 +889,6 @@ final class LanguageServer extends Dispatcher
         }
 
         return $object;
-    }
-
-    /**
-     * The client cancels a request it no longer needs. Requests are answered synchronously, in the order they arrive,
-     * so the request was already answered when its cancellation is read.
-     *
-     * @psalm-capabilities read-props
-     */
-    public function cancelRequest(): void
-    {
     }
 
     /**

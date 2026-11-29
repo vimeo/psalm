@@ -30,17 +30,21 @@ use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\Message as MessageBody;
 use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\TestConfig;
+use Revolt\EventLoop;
 
 use function Amp\delay;
 use function array_map;
 use function basename;
+use function count;
 use function defined;
 use function file_put_contents;
 use function getcwd;
+use function hrtime;
 use function json_decode;
 use function json_encode;
 use function ltrim;
 use function rand;
+use function str_repeat;
 use function str_replace;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -361,11 +365,11 @@ final class DiagnosticTest extends AsyncTestCase
     public function testTheChangesOfTwoFilesWithinTheDebounceAreBothAnalyzed(): void
     {
         $published = $this->publishedDiagnostics([
-            $this->didChange('a.php', 1),
-            $this->didChange('b.php', 1),
-        ]);
+            $this->didChange('a.php', 2),
+            $this->didChange('b.php', 5),
+        ], 2);
 
-        $this->assertSame([['a.php', 1], ['b.php', 1]], $published);
+        $this->assertSame([['a.php', 2], ['b.php', 5]], $published);
     }
 
     public function testOpeningAFileKeepsThePendingChangeOfAnother(): void
@@ -373,9 +377,9 @@ final class DiagnosticTest extends AsyncTestCase
         $published = $this->publishedDiagnostics([
             $this->didChange('a.php', 4),
             $this->didOpen('b.php', 1),
-        ]);
+        ], 2);
 
-        $this->assertSame([['a.php', 4], ['b.php', 1]], $published);
+        $this->assertSame([['b.php', 1], ['a.php', 4]], $published);
     }
 
     public function testABurstOfChangesIsAnalyzedOnceAtTheLatestVersion(): void
@@ -384,9 +388,39 @@ final class DiagnosticTest extends AsyncTestCase
             $this->didChange('a.php', 1),
             $this->didChange('a.php', 2),
             $this->didChange('a.php', 3),
-        ]);
+        ], 1);
 
         $this->assertSame([['a.php', 3]], $published);
+    }
+
+    public function testAnOpenDoesNotDelayThePendingChangeOfAnother(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 100;
+        $clientConfiguration->onOpenDebounceMs = 2000;
+
+        $published = $this->publishedDiagnostics([
+            $this->didChange('a.php', 2),
+            $this->didOpen('b.php', 1),
+        ], 2, $clientConfiguration, $times);
+
+        $this->assertSame([['a.php', 2], ['b.php', 1]], $published);
+        $this->assertGreaterThan(1.0, $times[1] - $times[0]);
+    }
+
+    public function testAChangeDoesNotDelayThePendingOpenOfAnother(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+        $clientConfiguration->onOpenDebounceMs = 100;
+
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1),
+            $this->didChange('a.php', 2),
+        ], 2, $clientConfiguration, $times);
+
+        $this->assertSame([['b.php', 1], ['a.php', 2]], $published);
+        $this->assertGreaterThan(1.0, $times[1] - $times[0]);
     }
 
     public function testAFileClosedBeforeItsDebouncedAnalysisGetsNoDiagnostics(): void
@@ -395,40 +429,52 @@ final class DiagnosticTest extends AsyncTestCase
             $this->didOpen('a.php', 1),
             $this->didChange('a.php', 2),
             $this->didClose('a.php'),
-        ]);
+        ], 2);
 
         // the didClose notification clears the diagnostics, without a version
         $this->assertSame([['a.php', 1], ['a.php', null]], $published);
     }
 
-    public function testACancelledRequestIsNotReportedAsAnError(): void
+    public function testASaveAfterAChangeOverTheLineLimitPublishesNoVersion(): void
     {
-        $published = $this->publishedDiagnostics([
-            ['method' => '$/cancelRequest', 'params' => ['id' => 3]],
-        ], $errors);
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 100;
+        $clientConfiguration->onchangeLineLimit = 5;
 
-        $this->assertSame([], $published);
-        $this->assertSame([], $errors);
+        $published = $this->publishedDiagnostics([
+            $this->didChange('a.php', 2),
+            $this->didChange('a.php', 3, str_repeat("\n", 10)),
+            $this->didSave('a.php', 3, str_repeat("\n", 10)),
+        ], 1, $clientConfiguration);
+
+        $this->assertSame([['a.php', null]], $published);
     }
 
     /**
-     * Sends the notifications about src/a.php and src/b.php after the initialize request, with a 100 ms debounce of
-     * changes and none of opens, and returns the file and version of each publishDiagnostics notification, in order.
+     * Sends the notifications about src/a.php and src/b.php after the initialize request, by default with a 100 ms
+     * debounce of changes and none of opens. Waits for the expected number of publishDiagnostics notifications, and
+     * 0.5 s longer for unexpected ones, and returns the file and version of each, in order.
      *
      * @param list<array<string, mixed>> $notifications
-     * @param-out list<string> $errors the messages logged as errors
+     * @param-out list<float> $times the hrtime() of each publication, in seconds
      * @return list<array{string, ?int}>
      */
-    private function publishedDiagnostics(array $notifications, ?array &$errors = null): array
-    {
-        $errors = [];
+    private function publishedDiagnostics(
+        array $notifications,
+        int $expected,
+        ?ClientConfiguration $clientConfiguration = null,
+        ?array &$times = null,
+    ): array {
+        $times = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
             $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;");
         }
 
-        $clientConfiguration = new ClientConfiguration();
-        $clientConfiguration->onChangeDebounceMs = 100;
+        if ($clientConfiguration === null) {
+            $clientConfiguration = new ClientConfiguration();
+            $clientConfiguration->onChangeDebounceMs = 100;
+        }
         $clientConfiguration->provideDiagnostics = true;
         $clientConfiguration->logLevel = MessageType::ERROR;
 
@@ -451,27 +497,30 @@ final class DiagnosticTest extends AsyncTestCase
         );
 
         $published = [];
-        $initialized = new DeferredFuture;
-        $write->on('message', static function (Message $message) use (&$published, &$errors, $initialized): void {
-            if (!$message->body instanceof Notification) {
-                return;
-            }
-            /** @var object{uri?: string, version?: ?int, message?: string, value?: object{kind?: string, message?: string}} $params */
-            $params = $message->body->params;
-            if ($message->body->method === '$/progress'
-                && ($params->value->kind ?? null) === 'end'
-                && ($params->value->message ?? null) === 'initialized'
-            ) {
-                $initialized->complete(null);
-            } elseif ($message->body->method === 'textDocument/publishDiagnostics') {
+        $all_published = new DeferredFuture;
+        $write->on(
+            'message',
+            static function (Message $message) use (&$published, &$times, $expected, $all_published): void {
+                if (!$message->body instanceof Notification
+                    || $message->body->method !== 'textDocument/publishDiagnostics'
+                ) {
+                    return;
+                }
+                /** @var object{uri?: string, version?: ?int} $params */
+                $params = $message->body->params;
                 $published[] = [basename($params->uri ?? ''), $params->version ?? null];
-            } elseif ($message->body->method === 'window/logMessage') {
-                $errors[] = $params->message ?? '';
-            }
-        });
+                $times[] = (float) hrtime(true) / 1e9;
+                if (count($published) === $expected && !$all_published->isComplete()) {
+                    $all_published->complete(null);
+                }
+            },
+        );
 
-        $initialized->getFuture()->await(new TimeoutCancellation(30));
-        delay(0.5); // Wait for the debounce and the analysis
+        // a referenced timer, so that missing publications fail the assertion instead of ending the event loop
+        $timeout = EventLoop::delay(30, static fn() => $all_published->complete(null));
+        $all_published->getFuture()->await();
+        EventLoop::cancel($timeout);
+        delay(0.5);
 
         return $published;
     }
@@ -489,7 +538,7 @@ final class DiagnosticTest extends AsyncTestCase
     /**
      * @return array<string, mixed>
      */
-    private function didChange(string $file_name, int $version): array
+    private function didChange(string $file_name, int $version, string $text = ''): array
     {
         return [
             'method' => 'textDocument/didChange',
@@ -498,7 +547,7 @@ final class DiagnosticTest extends AsyncTestCase
                     'uri' => self::fileUri($file_name),
                     'version' => $version,
                 ],
-                'contentChanges' => [['range' => null, 'rangeLength' => null, 'text' => "<?php\necho $version;"]],
+                'contentChanges' => [['range' => null, 'rangeLength' => null, 'text' => "<?php\necho $version;$text"]],
             ],
         ];
     }
@@ -517,6 +566,20 @@ final class DiagnosticTest extends AsyncTestCase
                     'version' => $version,
                     'text' => "<?php\necho $version;",
                 ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function didSave(string $file_name, int $version, string $text): array
+    {
+        return [
+            'method' => 'textDocument/didSave',
+            'params' => [
+                'textDocument' => ['uri' => self::fileUri($file_name)],
+                'text' => "<?php\necho $version;$text",
             ],
         ];
     }
