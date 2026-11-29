@@ -3181,6 +3181,36 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_column($rows, "name");
                     }',
             ],
+            'arrayColumnOfGenericRowsByAColumnThatMayBeNullKeepsMixed' => [
+                'code' => '<?php
+                    /** @return list<array<string, string|null>> */
+                    function rows(): array {
+                        return [];
+                    }
+
+                    function nullableColumn(): ?string {
+                        return null;
+                    }
+
+                    function mixedColumn(): mixed {
+                        return null;
+                    }
+
+                    function column(): string {
+                        return "name";
+                    }
+
+                    $a = array_column(rows(), nullableColumn());
+                    $b = array_column(rows(), mixedColumn());
+                    $c = array_column(rows(), column());',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'list<null|string>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayColumnInference' => [
                 'code' => '<?php
                     function makeMixedArray(): array { return []; }
@@ -5908,6 +5938,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_message' => 'PossiblyInvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'arrayColumnOfGenericRowsByATemplateColumnThatMayBeNullReturnsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|null
+                     * @param list<array<string, string|null>> $rows
+                     * @param T $column
+                     * @return list<string|null>
+                     */
+                    function f(array $rows, $column): array {
+                        return array_column($rows, $column);
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion',
             ],
             'arrayFilterUseMethodOnInferableInt' => [
                 'code' => '<?php
