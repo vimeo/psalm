@@ -189,6 +189,52 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A implements MissingInterface {}
+
+                final class B {
+                    public A $a;
+
+                    public function __construct(A $a) {
+                        $this->a = $a;
+                    }
+
+                    /** @param list<bool> $items */
+                    public function f(array $items): void {
+                        foreach ($items as $strict) {
+                            $this->a->foo();
+                            $method = $strict ? "bar" : "baz";
+                            $this->a->{$method}();
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'UndefinedClass:2',
+                'MissingDependency:5',
+                'MissingDependency:7',
+                'MissingDependency:14',
+                'UndefinedMethod:14',
+                'MissingDependency:16',
+                'UndefinedMethod:16',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallMemoize(): void
     {
         $this->project_analyzer->getConfig()->memoize_method_calls = true;
@@ -5549,6 +5595,16 @@ final class MethodCallTest extends TestCase
 
                     $b = new B();',
                 'error_message' => 'MissingDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7',
+            ],
+            'undefinedMethodOnAbstractClassWithUndefinedInterfaceAndSuppressedMissingDependency' => [
+                'code' => '<?php
+                    abstract class A implements MissingInterface {}
+
+                    function f(A $a): void {
+                        $a->foo();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
             ],
             'variableMethodCallOnArray' => [
                 'code' => '<?php
