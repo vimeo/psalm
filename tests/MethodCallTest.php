@@ -3776,6 +3776,77 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'staticOfTheCallerPassedToATemplateOfAnotherObjectStaysTheCallers' => [
+                'code' => '<?php
+                    final class Container {
+                        public static function getInstance(): self {
+                            return new self();
+                        }
+
+                        /**
+                         * @template T
+                         * @param class-string<T> $class
+                         * @return T
+                         */
+                        public function make(string $class) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @template U
+                         * @param callable(T): U $f
+                         * @return Coll<U>
+                         */
+                        public function map(callable $f): Coll {
+                            throw new Exception();
+                        }
+                    }
+
+                    class Component {
+                        final public function __construct() {}
+
+                        public static function resolve(): static {
+                            $made = Container::getInstance()->make(static::class);
+                            /** @psalm-check-type-exact $made = Component&static */;
+                            return $made;
+                        }
+
+                        /**
+                         * @param Coll<int> $c
+                         * @return Coll<static>
+                         */
+                        public function wrapAll(Coll $c): Coll {
+                            $mapped = $c->map(fn(int $_i): static => new static());
+                            /** @psalm-check-type-exact $mapped = Coll<Component&static> */;
+                            return $mapped;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfCallOnObjectIsTheReceiverClassInAnInvariantTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    class Base {
+                        /** @return Box<static> */
+                        public function box() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @var Base */
+                    $b = null;
+                    $box = $b->box();',
+                'assertions' => [
+                    '$box===' => 'Box<Base>',
+                ],
+            ],
             'staticIntersectionOnFinalReceiver' => [
                 'code' => '<?php
                     /** @template T */

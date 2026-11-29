@@ -81,7 +81,8 @@ final class MethodCallReturnTypeFetcher
 
     /**
      * Whether `static` in the signature of a method called on the receiver is the receiver's own class: the receiver
-     * isn't late static itself (`$e`, unlike `$this`), or it can only be its final class
+     * isn't late static itself (`$e`, unlike `$this`), or it can only be its final class. A receiver that isn't a
+     * named object (a template) binds it only when the called class is final, which the callers check on its storage
      *
      * @psalm-capabilities read-props
      */
