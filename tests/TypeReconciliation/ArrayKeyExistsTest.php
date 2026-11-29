@@ -1245,6 +1245,23 @@ final class ArrayKeyExistsTest extends TestCase
 
                         $b = $a["b"];
                         /** @psalm-check-type-exact $b = null */;
+                    }
+
+                    /** @param array{b?: ?string} $a */
+                    function k(array $a): void {
+                        if (!isset($a["b"])) {
+                            /** @psalm-check-type-exact $a = array{b?: null} */;
+                        }
+                    }
+
+                    /** @param array{b?: ?string} $a */
+                    function l(array $a): void {
+                        if (!isset($a["b"]) || $a["b"] === "ok") {
+                            if (array_key_exists("b", $a)) {
+                                $x = $a["b"];
+                                /** @psalm-check-type-exact $x = \'ok\'|null */;
+                            }
+                        }
                     }',
             ],
         ];

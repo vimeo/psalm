@@ -104,10 +104,12 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof IsNotIsset) {
             if ($existing_var_type->possibly_undefined) {
                 // a variable that is not set reads as null (and may still be undefined), an offset or a property
-                // that is not set has no value
+                // that is not set has no value unless it can hold an explicit null
                 return $key !== null && $key[0] === '$' && strpbrk($key, '[-:') === false
                     ? Type::getNull()->setPossiblyUndefined(true)
-                    : Type::getNever();
+                    : ($existing_var_type->isNullable() && !$existing_var_type->hasMixed()
+                        ? Type::getNull()->setPossiblyUndefined(true)
+                        : Type::getNever());
             }
 
             if (!$existing_var_type->isNullable()
