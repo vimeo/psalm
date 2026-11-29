@@ -189,6 +189,15 @@ final class ArithmeticOpAnalyzer
 
             self::combineLiteralResults($literal_results, $result_type);
 
+            // an operand that may already be a float from an overflow stays one after another int operation
+            if (($left_type->from_calculation || $right_type->from_calculation)
+                && $result_type !== null
+                && !$result_type->from_calculation
+                && $result_type->isInt()
+            ) {
+                $result_type = $result_type->setProperties(['from_calculation' => true]);
+            }
+
             if ($invalid_left_messages && $statements_source) {
                 $first_left_message = $invalid_left_messages[0];
 

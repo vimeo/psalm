@@ -2486,6 +2486,20 @@ final class BinaryOperationTest extends TestCase
                     '$a' => 'float',
                 ],
             ],
+            'chainedOperationKeepsPossibleFloatOverflow' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPos(): int { return 1; }
+
+                    function chained(): int {
+                        $s = getPos() + getPos();
+                        $t = $s - 1;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+            ],
             'IntOverflowSub' => [
                 'code' => '<?php
                     $a = (1 << 63) - (1 << 20);',
@@ -3417,6 +3431,15 @@ final class BinaryOperationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'chainedOperationWithoutOverflowIsAnInt' => [
+                'code' => '<?php
+                    /** @param int<1, 10> $p */
+                    function f(int $p): int {
+                        $t = $p - 1;
+                        return (int) $t;
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
             'possiblyNullOperandShowsTheRefinedType' => [
                 'code' => '<?php
                     /** @param non-empty-string|null $p */
