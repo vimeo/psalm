@@ -549,6 +549,23 @@ final class SwitchCaseAnalyzer
             $switch_scope->keepReleasedReferences($case_scope->released_references_at_breaks);
         }
 
+        // what a way out of the case forgot by assigning its object or array
+        if ($case_exit_type !== 'return_throw' && $case_exit_type !== 'continue' && !$ends_unless_breaking) {
+            foreach ($context->getItemsForgottenIn($case_context) as $forgotten_var_id) {
+                $switch_scope->forgotten_items[$forgotten_var_id] = true;
+            }
+        }
+
+        if ($case_scope->break_vars !== null) {
+            foreach ($context->vars_in_scope as $var_id => $_) {
+                if (!isset($case_scope->break_vars[$var_id])
+                    && (str_contains($var_id, '->') || str_contains($var_id, '['))
+                ) {
+                    $switch_scope->forgotten_items[$var_id] = true;
+                }
+            }
+        }
+
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
 
         unset($case_scope->parent_context);
