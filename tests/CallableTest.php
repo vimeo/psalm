@@ -5056,7 +5056,7 @@ final class CallableTest extends TestCase
                     }
 
                     /**
-                     * @return Closure(int $step = 1): int
+                     * @return Closure(int $step=): int
                      */
                     function makeCounter(int $step): Closure {
                         return fn (int $step = 1): int => $step;
