@@ -24,6 +24,7 @@ use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNamedObject;
 use ReflectionException;
 use ReflectionFunction;
 use ReflectionFunctionAbstract;
@@ -174,8 +175,8 @@ final class InternalCallMapHandlerTest extends TestCase
      * @var array<int|string, string|list<string>>
      */
     private static array $ignoredReturnTypeOnlyFunctions = [
-        // false|static: the false is not in the tentative return type DateTime
-        'datetime::modify' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'],
+        // false|static: the false is not in the tentative return type DateTime of PHP 8.4
+        'datetime::modify' => ['8.4', '8.5', '8.6'],
     ];
 
     /**
@@ -765,6 +766,20 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    private static function hasStatic(Type\Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject && $atomic_type->value === 'static') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Since string equality is too strict, we do some extra checking here
      */
     private function assertTypeValidity(
@@ -776,10 +791,10 @@ final class InternalCallMapHandlerTest extends TestCase
         $expectedType = Reflection::getPsalmTypeFromReflectionType($reflected);
         $callMapType = Type::parseString($specified);
 
-        // `static` of a method is the class it is reflected in, or one extending it
-        if ($className !== null) {
+        // `static` of a method is the class it is reflected in, or one extending it: it fits a reflected type that
+        // names the class
+        if ($className !== null && self::hasStatic($callMapType) && !self::hasStatic($expectedType)) {
             $callMapType = TypeExpander::expandUnion(self::$codebase, $callMapType, $className, $className, null);
-            $expectedType = TypeExpander::expandUnion(self::$codebase, $expectedType, $className, $className, null);
         }
 
         try {
