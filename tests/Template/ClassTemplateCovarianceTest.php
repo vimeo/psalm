@@ -816,6 +816,40 @@ final class ClassTemplateCovarianceTest extends TestCase
                     class CovariantFoo extends InvariantFoo {}',
                 'error_message' => 'InvalidTemplateParam',
             ],
+            'preventExtendingWithCovarianceNestedInAnInvariantArg' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @param T $v */
+                        abstract public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template-covariant T
+                     * @extends Base<list<T>>
+                     */
+                    abstract class Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Cannot extend an invariant template param T into a covariant context',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'preventExtendingWithContravarianceNestedInAnInvariantArg' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @param T $v */
+                        abstract public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template-contravariant T
+                     * @extends Base<array<string, T>>
+                     */
+                    abstract class Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Cannot extend an invariant template param T into a contravariant context',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'expectsTemplatedObject' => [
                 'code' => '<?php
                     /**
