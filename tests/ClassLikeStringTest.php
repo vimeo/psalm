@@ -180,6 +180,12 @@ final class ClassLikeStringTest extends TestCase
             'Typed' => 'final class Typed { const string ASC = "ASC"; }',
             'OnlyAsAType' => 'final class OnlyAsAType { const ?ASC DESC = null; }',
             'EnumCase' => 'enum EnumCase { case ASC; }',
+            'OnlyInAValueAfterAnAttribute' => 'final class OnlyInAValueAfterAnAttribute { #[\Deprecated]'
+                . ' public const OLD = 1; public const MAP = [self::OLD, self::ASC]; }',
+            'SecondAfterAnAttribute' => 'final class SecondAfterAnAttribute { #[\Deprecated]'
+                . ' public const OLD = 1, ASC = 2; }',
+            'DeclaredInBothBranches' => 'if (PHP_VERSION_ID > 0) { final class DeclaredInBothBranches { const ASC = 1; } }'
+                . ' else { final class DeclaredInBothBranches { const ASC = 2; } }',
         ];
         $class_map = [];
         $code = '<?php namespace App;';
@@ -218,6 +224,9 @@ final class ClassLikeStringTest extends TestCase
                     'Typed' => 'bool',
                     'OnlyAsAType' => 'int',
                     'EnumCase' => 'bool',
+                    'OnlyInAValueAfterAnAttribute' => 'int',
+                    'SecondAfterAnAttribute' => 'bool',
+                    'DeclaredInBothBranches' => 'bool',
                 ],
                 $kept,
             );
@@ -226,6 +235,46 @@ final class ClassLikeStringTest extends TestCase
                 unlink($file);
             }
 
+            rmdir($dir);
+        }
+    }
+
+    /**
+     * Declarations of the class in the mapped file that disagree on the constant leave the guard unknown
+     */
+    public function testDefinedGuardOfAClassConstantDeclaredInOneOfTheMappedDeclarationsIsUnknown(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm_guard_' . uniqid();
+        mkdir($dir);
+        $file = $dir . DIRECTORY_SEPARATOR . 'DeclaredInOneBranch.php';
+        file_put_contents(
+            $file,
+            "<?php\nnamespace Mapped;\nif (PHP_VERSION_ID > 0) { final class DeclaredInOneBranch { const ASC = 1; } }"
+                . ' else { final class DeclaredInOneBranch {} }',
+        );
+
+        $config = Config::getInstance();
+        assert($config instanceof TestConfig);
+        $config->composer_files = ['Mapped\\DeclaredInOneBranch' => $file];
+
+        $this->expectExceptionMessage('DuplicateClass');
+        $this->expectException(CodeException::class);
+
+        try {
+            $this->addFile(
+                'somefile.php',
+                '<?php
+                    namespace App;
+
+                    if (defined(\Mapped\DeclaredInOneBranch::class . "::ASC")) {
+                        final class A {}
+                    } else {
+                        final class A {}
+                    }',
+            );
+            $this->analyzeFile('somefile.php', new Context());
+        } finally {
+            unlink($file);
             rmdir($dir);
         }
     }

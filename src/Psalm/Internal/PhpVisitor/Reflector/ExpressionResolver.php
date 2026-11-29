@@ -9,10 +9,12 @@ use PhpParser\ConstExprEvaluationException;
 use PhpParser\ConstExprEvaluator;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Stmt;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayOffsetFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArraySpread;
 use Psalm\Internal\Scanner\UnresolvedConstant\ArrayValue;
@@ -61,22 +63,15 @@ use function strtolower;
 use function substr;
 use function token_get_all;
 
-use const T_CASE;
 use const T_CLASS;
 use const T_COMMENT;
-use const T_CONST;
-use const T_CURLY_OPEN;
 use const T_DOC_COMMENT;
-use const T_DOLLAR_OPEN_CURLY_BRACES;
 use const T_DOUBLE_COLON;
 use const T_ENUM;
-use const T_EXTENDS;
-use const T_IMPLEMENTS;
 use const T_INTERFACE;
 use const T_NEW;
 use const T_STRING;
 use const T_TRAIT;
-use const T_USE;
 use const T_WHITESPACE;
 
 /**
@@ -612,7 +607,7 @@ final class ExpressionResolver
             return self::isClassConstantDeclaredEarlierInTheFile($codebase, $name, $constant_name, $file_path);
         }
 
-        return self::fileDeclaresClassConstant($defining_file, $name, $constant_name);
+        return self::fileDeclaresClassConstant($codebase, $defining_file, $name, $constant_name);
     }
 
     /**
@@ -650,106 +645,80 @@ final class ExpressionResolver
     }
 
     /**
-     * Whether the declaration of the class-like in the file declares the constant or enum case: null when the file has
-     * no such declaration, or when the class-like extends, implements or uses another that may declare it
+     * Whether the declarations of the class-like in the file declare the constant or enum case: null when the file has
+     * no such declaration, when its declarations disagree, or when one extends, implements or uses another that may
+     * declare it
      */
-    private static function fileDeclaresClassConstant(string $file_path, string $name, string $constant_name): ?bool
-    {
+    private static function fileDeclaresClassConstant(
+        Codebase $codebase,
+        string $file_path,
+        string $name,
+        string $constant_name,
+    ): ?bool {
         $contents = @file_get_contents($file_path);
 
         if ($contents === false) {
             return null;
         }
 
-        $short_name = strtolower(($pos = strrpos($name, '\\')) === false ? $name : substr($name, $pos + 1));
+        $stmts = StatementsProvider::parseStatements($contents, $codebase->analysis_php_version_id);
 
-        $declaration_tokens = [T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM];
+        $node_finder = new PhpParser\NodeFinder();
+        $declares = null;
 
-        $previous = null;
-        $in_declaration = false;
-        $may_inherit = false;
-        $depth = null;
-        $in_constant_statement = false;
-        // the parentheses and brackets open in a value of the body (`const A = [B, C];`)
-        $nesting = 0;
-        // in a `const` or `case` statement of the body, where the name of a constant or case comes
-        $declares = false;
-        // the last identifier there: a typed constant (`const string A = ...`) has its type before the name
-        $declared_name = null;
+        foreach ($stmts as $stmt) {
+            $namespace = '';
 
-        foreach (token_get_all($contents) as $token) {
-            if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
-                continue;
+            if ($stmt instanceof Stmt\Namespace_) {
+                $namespace = $stmt->name !== null ? $stmt->name->toString() . '\\' : '';
+                $namespace_stmts = $stmt->stmts;
+            } else {
+                $namespace_stmts = [$stmt];
             }
 
-            $token_id = is_array($token) ? $token[0] : $token;
-
-            if ($depth === null) {
-                if ($in_declaration) {
-                    if ($token_id === T_EXTENDS || $token_id === T_IMPLEMENTS) {
-                        $may_inherit = true;
-                    } elseif ($token_id === '{') {
-                        $depth = 1;
-                    }
-                } elseif ($previous !== null
-                    && in_array($previous, $declaration_tokens, true)
-                    && $token_id === T_STRING
-                    && is_array($token)
-                    && strtolower($token[1]) === $short_name
+            foreach ($node_finder->findInstanceOf($namespace_stmts, Stmt\ClassLike::class) as $class_like) {
+                if ($class_like->name === null
+                    || strtolower($namespace . $class_like->name->name) !== strtolower($name)
                 ) {
-                    $in_declaration = true;
+                    continue;
                 }
 
-                // `Foo::class` and `new class` are not declarations
-                $previous = in_array($token_id, $declaration_tokens, true)
-                    && $previous !== T_DOUBLE_COLON
-                    && $previous !== T_NEW
-                    ? $token_id
-                    : ($token_id === T_DOUBLE_COLON || $token_id === T_NEW ? $token_id : null);
+                $declaration_declares = self::classLikeDeclaresClassConstant($class_like, $constant_name);
 
-                continue;
-            }
-
-            if ($token_id === '{' || $token_id === T_CURLY_OPEN || $token_id === T_DOLLAR_OPEN_CURLY_BRACES) {
-                $depth++;
-            } elseif ($token_id === '}') {
-                $depth--;
-
-                if ($depth === 0) {
-                    return $may_inherit ? null : false;
+                if ($declaration_declares === null || ($declares !== null && $declares !== $declaration_declares)) {
+                    return null;
                 }
-            } elseif ($depth === 1) {
-                if ($token_id === '(' || $token_id === '[') {
-                    $nesting++;
-                } elseif ($token_id === ')' || $token_id === ']') {
-                    $nesting--;
-                } elseif ($token_id === T_CONST || $token_id === T_CASE) {
-                    $in_constant_statement = $token_id === T_CONST;
-                    $declares = true;
-                    $declared_name = null;
-                } elseif ($token_id === T_USE) {
-                    $may_inherit = true;
-                } elseif ($token_id === '=' || $token_id === ';') {
-                    if ($declares && $declared_name === $constant_name) {
-                        return true;
-                    }
 
-                    if ($token_id === ';') {
-                        $in_constant_statement = false;
-                    }
-
-                    $declares = false;
-                } elseif ($token_id === ',' && $in_constant_statement && $nesting === 0) {
-                    // the next constant of `const A = 1, B = 2;`
-                    $declares = true;
-                    $declared_name = null;
-                } elseif ($declares && is_array($token)) {
-                    $declared_name = $token[1];
-                }
+                $declares = $declaration_declares;
             }
         }
 
-        return null;
+        return $declares;
+    }
+
+    private static function classLikeDeclaresClassConstant(
+        Stmt\ClassLike $class_like,
+        string $constant_name,
+    ): ?bool {
+        foreach ($class_like->stmts as $class_stmt) {
+            if ($class_stmt instanceof Stmt\ClassConst) {
+                foreach ($class_stmt->consts as $const) {
+                    if ($const->name->name === $constant_name) {
+                        return true;
+                    }
+                }
+            } elseif ($class_stmt instanceof Stmt\EnumCase && $class_stmt->name->name === $constant_name) {
+                return true;
+            }
+        }
+
+        $may_inherit = $class_like->getTraitUses() !== []
+            || ($class_like instanceof Stmt\Class_
+                && ($class_like->extends !== null || $class_like->implements !== []))
+            || ($class_like instanceof Stmt\Interface_ && $class_like->extends !== [])
+            || ($class_like instanceof Stmt\Enum_ && $class_like->implements !== []);
+
+        return $may_inherit ? null : false;
     }
 
     /**
