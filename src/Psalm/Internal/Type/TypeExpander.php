@@ -1180,6 +1180,7 @@ final class TypeExpander
         ) {
             $return_type = $return_type->setValueIsStatic($static_class_type, true, true);
         } elseif ($return_type->is_static
+            && !$return_type->is_static_resolved
             && is_string($static_class_type)
             && $final
             && (
@@ -1196,6 +1197,7 @@ final class TypeExpander
                 false,
             );
         } elseif ($return_type->is_static
+            && !$return_type->is_static_resolved
             && is_string($static_class_type)
             && $final
             && $self_class !== null

@@ -505,6 +505,54 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticOfTheCallerGivenToATemplateIsNotTheCalledClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    class Foo
+                    {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>|static
+                         */
+                        public static function wrap(mixed $value): Box|static { return new Box(); }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>
+                         */
+                        public static function box(mixed $value): Box { return new Box(); }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>|static
+                         */
+                        public function iwrap(mixed $value): Box|static { return new Box(); }
+
+                        public function test(Child $c): void
+                        {
+                            $a = FinalChild::wrap($this);
+                            /** @psalm-check-type-exact $a = Box<Foo&static>|FinalChild */
+                            $b = Child::wrap($this);
+                            /** @psalm-check-type-exact $b = Box<Foo&static>|Child */
+                            $d = FinalChild::box($this);
+                            /** @psalm-check-type-exact $d = Box<Foo&static> */
+                            $f = $c->iwrap($this);
+                            /** @psalm-check-type-exact $f = Box<Foo&static>|Child&static */
+                        }
+                    }
+
+                    class Child extends Foo {}
+
+                    final class FinalChild extends Foo {}',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'argumentAssigningNullToTheReceiverLeavesItNull' => [
                 'code' => '<?php
                     final class Box {
