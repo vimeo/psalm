@@ -27,6 +27,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -1779,7 +1780,10 @@ class Reconciler
 
                     $lookup_key = $lookup_keys[0];
 
-                    $atomic_types = $existing_keys[$base_key]->getAtomicTypes();
+                    $atomic_types = AtomicParts::splitIterables(
+                        $existing_keys[$base_key]->getAtomicTypes(),
+                        $codebase,
+                    );
 
                     $offset_is_set = true;
 
@@ -1789,7 +1793,10 @@ class Reconciler
 
 
                         if ($existing_key_type_part instanceof TTemplateParam) {
-                            $atomic_types = array_merge($atomic_types, $existing_key_type_part->as->getAtomicTypes());
+                            $atomic_types = array_merge(
+                                $atomic_types,
+                                AtomicParts::splitIterables($existing_key_type_part->as->getAtomicTypes(), $codebase),
+                            );
                             continue;
                         }
 
