@@ -22,6 +22,20 @@ final class ThisOutTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticSelfOutOfACallOnAnObjectIsItsClass' => [
+                'code' => '<?php
+                    class S {
+                        /** @psalm-self-out static */
+                        public function touch(): void {}
+                    }
+
+                    /** @var S */
+                    $s = null;
+                    $s->touch();',
+                'assertions' => [
+                    '$s===' => 'S',
+                ],
+            ],
             'fluentMethodReturnsTheThisOutType' => [
                 'code' => '<?php
                     /**

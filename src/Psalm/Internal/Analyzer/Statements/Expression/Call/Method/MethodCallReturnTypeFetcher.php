@@ -80,6 +80,18 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * Whether `static` in the signature of a method called on the receiver is the receiver's own class: the receiver
+     * isn't late static itself (`$e`, unlike `$this`), or it can only be its final class
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function bindsStaticToReceiverClass(Codebase $codebase, ?Atomic $static_type): bool
+    {
+        return $static_type instanceof TNamedObject
+            && (!$static_type->is_static || self::isFinalReceiver($codebase, $static_type));
+    }
+
+    /**
      * @param  TNamedObject|TTemplateParam|null  $static_type
      * @param list<PhpParser\Node\Arg> $args
      */
@@ -106,7 +118,7 @@ final class MethodCallReturnTypeFetcher
 
         $class_storage = $codebase->methods->getClassLikeStorageForMethod($method_id);
         $method_storage = ($class_storage->methods[$method_id->method_name] ?? null);
-        $final_receiver = self::isFinalReceiver($codebase, $static_type);
+        $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
 
         if ($stmt->isFirstClassCallable()) {
             if ($method_storage) {

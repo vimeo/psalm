@@ -79,7 +79,16 @@ final class MissingMethodCallHandler
 
         if ($resolved_storage->return_type !== null) {
             $resolved_storage->return_type = $resolve_return_type
-                ? $expand($resolved_storage->return_type)
+                ? TypeExpander::expandUnion(
+                    $codebase,
+                    $resolved_storage->return_type,
+                    $defining_class_storage->name,
+                    $static_type,
+                    $defining_class_storage->parent_class,
+                    true,
+                    false,
+                    $final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
+                )
                 : self::expandConditionsOfReturnType($resolved_storage->return_type, $expand);
         }
 
@@ -341,6 +350,9 @@ final class MissingMethodCallHandler
                     $defining_class_storage->name,
                     $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $fq_class_name,
                     $defining_class_storage->parent_class,
+                    true,
+                    false,
+                    MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
                 );
 
                 if ($all_intersection_return_type) {
@@ -813,7 +825,8 @@ final class MissingMethodCallHandler
                     $defining_class_storage->parent_class,
                     true,
                     false,
-                    $class_storage->final,
+                    $class_storage->final
+                        || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
                 );
 
                 $result->return_type = Type::combineUnionTypes($return_type_candidate, $result->return_type);
@@ -913,7 +926,7 @@ final class MissingMethodCallHandler
             $defining_class_storage->name,
             $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $method_id->fq_class_name,
             $defining_class_storage->parent_class,
-            $class_storage->final,
+            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
         );
     }
 

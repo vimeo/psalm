@@ -450,6 +450,24 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticReturnOfAMethodTagIsTheClassOfTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @method static magic()
+                     */
+                    class M {
+                        public function __call(string $name, array $args) {
+                            return $this;
+                        }
+                    }
+
+                    /** @var M */
+                    $m = null;
+                    $r = $m->magic();',
+                'assertions' => [
+                    '$r===' => 'M',
+                ],
+            ],
             'staticInTheParamsOfAStaticMethodTagOrOfAMixinMethodTag' => [
                 'code' => '<?php
                     /**

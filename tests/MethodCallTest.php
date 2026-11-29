@@ -3703,6 +3703,79 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticOfCallOnIntersectionIsTheReceiver' => [
+                'code' => '<?php
+                    interface Revisionable {}
+                    interface Translatable {
+                        /** @return static */
+                        public function getTranslation(string $l);
+                    }
+
+                    function f(Revisionable&Translatable $e): Revisionable&Translatable {
+                        return $e->getTranslation("fr");
+                    }
+
+                    /** @var Revisionable&Translatable */
+                    $e = null;
+                    $t = $e->getTranslation("fr");',
+                'assertions' => [
+                    '$t===' => 'Revisionable&Translatable',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOfCallOnObjectIsTheReceiverClass' => [
+                'code' => '<?php
+                    interface Translatable {
+                        /** @return static */
+                        public function getTranslation(string $l);
+                    }
+
+                    /** @var Translatable */
+                    $e = null;
+                    $t = $e->getTranslation("fr");',
+                'assertions' => [
+                    '$t===' => 'Translatable',
+                ],
+            ],
+            'staticOfCallOnObjectIsTheReceiverClassInCovariantPositions' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Box {}
+
+                    class Base {
+                        /** @return Box<static> */
+                        public function box() {
+                            throw new Exception();
+                        }
+
+                        /** @return list<static> */
+                        public function many() {
+                            throw new Exception();
+                        }
+
+                        public function fluent(): static {
+                            return $this;
+                        }
+                    }
+
+                    /** @var Base */
+                    $b = null;
+                    /** @var ?Base */
+                    $n = null;
+                    $box = $b->box();
+                    $many = $b->many();
+                    $closure = $b->fluent(...);
+                    $nullsafe = $n?->fluent();',
+                'assertions' => [
+                    '$box===' => 'Box<Base>',
+                    '$many===' => 'list<Base>',
+                    '$closure===' => 'Closure[impure]():Base',
+                    '$nullsafe===' => 'Base|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticIntersectionOnFinalReceiver' => [
                 'code' => '<?php
                     /** @template T */
@@ -4730,6 +4803,54 @@ final class MethodCallTest extends TestCase
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:29',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'staticOfCallOnAnotherObjectIsNotTheCallerStatic' => [
+                'code' => '<?php
+                    class Bag {
+                        public function fluent(): static {
+                            return $this;
+                        }
+
+                        public function copyOf(self $other): static {
+                            return $other->fluent();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfCallOnObjectStaysLateInAnInvariantTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    class Base {
+                        /** @return Box<static> */
+                        public function box() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return Box<Base> */
+                    function f(Base $b) {
+                        return $b->box();
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'staticOfCallOnObjectStaysLateInACallableParam' => [
+                'code' => '<?php
+                    class Base {
+                        /** @return callable(static): void */
+                        public function cb() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @return callable(Base): void */
+                    function f(Base $b) {
+                        return $b->cb();
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
             ],
             'staticOfThisNotReboundByCallOnTemplatedResult' => [
                 'code' => '<?php
