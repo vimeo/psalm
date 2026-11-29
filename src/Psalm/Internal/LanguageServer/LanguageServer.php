@@ -659,6 +659,20 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * Analyzes a file that waits for a debounced analysis right away, so that a request about it reads the analysis of
+     * its current contents. The other pending files keep their deadlines.
+     */
+    public function analyzePendingFile(string $file_path): void
+    {
+        if (!isset($this->pendingAnalysis[$file_path])) {
+            return;
+        }
+
+        $this->pendingAnalysis[$file_path]['deadline'] = 0.0;
+        $this->analyzePendingFiles();
+    }
+
+    /**
      * Adds the files to the pending analysis, due after the debounce of this event. Analysis blocks the event loop, so
      * the events that arrive meanwhile only update the pending files, and each file is analyzed once, at its latest
      * version. Each event only moves the deadline of its own files.
