@@ -19,6 +19,7 @@ use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
@@ -173,18 +174,8 @@ final class InternalCallMapHandlerTest extends TestCase
      * @var array<int|string, string|list<string>>
      */
     private static array $ignoredReturnTypeOnlyFunctions = [
-        'datetime::add' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::modify' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::createfromformat' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::createfromimmutable' => ['8.1'],
-        'datetime::createfrominterface' => ['8.1', '8.2', '8.3', '8.4', '8.5'],
-        'datetimeimmutable::createfrominterface' => ['8.1', '8.2', '8.3', '8.4', '8.5'],
-        'datetime::setdate' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::setisodate' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::settime' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::settimestamp' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::settimezone' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
-        'datetime::sub' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'], // DateTime does not contain static
+        // false|static: the false is not in the tentative return type DateTime
+        'datetime::modify' => ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6'],
     ];
 
     /**
@@ -764,17 +755,32 @@ final class InternalCallMapHandlerTest extends TestCase
 
         $this->assertNotEmpty($entryReturnType, 'CallMap entry has empty return type');
         if ($expectedType !== null) {
-            $this->assertTypeValidity($expectedType, $entryReturnType, 'Return');
+            $this->assertTypeValidity(
+                $expectedType,
+                $entryReturnType,
+                'Return',
+                $function instanceof ReflectionMethod ? $function->class : null,
+            );
         }
     }
 
     /**
      * Since string equality is too strict, we do some extra checking here
      */
-    private function assertTypeValidity(ReflectionType $reflected, string $specified, string $msgPrefix): void
-    {
+    private function assertTypeValidity(
+        ReflectionType $reflected,
+        string $specified,
+        string $msgPrefix,
+        ?string $className = null,
+    ): void {
         $expectedType = Reflection::getPsalmTypeFromReflectionType($reflected);
         $callMapType = Type::parseString($specified);
+
+        // `static` of a method is the class it is reflected in, or one extending it
+        if ($className !== null) {
+            $callMapType = TypeExpander::expandUnion(self::$codebase, $callMapType, $className, $className, null);
+            $expectedType = TypeExpander::expandUnion(self::$codebase, $expectedType, $className, $className, null);
+        }
 
         try {
             $this->assertTrue(UnionTypeComparator::isContainedBy(self::$codebase, $callMapType, $expectedType, false, false, null, false, false), "{$msgPrefix} type '{$specified}' is not contained by reflected type '{$reflected}'");
