@@ -984,13 +984,14 @@ final class MethodCallPurityAnalyzer
                     continue;
                 }
 
-                $visited[strtolower((string) $called_method_id)] = true;
-
                 try {
                     $called_storage = $codebase->methods->getStorage($called_method_id);
                 } catch (UnexpectedValueException) {
                     continue;
                 }
+
+                // only a method whose storage was read is done with
+                $visited[strtolower((string) $called_method_id)] = true;
 
                 foreach ($called_storage->this_property_mutations ?? [] as $name => $writes_property) {
                     $mutations[$name] = $writes_property || ($mutations[$name] ?? false);
