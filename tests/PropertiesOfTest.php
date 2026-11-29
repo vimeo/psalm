@@ -417,6 +417,43 @@ final class PropertiesOfTest extends TestCase
                 'ignored_issues' => ['UnusedProperty', 'PossiblyUnusedProperty'],
                 'php_version' => '8.1',
             ],
+            'propertiesOfAPropertyThatIsItselfPropertiesOf' => [
+                'code' => '<?php
+                    final class LoginInfo {
+                        public function __construct(public string $host) {}
+                    }
+
+                    final class ConnectInfo {
+                        /** @param properties-of<LoginInfo> $read */
+                        public function __construct(public array $read) {}
+                    }
+
+                    /** @param properties-of<ConnectInfo> $info */
+                    function getHost(array $info): string {
+                        return $info["read"]["host"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertiesOfClassesNamingEachOtherStopAtTheCycle' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var properties-of<B>|null */
+                        public ?array $b = null;
+                    }
+
+                    final class B {
+                        /** @var properties-of<A>|null */
+                        public ?array $a = null;
+                        public string $s = "";
+                    }
+
+                    /** @param properties-of<A> $a */
+                    function getS(array $a): string {
+                        return $a["b"]["s"] ?? "";
+                    }',
+            ],
         ];
     }
 
