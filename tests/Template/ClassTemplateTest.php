@@ -7,9 +7,13 @@ namespace Psalm\Tests\Template;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -17,6 +21,35 @@ final class ClassTemplateTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testCircularClassConstantAsATemplateDefaultIsReportedWhereItIsDeclared(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T of string = self::A */
+                final class C {
+                    public const A = self::A;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                ['InvalidDocblock', 2],
+                ['CircularReference', 4],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     public function testImportAliasNamedLikeClassTemplateInDocblockMethodParamDefault(): void
     {
