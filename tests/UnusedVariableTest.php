@@ -72,6 +72,60 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'varAnnotationOnDestructuringNarrowsPreviousDefinition' => [
+                'code' => '<?php
+                    /** @param array{a: string|null} $arr */
+                    function c(array $arr, string $a): void {
+                        echo $a;
+                        /** @var string $a */
+                        ["a" => $a] = $arr;
+                        echo $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'varAnnotationOnDestructuringForeachNarrowsPreviousDefinition' => [
+                'code' => '<?php
+                    /** @param list<iterable<int, array<array-key, string|null>>> $sets */
+                    function d(array $sets): void {
+                        $a = "";
+                        echo $a;
+                        foreach ($sets as $rows) {
+                            /** @var string $a */
+                            foreach ($rows as ["a" => $a]) {
+                                echo $a;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'varAnnotationOnForeachDefinesPossiblyUndefinedVariable' => [
+                'code' => '<?php
+                    function p(string $s): void {
+                        if (rand(0, 1)) {
+                            $prev = $s;
+                        }
+                        /** @var string $prev */
+                        foreach ([1, 2] as $x) {
+                            echo $prev . $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'varAnnotationOnPossiblyUndefinedVariableIsNotUnnecessary' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        if (rand(0, 1)) {
+                            $a = $s;
+                        }
+                        /** @var string $a */
+                        echo $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {

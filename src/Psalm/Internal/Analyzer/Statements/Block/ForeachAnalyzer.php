@@ -272,6 +272,11 @@ final class ForeachAnalyzer
                     && $type_location
                     && !$var_comment->from_phpstan
                     && isset($context->vars_in_scope[$var_comment->var_id])
+                    // a possibly undefined variable is defined by the annotation
+                    && !$context->vars_in_scope[$var_comment->var_id]->possibly_undefined
+                    // a destructuring foreach overwrites the variable, so the @var narrows the earlier type
+                    && !($stmt->valueVar instanceof PhpParser\Node\Expr\List_
+                        || $stmt->valueVar instanceof PhpParser\Node\Expr\Array_)
                     && $context->vars_in_scope[$var_comment->var_id]->getId() === $comment_type->getId()
                     && !$comment_type->isMixed(true)
                 ) {
