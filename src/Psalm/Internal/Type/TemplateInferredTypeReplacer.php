@@ -751,7 +751,9 @@ final class TemplateInferredTypeReplacer
             $is_decidable = true;
 
             $l = $template_type->getAtomicTypes();
-            foreach (isset($l['mixed']) ? [$l['mixed']] : $l as $candidate_atomic_type) {
+            $candidates = array_values(isset($l['mixed']) ? [$l['mixed']] : $l);
+
+            while (($candidate_atomic_type = array_shift($candidates)) !== null) {
                 $candidate = new Union([$candidate_atomic_type]);
                 $comparison_result = new TypeComparisonResult();
                 if (UnionTypeComparator::isOfConditionalType(
@@ -761,6 +763,24 @@ final class TemplateInferredTypeReplacer
                     $comparison_result,
                 )) {
                     $matching_if_types[] = $candidate_atomic_type;
+
+                    continue;
+                }
+
+                // an iterable not of the condition as a whole is an array or a Traversable, each of which may be
+                if ($candidate_atomic_type instanceof TIterable
+                    && !$candidate_atomic_type->extra_types
+                    && !$conditional_type->isNever()
+                ) {
+                    [$key_type, $value_type] = $candidate_atomic_type->type_params;
+
+                    $candidates[] = new TArray([
+                        UnionTypeComparator::isContainedBy($codebase, $key_type, Type::getArrayKey())
+                            ? $key_type
+                            : Type::getArrayKey(),
+                        $value_type,
+                    ]);
+                    $candidates[] = new TGenericObject('Traversable', $candidate_atomic_type->type_params);
 
                     continue;
                 }
