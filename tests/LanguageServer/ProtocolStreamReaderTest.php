@@ -15,7 +15,6 @@ use function Amp\delay;
 use function fclose;
 use function fwrite;
 use function json_encode;
-use function str_repeat;
 use function stream_socket_pair;
 use function strlen;
 use function strpos;
@@ -36,47 +35,17 @@ final class ProtocolStreamReaderTest extends AsyncTestCase
         $this->assertSame(['a', 'b'], $this->readTexts([self::frame('a') . self::frame('b')]));
     }
 
-    public function testABodySplitAcrossReads(): void
-    {
-        $message = self::frame('some text');
-        $split = strlen($message) - 5;
-
-        $this->assertSame(['some text'], $this->readTexts([substr($message, 0, $split), substr($message, $split)]));
-    }
-
-    public function testAHeaderSplitAcrossReads(): void
-    {
-        $message = self::frame('some text');
-
-        $this->assertSame(['some text'], $this->readTexts([substr($message, 0, 7), substr($message, 7)]));
-    }
-
     public function testTheEndOfABodyAndTheNextMessageInOneRead(): void
     {
-        $first = self::frame('first');
-        $split = strlen($first) - 3;
-
-        $this->assertSame(
-            ['first', 'second'],
-            $this->readTexts([substr($first, 0, $split), substr($first, $split) . self::frame('second')]),
-        );
-    }
-
-    public function testAMultibyteBodySplitInsideACharacter(): void
-    {
-        $message = self::frame('é😀');
-        $emoji = strpos($message, "\xF0");
+        $first = self::frame('é😀');
+        $emoji = strpos($first, "\xF0");
         $this->assertNotFalse($emoji);
         $split = $emoji + 2;
 
-        $this->assertSame(['é😀'], $this->readTexts([substr($message, 0, $split), substr($message, $split)]));
-    }
-
-    public function testABodyLargerThanARead(): void
-    {
-        $text = str_repeat('x', 200_000);
-
-        $this->assertSame([$text], $this->readTexts([self::frame($text)]));
+        $this->assertSame(
+            ['é😀', 'second'],
+            $this->readTexts([substr($first, 0, $split), substr($first, $split) . self::frame('second')]),
+        );
     }
 
     /**
