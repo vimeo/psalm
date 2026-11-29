@@ -1931,6 +1931,21 @@ final class AssertionReconciler extends Reconciler
             return null;
         }
 
+        // a subclass of a generic class is the subclass with the type arguments the class has
+        // (`Success<T>` for a `Result<T, E>` whose subclass `Success<T>` extends `Result<T, never>`)
+        if ($type_1_atomic instanceof TGenericObject
+            && !$type_2_atomic instanceof TGenericObject
+            && $type_1_atomic->extra_types === []
+            && $type_2_atomic->extra_types === []
+            && $codebase->classOrInterfaceExists($type_2_atomic->value)
+            && $codebase->classExtendsOrImplements($type_2_atomic->value, $type_1_atomic->value)
+            && ($inferred = self::inferTemplateParamsFromParent($codebase, $type_2_atomic, $type_1_atomic))
+                instanceof TGenericObject
+            && AtomicTypeComparator::isContainedBy($codebase, $inferred, $type_1_atomic)
+        ) {
+            return $inferred;
+        }
+
         if (($codebase->interfaceExists($type_1_atomic->value)
                 || $codebase->interfaceExists($type_2_atomic->value))
             && self::canBeIntersected($codebase, $type_1_atomic, $type_2_atomic)

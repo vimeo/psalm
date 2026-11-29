@@ -111,6 +111,52 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
+                'code' => '<?php
+                    /**
+                     * @template TSuccess
+                     * @template TError
+                     */
+                    abstract class Result {
+                        /** @return TSuccess|TError */
+                        abstract public function get(): mixed;
+                    }
+
+                    /**
+                     * @template TSuccess
+                     * @extends Result<TSuccess, never>
+                     */
+                    final class Success extends Result {
+                        /** @param TSuccess $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return TSuccess */
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template TSuccess
+                     * @template TError
+                     * @param Result<TSuccess, TError> $result
+                     * @return TSuccess
+                     */
+                    function expectSuccess(Result $result): mixed {
+                        assert($result instanceof Success);
+
+                        return $result->get();
+                    }
+
+                    /** @var Result<int, string> $r */
+                    $r = new Success(1);
+                    $value = expectSuccess($r);',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nonTemplatedParentMethodsImplementAnInterfaceOfTheChild' => [
                 'code' => '<?php
                     interface Entity {}
