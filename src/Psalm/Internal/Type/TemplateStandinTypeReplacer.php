@@ -621,6 +621,26 @@ final class TemplateStandinTypeReplacer
         $atomic_types = [];
 
         foreach ($matching_atomic_types as $matching_atomic_type) {
+            $bounds_before = null;
+
+            // a generic callable is given as the instance the parameter calls, which infers no template of its own
+            if (($matching_atomic_type instanceof TCallable || $matching_atomic_type instanceof TClosure)
+                && $matching_atomic_type->templates !== null
+                && ($atomic_type instanceof TCallable || $atomic_type instanceof TClosure)
+            ) {
+                if ($atomic_type->templates === null) {
+                    $matching_atomic_type = CallableTemplates::instantiateFor(
+                        $codebase,
+                        $matching_atomic_type,
+                        $atomic_type->params,
+                        $template_result,
+                    );
+                } else {
+                    $matching_atomic_type = self::getRigidInstance($codebase, $atomic_type, $matching_atomic_type);
+                    $bounds_before = [$template_result->lower_bounds, $template_result->upper_bounds];
+                }
+            }
+
             $replaced_atomic_type = $atomic_type->replaceTemplateTypesWithStandins(
                 $template_result,
                 $codebase,
@@ -633,6 +653,10 @@ final class TemplateStandinTypeReplacer
                 $add_lower_bound,
                 $depth + 1,
             );
+
+            if ($bounds_before !== null) {
+                self::forgetRigidBounds($template_result, ...$bounds_before);
+            }
 
             // not where another alternative stays in the union: what it holds is not given by the inferred template
             if ($was_single && $replaced_atomic_type !== $atomic_type && !$template_result->readonly) {
@@ -668,6 +692,84 @@ final class TemplateStandinTypeReplacer
         }
 
         return $atomic_types;
+    }
+
+    /**
+     * The instance of a generic callable given for a generic callable that a call of the expected callable calls,
+     * its templates and those of the expected callable held rigid, as no type of the call can name them: those of
+     * the callable given stand for the templates at their position, else for what the call infers of them
+     */
+    private static function getRigidInstance(
+        Codebase $codebase,
+        TCallable|TClosure $container,
+        TCallable|TClosure $input,
+    ): TCallable|TClosure {
+        $count = count($container->templates ?? []);
+        $names = CallableTemplates::getFreshNames([$container, $input], $count);
+
+        if ($count === count($input->templates ?? [])) {
+            return CallableTemplates::open($input, CallableTemplates::RIGID_OWNER, $names)[0];
+        }
+
+        [$opened_container] = CallableTemplates::open($container, CallableTemplates::RIGID_OWNER, $names);
+
+        return CallableTemplates::instantiateFor($codebase, $input, $opened_container->params);
+    }
+
+    /**
+     * Forgets the bounds that a generic callable given for one records in terms of a rigid template of a callable
+     * type, or of a template of the call: what the call infers can be neither
+     *
+     * @param array<string, array<string, non-empty-list<TemplateBound>>> $lower_bounds the bounds before
+     * @param array<string, array<string, TemplateBound>> $upper_bounds the bounds before
+     */
+    private static function forgetRigidBounds(
+        TemplateResult $template_result,
+        array $lower_bounds,
+        array $upper_bounds,
+    ): void {
+        foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $bounds) {
+                if (self::namesUninferableTemplate($template_result, $bounds)) {
+                    if (isset($lower_bounds[$template_name])) {
+                        $template_result->lower_bounds[$template_name] = $lower_bounds[$template_name];
+                    } else {
+                        unset($template_result->lower_bounds[$template_name]);
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        foreach ($template_result->upper_bounds as $template_name => $bounds_by_class) {
+            if (self::namesUninferableTemplate($template_result, $bounds_by_class)) {
+                if (isset($upper_bounds[$template_name])) {
+                    $template_result->upper_bounds[$template_name] = $upper_bounds[$template_name];
+                } else {
+                    unset($template_result->upper_bounds[$template_name]);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<TemplateBound> $bounds
+     * @psalm-mutation-free
+     */
+    private static function namesUninferableTemplate(TemplateResult $template_result, array $bounds): bool
+    {
+        foreach ($bounds as $bound) {
+            foreach ($bound->type->getTemplateTypes() as $template) {
+                if ($template->defining_class === CallableTemplates::RIGID_OWNER
+                    || isset($template_result->template_types[$template->param_name][$template->defining_class])
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

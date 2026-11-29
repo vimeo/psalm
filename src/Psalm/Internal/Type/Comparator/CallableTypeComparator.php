@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -82,6 +83,15 @@ final class CallableTypeComparator
             return true;
         }
         assert($input_type_part instanceof TClosure || $input_type_part instanceof TCallable);
+
+        if ($input_type_part->templates !== null || $container_type_part->templates !== null) {
+            return self::isGenericCallableContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $atomic_comparison_result,
+            );
+        }
 
         // a callable needing fewer capabilities fits where more are allowed, never the reverse
         if (!UnionTypeComparator::isContainedBy(
@@ -215,6 +225,147 @@ final class CallableTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether a callable fits where another is expected, when either declares templates. The templates of the
+     * expected callable are rigid: the callable given must work for any type they allow. Those of the callable
+     * given are inferred from what the expected one passes it.
+     */
+    private static function isGenericCallableContainedBy(
+        Codebase $codebase,
+        TClosure|TCallable $input_type_part,
+        TClosure|TCallable $container_type_part,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        // a call of the expected callable may leave out an optional parameter, which the callable given must allow
+        foreach ($container_type_part->params ?? [] as $offset => $container_param) {
+            $input_param = $input_type_part->params[$offset] ?? null;
+
+            if ($container_param->is_optional
+                && $input_param !== null
+                && !$input_param->is_optional
+                && !$input_param->is_variadic
+            ) {
+                return false;
+            }
+        }
+
+        if ($input_type_part->templates !== null
+            && $container_type_part->templates !== null
+            && ($input_type_part->getKey() === $container_type_part->getKey()
+                || self::isAlignedGenericCallableContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    $container_type_part,
+                    $atomic_comparison_result,
+                ))
+        ) {
+            return true;
+        }
+
+        if ($container_type_part->templates !== null) {
+            [$container_type_part] = CallableTemplates::open($container_type_part, CallableTemplates::RIGID_OWNER);
+        }
+
+        if ($input_type_part->templates !== null) {
+            // a call leaving out the optional arguments infers the templates from the others only
+            $required_params = [];
+
+            foreach ($container_type_part->params ?? [] as $container_param) {
+                if ($container_param->is_optional || $container_param->is_variadic) {
+                    break;
+                }
+
+                $required_params[] = $container_param;
+            }
+
+            if ($required_params !== $container_type_part->params
+                && !self::isContainedBy(
+                    $codebase,
+                    CallableTemplates::instantiateFor($codebase, $input_type_part, $required_params),
+                    $container_type_part,
+                    null,
+                )
+            ) {
+                return false;
+            }
+
+            $input_type_part = CallableTemplates::instantiateFor(
+                $codebase,
+                $input_type_part,
+                $container_type_part->params,
+            );
+        }
+
+        return self::isContainedBy($codebase, $input_type_part, $container_type_part, $atomic_comparison_result);
+    }
+
+    /**
+     * Whether a generic callable fits where one with as many templates is expected, each template standing for the
+     * template of the expected callable at its position: their bounds as broad, their defaults the same
+     *
+     * @param TClosure|TCallable $input_type_part
+     * @param TClosure|TCallable $container_type_part
+     */
+    private static function isAlignedGenericCallableContainedBy(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        Atomic $container_type_part,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        if (count($input_type_part->templates ?? []) !== count($container_type_part->templates ?? [])) {
+            return false;
+        }
+
+        $names = CallableTemplates::getFreshNames(
+            [$input_type_part, $container_type_part],
+            count($container_type_part->templates ?? []),
+        );
+
+        [$container, $container_templates, $container_defaults]
+            = CallableTemplates::open($container_type_part, CallableTemplates::RIGID_OWNER, $names);
+        [$input, $input_templates, $input_defaults]
+            = CallableTemplates::open($input_type_part, CallableTemplates::RIGID_OWNER, $names);
+
+        $input_param_templates = [];
+
+        // an optional parameter infers nothing of a call leaving it out
+        foreach ($input->params ?? [] as $param) {
+            if ($param->is_optional || $param->is_variadic) {
+                continue;
+            }
+
+            foreach ($param->type?->getTemplateTypes() ?? [] as $template) {
+                $input_param_templates[$template->param_name] = true;
+            }
+        }
+
+        foreach ($container_templates as $slot => $container_template) {
+            $container_default = $container_defaults[$slot] ?? null;
+            $input_default = $input_defaults[$slot] ?? null;
+            $input_template = $input_templates[$slot];
+
+            if (!UnionTypeComparator::isContainedBy($codebase, $container_template->as, $input_template->as)
+                || ($container_default ? CallableTemplates::getExactId($container_default) : null)
+                    !== ($input_default ? CallableTemplates::getExactId($input_default) : null)
+            ) {
+                return false;
+            }
+
+            // a template no argument infers is what it falls back to, which must be what the expected one gives
+            if (!isset($input_param_templates[$input_template->param_name])
+                && !UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_default ?? $input_template->as,
+                    $container_default ?? $container_template->as,
+                )
+            ) {
+                return false;
+            }
+        }
+
+        return self::isContainedBy($codebase, $input, $container, $atomic_comparison_result);
     }
 
     /**

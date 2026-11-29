@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Type;
@@ -190,7 +191,10 @@ final class UnionTypeComparator
 
             if ($input_type_part instanceof TArrayKey && $container_type->hasTemplate()) {
                 foreach ($container_type->getTemplateTypes() as $template_type) {
-                    if ($template_type->as->isArrayKey()) {
+                    // a rigid template of a callable type is no stand-in for its bound, see AtomicTypeComparator
+                    if ($template_type->as->isArrayKey()
+                        && $template_type->defining_class !== CallableTemplates::RIGID_OWNER
+                    ) {
                         continue 2;
                     }
                 }
@@ -574,7 +578,11 @@ final class UnionTypeComparator
         $parts = [];
 
         while ($input_part = array_shift($input_parts)) {
-            if ($input_part instanceof TTemplateParam && !$input_part->extra_types) {
+            // a rigid template of a callable type with no bound is no stand-in for mixed, see AtomicTypeComparator
+            if ($input_part instanceof TTemplateParam
+                && !$input_part->extra_types
+                && ($input_part->defining_class !== CallableTemplates::RIGID_OWNER || !$input_part->as->hasMixed())
+            ) {
                 $input_parts = [
                     ...$input_parts,
                     ...array_values(self::getTemplatePartsToCompare(
@@ -584,6 +592,17 @@ final class UnionTypeComparator
                         $union_comparison_result,
                     )),
                 ];
+                continue;
+            }
+
+            // an intersected one is contained by what contains its whole bound, else by what contains a type it is
+            // intersected with, see AtomicTypeComparator
+            if ($input_part instanceof TTemplateParam
+                && $input_part->extra_types
+                && $input_part->defining_class === CallableTemplates::RIGID_OWNER
+                && !$input_part->as->hasMixed()
+                && self::isContainedBy($codebase, $input_part->as, $container_type)
+            ) {
                 continue;
             }
 

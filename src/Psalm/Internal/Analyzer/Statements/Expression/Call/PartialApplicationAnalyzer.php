@@ -552,6 +552,11 @@ final class PartialApplicationAnalyzer
      */
     private static function hasTemplates(StatementsAnalyzer $statements_analyzer, TClosure $closure): bool
     {
+        // the binding of the parameters of a generic closure would keep no templates of it
+        if ($closure->templates !== null) {
+            return true;
+        }
+
         foreach ([...$closure->params ?? [], $closure] as $part) {
             $type = $part instanceof TClosure ? $part->return_type : $part->type;
 

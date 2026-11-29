@@ -98,7 +98,10 @@ final class HighOrderFunctionArgHandler
             }
 
             foreach ($container_type->getAtomicTypes() as $container_atomic) {
-                if (!$container_atomic instanceof TClosure && !$container_atomic instanceof TCallable) {
+                // a generic callable passes no type of its own: what it is called with is up to its caller
+                if ((!$container_atomic instanceof TClosure && !$container_atomic instanceof TCallable)
+                    || $container_atomic->templates !== null
+                ) {
                     continue;
                 }
 
