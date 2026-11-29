@@ -3515,6 +3515,16 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'typeAfterTheEllipsisOfAShapeIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    final class LocalizedStrings {
+                        /** @param array{"en-US": string, ...array<string, string>} $localized */
+                        public function __construct(public array $localized) {}
+                    }',
+                'error_message' => 'InvalidDocblock',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'pushWithFloatOrStringKey' => [
                 'code' => '<?php
                     /**

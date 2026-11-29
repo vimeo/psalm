@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use ArrayAccess;
 use Countable;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -287,49 +288,25 @@ final class TypeParseTest extends TestCase
         $this->assertSame('list{int, ...<string>}', Type::parseString('list{int, ...<string>}')->getId());
     }
 
-    public function testUnsealedArrayWithAGenericArrayAfterTheEllipsis(): void
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerTypeAfterTheEllipsisOfAShape(): iterable
     {
-        $this->assertSame(
-            'array{a: int, ...<string, string>}',
-            Type::parseString('array{a: int, ...array<string, string>}')->getId(),
-        );
+        yield 'generic array' => ['array{a: int, ...array<string, string>}'];
+        yield 'scalar' => ['array{a: int, ...int}'];
+        yield 'list in an array shape' => ['array{a: int, ...list<int>}'];
+        yield 'list in a list shape' => ['list{int, ...list<string>}'];
     }
 
-    public function testUnsealedArrayWithAListAfterTheEllipsisKeepsTheDefaultTail(): void
+    #[DataProvider('providerTypeAfterTheEllipsisOfAShape')]
+    public function testTypeAfterTheEllipsisOfAShapeIsRejected(string $type): void
     {
-        $this->assertSame(
-            'array{a: int, ...<array-key, mixed>}',
-            Type::parseString('array{a: int, ...list<int>}')->getId(),
-        );
-    }
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unexpected type after ...');
 
-    public function testUnsealedListWithAnArrayAfterTheEllipsisKeepsTheDefaultTail(): void
-    {
-        $this->assertSame(
-            'list{int, ...<mixed>}',
-            Type::parseString('list{int, ...array<int, string>}')->getId(),
-        );
-    }
-
-    public function testUnsealedArrayWithAGenericOfTheWrongParameterCountKeepsTheDefaultTail(): void
-    {
-        $this->assertSame(
-            'array{a: int, ...<array-key, mixed>}',
-            Type::parseString('array{a: int, ...array<string>}')->getId(),
-        );
-    }
-
-    public function testUnsealedListWithAGenericOfTheWrongParameterCountKeepsTheDefaultTail(): void
-    {
-        $this->assertSame(
-            'list{int, ...<mixed>}',
-            Type::parseString('list{int, ...list<int, string>}')->getId(),
-        );
-    }
-
-    public function testUnsealedListWithAListAfterTheEllipsis(): void
-    {
-        $this->assertSame('list{int, ...<string>}', Type::parseString('list{int, ...list<string>}')->getId());
+        Type::parseString($type);
     }
 
     public function testUnsealedListComplex(): void
