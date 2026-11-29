@@ -830,6 +830,16 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * The client cancels a request it no longer needs. Requests are answered synchronously, in the order they arrive,
+     * so the request was already answered when its cancellation is read.
+     *
+     * @psalm-capabilities read-props
+     */
+    public function cancelRequest(): void
+    {
+    }
+
+    /**
      * The shutdown request is sent from the client to the server. It asks the server to shut down, but to not exit
      * (otherwise the response might not be delivered correctly to the client). There is a separate exit notification
      * that asks the server to exit. Clients must not send any notifications other than exit or requests to a server to
