@@ -55,6 +55,13 @@ final class TraitTest extends TestCase
                 trait Inner { protected int $n = 1; }
                 trait Outer { use Inner; }
                 final class ThroughATrait { use Outer; protected string $n = 'x'; }
+                trait WithOne { protected int $d = 1; protected array $list = [1, 2]; protected $untyped; }
+                final class OtherValue { use WithOne; protected int $d = 2; }
+                final class OtherOrder { use WithOne; protected array $list = [2, 1]; }
+                final class NotNull { use WithOne; protected $untyped = 1; }
+                trait PrivateInt { private int $p = 1; }
+                trait PrivateString { private string $p = 'x'; }
+                final class TwoPrivate { use PrivateInt, PrivateString; }
                 PHP,
         );
 
@@ -78,6 +85,14 @@ final class TraitTest extends TestCase
                     . ' type',
                 'ThroughATrait and Inner define the same property ($n) in the composition of ThroughATrait, with a'
                     . ' different type',
+                'OtherValue and WithOne define the same property ($d) in the composition of OtherValue, with a'
+                    . ' different default value',
+                'OtherOrder and WithOne define the same property ($list) in the composition of OtherOrder, with a'
+                    . ' different default value',
+                'NotNull and WithOne define the same property ($untyped) in the composition of NotNull, with a'
+                    . ' different default value',
+                'PrivateInt and PrivateString define the same property ($p) in the composition of TwoPrivate, with'
+                    . ' a different type',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->message,
@@ -332,6 +347,11 @@ final class TraitTest extends TestCase
                         protected $documented = 1;
                         protected ?int $nullable = null;
                         protected int $same = 1;
+                        protected array $list = [1, "k" => "v"];
+                        protected int $constant = PHP_INT_SIZE;
+                        protected int $computed = 1 + 1;
+                        protected bool $bool = TRUE;
+                        protected float $float = 1;
                     }
 
                     final class C {
@@ -343,6 +363,11 @@ final class TraitTest extends TestCase
                         protected $documented = 1;
                         protected int|null $nullable = null;
                         protected int $same = 1;
+                        protected array $list = [1, "k" => "v"];
+                        protected int $constant = PHP_INT_SIZE;
+                        protected int $computed = 2;
+                        protected bool $bool = true;
+                        protected float $float = 1.0;
                         public function __construct(protected int $promoted = 5) {}
                     }
 
