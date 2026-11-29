@@ -22,6 +22,40 @@ final class ReadonlyPropertyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'readonlyPropertyRedeclaredWhereItIsAllowed' => [ // #7767
+                'code' => '<?php
+                    class A {
+                        private int $private = 1;
+                        /** @readonly */
+                        public int $documented = 1;
+
+                        public function __construct(private readonly int $privateReadonly) {}
+
+                        public function sum(): int {
+                            return $this->private + $this->privateReadonly;
+                        }
+                    }
+
+                    final class B extends A {
+                        public int $privateReadonly = 1;
+                        public int $documented = 2;
+
+                        public function __construct(public readonly int $private) {
+                            parent::__construct(1);
+                        }
+                    }
+
+                    class P {
+                        public function __construct(public readonly int $both) {}
+                    }
+
+                    final class Q extends P {
+                        public function __construct(public readonly int $both) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'promotedPropertyOfReadonlyClassSetInConstructorAndNormalClassUntouched' => [
                 'code' => '<?php
                     readonly class Service
@@ -260,6 +294,53 @@ final class ReadonlyPropertyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'readonlyPropertyRedeclaresANonReadonlyOne' => [ // #7767
+                'code' => '<?php
+                    class A {
+                        public int $prop = 1;
+                    }
+
+                    final class B extends A {
+                        public readonly int $prop;
+
+                        public function __construct() {
+                            $this->prop = 2;
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:45'
+                    . ' - Property B::$prop cannot redeclare the non-readonly property A::$prop as readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nonReadonlyPropertyRedeclaresAReadonlyOne' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public readonly int $prop) {}
+                    }
+
+                    final class B extends A {
+                        public function __construct(public int $prop) {}
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:64'
+                    . ' - Property B::$prop cannot redeclare the readonly property A::$prop as non-readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyWithOnlyADocblockType' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public readonly $foo;
+
+                        public function __construct() {
+                            $this->foo = "";
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:41'
+                    . ' - Readonly property A::$foo must have a type',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'readonlyAttributeOnAPromotedProperty' => [
                 'code' => '<?php
                     final class C {
