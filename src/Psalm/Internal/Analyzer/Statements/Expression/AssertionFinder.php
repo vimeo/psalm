@@ -1026,6 +1026,7 @@ final class AssertionFinder
         } elseif ($function_id === 'array_key_exists' || $function_id === 'key_exists') {
             return self::getArrayKeyExistsAssertions(
                 $expr,
+                $args,
                 $first_var_type,
                 $first_var_name,
                 $source,
@@ -1055,7 +1056,7 @@ final class AssertionFinder
         ) {
             return [
                 ...self::processCustomAssertion($expr, $this_class_name, $source),
-                ...self::getUrlStartAssertions($expr, $source, $this_class_name),
+                ...self::getUrlStartAssertions($args, $source, $this_class_name),
                 ...CanonicalPaths::getAssertions($source, $expr->getArgs(), false),
             ];
         } else {
@@ -3636,14 +3637,14 @@ final class AssertionFinder
     /**
      * A URL starting with a literal such as `https://` or `/` has a scheme the rest of it can't choose
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
     private static function getUrlStartAssertions(
-        PhpParser\Node\Expr\FuncCall $expr,
+        array $args,
         StatementsAnalyzer $source,
         ?string $this_class_name,
     ): array {
-        $args = $expr->getArgs();
         $haystack_arg = $args[0] ?? null;
         $needle_arg = $args[1] ?? null;
         $needle_type = $needle_arg ? $source->node_data->getType($needle_arg->value) : null;
@@ -4162,20 +4163,26 @@ final class AssertionFinder
     }
 
     /**
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
     private static function getArrayKeyExistsAssertions(
         PhpParser\Node\Expr\FuncCall $expr,
+        array $args,
         ?Union $first_var_type,
         ?string $first_var_name,
         FileSource $source,
         ?string $this_class_name,
         bool $check_literal_keys,
     ): array {
+        if (!isset($args[0], $args[1])) {
+            return [];
+        }
+
         if ($check_literal_keys
             && $first_var_type
             && $source instanceof StatementsAnalyzer
-            && ($second_var_type = $source->node_data->getType($expr->getArgs()[1]->value))
+            && ($second_var_type = $source->node_data->getType($args[1]->value))
         ) {
             ArrayFetchAnalyzer::validateArrayOffset(
                 $source,
@@ -4193,13 +4200,13 @@ final class AssertionFinder
         // a generic array may lack any of the keys its type lists, so a key it doesn't have may still be one of them
         $keys_may_be_missing = false;
 
-        if (isset($expr->getArgs()[0])
-            && isset($expr->getArgs()[1])
+        if (isset($args[0])
+            && isset($args[1])
             && $first_var_type
             && $first_var_name !== null
-            && !$expr->getArgs()[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
+            && !$args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
             && $source instanceof StatementsAnalyzer
-            && ($second_var_type = $source->node_data->getType($expr->getArgs()[1]->value))
+            && ($second_var_type = $source->node_data->getType($args[1]->value))
         ) {
             foreach ($second_var_type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TArray
@@ -4241,7 +4248,7 @@ final class AssertionFinder
             }
 
             $template_key_assertion = self::getKeyOfTemplateAssertion(
-                $expr->getArgs()[1]->value,
+                $args[1]->value,
                 $second_var_type,
                 $first_var_type,
                 $this_class_name,
@@ -4256,8 +4263,9 @@ final class AssertionFinder
         if ($literal_assertions && $first_var_name !== null && $safe_to_track_literals) {
             if (!$keys_may_be_missing) {
                 $if_types[$first_var_name] = [$literal_assertions];
-            } elseif ($source instanceof StatementsAnalyzer && ($array_arg = $expr->getArgs()[1] ?? null) !== null) {
+            } elseif ($source instanceof StatementsAnalyzer) {
                 // like in_array(), finding the key narrows it, but not finding it says nothing of it
+                $array_arg = $args[1];
                 $key_types = [];
 
                 foreach ($literal_assertions as $literal_assertion) {
@@ -4277,17 +4285,17 @@ final class AssertionFinder
                 }
             }
         } else {
-            $array_root = isset($expr->getArgs()[1]->value)
+            $array_root = isset($args[1]->value)
                 ? ExpressionIdentifier::getExtendedVarId(
-                    $expr->getArgs()[1]->value,
+                    $args[1]->value,
                     $this_class_name,
                     $source,
                 )
                 : null;
 
-            if ($array_root && isset($expr->getArgs()[0])) {
+            if ($array_root && isset($args[0])) {
                 if ($first_var_name === null) {
-                    $first_arg = $expr->getArgs()[0];
+                    $first_arg = $args[0];
 
                     if ($first_arg->value instanceof PhpParser\Node\Scalar\String_) {
                         $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($first_arg->value->value);
@@ -4299,14 +4307,14 @@ final class AssertionFinder
                     }
                 }
 
-                if ($expr->getArgs()[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                    && $expr->getArgs()[0]->value->name instanceof PhpParser\Node\Identifier
-                    && $expr->getArgs()[0]->value->name->name !== 'class'
+                if ($args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
+                    && $args[0]->value->name instanceof PhpParser\Node\Identifier
+                    && $args[0]->value->name->name !== 'class'
                 ) {
                     $const_type = null;
 
                     if ($source instanceof StatementsAnalyzer) {
-                        $const_type = $source->node_data->getType($expr->getArgs()[0]->value);
+                        $const_type = $source->node_data->getType($args[0]->value);
                     }
 
                     if ($const_type) {
@@ -4325,12 +4333,12 @@ final class AssertionFinder
                     } else {
                         $first_var_name = null;
                     }
-                } elseif (($expr->getArgs()[0]->value instanceof PhpParser\Node\Expr\Variable
-                        || $expr->getArgs()[0]->value instanceof PhpParser\Node\Expr\PropertyFetch
-                        || $expr->getArgs()[0]->value instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                } elseif (($args[0]->value instanceof PhpParser\Node\Expr\Variable
+                        || $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch
+                        || $args[0]->value instanceof PhpParser\Node\Expr\StaticPropertyFetch
                     )
                     && $source instanceof StatementsAnalyzer
-                    && ($first_var_type = $source->node_data->getType($expr->getArgs()[0]->value))
+                    && ($first_var_type = $source->node_data->getType($args[0]->value))
                 ) {
                     // only one key is known to exist: it is not any of the keys of a union
                     if ($first_var_type->isSingleStringLiteral()) {
@@ -4348,7 +4356,7 @@ final class AssertionFinder
 
                 if ($first_var_name !== null
                     && (!strpos($first_var_name, '->')
-                        || $expr->getArgs()[0]->value instanceof PhpParser\Node\Expr\PropertyFetch)
+                        || $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch)
                     && !strpos($first_var_name, '[')
                 ) {
                     $if_types[$array_root . '[' . $first_var_name . ']'] = [[new ArrayKeyExists()]];

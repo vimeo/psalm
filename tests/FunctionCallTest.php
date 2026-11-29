@@ -5069,6 +5069,24 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayKeyExistsWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int> $a
+                     * @return array{x: int, ...<string, int>}
+                     */
+                    function g(array $a): array {
+                        if (array_key_exists(array: $a, key: 'x')) {
+                            return $a;
+                        }
+                        return ['x' => 0];
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'customAssertionWithNamedArgumentsInAnotherOrder' => [
                 'code' => <<<'PHP'
                     <?php

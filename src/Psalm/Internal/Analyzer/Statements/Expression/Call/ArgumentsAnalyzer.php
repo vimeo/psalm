@@ -2445,7 +2445,8 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The arguments by the offset of the parameter each one is given to, by position or by name
+     * The arguments by the offset of the parameter each one is given to, by position or by name. A variadic parameter
+     * gets its first argument only.
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter> $function_params
