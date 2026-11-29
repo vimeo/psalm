@@ -45,6 +45,7 @@ use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedTrait;
 use Psalm\Issue\DuplicateEnumCaseValue;
+use Psalm\Issue\DuplicateProperty;
 use Psalm\Issue\ExtensionRequirementViolation;
 use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementationRequirementViolation;
@@ -112,6 +113,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -123,8 +125,10 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function preg_quote;
 use function preg_replace;
 use function reset;
+use function sort;
 use function str_replace;
 use function strpos;
 use function strtolower;
@@ -798,6 +802,136 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
     }
 
+    /**
+     * PHP refuses a class that declares a property one of its traits declares too, or that uses two traits declaring
+     * the same property, unless the declarations are the same
+     */
+    private static function checkPropertiesOfUsedTraits(Codebase $codebase, ClassLikeStorage $storage): void
+    {
+        if ($storage->is_trait || !$storage->user_defined || !$storage->used_traits || !$storage->location) {
+            return;
+        }
+
+        $declarations = [];
+
+        foreach ($storage->properties as $property_name => $property_storage) {
+            if (strtolower($storage->declaring_property_ids[$property_name] ?? '') === strtolower($storage->name)) {
+                $declarations[$property_name][$storage->name] = $property_storage;
+            }
+        }
+
+        foreach ($storage->used_traits as $trait_name) {
+            $trait_storage = $codebase->classlikes->getStorageFor($trait_name);
+
+            foreach ($trait_storage->declaring_property_ids ?? [] as $property_name => $declaring_trait_name) {
+                $declaring_trait_storage = $codebase->classlikes->getStorageFor($declaring_trait_name);
+
+                if (isset($declaring_trait_storage->properties[$property_name])) {
+                    $declarations[$property_name][$declaring_trait_storage->name]
+                        ??= $declaring_trait_storage->properties[$property_name];
+                }
+            }
+        }
+
+        foreach ($declarations as $property_name => $property_declarations) {
+            $first_name = array_key_first($property_declarations);
+            $first_declaration = $property_declarations[$first_name];
+            unset($property_declarations[$first_name]);
+
+            foreach ($property_declarations as $other_name => $other_declaration) {
+                $difference = self::getPropertyDeclarationDifference(
+                    $first_declaration,
+                    $first_name,
+                    $other_declaration,
+                    $other_name,
+                );
+
+                if ($difference === null) {
+                    continue;
+                }
+
+                IssueBuffer::maybeAdd(
+                    new DuplicateProperty(
+                        $first_name . ' and ' . $other_name . ' define the same property ($' . $property_name
+                            . ') in the composition of ' . $storage->name . ', with a different ' . $difference,
+                        $first_name === $storage->name && $first_declaration->location
+                            ? $first_declaration->location
+                            : $storage->location,
+                        $storage->name . '::$' . $property_name,
+                    ),
+                    $storage->suppressed_issues,
+                );
+
+                break;
+            }
+        }
+    }
+
+    /**
+     * What makes two declarations of a property differ for PHP, when a class is composed of both
+     *
+     * @psalm-mutation-free
+     */
+    private static function getPropertyDeclarationDifference(
+        PropertyStorage $first,
+        string $first_class_name,
+        PropertyStorage $second,
+        string $second_class_name,
+    ): ?string {
+        if ((bool) $first->is_static !== (bool) $second->is_static) {
+            return 'static modifier';
+        }
+
+        if ($first->visibility !== $second->visibility) {
+            return 'visibility';
+        }
+
+        if ($first->native_readonly !== $second->native_readonly) {
+            return 'readonly modifier';
+        }
+
+        if ($first->signature_type === null || $second->signature_type === null) {
+            // a default value of a property without a type is not compared: declaring none is declaring null
+            return $first->signature_type === $second->signature_type ? null : 'type';
+        }
+
+        // `self` is stored as the class or trait it is written in
+        if (!$first->signature_type->equals($second->signature_type)
+            && self::getSignatureTypeIdsWithSelf($first->signature_type, $first_class_name)
+                !== self::getSignatureTypeIdsWithSelf($second->signature_type, $second_class_name)
+        ) {
+            return 'type';
+        }
+
+        // the default value of the param is not one of the property it is promoted to
+        if (($first->has_default && !$first->is_promoted) !== ($second->has_default && !$second->is_promoted)) {
+            return 'default value';
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getSignatureTypeIdsWithSelf(Union $type, string $class_name): array
+    {
+        $ids = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $ids[] = (string) preg_replace(
+                '/(?<![\\\\\w])' . preg_quote($class_name, '/') . '(?![\\\\\w])/i',
+                'self',
+                $atomic_type->getId(),
+            );
+        }
+
+        sort($ids);
+
+        return $ids;
+    }
+
     public static function addContextProperties(
         StatementsSource $statements_source,
         ClassLikeStorage $storage,
@@ -807,6 +941,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         array $stmts = [],
     ): void {
         $codebase = $statements_source->getCodebase();
+
+        self::checkPropertiesOfUsedTraits($codebase, $storage);
 
         foreach ($storage->appearing_property_ids as $property_name => $appearing_property_id) {
             $property_class_name = $codebase->properties->getDeclaringClassForProperty(
