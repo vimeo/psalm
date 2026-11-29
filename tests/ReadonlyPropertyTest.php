@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +19,58 @@ final class ReadonlyPropertyTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testReadonlyPropertyWithoutANativeTypeIsReportedOnce(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final readonly class InAReadonlyClass {
+                    /** @var string */
+                    public $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }
+
+                final class Documented {
+                    /** @var string */
+                    public readonly $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }
+
+                final class Undocumented {
+                    public readonly $foo;
+
+                    public function __construct() {
+                        $this->foo = "";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'Properties of readonly classes must have a type',
+                'Readonly property Documented::$foo must have a type',
+                'Property Undocumented::$foo does not have a declared type - consider string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     /**
      * @psalm-pure

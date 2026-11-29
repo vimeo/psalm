@@ -833,10 +833,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            // without a docblock type either, the property is reported as missing a type already
+            // without a docblock type either, or in a readonly class, the property is reported as missing a type
+            // already
             if ($property_storage->native_readonly
                 && !$property_storage->signature_type
                 && $property_storage->type
+                && !$property_class_storage->readonly
                 && $property_storage->location
             ) {
                 IssueBuffer::maybeAdd(
