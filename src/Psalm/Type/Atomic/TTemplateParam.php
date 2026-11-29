@@ -6,12 +6,14 @@ namespace Psalm\Type\Atomic;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
 use function implode;
+use function str_starts_with;
 
 /**
  * denotes a template parameter that has been previously specified in a `@template` tag.
@@ -83,6 +85,13 @@ final class TTemplateParam extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
+        // a template of a callable type is declared by the callable it is in, which prints it
+        if (str_starts_with($this->defining_class, CallableTemplates::OWNER_PREFIX)) {
+            $name = CallableTemplates::getPrintedName($this->param_name, $this->defining_class);
+
+            return $exact ? $name . $this->getIntersectionTypesId($exact) : $name;
+        }
+
         if (!$exact) {
             return $this->param_name;
         }
@@ -136,7 +145,9 @@ final class TTemplateParam extends Atomic
             false,
         );
 
-        return $this->param_name . $intersection_types;
+        return (str_starts_with($this->defining_class, CallableTemplates::OWNER_PREFIX)
+            ? CallableTemplates::getPrintedName($this->param_name, $this->defining_class)
+            : $this->param_name) . $intersection_types;
     }
 
     /**

@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateBound;
@@ -39,7 +40,9 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
 use Psalm\Type\Atomic\TIntMask;
@@ -138,6 +141,30 @@ final class TypeChecker extends TypeVisitor
     /**
      * @return self::STOP_TRAVERSAL|self::DONT_TRAVERSE_CHILDREN|null
      */
+    /**
+     * Reports the defaults of the templates a callable declares that are outside their bounds, as for `@template`
+     */
+    private function checkCallableTemplateDefaults(TCallable|TClosure $callable): void
+    {
+        foreach ($callable->templates ?? [] as $template) {
+            if ($template->default === null
+                || $template->as->isMixed()
+                || UnionTypeComparator::isContainedBy($this->source->getCodebase(), $template->default, $template->as)
+            ) {
+                continue;
+            }
+
+            IssueBuffer::maybeAdd(
+                new InvalidDocblock(
+                    // the bound and default may use the templates before, which only the callable names
+                    'A default of ' . $callable->getId() . ' is not within the bound of its template',
+                    $this->code_location,
+                ),
+                $this->suppressed_issues,
+            );
+        }
+    }
+
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
@@ -149,6 +176,24 @@ final class TypeChecker extends TypeVisitor
             && (!array_key_exists($id = spl_object_id($type), $this->checked_positions)
                 || $this->checked_positions[$id] === [$this->position, $this->bound_position])
         ) {
+            return self::DONT_TRAVERSE_CHILDREN;
+        }
+
+        if (($type instanceof TCallable || $type instanceof TClosure) && $type->templates !== null) {
+            $this->checkCallableTemplateDefaults($type);
+
+            // the types in the callable are checked with names for its templates, which the issues print
+            [$opened, $template_params, $defaults] = CallableTemplates::open($type, CallableTemplates::OPEN_OWNER);
+            $this->traverse($opened);
+
+            foreach ([...$template_params, ...$defaults] as $template_type) {
+                if ($template_type instanceof TTemplateParam) {
+                    $this->traverse($template_type->as);
+                } elseif ($template_type !== null) {
+                    $this->traverse($template_type);
+                }
+            }
+
             return self::DONT_TRAVERSE_CHILDREN;
         }
 
