@@ -994,7 +994,29 @@ final class ArrayFetchAnalyzer
 
         $types = $array_type->getAtomicTypes();
         $changed = false;
-        foreach ($types as $type_string => $type) {
+
+        // the item read from an iterable is the one its array or its Traversable gives
+        $fetched_types = $types;
+
+        if (!$in_assignment) {
+            $fetched_types = [];
+
+            // a template is read as its bound below, an iterable one too
+            $read_types = array_map(
+                static fn(Atomic $type): Atomic => $type instanceof TTemplateParam
+                    && $type->as->isSingleAtomic()
+                    && $type->as->getSingleAtomic() instanceof TIterable
+                        ? $type->as->getSingleAtomic()
+                        : $type,
+                $types,
+            );
+
+            foreach (AtomicParts::splitIterables($read_types, $codebase) as $type) {
+                $fetched_types[$type->getKey()] = $type;
+            }
+        }
+
+        foreach ($fetched_types as $type_string => $type) {
             $original_type_real = $type;
             $original_type = $type;
 
@@ -1075,29 +1097,6 @@ final class ArrayFetchAnalyzer
 
                 $type = $type->as->getSingleAtomic();
                 $original_type = $type;
-            }
-
-            // the item read from an iterable is the one its array or its Traversable gives
-            if ($type instanceof TIterable && !$in_assignment) {
-                $iterable_parts_type = new Union(AtomicParts::splitIterable($type, $codebase));
-                $iterable_offset_type = $offset_type->freeze();
-
-                $array_access_type = Type::combineUnionTypes(
-                    $array_access_type,
-                    self::getArrayAccessTypeGivenOffset(
-                        $statements_analyzer,
-                        $stmt,
-                        $iterable_parts_type,
-                        $iterable_offset_type,
-                        false,
-                        $extended_var_id,
-                        $context,
-                    ),
-                );
-
-                $has_valid_expected_offset = true;
-
-                continue;
             }
 
             if ($type instanceof TNull) {

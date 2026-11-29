@@ -4477,12 +4477,21 @@ final class ArrayAccessTest extends TestCase
             ],
             'issetOffsetNarrowsIterableToItsArray' => [
                 'code' => '<?php
-                    /** @var string|iterable<int, int> $b */
+                    /** @var iterable<int, int> $b */
                     if (isset($b[0])) {
                         $c = $b;
                     }',
-                'assertions' => ['$c===' => 'array{0: int|string, ...<int, int>}|non-empty-string'],
+                'assertions' => ['$c===' => 'array{0: int, ...<int, int>}'],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyUndefinedGlobalVariable'],
+            ],
+            'issetOffsetOfStringOrIterableIsValidForTheString' => [
+                'code' => '<?php
+                    /** @param string|iterable<string, int> $b */
+                    function f($b): bool {
+                        return isset($b[0]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
             'issetStringOffsetOfIterableIsItsValue' => [
                 'code' => '<?php
@@ -4503,6 +4512,43 @@ final class ArrayAccessTest extends TestCase
                         return $b[0];
                     }',
                 'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): ?int {
+                        return $b[0] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'issetOffsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): int {
+                        if (isset($b[0])) {
+                            return $b[0];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'destructuredIterableGivesItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    [$a] = $b;
+
+                    foreach ([$b] as [$c]) {}',
+                'assertions' => ['$a===' => 'int', '$c===' => 'int'],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
         ];

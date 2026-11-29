@@ -192,6 +192,27 @@ final class AtomicParts
     }
 
     /**
+     * The types, with each iterable replaced by the array and the Traversable it may be
+     *
+     * @param non-empty-array<Atomic> $types
+     * @return non-empty-list<Atomic>
+     */
+    public static function splitIterables(array $types, Codebase $codebase): array
+    {
+        $split_types = [];
+
+        foreach ($types as $type) {
+            if ($type instanceof TIterable) {
+                $split_types = [...$split_types, ...self::splitIterable($type, $codebase)];
+            } else {
+                $split_types[] = $type;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
      * The array and the Traversable an iterable may be
      *
      * @return non-empty-list<Atomic>
