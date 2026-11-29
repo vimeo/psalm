@@ -405,14 +405,6 @@ final class TypeExpander
                         $new_as_type->defining_class,
                         $return_type->from_docblock,
                     );
-                } elseif ($bound instanceof TObject) {
-                    $return_type = new TTemplateParamClass(
-                        $new_as_type->param_name,
-                        'object',
-                        null,
-                        $new_as_type->defining_class,
-                        $return_type->from_docblock,
-                    );
                 }
             }
         } elseif ($return_type instanceof TUnknownClassString
