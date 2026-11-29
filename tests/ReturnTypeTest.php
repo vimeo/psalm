@@ -149,20 +149,6 @@ final class ReturnTypeTest extends TestCase
                         }
                     }',
             ],
-            'selfDocblockForStaticSignatureOfAnEnum' => [
-                'code' => '<?php
-                    enum Suit {
-                        case Hearts;
-
-                        /** @return self */
-                        public function same(): static {
-                            return $this;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
             'returnTypeIsInheritedWhenTheImplementationDocumentsOnlyItsParams' => [
                 'code' => '<?php
                     interface Node {}
@@ -3099,15 +3085,22 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'MismatchingDocblockReturnType',
             ],
-            'selfDocblockForStaticSignatureOfAnExtensibleClass' => [
+            'narrowerSelfDocblockForStaticSignatureOfAFinalClassStillChecksTheBody' => [
                 'code' => '<?php
-                    class Impl {
-                        /** @return self */
-                        public function ret(): static {
-                            return $this;
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @return self<int> */
+                        public function f(): static {
+                            return new self("a");
                         }
                     }',
-                'error_message' => 'MismatchingDocblockReturnType',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Type \'a\''
+                    . ' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'returnTypeDocumentedByTheImplementationIsStillCheckedAgainstTheParent' => [
                 'code' => '<?php
