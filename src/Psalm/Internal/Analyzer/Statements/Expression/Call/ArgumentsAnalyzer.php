@@ -754,8 +754,8 @@ final class ArgumentsAnalyzer
             ))
         ) {
             // the callback receives the value, then the key; a value it takes by reference may be given any type
-            $by_ref_value = $arg->value instanceof PhpParser\Node\FunctionLike
-                && ($arg->value->getParams()[0]->byRef ?? false);
+            $callback_params = $arg->value instanceof PhpParser\Node\FunctionLike ? $arg->value->getParams() : [];
+            $by_ref_value = isset($callback_params[0]) && $callback_params[0]->byRef;
             $value_type = $by_ref_value ? Type::getMixed() : $element_types[1];
 
             $replaced_type = new Union([

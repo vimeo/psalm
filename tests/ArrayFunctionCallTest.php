@@ -5597,6 +5597,20 @@ final class ArrayFunctionCallTest extends TestCase
                         return $total;
                     }',
             ],
+            'arrayWalkWithAClosureTakingNoParameter' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): int {
+                        $calls = 0;
+
+                        array_walk($array, function () use (&$calls): void {
+                            $calls++;
+                        });
+                        array_walk($array, static fn(): string => "x");
+
+                        return $calls;
+                    }',
+            ],
             'arrayWalkLeavesAnUntypedParameterTakenByReferenceMixed' => [
                 'code' => '<?php
                     /**
