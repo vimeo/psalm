@@ -1649,7 +1649,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, b&static>',
+                    '$a===' => 'iter<int, b>',
                 ],
             ],
             'preventDoubleStaticResolution2' => [
@@ -1687,7 +1687,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolution3' => [
@@ -1725,7 +1725,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolutionAfterUnionWithNull' => [

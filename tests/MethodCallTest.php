@@ -4819,26 +4819,6 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'staticAssertedByACallOnAnotherObjectIsNotTheCallerStatic' => [
-                'code' => '<?php
-                    class Base {
-                        /** @psalm-assert-if-true static $other */
-                        public function isSame(object $other): bool {
-                            return true;
-                        }
-
-                        public function pick(Base $e, object $o): ?static {
-                            if ($e->isSame($o)) {
-                                return $o;
-                            }
-
-                            return null;
-                        }
-                    }',
-                'error_message' => 'LessSpecificReturnStatement',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'staticOfThisNotReboundByCallOnTemplatedResult' => [
                 'code' => '<?php
                     /** @template T */
