@@ -772,15 +772,7 @@ final class TemplateInferredTypeReplacer
                     && !$candidate_atomic_type->extra_types
                     && !$conditional_type->isNever()
                 ) {
-                    [$key_type, $value_type] = $candidate_atomic_type->type_params;
-
-                    $candidates[] = new TArray([
-                        UnionTypeComparator::isContainedBy($codebase, $key_type, Type::getArrayKey())
-                            ? $key_type
-                            : Type::getArrayKey(),
-                        $value_type,
-                    ]);
-                    $candidates[] = new TGenericObject('Traversable', $candidate_atomic_type->type_params);
+                    $candidates = [...$candidates, ...AtomicParts::splitIterable($candidate_atomic_type, $codebase)];
 
                     continue;
                 }

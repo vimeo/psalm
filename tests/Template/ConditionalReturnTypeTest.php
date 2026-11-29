@@ -3263,6 +3263,23 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'iterableArgumentWhoseKeysCantBeArrayKeysIsOnlyTheEmptyArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is non-empty-array ? "ne" : "other")
+                     */
+                    function nonEmptyOr(mixed $x): string { throw new Exception(); }
+                    /** @return iterable<object, string> */
+                    function source(): iterable { return []; }
+                    $value = nonEmptyOr(source());
+                    PHP,
+                'assertions' => ['$value===' => "'other'"],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'iterableArgumentOfAnArrayConditionalIsATraversableInTheElseBranch' => [
                 'code' => <<<'PHP'
                     <?php
