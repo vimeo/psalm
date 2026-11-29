@@ -2453,6 +2453,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $statements_analyzer,
                 $codebase,
             ),
+            $first_arg->value,
             $context,
             $first_arg_value_id,
         );

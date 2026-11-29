@@ -23,6 +23,29 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'offsetOfAMixedVariableInAnAndConditionOfAWhileOrAssertNarrowsItAsInAnIf' => [
+                'code' => '<?php
+                    function g(mixed $x): bool {
+                        return true;
+                    }
+
+                    function f(mixed $p, mixed $q, mixed $r): void {
+                        if (!empty($p["a"]) && rand(0, 1)) {
+                            g($p["b"]);
+                        }
+
+                        while (!empty($q["a"]) && rand(0, 1)) {
+                            g($q["b"]);
+                            break;
+                        }
+
+                        assert(!empty($r["a"]) && rand(0, 1));
+                        g($r["b"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfAVariableTheConditionAlsoNarrowsIsKnownInAWhileAndAndAssert' => [
                 'code' => '<?php
                     function g(mixed $x): bool {
@@ -945,19 +968,6 @@ final class EmptyTest extends TestCase
                         }
                     }',
                 'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:31 - Cannot access array value on mixed variable $p',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'nonEmptyOffsetInTheLeftOperandOfAndLeavesAMixedVariableMixed' => [
-                'code' => '<?php
-                    function g(mixed $x): bool {
-                        return true;
-                    }
-
-                    function f(mixed $p): void {
-                        $_ = !empty($p["a"]) && g($p["b"]);
-                    }',
-                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:51 - Cannot access array value on mixed variable $p',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

@@ -87,17 +87,13 @@ final class AndAnalyzer
 
         $left_cond_id = spl_object_id($stmt->left);
 
-        $left_clauses = FormulaGenerator::forgetItemsOfMixedVarsOf(
-            FormulaGenerator::getFormula(
-                $left_cond_id,
-                $left_cond_id,
-                $stmt->left,
-                $context->self,
-                $statements_analyzer,
-                $codebase,
-            ),
-            $context,
+        $left_clauses = FormulaGenerator::getFormula(
             $left_cond_id,
+            $left_cond_id,
+            $stmt->left,
+            $context->self,
+            $statements_analyzer,
+            $codebase,
         );
 
         foreach ($left_context->vars_in_scope as $var_id => $type) {
