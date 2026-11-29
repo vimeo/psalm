@@ -2425,71 +2425,46 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The arguments of a call to a function of the call map, by the offset of the parameter each one is given to, so
-     * that named arguments in another order are found where positional code looks for them. Null when an argument is
-     * unpacked next to a named one, or names no parameter.
+     * The arguments of a call to a function of the call map by the offset of their parameter, so that code reading
+     * them by position also finds named arguments given in another order
      *
      * @param array<int, PhpParser\Node\Arg> $args
-     * @return array<int, PhpParser\Node\Arg>|null
+     * @return array<int, PhpParser\Node\Arg>
      */
-    public static function getCallMapArgsByOffset(string $function_id, array $args): ?array
+    public static function getCallMapArgs(string $function_id, array $args): array
     {
         if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
             return $args;
         }
 
         $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
-        $params = $callables[0]->params ?? null;
 
-        if ($params === null) {
-            return null;
-        }
-
-        return self::getArgsByParamOffset(
-            $args,
-            array_map(static fn(FunctionLikeParameter $param): string => $param->name, $params),
-        );
+        return $callables !== null && $callables[0]->params !== null
+            ? self::getArgsByParam($args, $callables[0]->params)
+            : $args;
     }
 
     /**
-     * The arguments by the offset of the parameter each one is given to, given the names of the parameters. Null when
-     * an argument is unpacked next to a named one, or names no parameter.
+     * The arguments by the offset of the parameter each one is given to, by position or by name
      *
      * @param array<int, PhpParser\Node\Arg> $args
-     * @param array<int, string> $param_names
-     * @return array<int, PhpParser\Node\Arg>|null
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<int, PhpParser\Node\Arg>
      * @psalm-mutation-free
      */
-    public static function getArgsByParamOffset(array $args, array $param_names): ?array
+    public static function getArgsByParam(array $args, array $function_params): array
     {
-        $has_named_arg = array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null);
-        $args_by_offset = [];
+        $args_by_param = [];
 
-        foreach ($args as $offset => $arg) {
-            if ($arg->unpack && $has_named_arg) {
-                return null;
+        foreach ($function_params as $offset => $param) {
+            $arg = self::getArgForParam($args, $function_params, $param->name);
+
+            if ($arg !== null) {
+                $args_by_param[$offset] = $arg;
             }
-
-            if ($arg->name !== null) {
-                $offset = null;
-
-                foreach ($param_names as $param_offset => $param_name) {
-                    if ($param_name === $arg->name->name) {
-                        $offset = $param_offset;
-                    }
-                }
-
-                if ($offset === null) {
-                    return null;
-                }
-            }
-
-            $args_by_offset[$offset] = $arg;
         }
 
-        ksort($args_by_offset);
-
-        return $args_by_offset;
+        return $args_by_param;
     }
 
     /**
@@ -3411,7 +3386,7 @@ final class ArgumentsAnalyzer
 
         if ($param_offset === 0
             && strtolower($function_id) === 'extract'
-            && NamedFunctionCallHandler::getExtractedArray($statements_analyzer, $args)
+            && NamedFunctionCallHandler::getExtractedArray($statements_analyzer, $args, $function_params)
         ) {
             return $sinks & ~TaintKind::INPUT_EXTRACT;
         }

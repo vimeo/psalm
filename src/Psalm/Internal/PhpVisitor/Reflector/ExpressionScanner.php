@@ -238,7 +238,7 @@ final class ExpressionScanner
             return;
         }
 
-        $args = ArgumentsAnalyzer::getCallMapArgsByOffset($function_id, $node->getArgs()) ?? [];
+        $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $node->getArgs());
 
         if ($function_id === 'define') {
             $first_arg_value = isset($args[0]) ? $args[0]->value : null;

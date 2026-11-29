@@ -5069,6 +5069,21 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'customAssertionWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return non-empty-string */
+                    function f(string $s): string {
+                        if (str_contains(needle: 'a', haystack: $s)) {
+                            return $s;
+                        }
+                        return 'x';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'isAWithNamedArgumentsAllowingStrings' => [
                 'code' => <<<'PHP'
                     <?php

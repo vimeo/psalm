@@ -33,6 +33,7 @@ use Psalm\Node\Expr\VirtualArray;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArrayItem;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
@@ -81,9 +82,6 @@ use const PREG_SPLIT_NO_EMPTY;
  */
 final class NamedFunctionCallHandler
 {
-    /** the parameters of extract(), for its sealed-array taint path, which can't read the call map */
-    private const EXTRACT_PARAMS = ['array', 'flags', 'prefix'];
-
     /** the stream filters whose parameters can't be an object */
     private const ARRAY_PARAMETER_FILTERS = ['zlib.deflate', 'zlib.inflate', 'bzip2.compress', 'bzip2.decompress'];
 
@@ -245,7 +243,7 @@ final class NamedFunctionCallHandler
 
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
 
-        $args = ArgumentsAnalyzer::getCallMapArgsByOffset($function_id, $stmt->getArgs()) ?? [];
+        $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
         if ($function_id === 'method_exists') {
@@ -769,11 +767,15 @@ final class NamedFunctionCallHandler
      * keys, null otherwise.
      *
      * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params the parameters of extract()
      * @psalm-capabilities read-props
      */
-    public static function getExtractedArray(StatementsAnalyzer $statements_analyzer, array $args): ?TKeyedArray
-    {
-        $args = ArgumentsAnalyzer::getArgsByParamOffset($args, self::EXTRACT_PARAMS);
+    public static function getExtractedArray(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $function_params,
+    ): ?TKeyedArray {
+        $args = ArgumentsAnalyzer::getArgsByParam($args, $function_params);
 
         if (!isset($args[0])
             || $args[0]->unpack
@@ -797,7 +799,7 @@ final class NamedFunctionCallHandler
         PhpParser\Node\Expr\FuncCall $stmt,
         Context $context,
     ): void {
-        $args = ArgumentsAnalyzer::getArgsByParamOffset($stmt->getArgs(), self::EXTRACT_PARAMS) ?? [];
+        $args = ArgumentsAnalyzer::getCallMapArgs('extract', $stmt->getArgs());
         $flag_value = self::getExtractFlag($statements_analyzer, $args);
 
         $is_unsealed = true;

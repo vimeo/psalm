@@ -131,7 +131,6 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
-use function array_is_list;
 use function array_keys;
 use function array_map;
 use function array_push;
@@ -924,16 +923,13 @@ final class AssertionFinder
     ): array {
         $function_id = self::getCalledFunctionId($expr, $source);
 
-        // the checks below read the arguments of a builtin by position
-        if ($function_id !== null
-            && ($args = ArgumentsAnalyzer::getCallMapArgsByOffset($function_id, $expr->getArgs())) !== null
-            && $args !== $expr->getArgs()
-            && array_is_list($args)
-        ) {
-            $expr = new PhpParser\Node\Expr\FuncCall($expr->name, $args, $expr->getAttributes());
-        }
+        // the arguments of a builtin by the offset of their parameter, for the checks below that read them by
+        // position; the custom assertions of the call stay on $expr
+        $args = $function_id !== null
+            ? ArgumentsAnalyzer::getCallMapArgs($function_id, $expr->getArgs())
+            : $expr->getArgs();
 
-        $first_arg = $expr->getArgs()[0] ?? null;
+        $first_arg = $args[0] ?? null;
 
         // an unpacked argument is the array of the arguments, not the first of them
         if ($first_arg !== null && $first_arg->unpack) {
@@ -965,8 +961,8 @@ final class AssertionFinder
             $negate,
         )) {
             $if_types = $tmp_if_types;
-        } elseif ($source instanceof StatementsAnalyzer && self::hasIsACheck($expr, $function_id, $source)) {
-            return self::getIsaAssertions($expr, $function_id, $source, $this_class_name, $first_var_name);
+        } elseif ($source instanceof StatementsAnalyzer && self::hasIsACheck($args, $function_id, $source)) {
+            return self::getIsaAssertions($args, $function_id, $source, $this_class_name, $first_var_name);
         } elseif ($function_id === 'is_callable') {
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[new IsType(new TCallable())]];
@@ -988,12 +984,12 @@ final class AssertionFinder
             }
         } elseif ($function_id === 'class_exists') {
             if ($first_var_name) {
-                $class_string_type = new TClassString('object', null, self::isLoadedExistsCheck($expr));
+                $class_string_type = new TClassString('object', null, self::isLoadedExistsCheck($args));
                 $if_types[$first_var_name] = [[new IsType($class_string_type)]];
             }
         } elseif ($function_id === 'trait_exists') {
             if ($first_var_name) {
-                $trait_string_type = new TTraitString(is_loaded: self::isLoadedExistsCheck($expr));
+                $trait_string_type = new TTraitString(is_loaded: self::isLoadedExistsCheck($args));
                 $if_types[$first_var_name] = [[new IsType($trait_string_type)]];
             }
         } elseif ($function_id === 'enum_exists') {
@@ -1013,11 +1009,11 @@ final class AssertionFinder
         } elseif ($function_id === 'extension_loaded') {
             // see getCheckedExtensions()
         } elseif ($function_id === 'method_exists'
-            && isset($expr->getArgs()[1])
-            && $expr->getArgs()[1]->value instanceof PhpParser\Node\Scalar\String_
+            && isset($args[1])
+            && $args[1]->value instanceof PhpParser\Node\Scalar\String_
         ) {
             if ($first_var_name) {
-                $if_types[$first_var_name] = [[new HasMethod($expr->getArgs()[1]->value->value)]];
+                $if_types[$first_var_name] = [[new HasMethod($args[1]->value->value)]];
             }
         } elseif ($function_id === 'in_array'
             && $source instanceof StatementsAnalyzer
@@ -1066,7 +1062,7 @@ final class AssertionFinder
             return self::processCustomAssertion($expr, $this_class_name, $source);
         }
 
-        $if_types += self::getGuardAssertions($expr, $function_id, $source, $codebase, $first_var_type);
+        $if_types += self::getGuardAssertions($args, $function_id, $source, $codebase, $first_var_type);
 
         return $if_types ? [$if_types] : [];
     }
@@ -1088,10 +1084,11 @@ final class AssertionFinder
     /**
      * The assertions on the pseudo-variables of a check that a native symbol or an extension is available
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
      */
     private static function getGuardAssertions(
-        PhpParser\Node\Expr\FuncCall $expr,
+        array $args,
         ?string $function_id,
         FileSource $source,
         ?Codebase $codebase,
@@ -1100,7 +1097,7 @@ final class AssertionFinder
         $if_types = [];
 
         $native_symbol_guard = self::getNativeSymbolGuardAssertion(
-            $expr,
+            $args,
             $function_id,
             $source,
             $codebase,
@@ -1110,7 +1107,7 @@ final class AssertionFinder
             $if_types[Context::PHP_SYMBOL_GUARD_VAR_ID] = [[$native_symbol_guard]];
         }
 
-        foreach (self::getCheckedExtensions($expr, $function_id) as $checked_extension) {
+        foreach (self::getCheckedExtensions($args, $function_id) as $checked_extension) {
             $if_types[Context::getExtensionVarId($checked_extension)] = [[new IsType(new TTrue())]];
         }
 
@@ -1121,13 +1118,14 @@ final class AssertionFinder
      * The extension an `extension_loaded()` call checks, or the extensions of the builtin function or class a
      * `function_exists()`, `class_exists()`, `interface_exists()` or `enum_exists()` call checks
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return list<string>
      */
     private static function getCheckedExtensions(
-        PhpParser\Node\Expr\FuncCall $expr,
+        array $args,
         ?string $function_id,
     ): array {
-        $first_arg = $expr->isFirstClassCallable() ? null : ($expr->getArgs()[0] ?? null);
+        $first_arg = $args[0] ?? null;
         if ($first_arg === null) {
             return [];
         }
@@ -1156,22 +1154,19 @@ final class AssertionFinder
      * `method_exists()` or `defined()` check of a native symbol newer than the analysed PHP version: where it
      * holds, PHP_VERSION_ID is at least the version that introduced the symbol, so the symbol
      * can be used there (see Codebase::getGuardedPhpVersionId()).
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
      */
     private static function getNativeSymbolGuardAssertion(
-        PhpParser\Node\Expr\FuncCall $expr,
+        array $args,
         ?string $function_id,
         FileSource $source,
         ?Codebase $codebase,
         ?Union $first_var_type,
     ): ?Assertion {
-        if (!$codebase
-            || !$source instanceof StatementsAnalyzer
-            || $expr->isFirstClassCallable()
-        ) {
+        if (!$codebase || !$source instanceof StatementsAnalyzer) {
             return null;
         }
-
-        $args = $expr->getArgs();
         $since_php_version_id = null;
 
         if ($function_id === 'function_exists') {
@@ -2405,17 +2400,18 @@ final class AssertionFinder
     }
 
     /**
+     * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-capabilities read-props
      */
     private static function hasIsACheck(
-        PhpParser\Node\Expr\FuncCall $stmt,
+        array $args,
         ?string $function_id,
         StatementsAnalyzer $source,
     ): bool {
         if (($function_id === 'is_a' || $function_id === 'is_subclass_of')
-            && isset($stmt->getArgs()[1])
+            && isset($args[0], $args[1])
         ) {
-            $second_arg = $stmt->getArgs()[1]->value;
+            $second_arg = $args[1]->value;
 
             if ($second_arg instanceof PhpParser\Node\Scalar\String_
                 || (
@@ -2520,14 +2516,16 @@ final class AssertionFinder
 
     /**
      * A `class_exists()` or `trait_exists()` that does not autoload: a class it accepts is already loaded.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
      */
-    private static function isLoadedExistsCheck(PhpParser\Node\Expr\FuncCall $stmt): bool
+    private static function isLoadedExistsCheck(array $args): bool
     {
-        if (!isset($stmt->getArgs()[1])) {
+        if (!isset($args[1])) {
             return false;
         }
 
-        $second_arg = $stmt->getArgs()[1]->value;
+        $second_arg = $args[1]->value;
 
         return !$second_arg instanceof PhpParser\Node\Expr\ConstFetch
             || strtolower($second_arg->name->getFirst()) !== 'true';
@@ -3364,31 +3362,36 @@ final class AssertionFinder
     }
 
     /**
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
     private static function getIsaAssertions(
-        PhpParser\Node\Expr\FuncCall $expr,
+        array $args,
         ?string $function_id,
         StatementsAnalyzer $source,
         ?string $this_class_name,
         ?string $first_var_name,
     ): array {
+        if (!isset($args[0], $args[1])) {
+            return [];
+        }
+
         $if_types = [];
 
-        if ($expr->getArgs()[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
-            && $expr->getArgs()[0]->value->name instanceof PhpParser\Node\Identifier
-            && strtolower($expr->getArgs()[0]->value->name->name) === 'class'
-            && $expr->getArgs()[0]->value->class instanceof PhpParser\Node\Name
-            && count($expr->getArgs()[0]->value->class->getParts()) === 1
-            && strtolower($expr->getArgs()[0]->value->class->getFirst()) === 'static'
+        if ($args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $args[0]->value->name instanceof PhpParser\Node\Identifier
+            && strtolower($args[0]->value->name->name) === 'class'
+            && $args[0]->value->class instanceof PhpParser\Node\Name
+            && count($args[0]->value->class->getParts()) === 1
+            && strtolower($args[0]->value->class->getFirst()) === 'static'
         ) {
             $first_var_name = '$this';
         }
 
         if ($first_var_name) {
-            $first_arg = $expr->getArgs()[0]->value;
-            $second_arg = $expr->getArgs()[1]->value;
-            $third_arg = $expr->getArgs()[2]->value ?? null;
+            $first_arg = $args[0]->value;
+            $second_arg = $args[1]->value;
+            $third_arg = ($args[2] ?? null)?->value;
 
             if ($third_arg instanceof PhpParser\Node\Expr\ConstFetch) {
                 if (!in_array(strtolower($third_arg->name->getFirst()), ['true', 'false'])) {
