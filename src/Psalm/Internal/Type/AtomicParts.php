@@ -192,20 +192,24 @@ final class AtomicParts
     }
 
     /**
-     * The types, with each iterable replaced by the array and the Traversable it may be
+     * The types of a union, with each iterable replaced by the array and the Traversable it may be
      *
-     * @param non-empty-array<Atomic> $types
-     * @return non-empty-list<Atomic>
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
      */
     public static function splitIterables(array $types, Codebase $codebase): array
     {
         $split_types = [];
 
-        foreach ($types as $type) {
-            if ($type instanceof TIterable) {
-                $split_types = [...$split_types, ...self::splitIterable($type, $codebase)];
-            } else {
-                $split_types[] = $type;
+        foreach ($types as $key => $type) {
+            if (!$type instanceof TIterable) {
+                $split_types[$key] = $type;
+
+                continue;
+            }
+
+            foreach (self::splitIterable($type, $codebase) as $part) {
+                $split_types[$part->getKey()] = $part;
             }
         }
 
@@ -217,7 +221,7 @@ final class AtomicParts
      *
      * @return non-empty-list<Atomic>
      */
-    public static function splitIterable(TIterable $type, Codebase $codebase): array
+    private static function splitIterable(TIterable $type, Codebase $codebase): array
     {
         $from_docblock = $type->from_docblock;
         $traversable = self::getTraversable($type);

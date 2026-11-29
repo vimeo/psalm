@@ -77,7 +77,6 @@ use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
-use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -1781,7 +1780,10 @@ class Reconciler
 
                     $lookup_key = $lookup_keys[0];
 
-                    $atomic_types = $existing_keys[$base_key]->getAtomicTypes();
+                    $atomic_types = AtomicParts::splitIterables(
+                        $existing_keys[$base_key]->getAtomicTypes(),
+                        $codebase,
+                    );
 
                     $offset_is_set = true;
 
@@ -1791,14 +1793,9 @@ class Reconciler
 
 
                         if ($existing_key_type_part instanceof TTemplateParam) {
-                            $atomic_types = array_merge($atomic_types, $existing_key_type_part->as->getAtomicTypes());
-                            continue;
-                        }
-
-                        if ($existing_key_type_part instanceof TIterable) {
                             $atomic_types = array_merge(
                                 $atomic_types,
-                                AtomicParts::splitIterable($existing_key_type_part, $codebase),
+                                AtomicParts::splitIterables($existing_key_type_part->as->getAtomicTypes(), $codebase),
                             );
                             continue;
                         }

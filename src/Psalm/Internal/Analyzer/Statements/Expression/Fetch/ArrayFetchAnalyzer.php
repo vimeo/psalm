@@ -79,7 +79,6 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
-use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -992,31 +991,10 @@ final class ArrayFetchAnalyzer
             $has_valid_absolute_offset = true;
         }
 
-        $types = $array_type->getAtomicTypes();
+        // an iterable is read and written as the array and the Traversable it may be
+        $types = AtomicParts::splitIterables($array_type->getAtomicTypes(), $codebase);
         $changed = false;
-
-        // the item read from an iterable is the one its array or its Traversable gives
-        $fetched_types = $types;
-
-        if (!$in_assignment) {
-            $fetched_types = [];
-
-            // a template is read as its bound below, an iterable one too
-            $read_types = array_map(
-                static fn(Atomic $type): Atomic => $type instanceof TTemplateParam
-                    && $type->as->isSingleAtomic()
-                    && $type->as->getSingleAtomic() instanceof TIterable
-                        ? $type->as->getSingleAtomic()
-                        : $type,
-                $types,
-            );
-
-            foreach (AtomicParts::splitIterables($read_types, $codebase) as $type) {
-                $fetched_types[$type->getKey()] = $type;
-            }
-        }
-
-        foreach ($fetched_types as $type_string => $type) {
+        foreach ($types as $type_string => $type) {
             $original_type_real = $type;
             $original_type = $type;
 
@@ -1052,7 +1030,7 @@ final class ArrayFetchAnalyzer
             if ($type instanceof TTemplateParam
                 && !$in_assignment
                 && !$type->as->isMixed()
-                && !$type->as->isSingleAtomic()
+                && (!$type->as->isSingleAtomic() || $type->as->hasIterable())
             ) {
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();

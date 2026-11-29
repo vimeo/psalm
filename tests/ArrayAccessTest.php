@@ -4542,6 +4542,26 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'offsetOfTemplateOfIterableOrStringIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>|string
+                     * @param T $b
+                     * @return int|string
+                     */
+                    function f($b) {
+                        return $b[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetWrittenIntoIterableMakesItsArrayAShape' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    $b[0] = 1;',
+                'assertions' => ['$b===' => 'Traversable<int, int>|array{0: 1, ...<int, int>}'],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
             'destructuredIterableGivesItsValue' => [
                 'code' => '<?php
                     /** @var iterable<int, int> $b */
@@ -5427,7 +5447,7 @@ final class ArrayAccessTest extends TestCase
                     function foo(iterable $i): void {
                         $i[0] = 1;
                     }',
-                'error_message' => 'InvalidArrayAssignment',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $i[0] of type Traversable',
             ],
             'arrayKeyCannotBeBool' => [
                 'code' => '<?php
