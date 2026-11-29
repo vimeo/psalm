@@ -660,6 +660,16 @@ final class IntRangeTest extends TestCase
                 'code' => '<?php
                     function f(int $a, int $b): int {
                         return (int) ($a + ($b & 1));
+                    }
+
+                    /** @param int<-1, 1> $b */
+                    function negate(int $a, int $b): int {
+                        return (int) ($a * $b);
+                    }
+
+                    /** @param positive-int $a */
+                    function twice(int $a): int {
+                        return (int) ($a + $a);
                     }',
             ],
             'multiplicationSignMatrix' => [
@@ -1693,6 +1703,44 @@ final class IntRangeTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'castOfASubtractionFromAPositiveIntIsRedundant' => [
+                'code' => '<?php
+                    /** @param positive-int $n */
+                    function f(int $n): int {
+                        return (int) ($n - 1);
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
+            ],
+            'castOfAnAdditionToANonPositiveIntIsRedundant' => [
+                'code' => '<?php
+                    /** @param int<min, 0> $n */
+                    function f(int $n): int {
+                        return (int) ($n + 1);
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
+            ],
+            'castOfASumOfAPositiveAndANegativeIntIsRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @param positive-int $a
+                     * @param negative-int $b
+                     */
+                    function f(int $a, int $b): int {
+                        return (int) ($a + $b);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'castOfAProductOfANonNegativeIntAndABitIsRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, max> $a
+                     * @param int<0, 1> $b
+                     */
+                    function f(int $a, int $b): int {
+                        return (int) ($a * $b);
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Redundant cast',
             ],
             'comparisonBelowTheRangeNamesLessThan' => [
                 'code' => '<?php
