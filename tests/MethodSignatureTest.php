@@ -1242,7 +1242,8 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                // the override adds a native type, which is reported on its own
+                'ignored_issues' => ['MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'inheritedParamTypeOfAnOverrideWidenedToMixedIsMixed' => [
