@@ -1615,11 +1615,20 @@ final class TypeParseTest extends TestCase
         Type::parseString('=array');
     }
 
-    public function testCallableParamWithADefaultValueIsRejected(): void
+    public function testCallableParamWithADefaultValueIsOptional(): void
     {
-        $this->expectException(TypeParseTreeException::class);
-        $this->expectExceptionMessage('A callable param takes no default value');
-        Type::parseString('callable(array $a = []): void');
+        $this->assertSame(
+            'callable[impure](array<array-key, mixed>=, string=, array<array-key, mixed>=, bool):void',
+            (string) Type::parseString('callable(array $a = [], string $s = "a,b", array $l = [1, [2]], bool $b): void'),
+        );
+    }
+
+    public function testCallableParamOptionalBeforeAByReferenceName(): void
+    {
+        $this->assertSame(
+            'callable[impure](int=):void',
+            (string) Type::parseString('callable(int= &$x): void'),
+        );
     }
 
     public function testBadBar(): void

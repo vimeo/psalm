@@ -5041,6 +5041,18 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableParamWithAnArrayDefaultValueIsOptional' => [
+                'code' => '<?php
+                    /** @param callable(array $a = []): void $cb */
+                    function a(callable $cb): void {
+                        $cb();
+                    }
+
+                    a(function (array $a = []): void {});',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableParamNamedLikeFunctionParamWithDefaultNestedOrAlias' => [
                 'code' => '<?php
                     /**

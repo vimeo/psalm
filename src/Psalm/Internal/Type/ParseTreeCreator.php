@@ -670,32 +670,77 @@ final class ParseTreeCreator
         $this->current_leaf = $context_node;
     }
 
-    /** @param array{0: string, 1: int, 2?: string} $type_token */
+    /**
+     * A default value written after the `=` of a callable param (`callable(int $a = 1)`) only makes it optional: its
+     * tokens are skipped
+     *
+     * @param array{0: string, 1: int, 2?: string} $type_token
+     */
     private function handleEllipsisOrEquals(array $type_token): void
+    {
+        $default_value_end = $type_token[0] === '=' ? $this->getDefaultValueEnd() : null;
+
+        $this->handleEllipsisOrEqualsToken($type_token);
+
+        if ($default_value_end !== null) {
+            $this->t = $default_value_end;
+        }
+    }
+
+    /**
+     * The offset of the last token of a default value that follows the `=` at the current offset, if any: up to the
+     * `,` or `)` that ends the param
+     *
+     * @psalm-capabilities read-props
+     */
+    private function getDefaultValueEnd(): ?int
+    {
+        $offset = $this->t + 1;
+
+        if (($this->type_tokens[$offset][0] ?? null) === ' ') {
+            ++$offset;
+        }
+
+        $first_token = $this->type_tokens[$offset][0] ?? null;
+
+        // `string=`, `string= $name`, `string= &$name` and `string $name=` are optional params without a value
+        if ($first_token === null
+            || $first_token === ','
+            || $first_token === ')'
+            || $first_token === '&'
+            || $first_token[0] === '$'
+        ) {
+            return null;
+        }
+
+        $depth = 0;
+
+        for (; $offset < $this->type_token_count; ++$offset) {
+            $token = $this->type_tokens[$offset][0];
+
+            if ($token === '(' || $token === '[' || $token === '{' || $token === '<') {
+                ++$depth;
+            } elseif ($token === ')' || $token === ']' || $token === '}' || $token === '>') {
+                if ($depth === 0) {
+                    break;
+                }
+
+                --$depth;
+            } elseif ($token === ',' && $depth === 0) {
+                break;
+            }
+        }
+
+        return $offset - 1;
+    }
+
+    /** @param array{0: string, 1: int, 2?: string} $type_token */
+    private function handleEllipsisOrEqualsToken(array $type_token): void
     {
         $prev_token = $this->t > 0 ? $this->type_tokens[$this->t - 1] : null;
 
         if ($prev_token && ($prev_token[0] === '...' || $prev_token[0] === '=')) {
             throw new TypeParseTreeException('Cannot have duplicate tokens');
-        }
-
-        // `=` only marks a callable param optional (`string=`, `string $a=`): it is followed by the name of the param,
-        // or ends it, never by a default value
-        $next_offset = $this->t + 1;
-
-        if (($this->type_tokens[$next_offset][0] ?? null) === ' ') {
-            ++$next_offset;
-        }
-
-        $next_token = $this->type_tokens[$next_offset] ?? null;
-
-        if ($type_token[0] === '='
-            && $next_token !== null
-            && $next_token[0] !== ','
-            && $next_token[0] !== ')'
-            && $next_token[0][0] !== '$'
-        ) {
-            throw new TypeParseTreeException('A callable param takes no default value');
         }
 
         $current_parent = $this->current_leaf->parent;
