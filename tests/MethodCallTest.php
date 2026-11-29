@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
@@ -31,6 +32,49 @@ final class MethodCallTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testConstructorOverloadReportsBothIssuesOfTheLastDeclaredSignature(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                class Connection {
+                    /**
+                     * @psalm-overload (string $dsnOrHost)
+                     * @psalm-overload (string $dsnOrHost, int $port)
+                     */
+                    public function __construct(string $dsnOrHost, ?int $port = null) {}
+                }
+
+                new Connection(3306);',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['InvalidArgument', 'TooFewArguments'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * Without the soap stub (the project doesn't require ext-soap), the callmap gives the signature
+     */
+    public function testSoapClientSetLocationOfTheCallMapBeforePhp81ReturnsNullWhenNoLocationWasSet(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $callables = InternalCallMapHandler::getCallablesFromCallMap('SoapClient::__setLocation');
+
+        self::assertNotNull($callables);
+        self::assertSame('null|string', $callables[0]->return_type?->getId());
     }
 
     public function testNewOfAnObjectOrAClassStringOfTheSameClassIsReportedOnce(): void
@@ -115,6 +159,31 @@ final class MethodCallTest extends TestCase
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testMixedMethodCallOfMethodsNamedByLiteralsIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param mixed $o */
+                function f($o): void {
+                    $m = random_int(0, 1) ? "a" : "b";
+                    $o->$m();
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['MixedMethodCall'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
@@ -436,6 +505,258 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'argumentAssigningNullToTheReceiverLeavesItNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public function foo(mixed $_x): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @param-out null $x */
+                    function clear(mixed &$x): int {
+                        $x = null;
+                        return 1;
+                    }
+
+                    function assigned(Box $h): void {
+                        $h->foo($h = null);
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    function nullsafe(?Box $h): void {
+                        $h?->foo($h = null);
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    function byReference(Box $h): void {
+                        $h->foo(clear($h));
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    final class Conn {
+                        public function close(mixed $_x = null): void {}
+                    }
+
+                    final class Holder {
+                        public ?Conn $conn = null;
+
+                        public function shut(): void {
+                            if ($this->conn) {
+                                $this->conn->close($this->conn = null);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentDestructuringNullIntoTheReceiverLeavesItNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public function foo(mixed $_x): self {
+                            return $this;
+                        }
+                    }
+
+                    function plain(Box $h): void {
+                        $h->foo([$h] = [null]);
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    function listSyntax(Box $h): void {
+                        $h->foo(list($h) = [null]);
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    function keyed(Box $h): void {
+                        $h->foo(["k" => $h] = ["k" => null]);
+                        /** @psalm-check-type-exact $h = null */;
+                    }
+
+                    function nested(Box $h): void {
+                        $h->foo([[$h]] = [[null]]);
+                        /** @psalm-check-type-exact $h = null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentClosureKeepsTheReceiverNarrowedUnlessItCapturesItByReference' => [
+                'code' => '<?php
+                    final class Box {
+                        public function foo(mixed $_x): self {
+                            return $this;
+                        }
+                    }
+
+                    function arrow(?Box $h): void {
+                        $h->foo(fn() => $h = null);
+                        /** @psalm-check-type-exact $h = Box */;
+                    }
+
+                    function byValue(?Box $h): void {
+                        $h->foo(function () use ($h): void {
+                            $h = null;
+                        });
+                        /** @psalm-check-type-exact $h = Box */;
+                    }
+
+                    function byReference(?Box $h): void {
+                        $h->foo(function () use (&$h): void {
+                            $h = null;
+                        });
+                        /** @psalm-check-type-exact $h = Box|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
+            'argumentAssigningTheVariableHoldingTheReceiverDoesNotNarrowTheReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public function foo(mixed $_x): self {
+                            return $this;
+                        }
+                    }
+
+                    final class A {
+                        public ?Box $b = null;
+                    }
+
+                    function plain(A $a): void {
+                        $a->b->foo($a = new A());
+                        $b = $a->b;
+                        /** @psalm-check-type-exact $b = Box|null */;
+                    }
+
+                    function nullsafe(A $a): void {
+                        $a->b?->foo($a = new A());
+                        $b = $a->b;
+                        /** @psalm-check-type-exact $b = Box|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
+            'psalmOverloadOfAConstructorOfAGenericClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /**
+                         * @psalm-overload (T $value)
+                         * @psalm-overload (T $value, int $n)
+                         */
+                        public function __construct(mixed $value, int $n = 0) {
+                        }
+                    }
+
+                    $one = new Box(1);
+                    $two = new Box("x", 2);',
+                'assertions' => [
+                    '$one===' => 'Box<1>',
+                    '$two===' => "Box<'x'>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'psalmOverloadOfAConstructorIsChosenByNamedArgumentsSelfAndParent' => [
+                'code' => '<?php
+                    class Connection {
+                        /**
+                         * @psalm-overload (string $dsnOrHost)
+                         * @psalm-overload (string $dsnOrHost, int $port)
+                         */
+                        public function __construct(string $dsnOrHost, ?int $port = null) {
+                        }
+
+                        public static function memory(): self {
+                            return new self("sqlite::memory:");
+                        }
+                    }
+
+                    final class Pooled extends Connection {
+                        public function __construct(string $host) {
+                            parent::__construct($host, 5432);
+                        }
+                    }
+
+                    $named = new Connection(dsnOrHost: "localhost", port: 3306);
+                    $memory = Connection::memory();',
+                'assertions' => [
+                    '$named===' => 'Connection',
+                    '$memory===' => 'Connection',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'psalmOverloadOfAConstructorFallsBackToTheRealSignature' => [
+                'code' => '<?php
+                    class View {
+                        /**
+                         * @psalm-overload (int $x)
+                         * @psalm-overload (string $x)
+                         */
+                        public function __construct(int|string $x) {}
+                    }
+
+                    final class Sub extends View {
+                        public function __construct(int|string $y) {
+                            parent::__construct($y);
+                        }
+                    }
+
+                    function create(int|string $v): View {
+                        return new View($v);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'psalmOverloadOfAConstructorAcceptsEachDeclaredSignature' => [
+                'code' => '<?php
+                    class Connection {
+                        /**
+                         * @psalm-overload (string $dsnOrHost)
+                         * @psalm-overload (string $dsnOrHost, int $port)
+                         */
+                        public function __construct(string $dsnOrHost, ?int $port = null) {
+                        }
+                    }
+
+                    final class Pooled extends Connection {}
+
+                    $first = new Connection("sqlite::memory:");
+                    $second = new Connection("localhost", 3306);
+                    $third = new Pooled("localhost", 3306);',
+                'assertions' => [
+                    '$first===' => 'Connection',
+                    '$second===' => 'Connection',
+                    '$third===' => 'Pooled',
+                ],
+            ],
+            'soapClientSetLocationReturnsNullWhenNoLocationWasSet' => [
+                'code' => '<?php
+                    function f(SoapClient $client): string {
+                        $old = $client->__setLocation("http://example.org");
+
+                        if ($old === null) {
+                            return "none";
+                        }
+
+                        return $old;
+                    }
+
+                    final class Soap extends SoapClient {
+                        #[Override]
+                        public function __setLocation(?string $location = null): ?string {
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'psalmOverloadOfAStaticMethodIsNotChosenForAFirstClassCallable' => [
                 'code' => '<?php
                     final class Picker {
@@ -3382,6 +3703,78 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticIntersectionOnFinalReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class B {}
+
+                    class P {
+                        /** @return B<static>&static */
+                        public function b() {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class F extends P {}
+
+                    $f = (new F())->b();',
+                'assertions' => [
+                    '$f===' => 'B<F>&F',
+                ],
+            ],
+            'staticOnIntersectionReceiverWithFinalClass' => [
+                'code' => '<?php
+                    interface I {}
+                    interface J {}
+
+                    class P {
+                        /** @return static&I */
+                        public function si() {
+                            throw new Exception();
+                        }
+
+                        /** @return static&J */
+                        public function sj() {
+                            throw new Exception();
+                        }
+
+                        /** @return static */
+                        public function me() {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class D extends P {}
+
+                    $d = (new D())->si()->sj()->me();',
+                'assertions' => [
+                    '$d===' => 'J&I&D',
+                ],
+            ],
+            'staticKeptWhenSubstitutedIntoIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class B {
+                        /** @return T&B<T> */
+                        public function some() {
+                            throw new Exception();
+                        }
+                    }
+
+                    class P {
+                        /** @return B<static>&static */
+                        public function b() {
+                            throw new Exception();
+                        }
+                    }
+
+                    class C extends P {}
+
+                    $t = (new C())->b()->some();',
+                'assertions' => [
+                    '$t===' => 'C&static&B<C&static>',
+                ],
+            ],
             'resolveFinalInParentCall' => [
                 'code' => '<?php
                     abstract class A {
@@ -3953,6 +4346,333 @@ final class MethodCallTest extends TestCase
                     }
                 PHP,
             ],
+            'staticCallOfAMethodNamedByALiteral' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(): int { return 0; }
+                    }
+
+                    $m = 'a';
+                    $r = Foo::$m();
+                PHP,
+                'assertions' => ['$r===' => 'int'],
+            ],
+            'staticCallOfMethodsNamedByLiterals' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(): int { return 0; }
+                        public static function b(): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : 'b';
+                    $r = Foo::$m();
+                PHP,
+                'assertions' => ['$r===' => 'int|string'],
+            ],
+            'instanceCallOfAMethodNamedByALiteral' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                    }
+
+                    $m = 'a';
+                    $r = (new Foo())->$m();
+                PHP,
+                'assertions' => ['$r===' => 'int'],
+            ],
+            'instanceCallOfMethodsNamedByLiterals' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                        public function b(): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : 'b';
+                    $r = (new Foo())->$m();
+                PHP,
+                'assertions' => ['$r===' => 'int|string'],
+            ],
+            'callableOfStaticMethodsNamedByLiterals' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(): int { return 0; }
+                        public static function b(): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : 'b';
+                    $f = Foo::$m(...);
+                PHP,
+                'assertions' => ['$f===' => 'Closure[impure]():int|Closure[impure]():string'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableOfInstanceMethodsNamedByLiterals' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                        public function b(): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : 'b';
+                    $f = (new Foo())->$m(...);
+                PHP,
+                'assertions' => ['$f===' => 'Closure[impure]():int|Closure[impure]():string'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableOfAStaticMethodOfSeveralClasses' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(): int { return 0; }
+                    }
+                    final class B {
+                        public static function a(): string { return ""; }
+                    }
+
+                    $f = (random_int(0, 1) ? Foo::class : B::class)::a(...);
+                PHP,
+                'assertions' => ['$f===' => 'Closure[impure]():int|Closure[impure]():string'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticCallOfMethodsNamedByLiteralsAssertsWhatEachAsserts' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public static function isString($v): bool { return is_string($v); }
+
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public static function isText($v): bool { return is_string($v); }
+                    }
+
+                    /** @var mixed */
+                    $v = $_GET['v'];
+                    $m = random_int(0, 1) ? 'isString' : 'isText';
+                    $r = '';
+                    if (Foo::$m($v)) {
+                        $r = $v;
+                    }
+                PHP,
+                'assertions' => ['$r===' => 'string'],
+            ],
+            'instanceCallOfMethodsNamedByLiteralsAssertsWhatEachAsserts' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public function isString($v): bool { return is_string($v); }
+
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public function isText($v): bool { return is_string($v); }
+                    }
+
+                    /** @var mixed */
+                    $v = $_GET['v'];
+                    $m = random_int(0, 1) ? 'isString' : 'isText';
+                    $r = '';
+                    if ((new Foo())->$m($v)) {
+                        $r = $v;
+                    }
+                PHP,
+                'assertions' => ['$r===' => 'string'],
+            ],
+            'instanceCallOfMethodsNamedByLiteralsAssertsOnlyWhatEachAsserts' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public function isString($v): bool { return is_string($v); }
+
+                        /** @param mixed $v */
+                        public function accepts($v): bool { return true; }
+                    }
+
+                    /** @var mixed */
+                    $v = $_GET['v'];
+                    $m = random_int(0, 1) ? 'isString' : 'accepts';
+                    $r = null;
+                    if ((new Foo())->$m($v)) {
+                        $r = $v;
+                    }
+                PHP,
+                'assertions' => ['$r===' => 'mixed|null'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'callOnSeveralReceiversAssertsOnlyWhatEachAsserts' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public function check($v): bool { return is_string($v); }
+                    }
+                    final class Bar {
+                        /** @param mixed $v */
+                        public function check($v): bool { return true; }
+                    }
+
+                    /** @var mixed */
+                    $v = $_GET['v'];
+                    $o = random_int(0, 1) ? new Foo() : new Bar();
+                    $r = null;
+                    if ($o->check($v)) {
+                        $r = $v;
+                    }
+                PHP,
+                'assertions' => ['$r===' => 'mixed|null'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'callOnANullableReceiverKeepsItsAssertions' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public function check($v): bool { return is_string($v); }
+                    }
+
+                    /** @var mixed */
+                    $v = $_GET['v'];
+                    $o = random_int(0, 1) ? new Foo() : null;
+                    $r = null;
+                    if ($o->check($v)) {
+                        $r = $v;
+                    }
+                PHP,
+                'assertions' => ['$r===' => 'null|string'],
+                'ignored_issues' => ['PossiblyNullReference'],
+            ],
+            'callOnAFalsableReceiverKeepsItsAssertions' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public function check($v): bool { return is_string($v); }
+                    }
+
+                    /** @var mixed */
+                    $v = $_GET['v'];
+                    $o = random_int(0, 1) ? new Foo() : false;
+                    $r = null;
+                    if ($o->check($v)) {
+                        $r = $v;
+                    }
+                PHP,
+                'assertions' => ['$r===' => 'null|string'],
+                'ignored_issues' => ['PossiblyFalseReference'],
+            ],
+            'instanceCallOfMethodsNamedByLiteralsOneOfThemUndefinedKeepsTheAssertionsOfTheOthers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /**
+                         * @param mixed $v
+                         * @psalm-assert-if-true string $v
+                         */
+                        public function check($v): bool { return is_string($v); }
+                    }
+
+                    /** @var mixed */
+                    $v = $_GET['v'];
+                    $m = random_int(0, 1) ? 'check' : 'nope';
+                    $r = null;
+                    if ((new Foo())->$m($v)) {
+                        $r = $v;
+                    }
+                PHP,
+                'assertions' => ['$r===' => 'null|string'],
+                'ignored_issues' => ['PossiblyUndefinedMethod'],
+            ],
+            'offsetGetAmongLiteralNamesInIssetOnANullableReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /** @return array<string, int> */
+                        public function offsetGet(string $k): array { return [$k => 1]; }
+
+                        /** @return array<string, int> */
+                        public function other(string $k): array { return [$k => 1]; }
+                    }
+
+                    function f(?Foo $o): bool {
+                        $m = random_int(0, 1) ? 'offsetGet' : 'other';
+                        return isset($o->$m('k')['x']);
+                    }
+                PHP,
+            ],
+            'callOfAMethodMissingOnAReceiverThatASubclassMayDefineIsMixed' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Shape {}
+                    final class Text {
+                        public function id(): string { return ""; }
+                    }
+                    final class Square implements Shape {
+                        public function id(): int { return 0; }
+                    }
+
+                    /** @param Shape|Text $t */
+                    function f(object $t): void {
+                        $i = $t->id();
+                        /** @psalm-check-type-exact $i = mixed */
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedMethod', 'MixedAssignment'],
+            ],
+            'instanceCallOfAMethodNamedForEachReceiver' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Validator {
+                        public function validate(): int { return 0; }
+                    }
+                    final class Runner {
+                        public function run(): string { return ""; }
+                    }
+
+                    /** @param Validator|Runner $o */
+                    function f(object $o): int|string {
+                        $m = $o instanceof Validator ? 'validate' : 'run';
+                        return $o->$m();
+                    }
+
+                    $r = f(new Runner());
+                    $s = (random_int(0, 1) ? new Validator() : new Runner())->{random_int(0, 1) ? 'validate' : 'run'}();
+                PHP,
+                'assertions' => ['$s===' => 'int|string'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -3963,6 +4683,115 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'argumentAssigningANullableValueToTheReceiverLeavesItNullable' => [
+                'code' => '<?php
+                    final class Box {
+                        public function foo(mixed $_x): self {
+                            return $this;
+                        }
+
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function maybe(): ?Box {
+                        return rand(0, 1) ? new Box() : null;
+                    }
+
+                    function f(Box $h): void {
+                        $h->foo($h = maybe());
+                        $h->get();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentDestructuringANullableValueIntoTheReceiverLeavesItNullable' => [
+                'code' => '<?php
+                    final class Box {
+                        public function foo(mixed $_x): self {
+                            return $this;
+                        }
+
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function maybe(): ?Box {
+                        return rand(0, 1) ? new Box() : null;
+                    }
+
+                    function f(Box $h): void {
+                        $h->foo([$h] = [maybe()]);
+                        $h->get();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfThisNotReboundByCallOnTemplatedResult' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class B {
+                        /** @return T&B<T> */
+                        public function some() {
+                            throw new Exception();
+                        }
+                    }
+
+                    interface I {}
+
+                    class P {
+                        /** @return B<static&I> */
+                        public function bi() {
+                            throw new Exception();
+                        }
+
+                        public function f(): int {
+                            return $this->bi()->some();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:36 - '
+                    . 'The inferred type \'I&static&B<I&static&P&static>&P&static\' does not match',
+            ],
+            'psalmOverloadOfAConstructorRejectsAMixOfTheSignatures' => [
+                'code' => '<?php
+                    final class Version {
+                        /**
+                         * @psalm-overload (string $first)
+                         * @psalm-overload (int $first, int $second)
+                         */
+                        public function __construct(string|int $first, ?int $second = null) {
+                        }
+                    }
+
+                    new Version("a", "b");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:33 - '
+                    . 'Argument 1 of Version::__construct expects int, but \'a\' provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'psalmOverloadOfAnInheritedConstructorIsSelectedByTheArguments' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @psalm-overload (string $first)
+                         * @psalm-overload (int $first, int $second)
+                         */
+                        public function __construct(string|int $first, ?int $second = null) {
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    new Child("a", "b");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:31 - '
+                    . 'Argument 1 of Child::__construct expects int, but \'a\' provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'psalmOverloadOfAMethodReportsAMethodOfTheOtherResult' => [
                 'code' => '<?php
                     final class PagedResult {
@@ -5405,6 +6234,107 @@ final class MethodCallTest extends TestCase
                     $_a = (new A)->foo(...);
                 PHP,
                 'error_message' => 'UndefinedMethod',
+            ],
+            'staticCallOfAnUndefinedMethodNamedByALiteral' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+
+                    $m = 'foo';
+                    Foo::$m();
+                PHP,
+                'error_message' => 'UndefinedMethod',
+            ],
+            'instanceCallOfAnUndefinedMethodNamedByALiteral' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+
+                    $m = 'foo';
+                    (new Foo())->$m();
+                PHP,
+                'error_message' => 'UndefinedMethod',
+            ],
+            'instanceCallOfMethodsNamedByLiteralsOneOfThemUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): void {}
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : 'foo';
+                    (new Foo())->$m();
+                PHP,
+                'error_message' => 'PossiblyUndefinedMethod',
+            ],
+            'staticCallOfMethodsNamedByLiteralsChecksTheArgumentsOfEach' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(string $s): void {}
+                        public static function b(int $i): void {}
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : 'b';
+                    Foo::$m("x");
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'instanceCallOfAPrivateMethodNamedByALiteral' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        private function a(): void {}
+                    }
+
+                    $m = 'a';
+                    (new Foo())->$m();
+                PHP,
+                'error_message' => 'InaccessibleMethod',
+            ],
+            'staticCallOfAnInstanceMethodNamedByALiteral' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): void {}
+                    }
+
+                    $m = 'a';
+                    Foo::$m();
+                PHP,
+                'error_message' => 'InvalidStaticInvocation',
+            ],
+            'instanceCallOfMethodsNamedByLiteralsOnAReceiverWithNoneOfThem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class C {
+                        public function a(): void {}
+                        public function b(): void {}
+                    }
+                    final class D {}
+
+                    function f(C|D $o): void {
+                        $m = $o instanceof C ? 'a' : 'b';
+                        $o->$m();
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceCallOnAPossiblyNullReceiverOfAMethodNamedByALiteral' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): void {}
+                    }
+
+                    function f(?Foo $o): void {
+                        $m = 'a';
+                        $o->$m();
+                    }
+                PHP,
+                'error_message' => 'PossiblyNullReference',
             ],
             'overrideOfAStubMethodWithATemplateStillChecksTheArgument' => [
                 'code' => <<<'PHP'

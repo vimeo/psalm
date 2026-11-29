@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
@@ -290,7 +291,18 @@ final class AtomicPropertyFetchAnalyzer
                 false,
             );
 
-        if (!$naive_property_exists || $inaccessible_property_read_by_getter) {
+        // a private property of the current class is the one read on its child, whatever the child is intersected with
+        $is_property_of_self_on_child = !$naive_property_exists
+            && PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $fq_class_name,
+                $prop_name,
+                false,
+            );
+
+        if ((!$naive_property_exists && !$is_property_of_self_on_child) || $inaccessible_property_read_by_getter) {
             // Resolve explicit shape properties before consulting other class-like types.
             // Keep final classes closed unless they provide a magic getter.
             if ($intersection_types !== []
@@ -441,16 +453,7 @@ final class AtomicPropertyFetchAnalyzer
             );
         }
 
-        if (!$naive_property_exists
-            && PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $fq_class_name,
-                $prop_name,
-                false,
-            )
-        ) {
+        if ($is_property_of_self_on_child) {
             $property_id = $context->self . '::$' . $prop_name;
         } elseif (!$naive_property_exists
             || (!$is_static_access
@@ -864,6 +867,9 @@ final class AtomicPropertyFetchAnalyzer
         ClassLikeStorage $property_declaring_class_storage,
         ?bool $star_input,
     ): Union {
+        $written_type_part = $lhs_type_part;
+        $lhs_type_part = StarProjection::resolveReads($lhs_type_part, $codebase);
+
         $template_types = CallAnalyzer::getTemplateTypesForCall(
             $codebase,
             $property_declaring_class_storage,
@@ -955,7 +961,7 @@ final class AtomicPropertyFetchAnalyzer
                     $template_result,
                     $codebase,
                     $property_class_storage,
-                    $lhs_type_part,
+                    $written_type_part,
                     $template_types,
                 );
                 $template_result = $template_result->withStarPosition($star_input);

@@ -285,22 +285,34 @@ final class TypeParseTest extends TestCase
 
     public function testGenericWithInlineCovariant(): void
     {
-        $this->assertSame('B<int>', (string) Type::parseString('B<covariant int>'));
+        $this->assertSame('B<covariant int>', (string) Type::parseString('B<covariant int>'));
     }
 
     public function testGenericWithInlineContravariant(): void
     {
-        $this->assertSame('B<int>', (string) Type::parseString('B<contravariant int>'));
+        $this->assertSame('B<contravariant int>', (string) Type::parseString('B<contravariant int>'));
     }
 
     public function testGenericWithMultipleInlineVariance(): void
     {
-        $this->assertSame('B<int, string>', (string) Type::parseString('B<covariant int, contravariant string>'));
+        $this->assertSame(
+            'B<covariant int, contravariant string>',
+            (string) Type::parseString('B<covariant int, contravariant string>'),
+        );
     }
 
     public function testGenericWithInlineVarianceAndUnion(): void
     {
-        $this->assertSame('B<int|string>', (string) Type::parseString('B<covariant int|string>'));
+        $this->assertSame('B<covariant int|string>', (string) Type::parseString('B<covariant int|string>'));
+    }
+
+    public function testInlineVarianceIsPartOfTheType(): void
+    {
+        $covariant = Type::parseString('B<covariant int>');
+
+        $this->assertFalse($covariant->equals(Type::parseString('B<int>')));
+        $this->assertFalse($covariant->equals(Type::parseString('B<contravariant int>')));
+        $this->assertTrue($covariant->equals(Type::parseString('B<covariant int>')));
     }
 
     public function testIntersection(): void
@@ -417,8 +429,8 @@ final class TypeParseTest extends TestCase
 
     public function testUnionOfIntersectionOfTKeyedArray(): void
     {
-        $this->assertSame('array{a: int|string, b?: int}', (string) Type::parseString('array{a: int}|array{a: string}&array{b: int}'));
-        $this->assertSame('array{a: int|string, b?: int}', (string) Type::parseString('array{b: int}&array{a: string}|array{a: int}'));
+        $this->assertSame('array{a: int}|array{a: string, b: int}', (string) Type::parseString('array{a: int}|array{a: string}&array{b: int}'));
+        $this->assertSame('array{a: int}|array{a: string, b: int}', (string) Type::parseString('array{b: int}&array{a: string}|array{a: int}'));
     }
 
     public function testIntersectionOfUnionOfTKeyedArray(): void
@@ -584,6 +596,18 @@ final class TypeParseTest extends TestCase
             Type::parseString('int-mask-of<Foo::*>&int-mask<1, 2>')->getId(),
         );
         $this->assertSame('(Foo::A|Foo::B)&int<2, 5>', Type::parseString('(Foo::A|Foo::B)&int<2, 5>')->getId());
+    }
+
+    public function testIntersectionOfShapesKeptApartIsParenthesized(): void
+    {
+        $this->assertNotSame(
+            Type::parseString('array{a: int}|(array{b: string}&Foo::BAR)')->getId(),
+            Type::parseString('(array{a: int}|array{b: string})&Foo::BAR')->getId(),
+        );
+        $this->assertSame(
+            '(array{a: int}|array{b: string})&Foo::BAR',
+            Type::parseString('(array{a: int}|array{b: string})&Foo::BAR')->getId(),
+        );
     }
 
     public function testIntersectionInConditionalBranch(): void
@@ -1264,6 +1288,51 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testConditionalTypeWithNullableCondition(): void
+    {
+        $this->assertSame(
+            '(T is int|null ? A : B)',
+            Type::parseString('(T is ?int ? A : B)', null, ['T' => ['' => Type::getArray()]])->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNullableIfBranch(): void
+    {
+        $this->assertSame(
+            '(T is int ? A|null : B)',
+            Type::parseString('(T is int ? ?A : B)', null, ['T' => ['' => Type::getArray()]])->getId(false),
+        );
+    }
+
+    public function testNullableAfterIntersection(): void
+    {
+        $this->assertSame('A&B|null', Type::parseString('?A&?B')->getId(false));
+    }
+
+    public function testNullableInsideParenthesisedUnion(): void
+    {
+        $this->assertSame('A|B|null', Type::parseString('(A|?B)')->getId(false));
+        $this->assertSame('array<array-key, A|B|null>', Type::parseString('(A|?B)[]')->getId(false));
+    }
+
+    public function testDoubleNullable(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('??int');
+    }
+
+    public function testVarianceKeywordsAsShapeKeys(): void
+    {
+        $this->assertSame('array{covariant: int}', Type::parseString('array{covariant: int}')->getId(false));
+        $this->assertSame('array{contravariant?: int}', Type::parseString('array{contravariant?: int}')->getId(false));
+    }
+
+    public function testClassConstantMaskWithWildcardAtStartOrInside(): void
+    {
+        $this->assertSame('Foo::*_BAZ', Type::parseString('Foo::*_BAZ')->getId(false));
+        $this->assertSame('Foo::B*R', Type::parseString('Foo::B*R')->getId(false));
+    }
+
     public function testConditionalTypeWithIntersectionInIfBranch(): void
     {
         $this->assertSame(
@@ -1895,6 +1964,38 @@ final class TypeParseTest extends TestCase
         Type::parseString('int-mask<A::*>');
     }
 
+    public function testIntMaskWithWildcardGlobalConstant(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('int-mask types must all be integer values');
+
+        Type::parseString('int-mask<PHP_URL_*>');
+    }
+
+    public function testIntMaskWithGenericGlobalConstant(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('int-mask types must all be integer values');
+
+        Type::parseString('int-mask<E_ALL<int>>');
+    }
+
+    public function testIntMaskWithCallableGlobalConstant(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('int-mask types must all be integer values');
+
+        Type::parseString('int-mask<Closure(): int>');
+    }
+
+    public function testIntMaskWithIntersectionOfGlobalConstants(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('int-mask types must all be integer values');
+
+        Type::parseString('int-mask<E_ALL&E_ERROR>');
+    }
+
     public function testIntMaskOfWithValidClassConstant(): void
     {
         $docblock_type = Type::parseString('int-mask-of<A::*>');
@@ -2188,7 +2289,25 @@ final class TypeParseTest extends TestCase
         yield 'union of starred and concrete' => ['Pair<int, *>|Pair<int, stdClass>', 'Pair<int, *>|Pair<int, stdClass>'];
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callSiteVarianceProvider(): iterable
+    {
+        yield 'parenthesized union' => ['B<covariant (A|C)>', 'B<covariant A|C>'];
+        yield 'nested' => ['B<covariant B<contravariant int>>', 'B<covariant B<contravariant int>>'];
+        yield 'next to a star' => ['B<*, covariant int>', 'B<*, covariant int>'];
+        yield 'class-string' => ['class-string<B<covariant int>>', 'class-string<B<covariant int>>'];
+        yield 'padded key' => ['Traversable<covariant int>', 'Traversable<mixed, covariant int>'];
+        yield 'padded arguments' => ['Generator<int, covariant string>', 'Generator<int, covariant string, mixed, mixed>'];
+        yield 'array, dropped' => ['array<covariant int>', 'array<array-key, int>'];
+        yield 'list, dropped' => ['list<contravariant int>', 'list<int>'];
+        yield 'iterable, dropped' => ['iterable<covariant int>', 'iterable<mixed, int>'];
+    }
+
     #[DataProvider('starProjectionProvider')]
+    #[DataProvider('callSiteVarianceProvider')]
     public function testStarProjectionRoundTrip(string $string, string $expected_id): void
     {
         $type = Type::parseString($string);

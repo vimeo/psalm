@@ -28,6 +28,96 @@ final class InternalAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'traitReachesTheInternalPropertiesOfTheClassUsingIt' => [
+                'code' => '<?php
+                    namespace App\\Greeting {
+                        trait HasGreeting {
+                            public function greet(): string {
+                                $this->count = $this->count + 1;
+                                return $this->name;
+                            }
+                        }
+                    }
+
+                    namespace App\\Internal {
+                        /** @psalm-internal App\\Internal */
+                        final class Greeter {
+                            use \\App\\Greeting\\HasGreeting;
+
+                            public string $name = "x";
+                            public int $count = 0;
+                        }
+                    }',
+            ],
+            'traitReachesTheInternalStaticPropertyOfTheClassUsingIt' => [
+                'code' => '<?php
+                    namespace App\\Greeting {
+                        trait HasGreeting {
+                            public function greet(): string {
+                                return self::$name;
+                            }
+                        }
+                    }
+
+                    namespace App\\Internal {
+                        /** @psalm-internal App\\Internal */
+                        final class Greeter {
+                            use \\App\\Greeting\\HasGreeting;
+
+                            public static string $name = "x";
+                        }
+                    }',
+            ],
+            'traitReachesTheInternalMembersOfTheClassUsingIt' => [
+                'code' => '<?php
+                    namespace App {
+                        trait HasGreeting {
+                            public function greet(): string {
+                                return self::PREFIX . $this->name() . static::suffix() . (new self())->name();
+                            }
+                        }
+                    }
+
+                    namespace Tests {
+                        /** @psalm-internal Tests */
+                        final class Greeter {
+                            use \App\HasGreeting;
+
+                            public const PREFIX = "Hi ";
+
+                            public function name(): string {
+                                return "x";
+                            }
+
+                            public static function suffix(): string {
+                                return "!";
+                            }
+                        }
+                    }',
+            ],
+            'traitInstantiatesTheInternalClassUsingItThroughItsConstructor' => [
+                'code' => '<?php
+                    namespace App {
+                        trait MakesSelf {
+                            public static function makeStatic(): static {
+                                return new static();
+                            }
+
+                            public static function makeSelf(): self {
+                                return new self();
+                            }
+                        }
+                    }
+
+                    namespace Tests {
+                        /** @psalm-internal Tests */
+                        final class Greeter {
+                            use \App\MakesSelf;
+
+                            public function __construct() {}
+                        }
+                    }',
+            ],
             'instancePropertyReadAsStaticIsOnlyUndefined' => [
                 'code' => '<?php
                     namespace A\B {
@@ -529,6 +619,33 @@ final class InternalAnnotationTest extends TestCase
                         class Bar extends Foo {}
                     }',
             ],
+            'internalPromotedPropertyIsUsableInsideItsNamespace' => [
+                'code' => '<?php
+                    namespace NsA {
+                        final class A {
+                            public function __construct(
+                                /** @internal */
+                                public int $promoted = 0,
+                                /** @psalm-internal NsA */
+                                public int $promotedNs = 0,
+                                public int $plain = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace NsA\Sub {
+                        $a = new \NsA\A();
+                        echo $a->promoted . $a->promotedNs . $a->plain;
+                    }
+
+                    namespace NsB {
+                        $a = new \NsA\A();
+                        echo $a->plain;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'psalmInternalPropertyGet' => [
                 'code' => '<?php
                     namespace A\B {
@@ -974,6 +1091,84 @@ final class InternalAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'traitInstantiatesTheClassUsingItThroughAnInternalConstructorOfItsParent' => [
+                'code' => '<?php
+                    namespace App {
+                        trait MakesSelf {
+                            public static function make(): static {
+                                return new static();
+                            }
+                        }
+                    }
+
+                    namespace Tests {
+                        class Base {
+                            /** @psalm-internal Tests */
+                            public function __construct() {}
+                        }
+
+                        final class Greeter extends Base {
+                            use \App\MakesSelf;
+                        }
+                    }',
+                'error_message' => 'InternalMethod',
+            ],
+            'internalStaticPropertyReadFromAnotherClass' => [
+                'code' => '<?php
+                    namespace A\\B {
+                        class Foo {
+                            /** @psalm-internal A\\B */
+                            public static int $foo = 0;
+                        }
+                    }
+
+                    namespace A\\C {
+                        final class Bar {
+                            public function f(): int {
+                                return \\A\\B\\Foo::$foo;
+                            }
+                        }
+                    }',
+                'error_message' => 'InternalProperty',
+            ],
+            'internalMethodOfAParentCalledOnThisFromAnotherNamespaceIsReported' => [
+                'code' => '<?php
+                    namespace Lib {
+                        abstract class Base {
+                            /** @psalm-internal Lib */
+                            public function secret(): int {
+                                return 1;
+                            }
+                        }
+                    }
+
+                    namespace App {
+                        final class Child extends \\Lib\\Base {
+                            public function reveal(): int {
+                                return $this->secret();
+                            }
+                        }
+                    }',
+                'error_message' => 'InternalMethod',
+            ],
+            'internalMembersOfAClassReachedFromAnotherNamespaceAreStillReported' => [
+                'code' => '<?php
+                    namespace Tests {
+                        /** @psalm-internal Tests */
+                        final class Greeter {
+                            public function name(): string {
+                                return "x";
+                            }
+                        }
+                    }
+
+                    namespace Other {
+                        function greet(\Tests\Greeter $greeter): string {
+                            return $greeter->name();
+                        }
+                    }',
+                'error_message' => 'InternalMethod',
+            ],
             'internalConstructorCalledFromNamespacedFunction' => [
                 'code' => '<?php
                     namespace A\B {
@@ -1425,6 +1620,65 @@ final class InternalAnnotationTest extends TestCase
                         class Bar extends \A\B\Foo {}
                     }',
                 'error_message' => 'A\B\Foo is internal to A\B',
+            ],
+            'internalOnAPromotedProperty' => [
+                'code' => '<?php
+                    namespace NsA {
+                        final class A {
+                            public function __construct(
+                                /** @internal */
+                                public int $promoted = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace NsB {
+                        echo (new \NsA\A())->promoted;
+                    }',
+                'error_message' => 'InternalProperty',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'psalmInternalOnAPromotedProperty' => [
+                'code' => '<?php
+                    namespace NsA {
+                        final class A {
+                            public function __construct(
+                                /** @psalm-internal NsA\Sub */
+                                public int $promoted = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace NsA\Other {
+                        echo (new \NsA\A())->promoted;
+                    }',
+                'error_message' => 'InternalProperty',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'psalmInternalAttributeOnAPromotedProperty' => [
+                'code' => '<?php
+                    namespace Psalm {
+                        #[\Attribute]
+                        final class Internal {}
+                    }
+
+                    namespace NsA {
+                        final class A {
+                            public function __construct(
+                                #[\Psalm\Internal]
+                                public int $promoted = 0,
+                            ) {}
+                        }
+                    }
+
+                    namespace NsB {
+                        echo (new \NsA\A())->promoted;
+                    }',
+                'error_message' => 'InternalProperty',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'psalmInternalPropertyGet' => [
                 'code' => '<?php
@@ -1995,6 +2249,32 @@ final class InternalAnnotationTest extends TestCase
                 'error_message' => 'The function a\foo is internal to A\B but called from A\f',
             ],
         ];
+    }
+
+    /**
+     * Taint analysis initializes a promoted property by a write in the constructor, which is no use of it.
+     */
+    public function testPromotedPropertyInternalToAnotherNamespaceWithTaintAnalysis(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        $this->testValidCode(
+            '<?php
+                namespace NsA {
+                    final class A {
+                        public function __construct(
+                            /** @psalm-internal NsA\Sub */
+                            public string $promoted = "",
+                        ) {}
+                    }
+                }
+
+                namespace NsA\Sub {
+                    echo (new \NsA\A("a"))->promoted;
+                }',
+            [],
+            [],
+            '8.1',
+        );
     }
 
     public function testCodeTheProjectDoesNotShipIsInternal(): void

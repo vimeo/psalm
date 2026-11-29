@@ -22,6 +22,89 @@ final class IntersectionTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'objectShapesOfAnIntersectionAreMerged' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @param Card&object{last4: string}&object{brand: string} $card */
+                    function describe(object $card): string {
+                        return $card->last4 . $card->brand;
+                    }
+
+                    /** @param object{id: int|string}&object{id: int} $o */
+                    function id(object $o): int {
+                        return $o->id;
+                    }',
+            ],
+            'objectShapesIntersectedByAnAssertionAreMerged' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @psalm-assert Card&object{brand: string} $c */
+                    function assertBrand(object $c): void {}
+
+                    /** @psalm-assert object{brand: string} $c */
+                    function assertBareBrand(object $c): void {}
+
+                    /** @param Card&object{last4: string} $card */
+                    function named(object $card): string {
+                        assertBrand($card);
+                        return $card->last4 . $card->brand;
+                    }
+
+                    /** @param object{last4: string} $card */
+                    function bare(object $card): string {
+                        assertBareBrand($card);
+                        return $card->last4 . $card->brand;
+                    }
+
+                    /** @param Card&object{last4: string} $card */
+                    function namedThenBare(object $card): string {
+                        assertBareBrand($card);
+                        return $card->last4 . $card->brand;
+                    }',
+            ],
+            'objectShapeAssertedOnABareShapeIsMergedIntoIt' => [
+                'code' => '<?php
+                    /** @psalm-assert object{id: int, b: string} $c */
+                    function assertIdB(object $c): void {}
+
+                    /** @return object{id: int|null} */
+                    function o(): object {
+                        return (object) ["id" => null];
+                    }
+
+                    $o = o();
+                    assertIdB($o);
+                    $id = $o->id;
+                    $b = $o->b;',
+                'assertions' => [
+                    '$o===' => 'object{id:int, b:string}',
+                    '$id===' => 'int',
+                    '$b===' => 'string',
+                ],
+            ],
+            'objectShapeAssertedWithAClassNameInAnotherCaseIsMerged' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @psalm-assert card&object{brand: string} $c */
+                    function assertBrand(object $c): void {}
+
+                    /** @return Card&object{last4: string} */
+                    function card(): object {
+                        throw new RuntimeException();
+                    }
+
+                    $card = card();
+                    assertBrand($card);
+                    $last4 = $card->last4;
+                    $brand = $card->brand;',
+                'assertions' => [
+                    '$last4===' => 'string',
+                    '$brand===' => 'string',
+                ],
+            ],
             'iterableIntersectionAcceptsObjectsOfEachType' => [
                 'code' => '<?php
                     /** @param iterable<int, string>&Countable $x */
@@ -588,6 +671,91 @@ final class IntersectionTypeTest extends TestCase
                         $value->__invoke();
                     }',
             ],
+            'objectShapeAndClassOfAnIntersectionGiveThePropertiesOfAShape' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{brand: string, last4: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Card&object{last4: string} $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
+            'objectShapeWrittenFirstInAnIntersectionWithAClassGivesThePropertiesOfAShape' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{brand: string, last4: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param object{last4: string}&Card $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
+            'onePropertyTypeOfAnIntersectionFittingTheShapeIsEnough' => [
+                'code' => '<?php
+                    class Wide {
+                        /** @var int|string */
+                        public $p = 1;
+                    }
+
+                    /** @param object{p: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Wide&object{p: int} $value */
+                    function pay(object $value): void {
+                        takesShape($value);
+                    }',
+            ],
+            'optionalPropertyOfAShapeIsNotNeededFromAShapeIntersectedWithAClass' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{a: int, b?: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param object{a: int}&Card $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
+            'optionalPropertyOfAShapeIsNotNeededFromAClassIntersectedWithAShape' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{a: int, b?: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Card&object{a: int} $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
+            'optionalPropertyOfAShapeDeclaredByAClassOfTheIntersectionIsThere' => [
+                'code' => '<?php
+                    class Card {
+                        public int $a = 1;
+                    }
+
+                    /** @param object{a: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param object{a?: int}&Card $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
             'methodOfAnObjectShapeDeclaredByMethodExistsIsCaseInsensitive' => [
                 'code' => '<?php
                     final class Card {}
@@ -774,6 +942,12 @@ final class IntersectionTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'objectShapesOfAnIntersectionGivingAPropertyIncompatibleTypes' => [
+                'code' => '<?php
+                    /** @param object{id: int}&object{id: string} $o */
+                    function id(object $o): void {}',
+                'error_message' => 'InvalidDocblock',
+            ],
             'iterableIntersectionDoesNotAcceptTraversable' => [
                 'code' => '<?php
                     /** @param iterable&Countable $x */
@@ -867,6 +1041,104 @@ final class IntersectionTypeTest extends TestCase
                 'error_message' => 'UndefinedPropertyAssignment',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectShapeAndClassOfAnIntersectionLackAPropertyTypeOfAShape' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{brand: string, last4: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Card&object{last4: int} $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'optionalPropertyOfAShapeIntersectedWithAClassIsNotARequiredOne' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{a: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param object{a?: int}&Card $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'optionalPropertyOfAClassIntersectedWithAShapeIsNotARequiredOne' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{a: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Card&object{a?: int} $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'memberNotFittingAPropertyThatAnotherMemberFitsIsNoCoercion' => [
+                'code' => '<?php
+                    class Wide {
+                        /** @var int|string */
+                        public $p = 1;
+                        public string $q = "a";
+                    }
+
+                    /** @param object{p: int, q: bool} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Wide&object{p: int} $value */
+                    function pay(object $value): void {
+                        takesShape($value);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'memberThatCannotHoldThePropertyTypeIsNoCoercion' => [
+                'code' => '<?php
+                    class Wide {
+                        /** @var int|string */
+                        public $p = 1;
+                    }
+
+                    class Str {
+                        public string $p = "a";
+                    }
+
+                    /** @param object{p: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Wide&Str $value */
+                    function pay(object $value): void {
+                        takesShape($value);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'everyMemberHoldingThePropertyTypeIsACoercion' => [
+                'code' => '<?php
+                    class Wide {
+                        /** @var int|string */
+                        public $p = 1;
+                    }
+
+                    /** @param object{p: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Wide&object{p: int|string} $value */
+                    function pay(object $value): void {
+                        takesShape($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'methodMissingInAllIntersectedTypesGoesThroughMagicCall' => [
                 'code' => '<?php

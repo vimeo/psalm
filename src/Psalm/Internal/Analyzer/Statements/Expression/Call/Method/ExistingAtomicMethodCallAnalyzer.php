@@ -40,6 +40,7 @@ use Psalm\Issue\UndefinedThisPropertyAssignment;
 use Psalm\Issue\UndefinedThisPropertyFetch;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
+use Psalm\Node\VirtualNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -240,7 +241,23 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $template_result->lower_bounds += $inferred_template_result->lower_bounds;
         }
         if ($method_storage && $method_storage->template_types) {
-            $template_result->template_types += $method_storage->template_types;
+            $receiver_bindings = $class_template_params ?? [];
+            $method_template_types = $method_storage->template_types;
+
+            // the `as` types of the method's templates name the class templates, which take the receiver's bindings
+            if ($receiver_bindings !== []) {
+                $receiver_template_result = new TemplateResult([], $receiver_bindings);
+
+                foreach ($method_template_types as $template_name => $type_map) {
+                    foreach ($type_map as $defining_id => $as_type) {
+                        $method_template_types[$template_name][$defining_id]
+                            = TemplateInferredTypeReplacer::replace($as_type, $receiver_template_result, $codebase);
+                        $template_result->receiver_bound_template_types[$template_name][$defining_id] = true;
+                    }
+                }
+            }
+
+            $template_result->template_types += $method_template_types;
         }
 
         // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
@@ -398,8 +415,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                         $class_storage->parent_class,
                         true,
                         false,
-                        $static_type instanceof TNamedObject
-                            && $codebase->classlike_storage_provider->get($static_type->value)->final,
+                        MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_type),
                         true,
                     );
                 }
@@ -420,8 +436,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $class_storage->parent_class,
                     true,
                     false,
-                    $static_type instanceof TNamedObject
-                        && $codebase->classlike_storage_provider->get($static_type->value)->final,
+                    MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_type),
                     true,
                 );
 
@@ -509,10 +524,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             // be of a subclass
             $assertion_static_type = $static_type;
 
-            if ($static_type instanceof TNamedObject) {
+            if ($static_type instanceof TNamedObject
+                && !MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_type)
+            ) {
                 $static_type_storage = $codebase->classlike_storage_provider->get($static_type->value);
 
-                if (!$static_type_storage->final && !$static_type_storage->is_enum) {
+                if (!$static_type_storage->is_enum) {
                     $assertion_static_type = $static_type->setIsStatic(true);
                 }
             }
@@ -536,7 +553,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($codebase->methods_to_rename) {
+        // a name the call doesn't spell (`$object->$name()`) has no source to rename
+        if ($codebase->methods_to_rename && !$stmt_name instanceof VirtualNode) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
             foreach ($codebase->methods_to_rename as $original_method_id => $new_method_name) {
