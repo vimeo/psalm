@@ -308,6 +308,28 @@ trait CallableTrait
                     && isset($input_type->params[$offset])
                 ) {
                     $input_param_type = $input_type->params[$offset]->type;
+
+                    // the type inferred for an untyped closure param is what the templates of this param were bound
+                    // to: it bounds them no further
+                    if ($input_type->params[$offset]->type_inferred
+                        && $input_type->params[$offset]->signature_type === null
+                    ) {
+                        $template_types = $param->type->getTemplateTypes();
+                        $all_bound = $template_types !== [];
+
+                        foreach ($template_types as $template_type) {
+                            if (!isset($template_result->lower_bounds
+                                [$template_type->param_name][$template_type->defining_class])
+                            ) {
+                                $all_bound = false;
+                                break;
+                            }
+                        }
+
+                        if ($all_bound) {
+                            $input_param_type = null;
+                        }
+                    }
                 }
 
                 $new_param = $param->setType(TemplateStandinTypeReplacer::replace(
