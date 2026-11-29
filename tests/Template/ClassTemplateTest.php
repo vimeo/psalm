@@ -90,6 +90,25 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classStringOfTheTemplateGivenToAnotherInstanceOfTheSameTypeArgument' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function __construct(private string $class) {}
+
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void { $this->class = $class; }
+
+                        /** @param Factory<T> $other */
+                        public function copyInto(Factory $other): void {
+                            $other->setClass($this->class);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'literalClassStringArgumentForTheClassStringOfATemplate' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */
@@ -7099,6 +7118,25 @@ final class ClassTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOfTheTemplateGivenToAnotherInstanceOfTheClassIsNotItsTypeArgument' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function __construct(private string $class) {}
+
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void { $this->class = $class; }
+
+                        /** @param Factory<DateTimeImmutable> $other */
+                        public function copyInto(Factory $other): void {
+                            $other->setClass($this->class);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:46 - Argument 1 of Factory::setClass expects class-string<DateTimeImmutable>, but parent type class-string<T:Factory as object> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'classStringOutsideTheBoundAsTheDefaultOfATemplateClassString' => [
                 'code' => '<?php
                     class Animal {}

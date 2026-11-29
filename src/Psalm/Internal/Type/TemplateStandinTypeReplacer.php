@@ -1372,7 +1372,11 @@ final class TemplateStandinTypeReplacer
         int $depth,
         bool $was_single,
     ): array {
-        if ($atomic_type->defining_class === $calling_class) {
+        // as for a template param: the templates of the class being analysed are those of the object the code runs
+        // for, unless the result is for another object
+        if ($atomic_type->defining_class === $calling_class
+            && !$template_result->isForAnotherObject($calling_class)
+        ) {
             return [$atomic_type];
         }
 
