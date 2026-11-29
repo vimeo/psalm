@@ -11,8 +11,11 @@ use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
@@ -2267,6 +2270,28 @@ final class TypeParseTest extends TestCase
     {
         $type = Type::parseString('interface-string');
         self::assertSame('interface-string', $type->toNamespacedString(null, [], null, false));
+    }
+
+    public function testCallableObjectParsesBackFromItsNamespacedString(): void
+    {
+        foreach ([
+            'object&pure-callable' => 'object&callable[pure]',
+            'object&callable(int):string' => 'object&callable[impure](int):string',
+            'object&pure-callable(int):string' => 'object&callable[pure](int):string',
+            'Ns\Foo&pure-callable(int):string' => '\Ns\Foo&object&callable[pure](int):string',
+        ] as $docblock => $expected) {
+            $type = Type::parseString($docblock);
+            $namespaced = $type->toNamespacedString(null, [], null, false);
+            self::assertSame($expected, $namespaced);
+            self::assertSame($type->getId(), Type::parseString($namespaced)->getId());
+        }
+
+        $type = new Union([(new TCallableObject(false, new TCallable([], Type::getString(), Capabilities::NONE)))
+            ->setIntersectionTypes(['ns\foo' => new TNamedObject('Ns\Foo')])]);
+        self::assertSame(
+            'object&\Ns\Foo&callable[pure]():string',
+            $type->toNamespacedString(null, [], null, false),
+        );
     }
 
     /**

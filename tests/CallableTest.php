@@ -4978,6 +4978,24 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'interfaceAndPureCallableIsAcceptedForACallable' => [
+                'code' => '<?php
+                    function takesCallable(callable $c): void {}
+
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param Countable&pure-callable $c */
+                    function forward($c): void {
+                        takesCallable($c);
+                        takesPure($c);
+                    }
+
+                    /** @param Countable&callable(int): string $c */
+                    function forwardSigned($c): void {
+                        takesCallable($c);
+                    }',
+            ],
             'callableParamInReturnNamedLikeFunctionParam' => [
                 'code' => '<?php
                     /**
@@ -5127,6 +5145,29 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'expects callable-object[pure](int):string, but parent type'
                     . ' callable-object(int):string provided',
+            ],
+            'interfaceAndImpureCallableForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param Countable&callable $c */
+                    function impure($c): void {
+                        takesPure($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
+                    . ' takesPure expects callable[pure], but parent type Countable&callable-object provided',
+            ],
+            'interfaceAndCallableOfAnotherSignatureForACallable' => [
+                'code' => '<?php
+                    /** @param callable(string): string $c */
+                    function takesStringToString(callable $c): void {}
+
+                    /** @param Countable&callable(int): string $c */
+                    function f($c): void {
+                        takesStringToString($c);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'untypedFunctionParamNamedLikeACallableParam' => [
                 'code' => '<?php

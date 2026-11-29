@@ -52,7 +52,34 @@ final class TCallableObject extends TObject
     }
 
     /**
-     * The purity is printed unless it is the default one, as for `callable[impure]` of a plain callable
+     * Written as `object&callable[pure](int):string`, which parses back; the intersection members go before the
+     * callable, whose return type would otherwise take them
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        if ($this->callable === null || $use_phpdoc_format) {
+            return parent::toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
+        }
+
+        $intersection_types = '';
+        foreach ($this->extra_types as $extra_type) {
+            $intersection_types .= $extra_type->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                . '&';
+        }
+
+        return 'object&' . $intersection_types
+            . $this->callable->toNamespacedString($namespace, $aliased_classes, $this_class, false);
+    }
+
+    /**
+     * The `impure` purity is left out, so the id of an impure callable object stays `callable-object(...)`
      */
     private function getCallableString(): string
     {
