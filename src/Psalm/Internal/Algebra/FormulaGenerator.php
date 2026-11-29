@@ -1422,19 +1422,21 @@ final class FormulaGenerator
 
     /**
      * Whether the arguments of the call can reassign its receiver: by passing it (or what holds it) to a call, which
-     * may take it by reference, by assigning it, or by capturing it by reference in a closure
+     * may take it by reference, by assigning it, or by capturing it by reference in a closure. Once the call was
+     * analysed with $node_data, only what it passes to by-reference parameters counts of what it passes to calls.
      */
-    private static function argumentsMayReassign(
-        PhpParser\Node\Expr\NullsafeMethodCall $call,
+    public static function argumentsMayReassign(
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\NullsafeMethodCall $call,
         string $receiver_id,
         ?string $this_class_name,
         FileSource $source,
+        ?NodeDataProvider $node_data = null,
     ): bool {
         if ($call->isFirstClassCallable()) {
             return false;
         }
 
-        foreach (self::getWrittenExprs($call->getArgs(), true) as $target) {
+        foreach (self::getWrittenExprs($call->getArgs(), $node_data === null, $node_data) as $target) {
             $target_id = is_string($target)
                 ? $target
                 : ExpressionIdentifier::getExtendedVarId($target, $this_class_name, $source);
