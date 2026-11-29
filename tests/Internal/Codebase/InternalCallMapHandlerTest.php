@@ -766,7 +766,7 @@ final class InternalCallMapHandlerTest extends TestCase
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function hasStatic(Type\Union $type): bool
     {
