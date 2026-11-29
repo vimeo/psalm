@@ -48,9 +48,11 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\AssignmentToVoid;
@@ -1189,7 +1191,7 @@ final class AssignmentAnalyzer
                 $statements_analyzer->getParentFQCLN(),
             );
 
-            $var_comment_type = $var_comment_type->setProperties([
+            $var_comment_type = TypeParser::narrowIntersectedTemplates($var_comment_type, $codebase)->setProperties([
                 'from_docblock' => true,
                 'by_ref' => $by_ref,
             ]);
@@ -3001,6 +3003,13 @@ final class AssignmentAnalyzer
         self::reportDestructuringCompileError($statements_analyzer, $assign_var);
 
         $assign_value_type = TypeVariableResolver::resolveTopLevel($assign_value_type, $codebase);
+
+        // an iterable is destructured as the array and the Traversable it may be
+        if ($assign_value_type->hasIterable()) {
+            $assign_value_type = $assign_value_type->setTypes(
+                AtomicParts::splitIterables($assign_value_type->getAtomicTypes(), $codebase),
+            );
+        }
 
         if (!$assign_value_type->hasArray()
             && !$assign_value_type->isMixed()

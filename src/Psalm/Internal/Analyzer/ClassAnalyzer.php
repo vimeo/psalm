@@ -38,6 +38,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -1255,6 +1256,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
+            // in its class, a template intersected with an array is the template, with a narrower bound
+            $fleshed_out_type = TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase);
+
             if ($property_storage->is_static) {
                 $property_id = $fq_class_name . '::$' . $property_name;
 
@@ -1640,8 +1644,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 // a private property that the class only reads where isset() holds may be left uninitialised on
                 // purpose, so only the end of the constructor decides
-                if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                    || !isset($this->getPropertiesOnlyReadUnderIsset()[$property_name])
+                if ($method_context->constructor_exits->states !== []
+                    && ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                        || !isset($this->getPropertiesOnlyReadUnderIsset()[$property_name]))
                 ) {
                     foreach ($method_context->constructor_exits->states as $exit_state) {
                         $exit_types[] = $exit_state['$this->' . $property_name]
