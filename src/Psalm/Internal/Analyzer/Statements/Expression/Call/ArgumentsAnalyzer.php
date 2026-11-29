@@ -332,7 +332,8 @@ final class ArgumentsAnalyzer
             $toggled_class_exists = false;
 
             if (in_array($method_id, ['class_exists', 'interface_exists', 'enum_exists', 'trait_exists'], true)
-                && $argument_offset === 0
+                && $param !== null
+                && $param === ($function_params[0] ?? null)
                 && !$context->inside_class_exists
             ) {
                 $context->inside_class_exists = true;
@@ -2421,6 +2422,74 @@ final class ArgumentsAnalyzer
         }
 
         return $analysed_inputs;
+    }
+
+    /**
+     * The arguments of a call to a function of the call map, by the offset of the parameter each one is given to, so
+     * that named arguments in another order are found where positional code looks for them. Null when an argument is
+     * unpacked next to a named one, or names no parameter.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return array<int, PhpParser\Node\Arg>|null
+     */
+    public static function getCallMapArgsByOffset(string $function_id, array $args): ?array
+    {
+        if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
+            return $args;
+        }
+
+        $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
+        $params = $callables[0]->params ?? null;
+
+        if ($params === null) {
+            return null;
+        }
+
+        return self::getArgsByParamOffset(
+            $args,
+            array_map(static fn(FunctionLikeParameter $param): string => $param->name, $params),
+        );
+    }
+
+    /**
+     * The arguments by the offset of the parameter each one is given to, given the names of the parameters. Null when
+     * an argument is unpacked next to a named one, or names no parameter.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, string> $param_names
+     * @return array<int, PhpParser\Node\Arg>|null
+     * @psalm-mutation-free
+     */
+    public static function getArgsByParamOffset(array $args, array $param_names): ?array
+    {
+        $has_named_arg = array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null);
+        $args_by_offset = [];
+
+        foreach ($args as $offset => $arg) {
+            if ($arg->unpack && $has_named_arg) {
+                return null;
+            }
+
+            if ($arg->name !== null) {
+                $offset = null;
+
+                foreach ($param_names as $param_offset => $param_name) {
+                    if ($param_name === $arg->name->name) {
+                        $offset = $param_offset;
+                    }
+                }
+
+                if ($offset === null) {
+                    return null;
+                }
+            }
+
+            $args_by_offset[$offset] = $arg;
+        }
+
+        ksort($args_by_offset);
+
+        return $args_by_offset;
     }
 
     /**

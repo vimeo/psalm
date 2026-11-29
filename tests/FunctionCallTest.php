@@ -4996,7 +4996,9 @@ final class FunctionCallTest extends TestCase
                     <?php
                     final class Foo {}
                     class_alias(alias: 'FooAlias', class: Foo::class);
-                    new FooAlias();
+                    function useAlias(): FooAlias {
+                        return new FooAlias();
+                    }
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -5005,7 +5007,7 @@ final class FunctionCallTest extends TestCase
             'classExistsWithNamedArgumentsInAnotherOrder' => [
                 'code' => <<<'PHP'
                     <?php
-                    if (class_exists(autoload: false, class: 'MaybeThere')) {
+                    if (class_exists(autoload: false, class: MaybeThere::class)) {
                         new MaybeThere();
                     }
                     PHP,
@@ -5017,7 +5019,51 @@ final class FunctionCallTest extends TestCase
                 'code' => <<<'PHP'
                     <?php
                     define(value: 1, constant_name: 'MY_CONST');
-                    echo MY_CONST;
+                    function useConst(): int {
+                        return MY_CONST;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodExistsWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {}
+                    function f(A $a): void {
+                        if (method_exists(method: 'foo', object_or_class: $a)) {
+                            $a->foo();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isANarrowsWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+                    function asFoo(object $o): Foo {
+                        if (is_a(class: Foo::class, object_or_class: $o)) {
+                            return $o;
+                        }
+                        throw new RuntimeException('not a Foo');
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'extractWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function answer(): int {
+                        $vars = ['answer' => 42];
+                        extract(flags: EXTR_OVERWRITE, array: $vars);
+                        return $answer;
+                    }
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => [],

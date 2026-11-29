@@ -27,6 +27,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -130,6 +131,7 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_is_list;
 use function array_keys;
 use function array_map;
 use function array_push;
@@ -920,6 +922,17 @@ final class AssertionFinder
         ?Codebase $codebase = null,
         bool $negate = false,
     ): array {
+        $function_id = self::getCalledFunctionId($expr, $source);
+
+        // the checks below read the arguments of a builtin by position
+        if ($function_id !== null
+            && ($args = ArgumentsAnalyzer::getCallMapArgsByOffset($function_id, $expr->getArgs())) !== null
+            && $args !== $expr->getArgs()
+            && array_is_list($args)
+        ) {
+            $expr = new PhpParser\Node\Expr\FuncCall($expr->name, $args, $expr->getAttributes());
+        }
+
         $first_arg = $expr->getArgs()[0] ?? null;
 
         // an unpacked argument is the array of the arguments, not the first of them
@@ -941,8 +954,6 @@ final class AssertionFinder
             && $source instanceof StatementsAnalyzer
             ? $source->node_data->getType($first_arg->value)
             : null;
-
-        $function_id = self::getCalledFunctionId($expr, $source);
 
         if ($tmp_if_types = self::handleIsTypeCheck(
             $codebase,
