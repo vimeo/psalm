@@ -114,12 +114,23 @@ final class UnionTypeComparator
         // does not depend on the order of the input parts
         $failed_parts = [];
 
+        // an ignored null or false still flows into a type variable, and has to be recorded as its bound
+        $has_type_variable_part = false;
+        if ($ignore_null || $ignore_false) {
+            foreach ($container_type_parts as $container_type_part) {
+                if ($container_type_part instanceof TTypeVariable) {
+                    $has_type_variable_part = true;
+                    break;
+                }
+            }
+        }
+
         while ($input_type_part = array_pop($input_atomic_types)) {
-            if ($input_type_part instanceof TNull && $ignore_null) {
+            if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
                 continue;
             }
 
-            if ($input_type_part instanceof TFalse && $ignore_false) {
+            if ($input_type_part instanceof TFalse && $ignore_false && !$has_type_variable_part) {
                 continue;
             }
 

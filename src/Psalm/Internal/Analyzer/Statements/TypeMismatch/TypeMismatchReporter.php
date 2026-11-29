@@ -209,7 +209,8 @@ abstract class TypeMismatchReporter
     }
 
     /**
-     * A null or false value against a type variable records a bound like any other value
+     * A null or false value against a type variable is recorded as its bound by UnionTypeComparator, and checked
+     * against the variable's upper bound there
      *
      * @psalm-capabilities read-props
      */
