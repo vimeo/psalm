@@ -181,7 +181,7 @@ final class Config
     public const INIT_PROJECT_FILES_NOW = false;
 
     /**
-     * The project files are initialised when the ProjectAnalyzer is built where the constant is overridden (tests)
+     * TestConfig overrides INIT_PROJECT_FILES_NOW through dg/bypass-finals, so Psalm must not fold it to `false`
      *
      * @internal
      * @psalm-pure

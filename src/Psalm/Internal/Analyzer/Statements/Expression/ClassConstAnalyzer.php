@@ -433,12 +433,15 @@ final class ClassConstAnalyzer
 
         $stmt_types = [];
 
+        // any other expression spans more than a class name, and may hold references of its own
+        $lhs_names_the_class = $stmt->class instanceof PhpParser\Node\Expr\Variable;
+
         foreach ($lhs_classes as [$fq_class_name, $lhs_type_definite_class, $lhs_is_static]) {
             $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
             $moved_class = false;
 
-            if ($codebase->alter_code) {
+            if ($codebase->alter_code && $lhs_names_the_class) {
                 $moved_class = $codebase->classlikes->handleClassLikeReferenceInMigration(
                     $codebase,
                     $statements_analyzer,
@@ -457,6 +460,7 @@ final class ClassConstAnalyzer
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
+                && $lhs_names_the_class
             ) {
                 $codebase->analyzer->addNodeReference(
                     $statements_analyzer->getFilePath(),
