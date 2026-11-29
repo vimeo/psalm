@@ -170,6 +170,33 @@ final class FormulaGenerator
             return Algebra::combineOredClauses($left_clauses, $right_clauses, $conditional_object_id);
         }
 
+        // `$a xor $b` is `($a || $b) && (!$a || !$b)`; both sides always run, unlike those of `||`
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
+            && !self::getAssignedVarIds($conditional->left, $this_class_name, self::getNodeData($source))
+            && !self::getAssignedVarIds($conditional->right, $this_class_name, self::getNodeData($source))
+        ) {
+            $and_expr = new VirtualBooleanAnd(
+                new VirtualBooleanOr($conditional->left, $conditional->right, $conditional->getAttributes()),
+                new VirtualBooleanOr(
+                    new VirtualBooleanNot($conditional->left, $conditional->left->getAttributes()),
+                    new VirtualBooleanNot($conditional->right, $conditional->right->getAttributes()),
+                    $conditional->getAttributes(),
+                ),
+                $conditional->getAttributes(),
+            );
+
+            return self::getFormula(
+                $conditional_object_id,
+                $conditional_object_id,
+                $and_expr,
+                $this_class_name,
+                $source,
+                $codebase,
+                $inside_negation,
+                false,
+            );
+        }
+
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal

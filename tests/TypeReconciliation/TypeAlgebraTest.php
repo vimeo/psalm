@@ -5742,6 +5742,68 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'xorNarrowsBothOperandsInTheBranchesThatFollow' => [
+                'code' => '<?php
+                    interface Runner {
+                        public function run(): void;
+                    }
+
+                    function process(object $a, object $b): void {
+                        if ($a instanceof Runner xor $b instanceof Runner) {
+                            return;
+                        }
+
+                        if ($a instanceof Runner) {
+                            $b->run();
+                        }
+                    }
+
+                    function bothOrNone(?string $a, ?int $b): int {
+                        if ($a === null xor $b === null) {
+                            return 0;
+                        }
+
+                        if ($a === null) {
+                            return 1;
+                        }
+
+                        return strlen($a) + $b;
+                    }',
+            ],
+            'xorNarrowsTheOtherOperandInsideItsBranch' => [
+                'code' => '<?php
+                    /** @return true */
+                    function onlyOne(bool $a, bool $b): bool {
+                        if ($a xor $b) {
+                            if ($a) {
+                                return !$b;
+                            }
+
+                            return $b;
+                        }
+
+                        return true;
+                    }
+
+                    /** @return true */
+                    function negated(bool $a, bool $b): bool {
+                        if (!($a xor $b)) {
+                            return true;
+                        }
+
+                        return $a ? !$b : $b;
+                    }',
+            ],
+            'xorWithAnAssignmentInAnOperandKeepsBothTypes' => [
+                'code' => '<?php
+                    function f(bool $c, ?string $s): string {
+                        if ($c xor ($t = $s) !== null) {
+                            return $t ?? "a";
+                        }
+
+                        return $t ?? "b";
+                    }',
+            ],
         ];
     }
 
@@ -7951,6 +8013,20 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:46',
+            ],
+            'xorTrueOperandMakesTheOtherOneFalse' => [
+                'code' => '<?php
+                    /** @return true */
+                    function f(bool $a, bool $b): bool {
+                        if ($a xor $b) {
+                            if ($a) {
+                                return $b;
+                            }
+                        }
+
+                        return true;
+                    }',
+                'error_message' => 'FalsableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40',
             ],
         ];
     }
