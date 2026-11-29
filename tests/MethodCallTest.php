@@ -539,6 +539,67 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'argumentsOfACallOnAnIntersectionAreEvaluatedOnce' => [ // #13024
+                'code' => '<?php
+                    final class D {}
+
+                    class A {
+                        public function foo(?D $d, int $i = 0): void {}
+                    }
+
+                    interface B {
+                        public function bar(?D $d): void;
+                    }
+
+                    interface C {
+                        public function foo(?D $d, int $i = 0): void;
+                    }
+
+                    /** @psalm-no-seal-methods */
+                    class M {
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    /** @param A&B $o */
+                    function onlyTheFirstMemberHasIt(object $o, ?D $d): void {
+                        $o->foo($d ?? throw new LogicException());
+                    }
+
+                    /** @param A&B $o */
+                    function onlyTheSecondMemberHasIt(object $o, ?D $d): void {
+                        $o->bar($d ?? throw new LogicException());
+                    }
+
+                    /** @param A&C $o */
+                    function bothHaveIt(object $o, ?D $d): void {
+                        $o->foo($d ?? throw new LogicException());
+                    }
+
+                    /** @param M&B $o */
+                    function magicAndDeclared(object $o, ?D $d): void {
+                        $o->bar($d ?? throw new LogicException());
+                    }
+
+                    function narrowedByIsCallable(M $o, ?D $d): void {
+                        if (is_callable([$o, "x"])) {
+                            $o->x($d ?? throw new LogicException());
+                        }
+                    }
+
+                    /** @var A&C $o */
+                    $o = new A();
+                    $i = 0;
+                    $o->foo(null, ++$i);
+                    $o->foo($assigned = null);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$assigned===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'argumentAssigningNullToTheReceiverLeavesItNull' => [
                 'code' => '<?php
                     final class Box {
