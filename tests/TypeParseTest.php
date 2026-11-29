@@ -1158,6 +1158,14 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testCallableWithOptionalParamFollowedByWhitespace(): void
+    {
+        $this->assertSame(
+            'callable[impure](int=):void',
+            (string)Type::parseString("callable(int \$a=\t): void"),
+        );
+    }
+
     public function testCallableReturningIntersection(): void
     {
         $this->assertSame(
@@ -1553,6 +1561,36 @@ final class TypeParseTest extends TestCase
     {
         $this->expectException(TypeParseTreeException::class);
         Type::parseString('callable(int, string...=) : void');
+    }
+
+    public function testCallableWithDefaultValueOnNamedParamIsInvalid(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(array $a = []): void');
+    }
+
+    public function testCallableWithScalarDefaultValueOnNamedParamIsInvalid(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(int $a = 5): void');
+    }
+
+    public function testCallableWithDefaultValueAfterOptionalMarkerAndNameIsInvalid(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(int= $a = $b): void');
+    }
+
+    public function testCallableWithDefaultValueOnNonLastParamIsInvalid(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('Closure(int $a = 5, string $b): void');
+    }
+
+    public function testCallableParamNameFollowedByUnionIsInvalid(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(int $a | 1): void');
     }
 
     public function testBadVariadic(): void

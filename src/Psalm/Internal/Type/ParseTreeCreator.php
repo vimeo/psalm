@@ -34,6 +34,7 @@ use function str_contains;
 use function strlen;
 use function strtolower;
 use function substr;
+use function trim;
 
 /**
  * @internal
@@ -374,6 +375,11 @@ final class ParseTreeCreator
         ) {
             /** @var non-empty-string $name */
             $name = substr($current_token[0], 1);
+
+            if (!$this->callableParamNameEnds()) {
+                throw new TypeParseTreeException('Unexpected token after callable parameter name');
+            }
+
             $this->current_leaf->name = $name;
 
             return;
@@ -408,6 +414,10 @@ final class ParseTreeCreator
 
         if (!$current_token || $current_token[0][0] !== '$' || strlen($current_token[0]) < 2) {
             throw new TypeParseTreeException('Unexpected token after space');
+        }
+
+        if (!$this->callableParamNameEnds()) {
+            throw new TypeParseTreeException('Unexpected token after callable parameter name');
         }
 
         $new_leaf = new CallableParamTree($current_parent);
@@ -718,6 +728,10 @@ final class ParseTreeCreator
             throw new TypeParseTreeException('Cannot have variadic param with a default');
         }
 
+        if ($type_token[0] === '=' && !$this->isEndOfCallableDefaultMarker()) {
+            throw new TypeParseTreeException('Callable parameters cannot have a default value');
+        }
+
         $new_leaf = new CallableParamTree($current_parent);
         $new_leaf->has_default = $type_token[0] === '=';
         $new_leaf->variadic = $type_token[0] === '...';
@@ -729,6 +743,53 @@ final class ParseTreeCreator
         $current_parent->children[] = $new_leaf;
 
         $this->current_leaf = $new_leaf;
+    }
+
+    /**
+     * `=` only marks a callable param as optional, it must be followed by the end of the param
+     * or by the name of a param whose type came first: `int= $name`
+     *
+     * @psalm-capabilities read-props
+     */
+    private function isEndOfCallableDefaultMarker(): bool
+    {
+        $next = $this->nextSignificantToken($this->t + 1);
+
+        // end of input is reported as an unterminated bracket
+        if ($next === null || $next[0] === ',' || $next[0] === ')') {
+            return true;
+        }
+
+        return !($this->current_leaf instanceof CallableParamTree && $this->current_leaf->name !== null)
+            && $next[0][0] === '$'
+            && strlen($next[0]) > 1;
+    }
+
+    /**
+     * @return ?array{0: string, 1: int, 2?: string}
+     * @psalm-capabilities read-props
+     */
+    private function nextSignificantToken(int $from): ?array
+    {
+        for ($i = $from; $i < $this->type_token_count; ++$i) {
+            if (trim($this->type_tokens[$i][0]) !== '') {
+                return $this->type_tokens[$i];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Nothing but the end of the param may follow its name, or it would end up under a non-callable parse tree node
+     *
+     * @psalm-capabilities read-props
+     */
+    private function callableParamNameEnds(): bool
+    {
+        $next = $this->nextSignificantToken($this->t + 1);
+
+        return $next === null || $next[0] === ',' || $next[0] === ')' || $next[0] === '=';
     }
 
     private function handleColon(): void

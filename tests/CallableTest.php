@@ -7205,6 +7205,12 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
             ],
+            'callableParamWithDefaultValueIsInvalidDocblock' => [
+                'code' => '<?php
+                    /** @param callable(array $a = []): void $cb */
+                    function f(callable $cb): void {}',
+                'error_message' => 'InvalidDocblock',
+            ],
         ];
     }
 }
