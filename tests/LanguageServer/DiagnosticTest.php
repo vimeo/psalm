@@ -9,6 +9,7 @@ use Amp\DeferredFuture;
 use Amp\TimeoutCancellation;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\DiagnosticSeverity;
+use LanguageServerProtocol\MessageType;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
@@ -352,6 +353,51 @@ final class DiagnosticTest extends AsyncTestCase
         delay(0.5); // Wait for debounce
 
         $deferred->getFuture()->await(new TimeoutCancellation(5));
+    }
+
+    public function testACancelledRequestIsNotReportedAsAnError(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->logLevel = MessageType::ERROR;
+
+        $read = new MockProtocolStream();
+        $write = new MockProtocolStream();
+
+        $read->write(new Message(MessageBody::parseArray($this->generateInitializeRequest())));
+        $read->write(new Message(MessageBody::parseArray(['method' => '$/cancelRequest', 'params' => ['id' => 3]])));
+
+        new LanguageServer(
+            $read,
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+
+        $errors = [];
+        $initialized = new DeferredFuture;
+        $write->on('message', static function (Message $message) use (&$errors, $initialized): void {
+            if (!$message->body instanceof Notification) {
+                return;
+            }
+            /** @var object{message?: string, value?: object{kind?: string, message?: string}} $params */
+            $params = $message->body->params;
+            if ($message->body->method === '$/progress'
+                && ($params->value->kind ?? null) === 'end'
+                && ($params->value->message ?? null) === 'initialized'
+            ) {
+                $initialized->complete(null);
+            } elseif ($message->body->method === 'window/logMessage') {
+                $errors[] = $params->message ?? '';
+            }
+        });
+
+        $initialized->getFuture()->await(new TimeoutCancellation(30));
+        delay(0.1);
+
+        $this->assertSame([], $errors);
     }
 
     /**
