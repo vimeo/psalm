@@ -8107,6 +8107,40 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'comparisonWithAConstantThatIsTrueOrFalseNarrowsLikeTheLiteral' => [
+                'code' => '<?php
+                    const YES = true;
+
+                    final class Flag {
+                        public const OFF = false;
+                    }
+
+                    /** @param int<1, max> $times */
+                    function sayHi(int $times): void {
+                        echo str_repeat("hi", $times);
+                    }
+
+                    function viaGlobalConstant(int $times): void {
+                        if (($times > 0) === YES) {
+                            sayHi($times);
+                        }
+                    }
+
+                    function viaClassConstant(?string $s): string {
+                        if (Flag::OFF !== is_string($s)) {
+                            return $s;
+                        }
+
+                        return "";
+                    }
+
+                    function viaLooseComparison(?string $s): string {
+                        return ($s === null) == Flag::OFF ? $s : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
@@ -9447,6 +9481,19 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'comparisonWithAConstantThatIsFalseNarrowsTheElseBranch' => [
+                'code' => '<?php
+                    const NO = false;
+
+                    function f(?string $s): string {
+                        if (is_string($s) === NO) {
+                            return "";
+                        }
+
+                        return $s ?? "";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
             ],
         ];
     }

@@ -38,6 +38,7 @@ use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TypeExpander;
@@ -539,7 +540,8 @@ final class AssertionFinder
             );
         }
 
-        $false_position = self::hasFalseVariable($conditional);
+        $node_data = $source instanceof StatementsAnalyzer ? $source->node_data : null;
+        $false_position = self::hasFalseVariable($conditional, $node_data);
 
         if ($false_position) {
             return self::getBoolComparisonAssertions(
@@ -555,7 +557,7 @@ final class AssertionFinder
             );
         }
 
-        $true_position = self::hasTrueVariable($conditional);
+        $true_position = self::hasTrueVariable($conditional, $node_data);
 
         if ($true_position) {
             return self::getBoolComparisonAssertions(
@@ -1915,20 +1917,43 @@ final class AssertionFinder
     }
 
     /**
+     * Whether the expression is `true` (or `false`), or a constant whose value is known to be it
+     */
+    private static function isBoolConstant(
+        PhpParser\Node\Expr $expr,
+        bool $value,
+        ?NodeDataProvider $node_data,
+    ): bool {
+        if ($expr instanceof PhpParser\Node\Expr\ConstFetch
+            && strtolower($expr->name->getFirst()) === ($value ? 'true' : 'false')
+        ) {
+            return true;
+        }
+
+        if (!$node_data
+            || (!$expr instanceof PhpParser\Node\Expr\ConstFetch
+                && !$expr instanceof PhpParser\Node\Expr\ClassConstFetch)
+        ) {
+            return false;
+        }
+
+        $type = $node_data->getType($expr);
+
+        return $type !== null && ($value ? $type->isTrue() : $type->isFalse());
+    }
+
+    /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      */
     public static function hasFalseVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
+        ?NodeDataProvider $node_data = null,
     ): ?int {
-        if ($conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->right->name->getFirst()) === 'false'
-        ) {
+        if (self::isBoolConstant($conditional->right, false, $node_data)) {
             return self::ASSIGNMENT_TO_RIGHT;
         }
 
-        if ($conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->left->name->getFirst()) === 'false'
-        ) {
+        if (self::isBoolConstant($conditional->left, false, $node_data)) {
             return self::ASSIGNMENT_TO_LEFT;
         }
 
@@ -1940,16 +1965,13 @@ final class AssertionFinder
      */
     public static function hasTrueVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
+        ?NodeDataProvider $node_data = null,
     ): ?int {
-        if ($conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->right->name->getFirst()) === 'true'
-        ) {
+        if (self::isBoolConstant($conditional->right, true, $node_data)) {
             return self::ASSIGNMENT_TO_RIGHT;
         }
 
-        if ($conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->left->name->getFirst()) === 'true'
-        ) {
+        if (self::isBoolConstant($conditional->left, true, $node_data)) {
             return self::ASSIGNMENT_TO_LEFT;
         }
 
