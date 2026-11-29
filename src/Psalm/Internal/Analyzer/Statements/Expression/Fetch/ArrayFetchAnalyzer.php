@@ -1363,6 +1363,21 @@ final class ArrayFetchAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
+            } elseif (!$offset_reported
+                && !$statements_analyzer->node_data->isOffsetChecked($stmt)
+                && self::hasTemplateOfAnyType($offset_type)
+            ) {
+                // a template without a bound may be given anything, like mixed
+                $statements_analyzer->node_data->markOffsetChecked($stmt);
+
+                IssueBuffer::maybeAdd(
+                    new MixedArrayOffset(
+                        'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
+                            . ' using an offset of type ' . $offset_type->getId() . ', which may be anything',
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
             }
         }
 
@@ -1378,6 +1393,20 @@ final class ArrayFetchAnalyzer
         }
 
         return $array_access_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasTemplateOfAnyType(MutableUnion $offset_type): bool
+    {
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam && $atomic_type->as->hasMixed()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function checkLiteralIntArrayOffset(
@@ -1976,6 +2005,11 @@ final class ArrayFetchAnalyzer
                     if ($union_comparison_results->type_coerced_from_mixed
                         && !$offset_type->isMixed()
                     ) {
+                        // a template that may be anything is reported once
+                        if (!$offset_type->hasMixed() && self::hasTemplateOfAnyType($offset_type)) {
+                            $statements_analyzer->node_data->markOffsetChecked($stmt);
+                        }
+
                         IssueBuffer::maybeAdd(
                             new MixedArrayTypeCoercion(
                                 'Coercion from array offset type \'' . $offset_type->getId() . '\' '

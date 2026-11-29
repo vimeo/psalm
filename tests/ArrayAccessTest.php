@@ -1725,6 +1725,42 @@ final class ArrayAccessTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templateThatIsAnArrayKeyAsAnArrayOffset' => [ // #11477
+                'code' => '<?php
+                    /**
+                     * @template Tk of array-key
+                     * @template Tv
+                     * @param iterable<Tk, Tv> $iterable
+                     * @return array<Tk, Tv>
+                     */
+                    function my_to_array(iterable $iterable): array
+                    {
+                        $result = [];
+                        foreach ($iterable as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $k
+                     * @return array<array-key, int>
+                     */
+                    function narrowed(mixed $k): array
+                    {
+                        $result = [];
+                        if (is_string($k) || is_int($k)) {
+                            $result[$k] = 1;
+                        }
+
+                        return $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfADomNamedNodeMapOfEitherKindIsRead' => [
                 'code' => '<?php
                     function either(DOMNamedNodeMap $attributes, int|string $key): ?DOMNode {
@@ -4581,6 +4617,42 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'templateWithoutABoundAsAnArrayOffset' => [ // #11477
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @template Tv
+                     * @param iterable<Tk, Tv> $iterable
+                     * @return array<Tk, Tv>
+                     */
+                    function my_to_array(iterable $iterable): array
+                    {
+                        $result = [];
+                        foreach ($iterable as $k => $v) {
+                            $result[$k] = $v;
+                        }
+
+                        return $result;
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29'
+                    . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-my_to_array as'
+                    . ' mixed, which may be anything',
+            ],
+            'templateWithoutABoundAsAnOffsetOfAKnownArrayIsACoercion' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @param Tk $k
+                     * @param array<string, int> $known
+                     */
+                    function read(mixed $k, array $known): int
+                    {
+                        return $known[$k];
+                    }',
+                'error_message' => 'MixedArrayTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'writeToAnOffsetOfADomNamedNodeMapIsInvalid' => [
                 'code' => '<?php
                     function a(DOMNamedNodeMap $m, DOMAttr $a): void { $m["x"] = $a; }',
