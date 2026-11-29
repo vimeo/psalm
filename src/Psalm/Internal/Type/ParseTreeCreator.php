@@ -679,6 +679,25 @@ final class ParseTreeCreator
             throw new TypeParseTreeException('Cannot have duplicate tokens');
         }
 
+        // `=` only marks a callable param optional (`string=`, `string $a=`): it is followed by the name of the param,
+        // or ends it, never by a default value
+        $next_offset = $this->t + 1;
+
+        if (($this->type_tokens[$next_offset][0] ?? null) === ' ') {
+            ++$next_offset;
+        }
+
+        $next_token = $this->type_tokens[$next_offset] ?? null;
+
+        if ($type_token[0] === '='
+            && $next_token !== null
+            && $next_token[0] !== ','
+            && $next_token[0] !== ')'
+            && $next_token[0][0] !== '$'
+        ) {
+            throw new TypeParseTreeException('A callable param takes no default value');
+        }
+
         $current_parent = $this->current_leaf->parent;
 
         if ($this->current_leaf instanceof MethodTree && $type_token[0] === '...') {
