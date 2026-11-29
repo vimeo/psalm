@@ -1264,6 +1264,14 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'issetOfAnOffsetOfAGenericArrayKeepsNoNullInTheOtherBranch' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $a */
+                    function f(array $a): ?int {
+                        if (isset($a["x"])) {}
+                        return $a["x"];
+                    }',
+            ],
         ];
     }
 
@@ -1359,6 +1367,17 @@ final class ArrayKeyExistsTest extends TestCase
                         echo $options[\'\\\'size\\\'\'];
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'notSetOffsetOfAGenericArrayIsStillNeverSet' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function g(array $a): void {
+                        if (isset($a["k"])) {
+                            exit;
+                        }
+                        if (isset($a["k"])) {}
+                    }',
+                'error_message' => 'ParadoxicalCondition',
             ],
         ];
     }

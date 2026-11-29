@@ -1813,7 +1813,18 @@ class Reconciler
                             if (($has_isset || $has_inverted_isset || $has_inverted_key_exists || $has_empty)
                                 && isset($new_assertions[$new_base_key])
                             ) {
-                                if (($has_inverted_isset || $has_empty) && $new_base_key === $key) {
+                                if ($has_inverted_isset && !$has_empty && $new_base_key === $key) {
+                                    // an offset of a generic array that is not set has no value, whatever the
+                                    // value type: unlike an optional key of an array shape, it cannot hold a null
+                                    $new_base_type_candidate = $new_base_type_candidate->getBuilder();
+                                    if ($new_base_type_candidate->removeType('null')
+                                        && !$new_base_type_candidate->getAtomicTypes()
+                                    ) {
+                                        $new_base_type_candidate->addType(new TNever());
+                                    }
+                                    $new_base_type_candidate->possibly_undefined = true;
+                                    $new_base_type_candidate = $new_base_type_candidate->freeze();
+                                } elseif (($has_inverted_isset || $has_empty) && $new_base_key === $key) {
                                     $new_base_type_candidate = $new_base_type_candidate->getBuilder();
                                     $new_base_type_candidate->addType(new TNull);
                                     $new_base_type_candidate->possibly_undefined = true;
