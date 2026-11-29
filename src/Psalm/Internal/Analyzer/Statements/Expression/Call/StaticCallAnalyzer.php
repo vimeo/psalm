@@ -277,7 +277,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         }
                     }
 
-                    return $does_class_exist !== false;
+                    // the statements after it are analysed, as after `new Missing()`: stopping here left what they use
+                    // unused
+                    return true;
                 }
             }
 

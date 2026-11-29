@@ -114,7 +114,7 @@ final class StaticPropertyFetchAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                     new ClassLikeNameOptions(context: $context, required_at_runtime: true),
                 ) !== true) {
-                    return false;
+                    return true;
                 }
             }
         }
