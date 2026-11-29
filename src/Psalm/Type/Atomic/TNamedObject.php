@@ -38,6 +38,8 @@ class TNamedObject extends Atomic
 
     /**
      * @param string $value the name of the object
+     * @param bool $is_static a late static type of the analysed code, bound from the start: build the one of a
+     *                        signature with setIsStatic(true, false)
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
      */
     public function __construct(
