@@ -5574,6 +5574,43 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
             ],
+            'arrayWalkGivesUntypedClosureParametersTheValueAndTheKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $array
+                     * @param array{x: int, y: list<string>} $shape
+                     */
+                    function f(array $array, array $shape): int {
+                        $total = 0;
+
+                        array_walk($array, function ($value, $key) use (&$total): void {
+                            $total += $value + strlen($key);
+                        });
+
+                        array_walk($array, fn($value, $key) => print($key . ":" . $value));
+
+                        array_walk_recursive($shape, function ($value, $key) use (&$total): void {
+                            $total += is_int($value) ? $value : strlen($value);
+                            $total += is_int($key) ? $key : strlen($key);
+                        });
+
+                        return $total;
+                    }',
+            ],
+            'arrayWalkLeavesAnUntypedParameterTakenByReferenceMixed' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $array
+                     * @return array<string, mixed>
+                     */
+                    function f(array $array): array {
+                        array_walk($array, function (&$value, $key): void {
+                            $value = $key . ":" . (string) $value;
+                        });
+
+                        return $array;
+                    }',
+            ],
         ];
     }
 
@@ -6783,6 +6820,16 @@ final class ArrayFunctionCallTest extends TestCase
                     function test($source): void { array_keys($source); }
                     PHP,
                 'error_message' => 'MixedArgument',
+            ],
+            'arrayWalkUntypedClosureParameterIsTheKeyType' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): void {
+                        array_walk($array, function ($value, $key): void {
+                            echo $key + $value;
+                        });
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
             ],
         ];
     }

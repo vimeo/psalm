@@ -741,6 +741,29 @@ final class ArgumentsAnalyzer
                     $function_like_params,
                 ),
             ]);
+        } elseif ($argument_offset === 1
+            && ($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
+            && isset($args[0])
+            && !$args[0]->unpack
+            && $args[0]->name === null
+            && ($array_type = $statements_analyzer->node_data->getType($args[0]->value))
+            && ($element_types = ArrayFunctionArgumentsAnalyzer::getArrayWalkElementTypes(
+                $array_type,
+                $codebase,
+                $method_id === 'array_walk_recursive',
+            ))
+        ) {
+            // the callback receives the value, then the key; a value it takes by reference may be given any type
+            $by_ref_value = $arg->value instanceof PhpParser\Node\FunctionLike
+                && ($arg->value->getParams()[0]->byRef ?? false);
+            $value_type = $by_ref_value ? Type::getMixed() : $element_types[1];
+
+            $replaced_type = new Union([
+                new TCallable([
+                    new FunctionLikeParameter('value', $by_ref_value, $value_type, $value_type),
+                    new FunctionLikeParameter('key', false, $element_types[0], $element_types[0]),
+                ]),
+            ]);
         } else {
             $replaced_type = $param->type;
         }

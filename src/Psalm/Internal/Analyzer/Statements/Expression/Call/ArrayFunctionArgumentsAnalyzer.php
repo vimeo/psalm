@@ -1319,7 +1319,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @return array{Union, Union}|null
      */
-    private static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
+    public static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
     {
         $element_types = self::collectArrayWalkElementTypes($array_type, $recursive);
 
