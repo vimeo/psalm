@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -78,6 +79,7 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -1073,6 +1075,29 @@ final class ArrayFetchAnalyzer
 
                 $type = $type->as->getSingleAtomic();
                 $original_type = $type;
+            }
+
+            // the item read from an iterable is the one its array or its Traversable gives
+            if ($type instanceof TIterable && !$in_assignment) {
+                $iterable_parts_type = new Union(AtomicParts::splitIterable($type, $codebase));
+                $iterable_offset_type = $offset_type->freeze();
+
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    self::getArrayAccessTypeGivenOffset(
+                        $statements_analyzer,
+                        $stmt,
+                        $iterable_parts_type,
+                        $iterable_offset_type,
+                        false,
+                        $extended_var_id,
+                        $context,
+                    ),
+                );
+
+                $has_valid_expected_offset = true;
+
+                continue;
             }
 
             if ($type instanceof TNull) {

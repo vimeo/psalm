@@ -4452,6 +4452,59 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
             ],
+            'offsetOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    $x = $b[0];',
+                'assertions' => ['$x===' => 'int'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfStringOrIterableHasTheIterableValue' => [
+                'code' => '<?php
+                    /** @var string|iterable<int, int> $b */
+                    $x = $b[0] ?? null;',
+                'assertions' => ['$x===' => 'int|null|string'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfStringOrIterableMayBeAnArray' => [
+                'code' => '<?php
+                    function h(string|iterable $b): bool {
+                        return is_array($b[0] ?? null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+                'php_version' => '8.0',
+            ],
+            'issetOffsetNarrowsIterableToItsArray' => [
+                'code' => '<?php
+                    /** @var string|iterable<int, int> $b */
+                    if (isset($b[0])) {
+                        $c = $b;
+                    }',
+                'assertions' => ['$c===' => 'array{0: int|string, ...<int, int>}|non-empty-string'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyUndefinedGlobalVariable'],
+            ],
+            'issetStringOffsetOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<string, int> $b */
+                    if (isset($b["a"])) {
+                        $c = $b["a"];
+                    }',
+                'assertions' => ['$c===' => 'int'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyUndefinedGlobalVariable'],
+            ],
+            'offsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): int {
+                        return $b[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
         ];
     }
 
@@ -5321,7 +5374,14 @@ final class ArrayAccessTest extends TestCase
                     function foo(iterable $i) {
                         echo $i[0];
                     }',
-                'error_message' => 'InvalidArrayAccess',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Cannot access array value on non-array variable $i of type Traversable',
+            ],
+            'arrayAssignmentOnIterable' => [
+                'code' => '<?php
+                    function foo(iterable $i): void {
+                        $i[0] = 1;
+                    }',
+                'error_message' => 'InvalidArrayAssignment',
             ],
             'arrayKeyCannotBeBool' => [
                 'code' => '<?php
