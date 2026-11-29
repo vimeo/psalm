@@ -376,7 +376,7 @@ final class ParseTreeCreator
             /** @var non-empty-string $name */
             $name = substr($current_token[0], 1);
 
-            if (!$this->callableParamNameEnds()) {
+            if (!$this->callableParamEnds(true)) {
                 throw new TypeParseTreeException('Unexpected token after callable parameter name');
             }
 
@@ -416,7 +416,7 @@ final class ParseTreeCreator
             throw new TypeParseTreeException('Unexpected token after space');
         }
 
-        if (!$this->callableParamNameEnds()) {
+        if (!$this->callableParamEnds(true)) {
             throw new TypeParseTreeException('Unexpected token after callable parameter name');
         }
 
@@ -728,8 +728,15 @@ final class ParseTreeCreator
             throw new TypeParseTreeException('Cannot have variadic param with a default');
         }
 
-        if ($type_token[0] === '=' && !$this->isEndOfCallableDefaultMarker()) {
-            throw new TypeParseTreeException('Callable parameters cannot have a default value');
+        // `...int` is a spread written before the type
+        if (($type_token[0] === '=' || $current_parent !== $this->current_leaf)
+            && !$this->callableParamEnds($this->current_leaf instanceof CallableParamTree)
+        ) {
+            throw new TypeParseTreeException(
+                $type_token[0] === '='
+                    ? 'Callable parameters cannot have a default value'
+                    : 'Unexpected token after a variadic callable parameter',
+            );
         }
 
         $new_leaf = new CallableParamTree($current_parent);
@@ -746,12 +753,13 @@ final class ParseTreeCreator
     }
 
     /**
-     * `=` only marks a callable param as optional, it must be followed by the end of the param
-     * or by the name of a param whose type came first: `int= $name`
+     * Only the end of a callable param may follow its `=` or `...` marker, or its name: otherwise the tokens would
+     * end up under a non-callable parse tree node. A named param may be followed by the `=` marker, an unnamed one
+     * by its name: `int= $name`, `int... $name`
      *
      * @psalm-capabilities read-props
      */
-    private function isEndOfCallableDefaultMarker(): bool
+    private function callableParamEnds(bool $named): bool
     {
         $next = $this->nextSignificantToken($this->t + 1);
 
@@ -760,9 +768,7 @@ final class ParseTreeCreator
             return true;
         }
 
-        return !($this->current_leaf instanceof CallableParamTree && $this->current_leaf->name !== null)
-            && $next[0][0] === '$'
-            && strlen($next[0]) > 1;
+        return $named ? $next[0] === '=' : $next[0][0] === '$' && strlen($next[0]) > 1;
     }
 
     /**
@@ -778,18 +784,6 @@ final class ParseTreeCreator
         }
 
         return null;
-    }
-
-    /**
-     * Nothing but the end of the param may follow its name, or it would end up under a non-callable parse tree node
-     *
-     * @psalm-capabilities read-props
-     */
-    private function callableParamNameEnds(): bool
-    {
-        $next = $this->nextSignificantToken($this->t + 1);
-
-        return $next === null || $next[0] === ',' || $next[0] === ')' || $next[0] === '=';
     }
 
     private function handleColon(): void
@@ -1200,6 +1194,18 @@ final class ParseTreeCreator
 
         if ($this->current_leaf instanceof MethodTree && $type_token[0][0] === '$') {
             $this->createMethodParam($type_token, $this->current_leaf);
+            return;
+        }
+
+        // the name of a param whose type came first and that `=` or `...` has just made, with no space: `int=$name`
+        if ($this->current_leaf instanceof CallableParamTree
+            && $this->current_leaf->name === null
+            && $this->current_leaf->children !== []
+            && $type_token[0][0] === '$'
+            && strlen($type_token[0]) > 1
+            && $this->current_leaf->parent !== null
+        ) {
+            $this->parseCallableParam($type_token, $this->current_leaf->parent);
             return;
         }
 

@@ -1563,34 +1563,73 @@ final class TypeParseTest extends TestCase
         Type::parseString('callable(int, string...=) : void');
     }
 
-    public function testCallableWithDefaultValueOnNamedParamIsInvalid(): void
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function invalidCallableParamProvider(): iterable
     {
-        $this->expectException(TypeParseTreeException::class);
-        Type::parseString('callable(array $a = []): void');
+        yield 'default value after a named param' => ['callable(array $a = []): void'];
+        yield 'scalar default value after a named param' => ['callable(int $a = 5): void'];
+        yield 'default value after the optional marker and the name' => ['callable(int= $a = $b): void'];
+        yield 'default value on a non-last param' => ['Closure(int $a = 5, string $b): void'];
+        yield 'default value after a variadic marker and a name' => ['callable(int ...$a = 1): void'];
+        yield 'name followed by a union' => ['callable(int $a | 1): void'];
+        yield 'name followed by an ellipsis' => ['callable(int $a...): void'];
+        yield 'name followed by another name' => ['callable(int $a $b): void'];
+        yield 'name followed by a nullable marker' => ['callable(int $a?): void'];
+        yield 'name followed by a conditional' => ['callable(int $a is int): void'];
+        yield 'variadic marker followed by a union' => ['callable(int...|string): void'];
+        yield 'variadic marker followed by array brackets' => ['callable(int...[]): void'];
+        yield 'variadic marker followed by a by-reference name' => ['callable(int... &$a): void'];
+        yield 'optional marker, name without a space and an index' => ['callable(int=$x[0]): void'];
+        yield 'optional marker, name without a space and a union' => ['callable(int=$x|string): void'];
+        yield 'variadic marker, name without a space and a conditional' => ['callable(int...$a is int): void'];
     }
 
-    public function testCallableWithScalarDefaultValueOnNamedParamIsInvalid(): void
+    #[DataProvider('invalidCallableParamProvider')]
+    public function testInvalidCallableParam(string $type): void
     {
         $this->expectException(TypeParseTreeException::class);
-        Type::parseString('callable(int $a = 5): void');
+        Type::parseString($type);
     }
 
-    public function testCallableWithDefaultValueAfterOptionalMarkerAndNameIsInvalid(): void
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callableParamMarkerProvider(): iterable
     {
-        $this->expectException(TypeParseTreeException::class);
-        Type::parseString('callable(int= $a = $b): void');
+        yield 'variadic' => ['callable(int...)', 'callable[impure](int...)'];
+        yield 'variadic without a type' => ['callable(...)', 'callable[impure](mixed...)'];
+        yield 'variadic followed by a param' => ['callable(int..., string)', 'callable[impure](int..., string)'];
+        yield 'variadic after a param' => ['callable(int, ...)', 'callable[impure](int, mixed...)'];
+        yield 'variadic closure' => ['Closure(int...)', 'Closure[impure](int...)'];
+        yield 'variadic with a name' => ['callable(int... $a)', 'callable[impure](int...)'];
+        yield 'variadic with a name and no space' => ['callable(int...$a): void', 'callable[impure](int...):void'];
+        yield 'optional with a name and no space' => ['callable(int=$a): void', 'callable[impure](int=):void'];
+        yield 'optional and variadic names' => [
+            'callable(int=$a, string... $b): void',
+            'callable[impure](int=, string...):void',
+        ];
+        yield 'nested variadic callable' => [
+            'callable(callable(int...): void...): void',
+            'callable[impure](callable[impure](int...):void...):void',
+        ];
+        yield 'variadic callable in a shape' => [
+            'array{a: callable(int...): void}',
+            'array{a: callable[impure](int...):void}',
+        ];
+        yield 'variadic callable as a return type' => [
+            'Closure(): callable(int...)',
+            'Closure[impure]():callable[impure](int...)',
+        ];
     }
 
-    public function testCallableWithDefaultValueOnNonLastParamIsInvalid(): void
+    #[DataProvider('callableParamMarkerProvider')]
+    public function testCallableParamMarkers(string $type, string $expected): void
     {
-        $this->expectException(TypeParseTreeException::class);
-        Type::parseString('Closure(int $a = 5, string $b): void');
-    }
-
-    public function testCallableParamNameFollowedByUnionIsInvalid(): void
-    {
-        $this->expectException(TypeParseTreeException::class);
-        Type::parseString('callable(int $a | 1): void');
+        $this->assertSame($expected, (string) Type::parseString($type));
     }
 
     public function testBadVariadic(): void
