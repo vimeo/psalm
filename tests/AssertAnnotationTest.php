@@ -294,6 +294,31 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'assertingTheClassWithNarrowerTypeArgumentsNarrowsThemInsteadOfIntersecting' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    interface Foo {
+                        /**
+                         * @template TCheck
+                         * @param TCheck $type
+                         * @psalm-assert-if-true Foo<TCheck> $this
+                         */
+                        public function supports(object $type): bool;
+                    }
+
+                    /** @var Foo<object> $f */
+                    $f = null;
+                    $narrowed = null;
+
+                    if ($f->supports(new stdClass())) {
+                        $narrowed = $f;
+                    }',
+                'assertions' => [
+                    '$narrowed===' => 'Foo<stdClass>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertIfTrueOfAMethodNotReturningABoolComparedWithFalseKeepsTheMethodNarrowing' => [
                 'code' => '<?php
                     final class Box {
