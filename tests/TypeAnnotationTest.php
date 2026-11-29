@@ -405,6 +405,21 @@ final class TypeAnnotationTest extends TestCase
 
                     bar(foo());',
             ],
+            'typeAliasInTheTypeArgumentsOfAPurity' => [
+                'code' => '<?php
+                    /** @psalm-type KeyAndValue = int */
+                    final class AliasOwner {
+                        /** @return iterable[impure]<KeyAndValue, KeyAndValue> */
+                        public static function items(): iterable {
+                            return [];
+                        }
+                    }
+
+                    $items = AliasOwner::items();',
+                'assertions' => [
+                    '$items===' => 'iterable<int, int>',
+                ],
+            ],
             'typeAliasUsedTwice' => [
                 'code' => '<?php
                     namespace Baz;
