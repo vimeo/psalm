@@ -12,6 +12,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
+use function hrtime;
 use function implode;
 use function range;
 
@@ -29,6 +30,71 @@ final class MatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'matchFalseNarrowsTheVariablesOfItsConditions' => [
+                'code' => '<?php
+                    function narrowed(int|string $x): int {
+                        return match (false) {
+                            is_string($x) => $x,
+                            default => 0,
+                        };
+                    }
+
+                    function narrowedByTheArmBeforeIt(int|string $x): int {
+                        return match (false) {
+                            is_int($x) => 1,
+                            default => $x,
+                        };
+                    }
+
+                    function comparison(int $i): string {
+                        return match (false) {
+                            $i > 3 => "small",
+                            default => "big",
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchFalseOverExhaustiveTypeChecksHasNoImpossibleArm' => [
+                'code' => '<?php
+                    function f(int|string $x): int|string {
+                        return match (false) {
+                            is_string($x) => $x,
+                            is_int($x) => $x,
+                        };
+                    }
+
+                    function g(int|string $x): int|string {
+                        return match (true) {
+                            !is_string($x) => $x,
+                            !is_int($x) => $x,
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'matchFalseArmWithSeveralConditions' => [
+                'code' => '<?php
+                    function f(int $a, int $b): int {
+                        return match (false) {
+                            $a > 0, $b > 0 => 1,
+                            default => 2,
+                        };
+                    }
+
+                    /** @param int|string $x */
+                    function g($x, bool $flag): string {
+                        return match (false) {
+                            is_int($x), $flag => (string) $x,
+                            default => "",
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'exhaustiveMatchOverAnEnumWithMoreCasesThanTheMaximumShapedArraySize' => [
                 'code' => '<?php
                     enum Id: string {
@@ -407,6 +473,48 @@ final class MatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'matchFalseArmDoesNotNarrowTheOtherCases' => [
+                'code' => '<?php
+                    function f(int|string $x): int {
+                        return match (false) {
+                            is_string($x) => $x,
+                            default => $x,
+                        };
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'falseComparedToACallOutsideAConditionReportsTheCall' => [
+                'code' => '<?php
+                    function f(int $x): void {
+                        $ok = false === is_int($x);
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'falseComparedToAnImpossibleCallOutsideAConditionReportsTheCall' => [
+                'code' => '<?php
+                    function g(string $x): void {
+                        $ok = false === is_int($x);
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchFalseImpossibleArmIsReported' => [
+                'code' => '<?php
+                    function f(int $x): int {
+                        return match (false) {
+                            is_int($x) => $x,
+                            default => 0,
+                        };
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'matchOverAnEnumWithMoreCasesThanTheMaximumShapedArraySizeMissingOne' => [
                 'code' => '<?php
                     enum Id: string {
@@ -654,5 +762,40 @@ final class MatchTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testMatchWithMoreArmsThanTheMaximumShapedArraySizeIsNotAnalysedArmByArmOfThoseBefore(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum Id: int {
+                    ' . implode("\n", array_map(static fn(int $i): string => "case ID_$i = $i;", range(1, 300))) . '
+                }
+
+                function label(Id $id): int {
+                    return match ($id) {
+                        ' . implode("\n", array_map(static fn(int $i): string => "Id::ID_$i => $i,", range(1, 299))) . '
+                    };
+                }',
+        );
+
+        $start = hrtime(true);
+        $this->analyzeFile($file_path, new Context());
+        $nanoseconds = hrtime(true) - $start;
+
+        self::assertSame(
+            ['UnhandledMatchCondition'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+        // narrowing the subject in each arm by the arms before it takes more than ten seconds
+        self::assertLessThan(5_000_000_000, $nanoseconds);
     }
 }

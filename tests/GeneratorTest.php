@@ -22,6 +22,97 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneSentNull' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, null, void> */
+                    function lines(): Generator {
+                        yield "a";
+                    }
+
+                    /** @return Generator<int, string> */
+                    function allLines(): Generator {
+                        yield from lines();
+                    }
+
+                    /** @return Generator<int, string, mixed, mixed> */
+                    function allLinesWithMixedSend(): Generator {
+                        yield from lines();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneTakingNull' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, ?int, void> */
+                    function inner(): Generator {
+                        yield "a";
+                    }
+
+                    /** @return Generator<int, string> */
+                    function outer(): Generator {
+                        yield from inner();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'yieldFromOfAnOuterGeneratorWithANarrowerSendType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, int, void> */
+                    function inner(): Generator {
+                        $x = yield "a";
+                        echo $x + 1;
+                    }
+
+                    /** @return Generator<int, string, positive-int, void> */
+                    function outer(): Generator {
+                        yield from inner();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'yieldFromInAFunctionWithoutADeclaredReturnType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, int, void> */
+                    function inner(): Generator {
+                        $x = yield "a";
+                        echo $x + 1;
+                    }
+
+                    function outer() {
+                        yield from inner();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
+            'yieldFromForwardsTheSendTypeOfTheInnerGenerator' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, int, void> */
+                    function inner(): Generator {
+                        $x = yield "a";
+                        echo $x;
+                    }
+
+                    /** @return Generator<int, string, int, void> */
+                    function outer(): Generator {
+                        yield from inner();
+                    }
+
+                    /** @return Generator<int, string, int, string> */
+                    function innerWithResult(): Generator {
+                        $x = yield "a";
+                        return (string) $x;
+                    }
+
+                    /** @return Generator<int, string, int, void> */
+                    function outerWithResult(): Generator {
+                        $result = yield from innerWithResult();
+                        echo $result;
+                    }',
+            ],
             'generator' => [
                 'code' => '<?php
                     /**
@@ -324,6 +415,123 @@ final class GeneratorTest extends TestCase
                         yield "a";
                     }',
             ],
+            'generatorBareReturnMatchesNullReturnType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, null> */
+                    function a(): Generator {
+                        yield 1 => "a";
+                        return;
+                    }',
+            ],
+            'generatorEndingWithoutReturnMatchesNullReturnType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, null> */
+                    function a(): Generator {
+                        yield 1 => "a";
+                    }',
+            ],
+            'generatorBareReturnOrValueMatchesNullableReturnType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, int|null> */
+                    function a(): Generator {
+                        yield 1 => "a";
+                        if (rand(0, 1)) {
+                            return;
+                        }
+                        return 1;
+                    }',
+            ],
+            'generatorBareReturnInfersNullReturnType' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingClosureReturnType */
+                    $_a = function(bool $b) {
+                        yield "a";
+                        if ($b) {
+                            return;
+                        }
+                        return 1;
+                    };
+                    /** @psalm-suppress MissingClosureReturnType */
+                    $_b = function() { yield "a"; };
+                    ',
+                'assertions' => [
+                    '$_a' => 'Closure[pure](bool):Generator[pure]<int, string, mixed, int|null>',
+                    '$_b' => 'Closure[pure]():Generator[pure]<int, string, mixed, null>',
+                ],
+            ],
+            'generatorVoidAndNullReturnTypesAreInterchangeable' => [
+                'code' => '<?php
+                    /** @param Generator<int, string, mixed, null> $g */
+                    function takesNull(Generator $g): void {}
+                    /** @param Generator<int, string, mixed, void> $g */
+                    function takesVoid(Generator $g): void {}
+                    /** @return Generator<int, string, mixed, void> */
+                    function returnsVoid(): Generator { yield "a"; }
+                    /** @return Generator<int, string, mixed, null> */
+                    function returnsNull(): Generator { yield "a"; }
+
+                    takesNull(returnsVoid());
+                    takesVoid(returnsNull());',
+            ],
+            'generatorReturnTemplateBoundedByVoidOrNull' => [
+                'code' => '<?php
+                    /** @param Generator<int, string, mixed, null> $g */
+                    function takesNull(Generator $g): void {}
+                    /** @param Generator<int, string, mixed, void> $g */
+                    function takesVoid(Generator $g): void {}
+
+                    /**
+                     * @template T of void
+                     * @param Generator<int, string, mixed, T> $g
+                     */
+                    function forwardVoid(Generator $g): void {
+                        takesVoid($g);
+                        takesNull($g);
+                    }
+
+                    /**
+                     * @template T of null
+                     * @param Generator<int, string, mixed, T> $g
+                     */
+                    function forwardNull(Generator $g): void {
+                        takesVoid($g);
+                        takesNull($g);
+                    }',
+            ],
+            'generatorReturnNullMatchesVoidReturnType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, void> */
+                    function a(): Generator {
+                        yield "a";
+                        return null;
+                    }',
+            ],
+            'generatorGetReturnAfterEndingWithoutValueIsNull' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingClosureReturnType */
+                    $f = function() { yield "a"; };
+                    $r = $f()->getReturn();',
+                'assertions' => [
+                    '$r===' => 'null',
+                ],
+            ],
+            'generatorDeclaredVoidReturnTypeReadsAsNull' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, mixed, void> */
+                    function inner(): Generator { yield "a"; }
+
+                    /** @return Generator<int, string, mixed, null> */
+                    function outer(): Generator {
+                        $x = yield from inner();
+                        /** @psalm-check-type-exact $x = null */;
+                        return $x;
+                    }
+
+                    $r = inner()->getReturn();',
+                'assertions' => [
+                    '$r===' => 'null',
+                ],
+            ],
             'generatorReturnWithIntersectionReturnType' => [
                 'code' => '<?php
                     /** @return Traversable&Generator<int, int, mixed, int> */
@@ -439,6 +647,70 @@ final class GeneratorTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneExpectingInt' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, int, void> */
+                    function inner(): Generator {
+                        $x = yield "a";
+                        echo $x + 1;
+                    }
+
+                    /** @return Generator<int, string> */
+                    function outer(): Generator {
+                        yield from inner();
+                    }',
+                'error_message' => 'InvalidIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - yield from forwards send() values of type null to Generator<int, string, int, void',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'yieldFromOfAnOuterGeneratorSendingNullToAnInnerOneExpectingInt' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, int, void> */
+                    function inner(): Generator {
+                        $x = yield "a";
+                        echo $x + 1;
+                    }
+
+                    /** @return Generator<int, string, null, void> */
+                    function outer(): Generator {
+                        yield from inner();
+                    }',
+                'error_message' => 'InvalidIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - yield from forwards send() values of type null to Generator<int, string, int, void',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'yieldFromOfAnOuterGeneratorSendingStringToAnInnerOneExpectingInt' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, int, void> */
+                    function inner(): Generator {
+                        $x = yield "a";
+                        echo $x + 1;
+                    }
+
+                    /** @return Generator<int, string, string, void> */
+                    function outer(): Generator {
+                        yield from inner();
+                    }',
+                'error_message' => 'InvalidIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - yield from forwards send() values of type string to Generator<int, string, int, void',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'yieldFromOfAnOuterIterableSendingNullToAnInnerOneExpectingInt' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, int, void> */
+                    function inner(): Generator {
+                        $x = yield "a";
+                        echo $x + 1;
+                    }
+
+                    /** @return iterable<int, string> */
+                    function outer(): iterable {
+                        yield from inner();
+                    }',
+                'error_message' => 'InvalidIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - yield from forwards send() values of type null to Generator<int, string, int, void',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'shouldWarnAboutNoGeneratorReturn' => [
                 'code' => '<?php
                     function generator2() : Generator {
@@ -479,6 +751,19 @@ final class GeneratorTest extends TestCase
 
                     function example2() : Generator {
                         yield from example();
+                    }',
+                'error_message' => 'InvalidIterator',
+            ],
+            'foreachOverAGeneratorWithASendTypeIsInvalid' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, int, void> */
+                    function inner(): Generator {
+                        $x = yield "a";
+                        echo $x;
+                    }
+
+                    foreach (inner() as $value) {
+                        echo $value;
                     }',
                 'error_message' => 'InvalidIterator',
             ],
@@ -581,6 +866,25 @@ final class GeneratorTest extends TestCase
                         return 1;
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+            ],
+            'generatorBareReturnDoesNotMatchNonNullableReturnType' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, int> */
+                    function a(): Generator {
+                        yield 1;
+                        return;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
+            ],
+            'generatorReturnValueDoesNotMatchVoidReturnType' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, void> */
+                    function a(): Generator {
+                        yield 1;
+                        return 1;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32'
+                    . ' - No return values are expected',
             ],
             'generatorReturnDoesNotMatchIntersectionWithGeneratorFirst' => [
                 'code' => '<?php

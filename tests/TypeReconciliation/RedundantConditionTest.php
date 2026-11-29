@@ -225,6 +225,174 @@ final class RedundantConditionTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'issetOfAnOffsetOfAShapeItemThatMayBeAnArrayAccessObject' => [
+                'code' => '<?php
+                    /** @param array{a: array{b: int}|ArrayAccess<string, int>} $t */
+                    function f(array $t): void {
+                        if (isset($t["a"]["b"])) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAnOffsetUnderLiteralKeysOneOfWhichMayBeUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b?: int} $s
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $s, string $k): void {
+                        if (isset($s[$k])) {
+                            echo $s[$k];
+                        }
+                    }',
+            ],
+            'extensionLoadedAndFunctionOfTheExtension' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\extension_loaded("pcntl") && \function_exists("pcntl_signal")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'twoFunctionsOfOneExtension' => [
+                'code' => '<?php
+                    function f(string $e): void {
+                        if ("syslog" === $e && \function_exists("openlog") && \function_exists("syslog")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'twoClassesOfOneExtension' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\class_exists("Redis") && \class_exists("RedisCluster")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'twoFunctionsOfOnePhpVersion' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\function_exists("array_is_list") && \function_exists("enum_exists")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'functionOfAnExtensionAndAnotherOneMissing' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\function_exists("openlog") && !\function_exists("syslog")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'functionsOfTwoPhpVersions' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\function_exists("array_is_list") && \function_exists("str_contains")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'functionOfAPhpVersionAndOneOfAnOlderVersionMissing' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (\function_exists("array_is_list") && !\function_exists("str_contains")) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'missingFunctionOfAnExtensionSaysNothingOfAnotherOne' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        if ((\function_exists("openlog") || $b) && (\function_exists("syslog") || $b)) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'notIdenticalToAVariableOfSeveralLiteralsDoesNotExcludeThem' => [
+                'code' => '<?php
+                    /** @param 1|2|3|5 $old */
+                    function changeType(int $new, int $old): bool {
+                        if ($new === $old) {
+                            return true;
+                        }
+                        if (!in_array($new, [2, 3, 5], true)) {
+                            return false;
+                        }
+                        return true;
+                    }
+
+                    /** @param 1|2 $old */
+                    function same(int $new, int $old): int {
+                        if ($new !== $old) {
+                            return 0;
+                        }
+                        /** @psalm-check-type-exact $new = 1|2 */
+                        return $new;
+                    }',
+            ],
+            'assertionOfStaticOnAnInterfaceReceiverIsNotImplied' => [
+                'code' => '<?php
+                    interface Comparable {
+                        /** @psalm-assert-if-true static $object */
+                        public function equals(Comparable $object): bool;
+                    }
+
+                    function f(Comparable $left, Comparable $right): void {
+                        if ($left->equals($right)) {
+                            echo "yes";
+                        }
+                    }',
+            ],
+            'notIdenticalToABoolLiteralOfATemplateBoundedByMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template U
+                     * @param U $u
+                     */
+                    function notTrue($u): int {
+                        if ($u !== true) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+
+                    /**
+                     * @template U
+                     * @param U $u
+                     */
+                    function notFalse($u): int {
+                        if ($u !== false) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }
+
+                    /**
+                     * @template U of scalar
+                     * @param U $u
+                     */
+                    function scalarBound($u): void {
+                        if ($u !== true) {
+                            echo 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param U $u
+                     */
+                    function boundOfAMixedTemplate($u): void {
+                        if ($u !== true) {
+                            echo 1;
+                        }
+                    }',
+            ],
             'coalesceInAnElseIfAfterACountCondition' => [
                 'code' => '<?php
                     /** @param list<?int> $list */
@@ -1639,6 +1807,122 @@ final class RedundantConditionTest extends TestCase
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.1',
             ],
+            'issetOfAnOffsetOfANullableShapeAfterAnotherOffsetIsAssigned' => [
+                'code' => '<?php
+                    /** @param array{y: int}|null $a */
+                    function f(?array $a): int {
+                        $a["x"] = 1;
+                        return $a["y"] ?? 0;
+                    }',
+            ],
+            'issetOfAnArrayOffsetThatMayBeUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $list
+                     * @param array<string, string> $map
+                     * @param array{a: string, b?: string} $shape
+                     * @param non-empty-list<string> $nonEmptyList
+                     * @param array{a: ?string} $nullable
+                     */
+                    function f(array $list, array $map, array $shape, array $nonEmptyList, array $nullable, string $str): void {
+                        $a = $list[0] ?? "";
+                        $b = $map["k"] ?? "";
+                        $c = $shape["b"] ?? "";
+                        $d = $nonEmptyList[1] ?? "";
+                        $e = $nullable["a"] ?? "";
+                        $f = $str[0] ?? "";
+                        $g = $shape["a"] === "x" ? $shape["b"] ?? "" : "";
+                        $h = isset($map["k"]) ? $map["k"] : "";
+                        $i = $_GET["x"] ?? "";
+                        $j = $_SERVER["REQUEST_METHOD"] ?? "";
+                    }
+
+                    /** @param list<non-empty-list<string>> $rows */
+                    function g(array $rows): string {
+                        return $rows[0][0] ?? "";
+                    }',
+            ],
+            'issetOfAnArrayOffsetOfSomethingThatMayNotBeAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param ?array{k: string} $nullable
+                     * @param array{k: string}|false $falsable
+                     * @param array{k: string}|string $string
+                     */
+                    function f(?array $nullable, $falsable, $string): void {
+                        $a = $nullable["k"] ?? "";
+                        $b = $falsable["k"] ?? "";
+                        $c = $string["k"] ?? "";
+                        $d = isset($nullable["k"]) ? $nullable["k"] : "";
+                    }
+
+                    function g(): string {
+                        $error = error_get_last();
+
+                        return $error["message"] ?? "unknown error";
+                    }
+
+                    function h(): string {
+                        global $argv;
+
+                        return $argv[0] ?? "";
+                    }',
+            ],
+            'issetOfAnArrayOffsetAfterItWasRemovedOrReplaced' => [
+                'code' => '<?php
+                    function f(): void {
+                        $c = ["x" => 1];
+                        foreach ([1, 2] as $_) {
+                            echo $c["x"] ?? 0;
+                            unset($c["x"]);
+                        }
+
+                        $d = ["x" => 1];
+                        removeX($d);
+                        $e = $d["x"] ?? 0;
+                    }
+
+                    /** @param array<string, int> $a */
+                    function removeX(array &$a): void {
+                        unset($a["x"]);
+                    }',
+            ],
+            'issetOfAnArrayOffsetThatWasReadBefore' => [
+                'code' => '<?php
+                    /** @param array<string, string> $map */
+                    function f(array $map): string {
+                        $a = $map["k"];
+
+                        return $a . ($map["k"] ?? "");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedStringArrayOffset'],
+            ],
+            'issetOfAnArrayOffsetOfAVariableAssignedInTheCondition' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        if (preg_match("/^(a)(b)$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                            return "";
+                        }
+
+                        return $m[1];
+                    }
+
+                    function g(string $s): string {
+                        if (preg_match("/^(a)(b)$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
+                            return $m[1];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'issetOfAnArrayOffsetOfAnArrayAccessObject' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, string> $o */
+                    function f(ArrayAccess $o): string {
+                        return $o["k"] ?? "";
+                    }',
+            ],
             'pathBelowAVariablePassedToCountInAnAndChainIsNotRedundant' => [
                 'code' => '<?php
                     declare(strict_types=1);
@@ -1859,6 +2143,113 @@ final class RedundantConditionTest extends TestCase
                         return ["id" => $i] === $shape;
                     }',
             ],
+            'typeCheckOfAnUnpackedArgument' => [
+                'code' => '<?php
+                    /** @param mixed $value */
+                    function f($value): void {
+                        if (is_array(...[$value])) {}
+                        if (is_string(...["x"])) {}
+                    }',
+            ],
+            'arraysOfDisjointKeysCanBothBeEmpty' => [
+                'code' => '<?php
+                    /** @return array<string, string> */
+                    function getMap(): array {
+                        return [];
+                    }
+
+                    /**
+                     * @param array<string, string> $map
+                     * @param list<int> $list
+                     */
+                    function f(array $map, array $list): bool {
+                        if (array_is_list(getMap())) {}
+                        if (!array_is_list(getMap())) {}
+
+                        return $map === $list;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectShapeCanBeAChildOfANonFinalClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /** @return object{foo: string} */
+                    function shape(): object {
+                        return new class extends Base {
+                            public string $foo = "";
+                        };
+                    }
+
+                    /** @param object{foo: string} $s */
+                    function f(object $s, Base $b): bool {
+                        if (shape() instanceof Base) {}
+
+                        return $s === $b;
+                    }',
+            ],
+            'isNullOfAVoidCall' => [
+                'code' => '<?php
+                    function v(): void {}
+
+                    if (is_null(v())) {
+                        echo "always";
+                    }',
+            ],
+            'typeChecksOfReturnValuesThatMayHold' => [
+                'code' => '<?php
+                    interface I {}
+                    class C {}
+
+                    function cb(): callable {
+                        return "strlen";
+                    }
+
+                    function it(): iterable {
+                        return [];
+                    }
+
+                    function c(): C {
+                        return new C();
+                    }
+
+                    function o(): object {
+                        return new C();
+                    }
+
+                    function intOrString(): int|string {
+                        return 1;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T
+                     */
+                    function id($t) {
+                        return $t;
+                    }
+
+                    /** @param mixed $m */
+                    function f($m): void {
+                        if (is_string(cb())) {}
+                        if (is_array(cb())) {}
+                        if (is_object(cb())) {}
+                        if (is_array(it())) {}
+                        if (is_object(it())) {}
+                        if (it() instanceof Traversable) {}
+                        if (c() instanceof I) {}
+                        if (o() instanceof I) {}
+                        if (is_iterable(o())) {}
+                        if (is_numeric(intOrString())) {}
+                        if (is_string(id($m))) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -1869,6 +2260,21 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'notIdenticalToTrueOfATemplateBoundedByInt' => [
+                'code' => '<?php
+                    /**
+                     * @template U of int
+                     * @param U $u
+                     */
+                    function notTrue($u): int {
+                        if ($u !== true) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
             'ternaryReportsTheNegationOfItsOwnCondition' => [
                 'code' => '<?php
                     function f(int $i): int {
@@ -2748,19 +3154,25 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition',
             ],
-            'assertionOfAnInterfaceAlreadyImplied' => [
+            'assertionOfAFinalClassAlreadyImplied' => [
                 'code' => '<?php
                     interface Comparable {
                         /** @psalm-assert-if-true static $object */
                         public function equals(Comparable $object): bool;
                     }
 
-                    function f(Comparable $left, Comparable $right): void {
+                    final class Money implements Comparable {
+                        public function equals(Comparable $object): bool {
+                            return $object instanceof self;
+                        }
+                    }
+
+                    function f(Money $left, Money $right): void {
                         if ($left->equals($right)) {
                             echo "yes";
                         }
                     }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Type Comparable for $right is always Comparable',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Type Money for $right is always Money',
             ],
             'assignedArrayOffsetCheckedTwice' => [
                 'code' => '<?php
@@ -2774,6 +3186,54 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'coalesceOfAListOffsetThatAlwaysExists' => [
+                'code' => '<?php
+                    function f(string $q): string {
+                        $a = explode(",", $q);
+
+                        return $a[0] ?? "";
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Docblock-defined type string for $a[0] is always isset',
+            ],
+            'coalesceOfAnArrayShapeKeyThatAlwaysExists' => [
+                'code' => '<?php
+                    function f(): string {
+                        $a = ["k" => "v"];
+
+                        return $a["k"] ?? "x";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Type \'v\' for $a[\'k\'] is always isset',
+            ],
+            'issetOfAnArrayShapeKeyThatAlwaysExists' => [
+                'code' => '<?php
+                    function f(): string {
+                        $a = ["k" => "v"];
+
+                        return isset($a["k"]) ? $a["k"] : "x";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Type \'v\' for $a[\'k\'] is always isset',
+            ],
+            'negatedIssetOfAnArrayShapeKeyThatAlwaysExists' => [
+                'code' => '<?php
+                    function f(): string {
+                        $a = ["k" => "v"];
+
+                        if (!isset($a["k"])) {
+                            return "x";
+                        }
+
+                        return $a["k"];
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Type \'v\' for $a[\'k\'] is always isset, so its negation can never be true',
+            ],
+            'issetOfAnArrayShapeKeyThatAlwaysExistsFromADocblock' => [
+                'code' => '<?php
+                    /** @param array{k: int} $a */
+                    function f(array $a): int {
+                        return $a["k"] ?? 0;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
             ],
             'repeatedPathBelowAnAssignedVariableInAnAndChainIsStillRedundant' => [
                 'code' => '<?php
@@ -2913,6 +3373,133 @@ final class RedundantConditionTest extends TestCase
                         return [1, 2] === [3];
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - list{3} cannot be identical to list{1, 2',
+            ],
+            'isStringOfALiteralIsImpossible' => [
+                'code' => '<?php
+                    if (is_string(123)) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - 123 does not contain string',
+            ],
+            'isStringOfAReturnValueIsImpossible' => [
+                'code' => '<?php
+                    /** @return 123 */
+                    function ret(): int {
+                        return 123;
+                    }
+
+                    if (is_string(ret())) {
+                        echo "never";
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Docblock type 123 does not contain string',
+            ],
+            'negatedIsStringOfALiteralIsRedundant' => [
+                'code' => '<?php
+                    if (!is_string(123)) {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - 123 can never contain string',
+            ],
+            'negatedIsStringOfAReturnValueIsRedundant' => [
+                'code' => '<?php
+                    /** @return 123 */
+                    function ret(): int {
+                        return 123;
+                    }
+
+                    if (!is_string(ret())) {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26 - Docblock type 123 can never contain string',
+            ],
+            'isFloatOfAnIntLiteralIsImpossible' => [
+                'code' => '<?php
+                    if (is_float(1)) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:25 - 1 does not contain float',
+            ],
+            'instanceofOfAReturnValueOfAnotherFinalClassIsImpossible' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function a(): A {
+                        return new A();
+                    }
+
+                    if (a() instanceof B) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - A does not contain B',
+            ],
+            'instanceofOfANullableReturnValueOfAnotherFinalClassIsImpossible' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function a(): ?A {
+                        return null;
+                    }
+
+                    if (a() instanceof B) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - A|null does not contain B',
+            ],
+            'negatedInstanceofOfAReturnValueOfAnotherFinalClassIsRedundant' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function a(): A {
+                        return new A();
+                    }
+
+                    if (!(a() instanceof B)) {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:27 - A can never contain B',
+            ],
+            'instanceofOfAReturnValueOfItsClassIsRedundant' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function a(): A {
+                        return new A();
+                    }
+
+                    if (a() instanceof A) {
+                        echo "always";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25 - A always contains A',
+            ],
+            'arrayIsListOfANonEmptyArrayOfStringKeysIsImpossible' => [
+                'code' => '<?php
+                    /** @return non-empty-array<string, string> */
+                    function getMap(): array {
+                        return ["a" => "b"];
+                    }
+
+                    if (array_is_list(getMap())) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - non-empty-array<string, string> does not contain list<mixed',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedInstanceofOfAReturnValueOfItsClassIsImpossible' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function a(): A {
+                        return new A();
+                    }
+
+                    if (!(a() instanceof A)) {
+                        echo "never";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:27 - !A does not contain A',
             ],
         ];
     }

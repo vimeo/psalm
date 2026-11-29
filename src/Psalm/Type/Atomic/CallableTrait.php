@@ -160,7 +160,8 @@ trait CallableTrait
         $return_type_string = '';
 
         if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1;
+            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
+                || $this->return_type->hasDisjointShapes();
             $return_type_string = ':' . ($return_type_multiple ? '(' : '')
                 . $this->return_type->getId() . ($return_type_multiple ? ')' : '');
         }
@@ -218,7 +219,8 @@ trait CallableTrait
         }
 
         if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1;
+            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
+                || $this->return_type->hasDisjointShapes();
 
             $return_type_string = ':' . ($return_type_multiple ? '(' : '') . $this->return_type->toNamespacedString(
                 $namespace,
@@ -249,7 +251,7 @@ trait CallableTrait
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         $param_string = '';
         $return_type_string = '';
@@ -268,7 +270,8 @@ trait CallableTrait
         }
 
         if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1;
+            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
+                || $this->return_type->hasDisjointShapes();
             $return_type_string = ':' . ($return_type_multiple ? '(' : '')
                 . $this->return_type->getId($exact) . ($return_type_multiple ? ')' : '');
         }
@@ -380,11 +383,14 @@ trait CallableTrait
 
         $params = $this->params;
         if ($params) {
+            // what a callable takes is on the other side of what it is read from: a write, `never` for a `*`
+            $param_template_result = $template_result->flipStarPosition();
+
             foreach ($params as $k => $param) {
                 if ($param->type) {
                     $new_param = $param->setType(TemplateInferredTypeReplacer::replace(
                         $param->type,
-                        $template_result,
+                        $param_template_result,
                         $codebase,
                     ));
                     $replaced = $replaced || $new_param !== $param;

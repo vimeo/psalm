@@ -18,6 +18,7 @@ use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
 use function array_diff;
 use function array_diff_key;
@@ -78,7 +79,7 @@ final class AndAnalyzer
         }
 
         // a nested `&&` leaves what holds after it, without what it assigns where it is true
-        $vars_assigned_in_left = self::isAnd($stmt->left) ? $left_context->vars_assigned_in_and : [];
+        $vars_assigned_in_left = self::getVarsAssignedInAnd($stmt->left, $left_context);
 
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
 
@@ -172,19 +173,21 @@ final class AndAnalyzer
             $right_context->phantom_functions += $left_context->phantom_functions;
             // while in an and, we allow scope to boil over to support
             // statements of the form if ($x && $x->foo())
-            [$right_context->vars_in_scope, $right_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                $left_type_assertions,
-                $active_left_assertions,
-                $right_context->vars_in_scope,
-                $context->references_in_scope,
-                $changed_var_ids,
-                $left_referenced_var_ids,
-                $statements_analyzer,
-                $statements_analyzer->getTemplateTypeMap() ?: [],
-                $context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->left),
-                $context->inside_negation,
-            );
+            [$right_context->vars_in_scope, $right_context->references_in_scope] =
+                Reconciler::reconcileKeyedTypes(
+                    $left_type_assertions,
+                    // the types of the variables the condition assigns already assume the part before it
+                    self::removeAssignedVarIds($active_left_assertions, $left_assigned_var_ids),
+                    $right_context->vars_in_scope,
+                    $context->references_in_scope,
+                    $changed_var_ids,
+                    $left_referenced_var_ids,
+                    $statements_analyzer,
+                    $statements_analyzer->getTemplateTypeMap() ?: [],
+                    $context->inside_loop,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+                    $context->inside_negation,
+                );
         } else {
             $right_context = clone $left_context;
 
@@ -221,7 +224,7 @@ final class AndAnalyzer
             return false;
         }
 
-        $vars_assigned_in_right = self::isAnd($stmt->right) ? $right_context->vars_assigned_in_and : [];
+        $vars_assigned_in_right = self::getVarsAssignedInAnd($stmt->right, $right_context);
 
         // offset 0 records what no assignment of the condition writes (an argument a call coerces to its parameter
         // type, a property the callee writes): the condition has no clause about its new value
@@ -279,6 +282,7 @@ final class AndAnalyzer
         if ($context->if_body_context && !$context->inside_negation) {
             // the body context gets them instead
             $context->vars_assigned_in_and = [];
+            $context->vars_assigned_always_in_and = [];
 
             $if_body_context = $context->if_body_context;
             $context->vars_in_scope = $right_context->vars_in_scope;
@@ -382,9 +386,53 @@ final class AndAnalyzer
             }
 
             $context->vars_assigned_in_and = [...$vars_assigned_in_and, ...$vars_assigned_in_right];
+
+            // the left operand always runs: what it assigns holds whenever this `&&` is evaluated, even in a negation
+            $left_core = $stmt->left;
+
+            while ($left_core instanceof PhpParser\Node\Expr\BooleanNot) {
+                $left_core = $left_core->expr;
+            }
+
+            $vars_assigned_always = [];
+
+            if (self::isAnd($left_core)) {
+                $vars_assigned_always = $left_context->vars_assigned_always_in_and;
+            } else {
+                foreach ($left_context->vars_in_scope as $var_id => $type) {
+                    if (isset($left_context->assigned_var_ids[$var_id])) {
+                        $vars_assigned_always[$var_id] = $type;
+                    }
+                }
+            }
+
+            $context->vars_assigned_always_in_and = $vars_assigned_always;
         }
 
         return true;
+    }
+
+    /**
+     * What the `&&` an operand is (or is the negation of) assigns that holds where the operand is true: all of it,
+     * but only what its left operand assigns for a negation, as the right operand may not have run
+     *
+     * @return array<string, Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarsAssignedInAnd(PhpParser\Node\Expr $operand, Context $operand_context): array
+    {
+        $negated = false;
+
+        while ($operand instanceof PhpParser\Node\Expr\BooleanNot) {
+            $operand = $operand->expr;
+            $negated = !$negated;
+        }
+
+        if (!self::isAnd($operand)) {
+            return [];
+        }
+
+        return $negated ? $operand_context->vars_assigned_always_in_and : $operand_context->vars_assigned_in_and;
     }
 
     /**
@@ -399,9 +447,10 @@ final class AndAnalyzer
     /**
      * Drops the assigned variables and the keys nested in them, which the left side already narrowed.
      *
-     * @param array<string, bool> $referenced_var_ids
+     * @template TValue
+     * @param array<string, TValue> $referenced_var_ids
      * @param array<string, int> $assigned_var_ids
-     * @return array<string, bool>
+     * @return array<string, TValue>
      * @psalm-pure
      */
     public static function removeAssignedVarIds(array $referenced_var_ids, array $assigned_var_ids): array

@@ -578,7 +578,14 @@ final class CloneAnalyzer
             return;
         }
 
-        if (UnionTypeComparator::canBeContainedBy($codebase, $value_type, $declared_type, true, true)) {
+        if (UnionTypeComparator::canBeContainedBy(
+            $codebase,
+            $value_type,
+            $declared_type,
+            true,
+            true,
+            coerced_parts_match: true,
+        )) {
             IssueBuffer::maybeAdd(
                 new PossiblyInvalidPropertyAssignmentValue(
                     $property_id . ' with declared type \'' . $declared_type->getId()
@@ -606,7 +613,7 @@ final class CloneAnalyzer
     /** Returns the single named class behind $object_type, or null if not exactly one. */
     private static function getClonedClassName(Codebase $codebase, ?Union $object_type): ?string
     {
-        if ($object_type === null || !$object_type->isSingle()) {
+        if ($object_type === null || !$object_type->isSingleAtomic()) {
             return null;
         }
 

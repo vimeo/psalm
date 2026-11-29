@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -12,6 +15,74 @@ final class CoreStubsTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    public function testDateIntervalCreateFromDateStringThrowsFromPhp83(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            'MissingThrowsDocblock - somefile.php:3:28 - DateMalformedIntervalStringException is thrown',
+        );
+
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(string $s): DateInterval {
+                    return DateInterval::createFromDateString($s);
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testDateIntervalCreateFromDateStringExceptionIsADateException(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws DateMalformedIntervalStringException */
+                function a(string $s): DateInterval {
+                    return DateInterval::createFromDateString($s);
+                }
+
+                /** @throws Exception */
+                function b(string $s): DateInterval {
+                    return DateInterval::createFromDateString($s);
+                }
+
+                function c(string $s): ?DateInterval {
+                    try {
+                        return DateInterval::createFromDateString($s);
+                    } catch (DateException $e) {
+                        return null;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testDateIntervalCreateFromDateStringDoesNotThrowBeforePhp83(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @return DateInterval|false */
+                function f(string $s) {
+                    return DateInterval::createFromDateString($s);
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
 
     /**
      * @psalm-pure
@@ -142,6 +213,16 @@ final class CoreStubsTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.2',
         ];
+        yield 'DateInterval::createFromDateString returns DateInterval|false on PHP 8.2' => [
+            'code' => '<?php
+
+            $i = DateInterval::createFromDateString("42 days");',
+            'assertions' => [
+                '$i' => 'DateInterval|false',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
         yield 'DatePeriod getIterator returns correctly typed Iterator' => [
             'code' => '<?php
 
@@ -167,6 +248,28 @@ final class CoreStubsTest extends TestCase
             ],
             'ignored_issues' => ['DeprecatedMethod'],
             'php_version' => '8.2',
+        ];
+        yield 'DateInterval::createFromDateString returns DateInterval on PHP 8.3' => [
+            'code' => '<?php
+
+            $i = DateInterval::createFromDateString("42 days");
+            echo $i->format("%d");',
+            'assertions' => [
+                '$i' => 'DateInterval',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.3',
+        ];
+        yield 'DateInterval::createFromDateString returns DateInterval on PHP 8.4' => [
+            'code' => '<?php
+
+            $i = DateInterval::createFromDateString("42 days");
+            echo $i->format("%d");',
+            'assertions' => [
+                '$i' => 'DateInterval',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
         ];
         yield 'sprintf yields a non-empty-string for non-empty-string value' => [
             'code' => '<?php
@@ -324,6 +427,38 @@ final class CoreStubsTest extends TestCase
                 '$d===' => 'non-empty-string',
                 '$e===' => 'non-empty-string',
             ],
+        ];
+        yield 'long || chain of str_starts_with asserts non-empty-string' => [
+            'code' => '<?php
+                /** @return non-empty-string */
+                function quirks_doctype(string $public_id): string
+                {
+                    if (str_starts_with($public_id, "+//silmaril//dtd html pro v0r11 19970101//")
+                        || str_starts_with($public_id, "-//as//dtd html 3.0 aswedit + extensions//")
+                        || str_starts_with($public_id, "-//advasoft ltd//dtd html 3.0 aswedit + extensions//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 2.0 level 1//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 2.0 level 2//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 2.0 strict level 1//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 2.0 strict level 2//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 2.0 strict//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 2.0//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 2.1e//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 3.0//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 3.2 final//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 3.2//")
+                        || str_starts_with($public_id, "-//ietf//dtd html 3//")
+                        || str_starts_with($public_id, "-//ietf//dtd html level 0//")
+                        || str_starts_with($public_id, "-//ietf//dtd html level 1//")
+                        || str_starts_with($public_id, "-//ietf//dtd html level 2//")
+                    ) {
+                        return $public_id;
+                    }
+                    throw new RuntimeException();
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
         ];
         yield "PHP80-str_* function doesn't subtract string after assertion" => [
             'code' => '<?php
