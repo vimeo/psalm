@@ -3238,6 +3238,56 @@ final class ConditionalReturnTypeTest extends TestCase
                     PHP,
                 'assertions' => ['$value===' => "'no'"],
             ],
+            'conditionalOnAnUnrelatedInterfaceKeepsBothBranchesForAnObjectThatMayBeOfBoth' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface A {}
+                    interface B {}
+                    class Open {}
+                    final class Closed {}
+                    final class OnlyA implements A {}
+                    enum E { case X; }
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is B ? "B" : "O")
+                     */
+                    function isB(mixed $x): string { throw new Exception(); }
+
+                    /**
+                     * @template T of array
+                     * @param T $x
+                     * @return (T is array<B> ? "B" : "O")
+                     */
+                    function isBs(array $x): string { throw new Exception(); }
+
+                    function a(): A { throw new Exception(); }
+                    /** @return array<A> */
+                    function someAs(): array { return []; }
+                    /** @return array<Closed> */
+                    function closeds(): array { return []; }
+
+                    $interface = isB(a());
+                    $open = isB(new Open());
+                    $closed = isB(new Closed());
+                    $only_a = isB(new OnlyA());
+                    $enum = isB(E::X);
+                    $interfaces = isBs(someAs());
+                    $closed_ones = isBs(closeds());
+                    PHP,
+                'assertions' => [
+                    '$interface===' => "'B'|'O'",
+                    '$open===' => "'B'|'O'",
+                    '$closed===' => "'O'",
+                    '$only_a===' => "'O'",
+                    '$enum===' => "'O'",
+                    '$interfaces===' => "'B'|'O'",
+                    '$closed_ones===' => "'O'",
+                ],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'overlapAlongsideFalseCandidate' => [
                 'code' => <<<'PHP'
                     <?php
