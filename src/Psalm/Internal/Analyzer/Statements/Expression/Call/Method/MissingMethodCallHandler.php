@@ -79,16 +79,7 @@ final class MissingMethodCallHandler
 
         if ($resolved_storage->return_type !== null) {
             $resolved_storage->return_type = $resolve_return_type
-                ? TypeExpander::expandUnion(
-                    $codebase,
-                    $resolved_storage->return_type,
-                    $defining_class_storage->name,
-                    $static_type,
-                    $defining_class_storage->parent_class,
-                    true,
-                    false,
-                    $final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
-                )
+                ? $expand($resolved_storage->return_type)
                 : self::expandConditionsOfReturnType($resolved_storage->return_type, $expand);
         }
 
@@ -250,7 +241,9 @@ final class MissingMethodCallHandler
             // for a method of a mixin
             $static_type = $mixin_type ?? $lhs_type_part;
             $static_is_final = $mixin_type === null ? $class_storage->final : $pseudo_method_class_storage->final;
-            $resolve_return_type = $mixin_type === null;
+            // a return type that binds `static` to the object is expanded after the conditions are resolved
+            $resolve_return_type = $mixin_type === null
+                && !MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part);
 
             $pseudo_method_storage = self::selectOverload(
                 $statements_analyzer,

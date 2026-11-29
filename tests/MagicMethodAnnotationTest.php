@@ -450,6 +450,41 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticReturnOfAStaticMethodTagForwardedBySelfStaysLate' => [
+                'code' => '<?php
+                    /**
+                     * @method static static make()
+                     */
+                    class W {
+                        public static function __callStatic(string $name, array $args) {
+                            throw new Exception();
+                        }
+
+                        public static function copy(): static {
+                            return self::make();
+                        }
+                    }',
+            ],
+            'staticInTheConditionOfAMethodTagStaysLateOnAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @method ($other is static ? int : string) check(object $other)
+                     */
+                    class Magic {
+                        public function __call(string $name, array $args) {
+                            return 1;
+                        }
+                    }
+
+                    /** @var Magic */
+                    $m = null;
+                    /** @var Magic */
+                    $o = null;
+                    $r = $m->check($o);',
+                'assertions' => [
+                    '$r===' => 'int|string',
+                ],
+            ],
             'staticReturnOfAMethodTagIsTheClassOfTheObject' => [
                 'code' => '<?php
                     /**
@@ -1907,8 +1942,8 @@ final class MagicMethodAnnotationTest extends TestCase
                     /** @var I<B> $i */
                     $c = $i->foo();',
                 'assertions' => [
-                    '$b' => 'A<B>&static',
-                    '$c' => 'I<B>&static',
+                    '$b' => 'A<B>',
+                    '$c' => 'I<B>',
                 ],
             ],
             'genericsOfInheritedMethodsShouldBeResolved' => [

@@ -520,12 +520,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 ? 'static'
                 : ($class_storage->final || $class_storage->is_enum ? $fq_class_name : null);
 
-            // what `static` is in the types of the assertions: the type of the object, late static when the object may
-            // be of a subclass
+            // what `static` is in the types of the assertions: the type of the object, late static when the object is
+            // late static itself and may be of a subclass
             $assertion_static_type = $static_type;
 
             if ($static_type instanceof TNamedObject
-                && !MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_type)
+                && !MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type)
             ) {
                 $static_type_storage = $codebase->classlike_storage_provider->get($static_type->value);
 

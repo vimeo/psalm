@@ -3694,9 +3694,9 @@ final class MethodCallTest extends TestCase
                     $finalNative = (new D())->returnThis();
                     $finalDocblock = (new D())->docReturnThis();',
                 'assertions' => [
-                    '$z===' => 'C&static',
-                    '$y===' => 'C&static',
-                    '$chained===' => 'C&static',
+                    '$z===' => 'C',
+                    '$y===' => 'C',
+                    '$chained===' => 'C',
                     '$finalNative===' => 'D',
                     '$finalDocblock===' => 'D',
                 ],
@@ -3824,7 +3824,7 @@ final class MethodCallTest extends TestCase
                     '$d===' => 'J&I&D',
                 ],
             ],
-            'staticKeptWhenSubstitutedIntoIntersection' => [
+            'staticOfANewObjectSubstitutedIntoIntersection' => [
                 'code' => '<?php
                     /** @template T */
                     final class B {
@@ -3845,7 +3845,7 @@ final class MethodCallTest extends TestCase
 
                     $t = (new C())->b()->some();',
                 'assertions' => [
-                    '$t===' => 'C&static&B<C&static>',
+                    '$t===' => 'C&B<C>',
                 ],
             ],
             'resolveFinalInParentCall' => [
@@ -4819,38 +4819,25 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'staticOfCallOnObjectStaysLateInAnInvariantTemplate' => [
-                'code' => '<?php
-                    /** @template T */
-                    final class Box {}
-
-                    class Base {
-                        /** @return Box<static> */
-                        public function box() {
-                            throw new Exception();
-                        }
-                    }
-
-                    /** @return Box<Base> */
-                    function f(Base $b) {
-                        return $b->box();
-                    }',
-                'error_message' => 'InvalidReturnStatement',
-            ],
-            'staticOfCallOnObjectStaysLateInACallableParam' => [
+            'staticAssertedByACallOnAnotherObjectIsNotTheCallerStatic' => [
                 'code' => '<?php
                     class Base {
-                        /** @return callable(static): void */
-                        public function cb() {
-                            throw new Exception();
+                        /** @psalm-assert-if-true static $other */
+                        public function isSame(object $other): bool {
+                            return true;
                         }
-                    }
 
-                    /** @return callable(Base): void */
-                    function f(Base $b) {
-                        return $b->cb();
+                        public function pick(Base $e, object $o): ?static {
+                            if ($e->isSame($o)) {
+                                return $o;
+                            }
+
+                            return null;
+                        }
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'staticOfThisNotReboundByCallOnTemplatedResult' => [
                 'code' => '<?php

@@ -1763,9 +1763,9 @@ final class ClassTest extends TestCase
                     $b = $a->same();
                     $c = $b->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>&static|null>',
-                    '$b===' => 'Box<Bag<int>&static|null>',
-                    '$c===' => 'Box<Bag<int>&static|null>',
+                    '$a===' => 'Box<Bag<int>|null>',
+                    '$b===' => 'Box<Bag<int>|null>',
+                    '$c===' => 'Box<Bag<int>|null>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1807,7 +1807,7 @@ final class ClassTest extends TestCase
                     $a = box(rand(0, 1) ? $bag->toInt() : $bag->toFloat());
                     $b = $a->same();',
                 'assertions' => [
-                    '$b===' => 'Box<Bag<float>&static|Bag<int>&static>',
+                    '$b===' => 'Box<Bag<float>|Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1854,8 +1854,8 @@ final class ClassTest extends TestCase
                     $a = box(bag()->map())->apply(fn($x) => $x);
                     $b = $a->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>&static>',
-                    '$b===' => 'Box<Bag<int>&static>',
+                    '$a===' => 'Box<Bag<int>>',
+                    '$b===' => 'Box<Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',

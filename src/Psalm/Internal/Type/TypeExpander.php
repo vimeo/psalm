@@ -9,7 +9,6 @@ use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnresolvableConstantException;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
@@ -81,6 +80,8 @@ use const ARRAY_FILTER_USE_BOTH;
 final class TypeExpander
 {
     /**
+     * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or
+     *                    the object a method is called on isn't late static itself
      * @psalm-suppress InaccessibleProperty We just created the type
      */
     public static function expandUnion(
@@ -727,12 +728,8 @@ final class TypeExpander
             || $return_type instanceof TGenericObject
             || $return_type instanceof TIterable
         ) {
-            $type_params_storage = $return_type instanceof TGenericObject
-                && $codebase->classlike_storage_provider->has($return_type->value)
-                ? $codebase->classlike_storage_provider->get($return_type->value)
-                : null;
             $type_params = $return_type->type_params;
-            foreach ($type_params as $offset => &$type_param) {
+            foreach ($type_params as &$type_param) {
                 $type_param = self::expandUnion(
                     $codebase,
                     $type_param,
@@ -741,10 +738,7 @@ final class TypeExpander
                     $parent_class,
                     $evaluate_class_constants,
                     $evaluate_conditional_types,
-                    $type_params_storage === null
-                        || $type_params_storage->getTemplateVariance($offset) === TemplateVariance::Covariant
-                        ? $final
-                        : self::isFinalWhereNotCovariant($codebase, $static_class_type, $final),
+                    $final,
                     $expand_generic,
                     $expand_templates,
                     $throw_on_unresolvable_constant,
@@ -958,7 +952,7 @@ final class TypeExpander
                             $parent_class,
                             $evaluate_class_constants,
                             $evaluate_conditional_types,
-                            self::isFinalWhereNotCovariant($codebase, $static_class_type, $final),
+                            $final,
                             $expand_generic,
                             $expand_templates,
                             $throw_on_unresolvable_constant,
@@ -974,7 +968,7 @@ final class TypeExpander
                             $parent_class,
                             $evaluate_class_constants,
                             $evaluate_conditional_types,
-                            self::isFinalWhereNotCovariant($codebase, $static_class_type, $final),
+                            $final,
                             $expand_generic,
                             $expand_templates,
                             $throw_on_unresolvable_constant,
@@ -1024,23 +1018,6 @@ final class TypeExpander
         }
 
         return [$return_type];
-    }
-
-    /**
-     * `$final` binds `static` to the class of a receiver that isn't late static, which holds only where the type is
-     * covariant: where it isn't (an invariant template, a callable's parameter), a `Base` receiver that is a `Child` at
-     * runtime keeps `static` late, unless it can only be its final class
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function isFinalWhereNotCovariant(
-        Codebase $codebase,
-        string|TNamedObject|TTemplateParam|null $static_class_type,
-        bool $final,
-    ): bool {
-        return $final
-            && (!$static_class_type instanceof TNamedObject
-                || MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_class_type));
     }
 
     /**
