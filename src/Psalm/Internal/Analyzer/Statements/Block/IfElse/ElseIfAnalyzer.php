@@ -311,7 +311,6 @@ final class ElseIfAnalyzer
 
         $pre_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
         $elseif_context->assigned_var_ids = [];
-        $elseif_context->fully_assigned_var_ids = [];
         $pre_stmts_possibly_assigned_var_ids = $elseif_context->possibly_assigned_var_ids;
         $elseif_context->possibly_assigned_var_ids = [];
 
@@ -334,11 +333,11 @@ final class ElseIfAnalyzer
         $elseif_context->possibly_assigned_var_ids =
             $pre_stmts_possibly_assigned_var_ids + $new_stmts_possibly_assigned_var_ids;
 
-        $outer_context->references_rebound_in_blocks
+        $if_scope->references_rebound_in_blocks
             += $outer_context->mergeConstraintsOfReferencesReboundIn($elseif_context, $elseif->stmts, $codebase);
 
         foreach ($elseif_context->byref_constraints as $var_id => $byref_constraint) {
-            if (isset($outer_context->references_rebound_in_blocks[$var_id])) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
                 continue;
             }
 
