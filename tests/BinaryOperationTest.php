@@ -3431,6 +3431,28 @@ final class BinaryOperationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'moduloOfAPossibleOverflowIsAnInt' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPos(): int { return 1; }
+
+                    function f(): int {
+                        $s = getPos() + getPos();
+                        return (int) ($s % 10);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'bitwiseAndOfAPossibleOverflowIsAnInt' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPos(): int { return 1; }
+
+                    function f(): int {
+                        $s = getPos() + getPos();
+                        return (int) ($s & 0xff);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
             'chainedOperationWithoutOverflowIsAnInt' => [
                 'code' => '<?php
                     /** @param int<1, 10> $p */
