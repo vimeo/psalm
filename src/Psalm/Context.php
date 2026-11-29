@@ -222,7 +222,8 @@ final class Context
     public array $references_possibly_bound_to = [];
 
     /**
-     * The variables bound to each other before a block that rebound one of them
+     * The variables bound to each other before a block that rebound one of them, until they are bound to something
+     * else or released
      *
      * @internal
      * @var array<string, true>
@@ -1040,7 +1041,7 @@ final class Context
             }
         }
 
-        unset($this->references_possibly_bound_to[$var_id]);
+        unset($this->references_possibly_bound_to[$var_id], $this->references_detached_by_blocks[$var_id]);
     }
 
     /**
