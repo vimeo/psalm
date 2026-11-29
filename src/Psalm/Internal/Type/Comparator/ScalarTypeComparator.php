@@ -540,6 +540,17 @@ final class ScalarTypeComparator
             );
         }
 
+        // the name of a class, a trait or a function is never numeric
+        if (($container_type_part instanceof TNumericString
+                && ($input_type_part instanceof TClassString || $input_type_part instanceof TTraitString))
+            || ($input_type_part instanceof TNumericString
+                && ($container_type_part instanceof TClassString
+                    || $container_type_part instanceof TTraitString
+                    || $container_type_part instanceof TCallableString))
+        ) {
+            return false;
+        }
+
         if ($container_type_part instanceof TString && $input_type_part instanceof TTraitString) {
             return true;
         }
