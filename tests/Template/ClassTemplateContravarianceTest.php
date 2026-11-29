@@ -41,6 +41,33 @@ final class ClassTemplateContravarianceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'rawImplementationOfASinkOfItsTemplateOrAnIntFitsASinkOfInt' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<T|int>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @param Sink<int> $_sink */
+                    function acceptsInt(Sink $_sink): void {}
+
+                    function example(Impl $x): void {
+                        acceptsInt($x);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'widerSinkFitsNarrowerSink' => [
                 'code' => self::SINK . '
                     /** @param Sink<int> $sink */
