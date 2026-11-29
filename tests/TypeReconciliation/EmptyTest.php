@@ -996,6 +996,45 @@ final class EmptyTest extends TestCase
                         }
                     }',
             ],
+            'emptyOffsetWithoutIdIdenticalToFalseDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (empty($a[$d[0]]) === false) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
+            'falseIdenticalToEmptyOffsetWithoutIdDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (false === empty($a[$d[0]])) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
+            'emptyOffsetWithoutIdNotIdenticalToTrueDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (empty($a[$d[0]]) !== true) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
             'notEmptyOffsetWithoutIdInWhileConditionDefinesArray' => [
                 'code' => '<?php
                     /** @param array{string} $d */

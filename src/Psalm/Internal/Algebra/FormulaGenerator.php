@@ -366,7 +366,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->left, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -384,7 +385,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->right, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -402,7 +404,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->left, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -420,7 +423,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->right, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -445,7 +449,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->left, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -463,7 +468,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->right, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -481,7 +487,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->left, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -499,7 +506,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->right, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
