@@ -24,9 +24,9 @@ final class ClientConfiguration
     public ?bool $TCPServerMode = null;
 
     /**
-     * Debounce time in milliseconds for onChange events, null to analyze each change right away
+     * Debounce time in milliseconds for onChange events
      */
-    public ?int $onChangeDebounceMs = 200;
+    public ?int $onChangeDebounceMs = null;
 
     /**
      * Debounce time in milliseconds for onOpen events
