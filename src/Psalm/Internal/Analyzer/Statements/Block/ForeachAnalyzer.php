@@ -204,20 +204,28 @@ final class ForeachAnalyzer
                 $stmt->valueVar,
             );
         } elseif ($stmt->valueVar instanceof PhpParser\Node\Expr\List_) {
-            foreach ($stmt->valueVar->items as $list_item) {
-                if (!$list_item) {
-                    continue;
-                }
+            $list_stack = [$stmt->valueVar];
 
-                $list_item_key = $list_item->key;
-                $list_item_value = $list_item->value;
+            while ($list = array_pop($list_stack)) {
+                foreach ($list->items as $list_item) {
+                    if (!$list_item) {
+                        continue;
+                    }
 
-                if ($list_item_value instanceof PhpParser\Node\Expr\Variable && is_string($list_item_value->name)) {
-                    $safe_var_ids['$' . $list_item_value->name] = true;
-                }
+                    $list_item_key = $list_item->key;
+                    $list_item_value = $list_item->value;
 
-                if ($list_item_key instanceof PhpParser\Node\Expr\Variable && is_string($list_item_key->name)) {
-                    $safe_var_ids['$' . $list_item_key->name] = true;
+                    if ($list_item_value instanceof PhpParser\Node\Expr\Variable
+                        && is_string($list_item_value->name)
+                    ) {
+                        $safe_var_ids['$' . $list_item_value->name] = true;
+                    } elseif ($list_item_value instanceof PhpParser\Node\Expr\List_) {
+                        $list_stack[] = $list_item_value;
+                    }
+
+                    if ($list_item_key instanceof PhpParser\Node\Expr\Variable && is_string($list_item_key->name)) {
+                        $safe_var_ids['$' . $list_item_key->name] = true;
+                    }
                 }
             }
         }
@@ -274,9 +282,6 @@ final class ForeachAnalyzer
                     && isset($context->vars_in_scope[$var_comment->var_id])
                     // a possibly undefined variable is defined by the annotation
                     && !$context->vars_in_scope[$var_comment->var_id]->possibly_undefined
-                    // a destructuring foreach overwrites the variable, so the @var narrows the earlier type
-                    && !($stmt->valueVar instanceof PhpParser\Node\Expr\List_
-                        || $stmt->valueVar instanceof PhpParser\Node\Expr\Array_)
                     && $context->vars_in_scope[$var_comment->var_id]->getId() === $comment_type->getId()
                     && !$comment_type->isMixed(true)
                 ) {

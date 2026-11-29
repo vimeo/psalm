@@ -126,6 +126,19 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'varAnnotationOnNestedDestructuringForeachNarrowsPreviousDefinition' => [
+                'code' => '<?php
+                    /** @param list<array{0: array{0: string|null}}> $rows */
+                    function r3(array $rows, string $a): void {
+                        echo $a;
+                        /** @var string $a */
+                        foreach ($rows as [[$a]]) {
+                            echo $a;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
@@ -4607,6 +4620,17 @@ final class UnusedVariableTest extends TestCase
                     /** @var string $s */
                     foreach (foo() as $s) {
                         echo $s;
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'unnecessaryVarOnOtherVariableOfDestructuringForeach' => [
+                'code' => '<?php
+                    /** @param list<array{a: int}> $rows */
+                    function r2(array $rows, string $b): void {
+                        /** @var string $b */
+                        foreach ($rows as ["a" => $a]) {
+                            echo $a . $b;
+                        }
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
             ],
