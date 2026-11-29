@@ -7108,6 +7108,35 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'classStringOfClassTemplatePassedToItsOwnMethodInAConstructorInheritedByAChild' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Repository {
+                        /** @var class-string<T> */
+                        protected string $model;
+
+                        public function __construct() {
+                            $this->setModel($this->getModel());
+                        }
+
+                        /** @return class-string<T> */
+                        abstract protected function getModel(): string;
+
+                        /** @param class-string<T> $model */
+                        private function setModel(string $model): void {
+                            $this->model = $model;
+                        }
+                    }
+
+                    final class Foo {}
+
+                    /** @extends Repository<Foo> */
+                    final class FooRepository extends Repository {
+                        protected function getModel(): string {
+                            return Foo::class;
+                        }
+                    }',
+            ],
         ];
     }
 
