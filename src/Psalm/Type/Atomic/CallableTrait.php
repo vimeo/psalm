@@ -310,7 +310,7 @@ trait CallableTrait
                     $input_param_type = $input_type->params[$offset]->type;
 
                     // the type inferred for an untyped closure param is what the templates of this param were bound
-                    // to: it bounds them no further
+                    // to: it bounds them no further. One bound to mixed gave the param the template's bound instead
                     if ($input_type->params[$offset]->type_inferred
                         && $input_type->params[$offset]->signature_type === null
                     ) {
@@ -318,11 +318,19 @@ trait CallableTrait
                         $all_bound = $template_types !== [];
 
                         foreach ($template_types as $template_type) {
-                            if (!isset($template_result->lower_bounds
-                                [$template_type->param_name][$template_type->defining_class])
-                            ) {
+                            $lower_bounds = $template_result->lower_bounds
+                                [$template_type->param_name][$template_type->defining_class] ?? [];
+
+                            if ($lower_bounds === []) {
                                 $all_bound = false;
                                 break;
+                            }
+
+                            foreach ($lower_bounds as $lower_bound) {
+                                if ($lower_bound->type->hasMixed()) {
+                                    $all_bound = false;
+                                    break 2;
+                                }
                             }
                         }
 

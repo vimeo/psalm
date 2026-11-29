@@ -2988,7 +2988,12 @@ final class ArgumentsAnalyzer
 
         foreach ($class_generic_params as $template_name => $type_map) {
             foreach ($type_map as $defining_id => $bound_type) {
-                // a type variable is still taking the bounds of what the object is used with
+                // a type variable is still taking the bounds of what the object is used with, and a mixed param of a
+                // callable is not compared with what the argument takes
+                if ($bound_type->hasMixed()) {
+                    continue;
+                }
+
                 $type_variable_visitor = new ContainsTypeVariableVisitor();
                 $type_variable_visitor->traverse($bound_type);
 
