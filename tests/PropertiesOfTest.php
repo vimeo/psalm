@@ -127,7 +127,7 @@ final class PropertiesOfTest extends TestCase
                     final class A {
                         use T;
 
-                        public int $foo = 1;
+                        public int $foo = 0;
                     }
 
                     /**
