@@ -49,9 +49,11 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
+use UnexpectedValueException;
 
 use function array_key_exists;
 use function array_pop;
+use function array_shift;
 use function array_values;
 use function count;
 use function explode;
@@ -879,11 +881,16 @@ final class MethodCallPurityAnalyzer
             );
         }
 
+        // what the methods of `$this` it calls write, the method writes
+        $writing_storage = self::withWritesOfThisMethodCalls($codebase, $method_id, $method_storage);
+
         if (!$config->remember_property_assignments_after_call
             && ($method_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0
         ) {
             $context->removeMutableObjectVars(false, $method_capabilities);
-        } elseif ($method_storage->this_property_mutations) {
+        } elseif ($writing_storage->this_property_mutations !== null
+            && $writing_storage->this_property_mutations !== []
+        ) {
             if (!$config->remember_property_assignments_after_call) {
                 // the method cannot write properties here, but may still write static ones
                 $context->removeMutableObjectVars(false, $method_capabilities);
@@ -894,14 +901,14 @@ final class MethodCallPurityAnalyzer
             $context->removeMutableObjectVars(
                 true,
                 // an override may do anything
-                preserved_methods: $method_storage->writes_only_this_properties
-                    && !$method_storage->overridden_downstream
+                preserved_methods: $writing_storage->writes_only_this_properties
+                    && !$writing_storage->overridden_downstream
                     ? self::getUnaffectedPropertyGetters(
                         $context,
                         $codebase,
                         $lhs_var_id,
                         $class_storage,
-                        $method_storage->this_property_mutations,
+                        $writing_storage->this_property_mutations,
                     )
                     : [],
             );
@@ -913,7 +920,7 @@ final class MethodCallPurityAnalyzer
                     $context,
                     $result,
                     $lhs_var_id,
-                    $method_storage,
+                    $writing_storage,
                     $class_storage,
                     $class_template_params,
                 );
@@ -938,10 +945,78 @@ final class MethodCallPurityAnalyzer
         }
 
         if ($context->inside_conditional && $lhs_var_id !== null) {
-            foreach ($method_storage->this_property_mutations ?? [] as $name => $_) {
+            foreach ($writing_storage->this_property_mutations ?? [] as $name => $_) {
                 $context->assigned_var_ids[$lhs_var_id . '->' . $name] ??= 0;
             }
         }
+    }
+
+    /**
+     * The method with what the methods of `$this` it calls write of `$this` (see MethodStorage::$this_method_calls)
+     * as written by itself
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function withWritesOfThisMethodCalls(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+    ): MethodStorage {
+        if ($method_storage->this_method_calls === []) {
+            return $method_storage;
+        }
+
+        $mutations = $method_storage->this_property_mutations ?? [];
+        $item_mutations = $method_storage->this_property_item_mutations;
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $visited = [strtolower((string) $declaring_method_id) => true];
+        $queue = [[$declaring_method_id->fq_class_name, $method_storage]];
+
+        while ($queue !== []) {
+            [$class_name, $calling_storage] = array_shift($queue);
+
+            foreach ($calling_storage->this_method_calls as $method_name => $_) {
+                $called_method_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($class_name, $method_name),
+                );
+
+                if ($called_method_id === null || isset($visited[strtolower((string) $called_method_id)])) {
+                    continue;
+                }
+
+                $visited[strtolower((string) $called_method_id)] = true;
+
+                try {
+                    $called_storage = $codebase->methods->getStorage($called_method_id);
+                } catch (UnexpectedValueException) {
+                    continue;
+                }
+
+                foreach ($called_storage->this_property_mutations ?? [] as $name => $writes_property) {
+                    $mutations[$name] = $writes_property || ($mutations[$name] ?? false);
+                }
+
+                foreach ($called_storage->this_property_item_mutations as $name => $paths) {
+                    foreach ($paths as $path => $writes_last) {
+                        $item_mutations[$name][$path] = $writes_last || ($item_mutations[$name][$path] ?? false);
+                    }
+                }
+
+                $queue[] = [$called_method_id->fq_class_name, $called_storage];
+            }
+        }
+
+        if ($mutations === ($method_storage->this_property_mutations ?? [])
+            && $item_mutations === $method_storage->this_property_item_mutations
+        ) {
+            return $method_storage;
+        }
+
+        $writing_storage = clone $method_storage;
+        $writing_storage->this_property_mutations = $mutations;
+        $writing_storage->this_property_item_mutations = $item_mutations;
+
+        return $writing_storage;
     }
 
     /**

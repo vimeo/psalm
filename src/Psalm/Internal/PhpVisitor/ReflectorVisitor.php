@@ -595,6 +595,16 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $storage = end($this->functionlike_node_scanners)->storage;
 
+        // see MethodStorage::$this_method_calls
+        if ($storage instanceof MethodStorage
+            && $node instanceof PhpParser\Node\Expr\MethodCall
+            && $node->var instanceof PhpParser\Node\Expr\Variable
+            && $node->var->name === 'this'
+            && $node->name instanceof PhpParser\Node\Identifier
+        ) {
+            $storage->this_method_calls[strtolower($node->name->name)] = true;
+        }
+
         if (!($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
             || !$storage->writes_only_this_properties
         ) {

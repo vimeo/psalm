@@ -1110,6 +1110,37 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertyWrittenByAPrivateMethodTheCalledMethodCallsIsForgotten' => [
+                'code' => '<?php
+                    final class L {
+                        public ?int $x = null;
+                        public ?int $y = null;
+
+                        public function get(): void {
+                            if ($this->x === null) {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->set();
+                        }
+
+                        private function set(): void {
+                            $this->x = 5;
+                        }
+                    }
+
+                    function viaParam(L $l): int {
+                        if ($l->x === null && $l->y === null) {
+                            $l->get();
+                            /** @psalm-check-type-exact $l->y = null */
+                            return $l->x ?? 0;
+                        }
+
+                        return 0;
+                    }',
+            ],
             'staticInThePropertyTypeOfAParentIsTheClassOfTheObjectRead' => [
                 'code' => '<?php
                     class Node {
