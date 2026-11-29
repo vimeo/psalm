@@ -157,6 +157,29 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofStaticOfAChildForwardingItsTemplateToAGenericParentCanBeTrueOrFalse' => [
+                'code' => '<?php
+                    /** @template T of "a"|"b" */
+                    class Par {
+                        public function w(): int { return 1; }
+                    }
+
+                    /**
+                     * @template U of "a"|"b"
+                     * @extends Par<U>
+                     */
+                    class Kid extends Par {
+                        /** @param list<Par<"b">|Closure> $items */
+                        public function g(array $items): void {
+                            foreach ($items as $item) {
+                                $_r = $item instanceof static ? $item->w() : $item;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'nonTemplatedParentMethodsImplementAnInterfaceOfTheChild' => [
                 'code' => '<?php
                     interface Entity {}
