@@ -245,7 +245,10 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 //array_column skips undefined elements so resulting type is necessarily defined
                 $result_element_type = $result_element_type->setPossiblyUndefined(false);
             } elseif (!$value_column_name_is_null) {
-                $result_element_type = Type::getMixed();
+                // a column the shape doesn't list is one of the other items of an unsealed shape, if any
+                $result_element_type = null !== $value_column_name && $row_shape->fallback_params !== null
+                    ? $row_shape->fallback_params[1]
+                    : Type::getMixed();
             }
 
             if ((null !== $key_column_name) && isset($row_shape->properties[$key_column_name])) {
@@ -295,6 +298,11 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
 
                 $result_key_type = self::castToArrayKey($codebase, $key_column_type);
             }
+        }
+
+        // a column of a row typed as a generic array is one of its values
+        if ($row_shape instanceof TArray && !$value_column_name_is_null) {
+            $result_element_type = $row_shape->type_params[1];
         }
 
         if ($third_arg_type && !$key_column_name_is_null) {
