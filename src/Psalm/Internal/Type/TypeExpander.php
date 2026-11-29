@@ -456,10 +456,14 @@ final class TypeExpander
                     $self_class,
                 );
             }
-            if (is_string($static_class_type) || $self_class) {
+            $static_class = $static_class_type instanceof TNamedObject
+                ? $static_class_type->value
+                : $static_class_type;
+
+            if (is_string($static_class) || $self_class) {
                 $return_type = $return_type->replaceClassLike(
                     'static',
-                    is_string($static_class_type) ? $static_class_type : $self_class,
+                    is_string($static_class) ? $static_class : $self_class,
                 );
             }
 
