@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
@@ -510,6 +511,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && !$result->invalid_method_call_types
             && ($class_type->from_docblock || $class_type->isNullable())
             && $real_method_call
+            // what an argument writes into the receiver's variable (`$h->foo($h = null)`) is not the object the method
+            // was called on
+            && !FormulaGenerator::argumentsMayReassign(
+                $stmt,
+                $lhs_var_id,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+                $statements_analyzer->node_data,
+            )
         ) {
             // the method call may have written a bare type variable back into
             // scope; resolve it again so the narrowed type keeps a concrete
