@@ -3236,12 +3236,16 @@ final class AssertionFinder
             } elseif ($type && $var_name) {
                 foreach ($type->getAtomicTypes() as $type_part) {
                     if ($type_part instanceof TTemplateParamClass) {
+                        // compared with the class the operand holds: `!==` being false makes the object of it
                         $if_types[$var_name] = [[self::withPolarity(
-                            new IsIdentical(new TTemplateParam(
-                                $type_part->param_name,
-                                new Union([$type_part->as_type ?: new TObject()]),
-                                $type_part->defining_class,
-                            )),
+                            new IsIdentical(
+                                new TTemplateParam(
+                                    $type_part->param_name,
+                                    new Union([$type_part->as_type ?: new TObject()]),
+                                    $type_part->defining_class,
+                                ),
+                                self::getOperandId($whichclass_expr, $this_class_name, $source),
+                            ),
                             $negated,
                         )]];
                     } elseif ($type->isSingleAtomic() && $type_part instanceof TLiteralClassString) {
