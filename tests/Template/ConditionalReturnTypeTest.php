@@ -2220,7 +2220,7 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [
                     '$final===' => 'FinalChild',
                     '$finalByBase===' => 'FinalChild',
-                    '$open===' => 'OpenChild&static',
+                    '$open===' => 'OpenChild',
                     '$finalStatic===' => 'FinalChild',
                     '$openStatic===' => 'OpenChild',
                 ],
@@ -2242,7 +2242,7 @@ final class ConditionalReturnTypeTest extends TestCase
                     $coll = new Coll();
                     $tapped = $coll->tap(fn (Coll $_c): int => 1);',
                 'assertions' => [
-                    '$tapped===' => 'Coll<int>&static',
+                    '$tapped===' => 'Coll<int>',
                 ],
             ],
             'paramConditionalOnStaticParam' => [
@@ -2714,7 +2714,7 @@ final class ConditionalReturnTypeTest extends TestCase
 
                     $tapped = named()->tap(fn ($_x): int => 1);',
                 'assertions' => [
-                    '$tapped===' => 'IBox&static&HasName',
+                    '$tapped===' => 'IBox&HasName',
                 ],
                 'ignored_issues' => ['InvalidArgument', 'MissingClosureParamType'],
             ],
@@ -2743,7 +2743,7 @@ final class ConditionalReturnTypeTest extends TestCase
 
                     $tapped = (new MixUser())->tap(fn ($_t): int => 1);',
                 'assertions' => [
-                    '$tapped===' => 'MixUser&static',
+                    '$tapped===' => 'MixUser',
                 ],
                 'ignored_issues' => ['InvalidArgument', 'MissingClosureParamType'],
             ],
