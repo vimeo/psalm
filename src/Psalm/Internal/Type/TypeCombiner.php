@@ -418,7 +418,7 @@ final class TypeCombiner
 
     /**
      * @param non-empty-list<Atomic> $types
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function combineUnrelated(array $types, ?Codebase $codebase): ?Union
     {
@@ -429,7 +429,7 @@ final class TypeCombiner
         foreach ($types as $type) {
             $class = $type::class;
 
-            if ($class === TNamedObject::class) {
+            if ($type instanceof TNamedObject && $class === TNamedObject::class) {
                 if ($codebase !== null
                     || $type->extra_types
                     // The general combiner sets explicit_never for this legacy class name.
