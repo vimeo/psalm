@@ -24,14 +24,6 @@ class ParseTree
     }
 
     /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        $this->parent = null;
-    }
-
-    /**
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function cleanParents(): void
