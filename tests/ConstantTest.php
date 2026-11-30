@@ -483,6 +483,42 @@ final class ConstantTest extends TestCase
                         public const A = 1;
                     }',
             ],
+            'classConstantOfSelfInAnIntersectionInATraitSignature' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasFlags {
+                        /** @return self::A&int */
+                        public function f(): int {
+                            return self::A;
+                        }
+                    }
+
+                    final class Flags {
+                        use HasFlags;
+
+                        public const A = 1;
+                    }',
+            ],
+            'classConstantOfSelfInAnIntersectionOnAStaticVariableInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasFlags {
+                        public function f(): int {
+                            /** @var self::A&int $s */
+                            static $s = 1;
+
+                            return $s;
+                        }
+                    }
+
+                    final class Flags {
+                        use HasFlags;
+
+                        public const A = 1;
+                    }',
+            ],
             'classConstantOfSelfAndStaticInAnIntersectionInANamespacedClass' => [
                 'code' => '<?php
                     namespace App;
@@ -3993,6 +4029,30 @@ final class ConstantTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Constant App\\Flags::MISSING is not defined',
+            ],
+            'undefinedClassConstantOfSelfInAnIntersectionInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasFlags {
+                        public function f(): int {
+                            /** @var self::B&int $y */
+                            $y = 1;
+
+                            return $y;
+                        }
+                    }
+
+                    final class Flags {
+                        use HasFlags;
+
+                        public const B = 1;
+                    }
+
+                    final class Other {
+                        use HasFlags;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Constant App\\Other::B is not defined',
             ],
             'staticConstantInATraitOfAFinalClassKeepsItsValue' => [
                 'code' => '<?php
