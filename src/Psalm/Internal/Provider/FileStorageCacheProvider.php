@@ -10,11 +10,11 @@ use Psalm\Internal\CacheMode;
 use Psalm\Storage\FileStorage;
 use UnexpectedValueException;
 
-use function array_merge;
 use function dirname;
 use function file_exists;
 use function filemtime;
 use function hash;
+use function hash_file;
 use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
@@ -30,6 +30,11 @@ final class FileStorageCacheProvider
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
+        if ($mode === CacheMode::Memory) {
+            $this->cache = new Cache($config, self::FILE_STORAGE_CACHE_DIRECTORY, mode: $mode);
+            return;
+        }
+
         $storage_dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Storage' . DIRECTORY_SEPARATOR;
 
         $dependent_files = [
@@ -43,17 +48,28 @@ final class FileStorageCacheProvider
             $storage_dir . 'FunctionLikeParameter.php',
         ];
 
-        if ($config->eventDispatcher->hasAfterClassLikeVisitHandlers()) {
-            $dependent_files = array_merge($dependent_files, $config->plugin_paths);
-        }
-
         $dependencies = [$composerLock];
         foreach ($dependent_files as $dependent_file_path) {
             if (!file_exists($dependent_file_path)) {
                 throw new UnexpectedValueException($dependent_file_path . ' must exist');
             }
 
-            $dependencies []= (int) filemtime($dependent_file_path);
+            $source_hash = hash_file('xxh128', $dependent_file_path);
+            if ($source_hash === false) {
+                throw new UnexpectedValueException($dependent_file_path . ' must be readable');
+            }
+
+            $dependencies[] = $source_hash;
+        }
+
+        if ($config->eventDispatcher->hasAfterClassLikeVisitHandlers()) {
+            foreach ($config->plugin_paths as $plugin_path) {
+                if (!file_exists($plugin_path)) {
+                    throw new UnexpectedValueException($plugin_path . ' must exist');
+                }
+
+                $dependencies[] = (int) filemtime($plugin_path);
+            }
         }
 
         $this->cache = new Cache($config, self::FILE_STORAGE_CACHE_DIRECTORY, $dependencies, $mode);
