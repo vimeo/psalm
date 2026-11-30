@@ -971,10 +971,10 @@ final class ReceiverPropertyTaints
     /**
      * The hash of the variable $var_name of type $type and of its parent nodes, the same at two calls between which
      * it isn't assigned. There is none where the variable may change without an assignment the analysis sees (through
-     * a reference, a variable variable, `extract()`, an included file, ...), where the call is in a loop assigning the
-     * variable, whose next iterations may see what a read got under the values of the previous ones, and where the
-     * function declares closures, functions or classes, or is a generator, whose bodies may keep what they get for
-     * another call of the function.
+     * a reference, also one a function-like it was passed to by reference returned or kept, a variable variable,
+     * `extract()`, an included file, ...), where the call is in a loop assigning the variable, whose next iterations
+     * may see what a read got under the values of the previous ones, and where the function declares closures,
+     * functions or classes, or is a generator, whose bodies may keep what they get for another call of the function.
      */
     private static function getVariableHash(
         StatementsAnalyzer $statements_analyzer,
@@ -993,6 +993,7 @@ final class ReceiverPropertyTaints
             || isset($context->references_in_scope[$var_id])
             || isset($context->references_to_external_scope[$var_id])
             || ($context->referenced_counts[$var_id] ?? 0) > 0
+            || $source->mayBeReferencedByCallees($var_id)
             || $source->getStorage()->has_yield
         ) {
             return null;

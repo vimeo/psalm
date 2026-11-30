@@ -13668,6 +13668,202 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'propertySetBackOnAnotherObjectAReturnedReferencePutInTheVariableTaintsIt' => [
+                'code' => '<?php
+                    class Record {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function __set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function __get(string $name): string { return ""; }
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string { return ""; }
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class A extends Record {}
+
+                    /** @property string $body */
+                    final class B extends Record {}
+
+                    function store(A $a): void {
+                        $a->body = (string) $_GET["x"];
+                    }
+
+                    function &reference(Record &$object): Record {
+                        return $object;
+                    }
+
+                    function copyField(Record $object, Record $other, string $name): void {
+                        $reference = &reference($object);
+                        $value = $object->get($name);
+                        $reference = $other;
+                        $object->set($name, $value);
+                    }
+
+                    function show(B $object): void {
+                        echo $object->body;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetBackOnAnotherObjectAKeptReferencePutInTheVariableTaintsIt' => [
+                'code' => '<?php
+                    class Record {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function __set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function __get(string $name): string { return ""; }
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string { return ""; }
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class A extends Record {}
+
+                    /** @property string $body */
+                    final class B extends Record {}
+
+                    function store(A $a): void {
+                        $a->body = (string) $_GET["x"];
+                    }
+
+                    final class Keeper {
+                        private ?Record $kept = null;
+
+                        public function bind(Record &$object): void {
+                            $this->kept = &$object;
+                        }
+
+                        public function change(Record $object): void {
+                            $this->kept = $object;
+                        }
+                    }
+
+                    function copyField(Record $object, Record $other, string $name, Keeper $keeper): void {
+                        $keeper->bind($object);
+                        $value = $object->get($name);
+                        $keeper->change($other);
+                        $object->set($name, $value);
+                    }
+
+                    function show(B $object): void {
+                        echo $object->body;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetBackUnderAnotherNameAReturnedReferencePutInTheVariableTaintsIt' => [
+                'code' => '<?php
+                    class Record {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function __set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function __get(string $name): string { return ""; }
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string { return ""; }
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class A extends Record {}
+
+                    /** @property string $body */
+                    final class B extends Record {}
+
+                    function store(A $a): void {
+                        $a->body = (string) $_GET["x"];
+                    }
+
+                    function &reference(string &$name): string {
+                        return $name;
+                    }
+
+                    function copyField(A $object, string $name): void {
+                        $reference = &reference($name);
+                        $value = $object->get($name);
+                        $reference = "title";
+                        $object->set($name, $value);
+                    }
+
+                    function show(A $object): void {
+                        echo $object->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetBackUnderAnotherNameAKeptReferencePutInTheVariableTaintsIt' => [
+                'code' => '<?php
+                    class Record {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function __set(string $name, string $value): void {}
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function __get(string $name): string { return ""; }
+
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): string { return ""; }
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class A extends Record {}
+
+                    /** @property string $body */
+                    final class B extends Record {}
+
+                    function store(A $a): void {
+                        $a->body = (string) $_GET["x"];
+                    }
+
+                    final class Keeper {
+                        private string $kept = "";
+
+                        public function bind(string &$name): void {
+                            $this->kept = &$name;
+                        }
+
+                        public function change(string $name): void {
+                            $this->kept = $name;
+                        }
+                    }
+
+                    function copyField(A $object, string $name, Keeper $keeper): void {
+                        $keeper->bind($name);
+                        $value = $object->get($name);
+                        $keeper->change("title");
+                        $object->set($name, $value);
+                    }
+
+                    function show(A $object): void {
+                        echo $object->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'propertyReadAndSetUnderTheSameNameThroughAFunctionMayBeAnyProperty' => [
                 'code' => '<?php
                     final class Model {

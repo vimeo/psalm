@@ -289,6 +289,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public array $param_nodes = [];
 
     /**
+     * The variables passed by reference to a function-like that may return the reference or keep it
+     *
+     * @var array<string, true>
+     */
+    private array $variables_passed_by_reference = [];
+
+    /**
      * @param TFunction $function
      * @psalm-mutation-free
      */
@@ -3199,6 +3206,24 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->reassigned_params[$variable->name] = true;
             }
         }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function markPassedByReference(string $var_id): void
+    {
+        $this->variables_passed_by_reference[$var_id] = true;
+    }
+
+    /**
+     * Whether a function-like called so far may have returned a reference to the variable, or kept one
+     *
+     * @psalm-mutation-free
+     */
+    public function mayBeReferencedByCallees(string $var_id): bool
+    {
+        return isset($this->variables_passed_by_reference[$var_id]);
     }
 
     /**

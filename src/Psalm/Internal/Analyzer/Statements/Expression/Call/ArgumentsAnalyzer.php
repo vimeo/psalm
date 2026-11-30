@@ -2241,6 +2241,19 @@ final class ArgumentsAnalyzer
                 );
             }
 
+            // a builtin function doesn't keep a reference to it, nor return one, but a method of a builtin class may
+            // (mysqli_stmt::bind_param())
+            $function_analyzer = $statements_analyzer->getSource();
+            if ($function_analyzer instanceof FunctionLikeAnalyzer
+                && $arg->value instanceof PhpParser\Node\Expr\Variable
+                && is_string($arg->value->name)
+                && (!$method_id
+                    || str_contains($method_id, '::')
+                    || !InternalCallMapHandler::inCallMap($method_id))
+            ) {
+                $function_analyzer->markPassedByReference('$' . $arg->value->name);
+            }
+
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
                 $arg->value,
