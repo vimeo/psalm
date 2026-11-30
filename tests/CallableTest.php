@@ -5056,7 +5056,7 @@ final class CallableTest extends TestCase
                     }
 
                     /**
-                     * @return Closure(int $step = 1): int
+                     * @return Closure(int $step=): int
                      */
                     function makeCounter(int $step): Closure {
                         return fn (int $step = 1): int => $step;
@@ -7204,6 +7204,12 @@ final class CallableTest extends TestCase
                         takesIntToString($c);
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'callableParamWithDefaultValueIsInvalidDocblock' => [
+                'code' => '<?php
+                    /** @param callable(array $a = []): void $cb */
+                    function f(callable $cb): void {}',
+                'error_message' => 'InvalidDocblock',
             ],
         ];
     }

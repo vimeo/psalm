@@ -2971,7 +2971,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->using(stdClass::class);');
 
         $this->assertContextVars(
-            ['$x===' => 'StubbedRelation<int|stdClass>&static', '$r===' => 'StubbedRelation<stdClass>'],
+            ['$x===' => 'StubbedRelation<int|stdClass>', '$r===' => 'StubbedRelation<stdClass>'],
             $context,
         );
     }
@@ -2990,7 +2990,7 @@ final class StubTest extends DeferredAnalyzerTestCase
     {
         $context = $this->analyzeWithStubsRedeclaringReceiverMethods('$x = $r->usingTwice(stdClass::class);');
 
-        $this->assertContextVars(['$x===' => 'StubbedRelation<int|stdClass>&static'], $context);
+        $this->assertContextVars(['$x===' => 'StubbedRelation<int|stdClass>'], $context);
     }
 
     public function testStubReturnReplacesTheReturnThisTheScannedBodyProves(): void

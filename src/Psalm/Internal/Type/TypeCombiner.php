@@ -139,6 +139,11 @@ final class TypeCombiner
             return new Union([$types[0]]);
         }
 
+        $unrelated_union = self::combineUnrelated($types, $codebase);
+        if ($unrelated_union !== null) {
+            return $unrelated_union;
+        }
+
         $combination = new TypeCombination();
 
         $from_docblock = false;
@@ -409,6 +414,72 @@ final class TypeCombiner
         }
 
         return $union_type;
+    }
+
+    /**
+     * @param non-empty-list<Atomic> $types
+     * @psalm-pure
+     */
+    private static function combineUnrelated(array $types, ?Codebase $codebase): ?Union
+    {
+        $value_types = [];
+        $named_object_types = [];
+        $from_docblock = false;
+
+        foreach ($types as $type) {
+            $class = $type::class;
+
+            if ($type instanceof TNamedObject && $class === TNamedObject::class) {
+                if ($codebase !== null
+                    || $type->extra_types
+                    // The general combiner sets explicit_never for this legacy class name.
+                    || $type->value === 'never'
+                    || isset($value_types[$type->value])
+                    || isset($named_object_types[$type->value])
+                ) {
+                    return null;
+                }
+
+                $named_object_types[$type->value] = $type;
+            } elseif ($class === TString::class
+                || $class === TInt::class
+                || $class === TNull::class
+                || $class === TFalse::class
+                || $class === TBool::class
+                || $class === TFloat::class
+            ) {
+                $type_key = $type->getKey();
+
+                if (isset($value_types[$type_key]) || isset($named_object_types[$type_key])) {
+                    return null;
+                }
+
+                $value_types[$type_key] = $type;
+            } else {
+                return null;
+            }
+
+            $from_docblock = $from_docblock || $type->from_docblock;
+        }
+
+        if (isset($value_types['bool'])
+            && (isset($value_types['false'])
+                || isset($value_types['string'], $value_types['int'], $value_types['float']))
+        ) {
+            return null;
+        }
+
+        $new_types = [];
+        foreach ($value_types as $type) {
+            $new_types[] = $type->setFromDocblock($from_docblock);
+        }
+
+        // Keep the combiner's ordering of named objects after value types.
+        foreach ($named_object_types as $type) {
+            $new_types[] = $type->setFromDocblock($from_docblock);
+        }
+
+        return $new_types === [] ? null : new Union($new_types);
     }
 
     /**

@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -73,6 +74,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -2236,6 +2238,33 @@ final class ArgumentAnalyzer
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
+        // an element of an unpacked array whose elements aren't known one by one has no flow of its own from it:
+        // it gets a fetch of any element of the array
+        if ($unpacked_argument_offset !== null
+            && !$input_type->parent_nodes
+            && $statements_analyzer->data_flow_graph
+            && ($unpacked_type = $statements_analyzer->node_data->getType($expr))
+            && $unpacked_type->parent_nodes
+        ) {
+            foreach ($unpacked_type->getAtomicTypes() as $unpacked_atomic) {
+                if ($unpacked_atomic instanceof TArray
+                    || ($unpacked_atomic instanceof TKeyedArray && $unpacked_atomic->fallback_params)
+                ) {
+                    $fetched_key = Type::getArrayKey();
+                    ArrayFetchAnalyzer::taintArrayFetch(
+                        $statements_analyzer,
+                        $expr,
+                        'unpacked #' . ($unpacked_argument_offset + 1),
+                        $input_type,
+                        $fetched_key,
+                        null,
+                        $unpacked_type,
+                    );
+                    break;
+                }
+            }
+        }
+
         $input_type = self::convertArgumentObjects(
             $statements_analyzer,
             $context,
@@ -2495,6 +2524,12 @@ final class ArgumentAnalyzer
             }
         }
 
+        // an object, a closure of a method included, gives the class of what is called, not its name
+        $argument_removed_taints = ($function_param->sinks & TaintKind::INPUT_CALLABLE) !== 0
+            && FunctionCallAnalyzer::isOnlyObjects($input_type)
+                ? $removed_taints | TaintKind::INPUT_CALLABLE
+                : $removed_taints;
+
         foreach ($input_type->parent_nodes as $parent_node) {
             $graph->addNode($method_node);
             $graph->addPath(
@@ -2502,7 +2537,7 @@ final class ArgumentAnalyzer
                 $argument_value_node,
                 'arg',
                 $added_taints,
-                $removed_taints,
+                $argument_removed_taints,
             );
         }
 

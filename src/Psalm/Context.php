@@ -427,14 +427,6 @@ final class Context
     public array $byref_constraints = [];
 
     /**
-     * Variables a branch of the if/else being analysed rebinds: their constraints are merged by
-     * mergeConstraintsOfReferencesReboundIn(), not by the merge of the constraints the branches add
-     *
-     * @var array<string, true>
-     */
-    public array $references_rebound_in_blocks = [];
-
-    /**
      * A list of vars that have been assigned to
      *
      * @var array<string, int>
@@ -465,14 +457,6 @@ final class Context
      * @var array<string, bool>
      */
     public array $possibly_assigned_var_ids = [];
-
-    /**
-     * The variables (and properties) that were assigned as a whole in this context, not only an offset of them and
-     * not by the union of an array into them (`$a += [...]`, which keeps every offset the array had)
-     *
-     * @var array<string, bool>
-     */
-    public array $fully_assigned_var_ids = [];
 
     /**
      * A list of classes or interfaces that may have been thrown

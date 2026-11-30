@@ -320,7 +320,8 @@ final class ArrayAssignmentAnalyzer
 
         if ($root_is_never) {
             $root_type = Type::getNever()->setParentNodes($new_child_type->parent_nodes);
-        } elseif (!$root_type->hasObjectType()) {
+        } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
+            // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
         }
 

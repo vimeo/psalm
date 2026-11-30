@@ -510,6 +510,21 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(0, substr_count($result['STDOUT'], 'ParseError'));
     }
 
+    public function testTruncatedEllipsisInDocblockReportsInvalidDocblock(): void
+    {
+        $this->runPsalmInit(1);
+        $file = self::$tmpDir . '/src/TruncatedEllipsis.php';
+        file_put_contents($file, <<<'PHP'
+            <?php
+            /** @param int.. $a */
+            function f($a): void {}
+            PHP);
+
+        $result = $this->runPsalm(['--no-cache', '--no-progress', $file], self::$tmpDir, true);
+        $this->assertStringContainsString('InvalidDocblock', $result['STDOUT']);
+        $this->assertStringContainsString('Unexpected token . in docblock for f', $result['STDOUT']);
+    }
+
     public function testPsalmWithPHPVersionOverride(): void
     {
         $this->runPsalmInit(1);

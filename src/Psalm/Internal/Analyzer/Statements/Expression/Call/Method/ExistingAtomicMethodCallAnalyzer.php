@@ -415,7 +415,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                         $class_storage->parent_class,
                         true,
                         false,
-                        MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_type),
+                        MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
                         true,
                     );
                 }
@@ -436,7 +436,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $class_storage->parent_class,
                     true,
                     false,
-                    MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_type),
+                    MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
                     true,
                 );
 

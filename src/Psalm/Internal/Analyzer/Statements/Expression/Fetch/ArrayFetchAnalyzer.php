@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -990,7 +991,8 @@ final class ArrayFetchAnalyzer
             $has_valid_absolute_offset = true;
         }
 
-        $types = $array_type->getAtomicTypes();
+        // an iterable is read and written as the array and the Traversable it may be
+        $types = AtomicParts::splitIterables($array_type->getAtomicTypes(), $codebase);
         $changed = false;
         foreach ($types as $type_string => $type) {
             $original_type_real = $type;
@@ -1028,7 +1030,7 @@ final class ArrayFetchAnalyzer
             if ($type instanceof TTemplateParam
                 && !$in_assignment
                 && !$type->as->isMixed()
-                && !$type->as->isSingleAtomic()
+                && (!$type->as->isSingleAtomic() || $type->as->hasIterable())
             ) {
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();
