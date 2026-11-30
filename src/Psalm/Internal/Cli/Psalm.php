@@ -1199,6 +1199,7 @@ final class Psalm
 
             $config = Config::getInstance();
             $config->setComposerClassLoader($autoloaders);
+            CliUtils::initCachePhpVersion($options, $config);
         } else {
             $config = ProjectBootstrap::loadConfig(
                 $path_to_config,
