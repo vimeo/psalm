@@ -149,21 +149,42 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'getClassOfAnEnumCaseVariableStillNarrowsItToTheCasesOfTheEnum' => [
+            'getClassOfAnEnumCaseVariableBindsTheEnumToAClassStringTemplate' => [
                 'code' => '<?php
                     enum Suit {
                         case Hearts;
-                        case Spades;
                     }
 
-                    function f(Suit $suit): string {
-                        if (get_class($suit) === Suit::class) {
-                            return $suit->name;
-                        }
+                    enum Zone {
+                        case One;
+                    }
 
-                        return "other";
-                    }',
-                'assertions' => [],
+                    enum Area {
+                        case One;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $c
+                     * @return T|null
+                     */
+                    function find(string $c): ?object {
+                        return null;
+                    }
+
+                    $case = Suit::Hearts;
+                    $from_variable = find(get_class($case));
+                    $from_case = find(get_class(Suit::Hearts));
+                    $zone_first = rand(0, 1) ? Zone::One : Area::One;
+                    $of_zone_first = get_class($zone_first);
+                    $area_first = rand(0, 1) ? Area::One : Zone::One;
+                    $of_area_first = get_class($area_first);',
+                'assertions' => [
+                    '$from_variable===' => 'Suit|null',
+                    '$from_case===' => 'Suit|null',
+                    '$of_zone_first===' => 'class-string<Area|Zone>',
+                    '$of_area_first===' => 'class-string<Area|Zone>',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
