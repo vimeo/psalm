@@ -4635,6 +4635,32 @@ final class TaintTest extends TestCase
                     request("/topics/{$value}/partitions");
                     request(sprintf("/consumers/%s/instances/%s", $value, $value));',
             ],
+            'dontTaintAnEscapedValueAfterAUrlStartTextIsPutBeforeInACall' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    /** @psalm-taint-escape ssrf */
+                    function validHost(string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function withBase(string $url): string {
+                        return Config::$base . $url;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function item(string $value): string {
+                        return withBase("https://example.com/" . $value);
+                    }
+
+                    fetch(item(validHost((string) $_GET["value"])));',
+            ],
             'dontTaintAValueAfterAUrlStartThatStaysThere' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink redirect $url */
@@ -15522,6 +15548,162 @@ final class TaintTest extends TestCase
                     $value = (string) $_GET["value"];
                     $url = "https://example.com/" . $value;
                     fetch(Config::$base . $url);',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartFormattedWithTextBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    fetch(sprintf("%s%s", Config::$base, "https://example.com/" . (string) $_GET["value"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartImplodedWithTextBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    fetch(implode("", [Config::$base, "https://example.com/" . (string) $_GET["value"]]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartTextIsPutBeforeInACall' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    /** @psalm-taint-specialize */
+                    function withBase(string $url): string {
+                        return Config::$base . $url;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function item(string $value): string {
+                        return withBase("https://example.com/" . $value);
+                    }
+
+                    fetch(item((string) $_GET["value"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartTextIsPutBeforeInACallOfAFunctionAddingIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    /** @psalm-taint-specialize */
+                    function withBase(string $url): string {
+                        return Config::$base . $url;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function item(string $value): string {
+                        return withBase("https://example.com/" . $value);
+                    }
+
+                    function linkTo(): string {
+                        return withBase("https://example.com/" . (string) $_GET["value"]);
+                    }
+
+                    fetch(linkTo());',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfOfAValueThatMayBeAfterAUrlStartInACall' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    /** @psalm-taint-specialize */
+                    function same(string $url): string {
+                        return $url;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function linkTo(string $value, bool $is_url): string {
+                        $url = "https://example.com/" . (string) $_GET["path"];
+                        if ($is_url) {
+                            $url = $value;
+                        }
+                        return same($url);
+                    }
+
+                    fetch(linkTo((string) $_GET["value"], true));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartThatMayBeAnotherValueTextIsPutBeforeInACall' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    /** @psalm-taint-escape ssrf */
+                    function validHost(string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function withBase(string $url): string {
+                        return Config::$base . $url;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function item(string $value): string {
+                        return withBase("https://example.com/" . $value);
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function linkTo(string $value, bool $is_url): string {
+                        $url = "https://example.com/" . (string) $_GET["path"];
+                        if ($is_url) {
+                            $url = $value;
+                        }
+                        return withBase($url);
+                    }
+
+                    fetch(linkTo(validHost((string) $_GET["value"]), true));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfInACallOfAValueAfterAUrlStartTextIsPutBefore' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    /** @psalm-taint-specialize */
+                    function fetchWithBase(string $url): void {
+                        fetch(Config::$base . $url);
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function fetchItem(string $value): void {
+                        fetchWithBase("https://example.com/" . $value);
+                    }
+
+                    fetchItem((string) $_GET["value"]);',
                 'error_message' => 'TaintedSSRF',
             ],
             'taintHtmlAfterTheStartOfAUrl' => [
