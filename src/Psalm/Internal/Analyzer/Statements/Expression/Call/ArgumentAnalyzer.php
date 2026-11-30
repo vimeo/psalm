@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -2235,6 +2236,33 @@ final class ArgumentAnalyzer
         bool $converts_to_string = false,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
+
+        // an element of an unpacked array whose elements aren't known one by one has no flow of its own from it:
+        // it gets a fetch of any element of the array
+        if ($unpacked_argument_offset !== null
+            && !$input_type->parent_nodes
+            && $statements_analyzer->data_flow_graph
+            && ($unpacked_type = $statements_analyzer->node_data->getType($expr))
+            && $unpacked_type->parent_nodes
+        ) {
+            foreach ($unpacked_type->getAtomicTypes() as $unpacked_atomic) {
+                if ($unpacked_atomic instanceof TArray
+                    || ($unpacked_atomic instanceof TKeyedArray && $unpacked_atomic->fallback_params)
+                ) {
+                    $fetched_key = Type::getArrayKey();
+                    ArrayFetchAnalyzer::taintArrayFetch(
+                        $statements_analyzer,
+                        $expr,
+                        'unpacked #' . ($unpacked_argument_offset + 1),
+                        $input_type,
+                        $fetched_key,
+                        null,
+                        $unpacked_type,
+                    );
+                    break;
+                }
+            }
+        }
 
         $input_type = self::convertArgumentObjects(
             $statements_analyzer,
