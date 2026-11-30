@@ -4030,6 +4030,104 @@ final class TaintTest extends TestCase
 
                     echo render(["attr" => ["href" => (string) $_GET["p"]]]);',
             ],
+            'propertyAssignedUnderAKnownStartIsNotThoseStartingOtherwise' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $meta_title = "";
+                        public string $title = "";
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->{"meta_" . $name} = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->title;
+                    }',
+            ],
+            'propertyAssignedUnderOneOfSeveralNamesIsNoOther' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                        public string $name = "";
+                    }
+
+                    /** @param "title"|"text" $name */
+                    function save(Row $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->name;
+                    }',
+            ],
+            'propertyAssignedUnderAVariableNameIsNotThatOfAnotherClass' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    final class Other {
+                        public string $title = "";
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Other $row): void {
+                        echo $row->title;
+                    }',
+            ],
+            'untaintedPropertyAssignedAndFetchedUnderAVariableName' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->$name = "safe";
+                    }
+
+                    function show(Row $row, string $name): void {
+                        echo (string) $row->$name;
+                    }',
+            ],
+            'propertyOfAnotherSpecializedObjectIsNotAssignedUnderAVariableName' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function show(string $name): void {
+                        $row = new Row();
+                        $row->$name = (string) $_GET["x"];
+                        $other = new Row();
+                        echo $other->title . (string) $other->$name;
+                    }',
+            ],
+            'propertiesAssignedFromAnArrayUnderItsKeysAreNotTheOthers' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            foreach ($values as $name => $value) {
+                                $this->$name = $value;
+                            }
+                        }
+                    }
+
+                    $row = new Row(["title" => (string) $_GET["x"], "text" => "safe"]);
+                    echo $row->text;',
+            ],
             'fetchOfOneKeyWhereConvergingKeyedArraysConvergeAgain' => [
                 // Differently keyed arrays converge at $row, and its flows converge again at $r with others: the
                 // fetch still ignores those of other keys.
@@ -13342,6 +13440,611 @@ final class TaintTest extends TestCase
                     function show(PropertyObject $object): void {
                         echo $object->get("other");
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderAVariableNameIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyFetchedUnderAVariableNameIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function save(Row $row): void {
+                        $row->title = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row, string $name): void {
+                        echo (string) $row->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyFetchedUnderAnExpressionIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function save(Row $row): void {
+                        $row->title = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row, string $name): void {
+                        echo (string) $row->{strtolower($name)};
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyFetchedNullsafelyUnderAVariableNameIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function save(Row $row): void {
+                        $row->title = (string) $_GET["x"];
+                    }
+
+                    function show(?Row $row, string $name): void {
+                        echo (string) $row?->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderAVariableNameOfThisIsReadInAnotherMethod' => [
+                'code' => '<?php
+                    final class Row {
+                        private string $title = "";
+
+                        public function set(string $name, string $value): void {
+                            $this->$name = $value;
+                        }
+
+                        public function getTitle(): string {
+                            return $this->title;
+                        }
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->set($name, (string) $_GET["x"]);
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->getTitle();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderAKnownStartIsThePropertiesStartingWithIt' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $meta_title = "";
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->{"meta_" . $name} = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->meta_title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderOneOfSeveralNamesIsEachOfThem' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    /** @param "title"|"text" $name */
+                    function save(Row $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->text;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAppendedToUnderAVariableNameIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function save(Row $row, string $name): void {
+                        $row->$name .= (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedIfNullUnderAVariableNameIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public ?string $title = null;
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->$name ??= (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo (string) $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedByListUnderAVariableNameIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function save(Row $row, string $name): void {
+                        [$row->$name] = [(string) $_GET["x"]];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedByForeachUnderAVariableNameIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function save(Row $row, string $name): void {
+                        foreach ([(string) $_GET["x"]] as $row->$name) {}
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'elementOfThePropertyUnderAVariableNameIsThatOfEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var array<string, array<string, string>> */
+                        public array $parts = [];
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->$name["a"]["b"] = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->parts["a"]["b"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyPassedByReferenceUnderAVariableNameIsEachProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var array<string> */
+                        public array $matches = [];
+                    }
+
+                    function save(Row $row, string $name): void {
+                        preg_match("/a/", (string) $_GET["x"], $row->$name);
+                    }
+
+                    function show(Row $row): void {
+                        echo implode("", $row->matches);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderAVariableNameThroughAParentClassIsThatOfASubclass' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    final class Row extends Model {
+                        public string $title = "";
+                    }
+
+                    function save(Model $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfASubclassIsFetchedUnderAVariableNameThroughAParentClass' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    final class Row extends Model {
+                        public string $title = "";
+                    }
+
+                    function save(Row $row): void {
+                        $row->title = (string) $_GET["x"];
+                    }
+
+                    function show(Model $row, string $name): void {
+                        echo (string) $row->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderAVariableNameOfATemplate' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    /**
+                     * @template T of Row
+                     * @param T $row
+                     */
+                    function save(Row $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderAVariableNameOfOneOfTwoClasses' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    final class Other {
+                        public string $title = "";
+                    }
+
+                    function save(Row|Other $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Other $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderAVariableNameOfAnInterface' => [
+                'code' => '<?php
+                    interface Model {}
+
+                    final class Row implements Model {
+                        public string $title = "";
+                    }
+
+                    function save(Model $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedUnderAVariableNameInAMethodOfATrait' => [
+                'code' => '<?php
+                    trait Setter {
+                        public function set(string $name, string $value): void {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    final class Row {
+                        use Setter;
+
+                        private string $title = "";
+
+                        public function getTitle(): string {
+                            return $this->title;
+                        }
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->set($name, (string) $_GET["x"]);
+                    }
+
+                    function show(Row $row): void {
+                        echo $row->getTitle();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyAssignedAndFetchedUnderVariableNames' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function save(Row $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Row $row, string $key): void {
+                        echo (string) $row->$key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAMagicFlowAssignedUnderAVariableName' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function __get(string $name): mixed;
+                    }
+
+                    function save(Bag $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Bag $row): void {
+                        echo (string) $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAMagicFlowFetchedUnderAVariableName' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function __get(string $name): mixed;
+                    }
+
+                    function save(Bag $row): void {
+                        $row->title = (string) $_GET["x"];
+                    }
+
+                    function show(Bag $row, string $name): void {
+                        echo (string) $row->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAMagicFlowFetchedUnderAVariableNameIsThatOfItsSetter' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->$name -> return */
+                        abstract public function __get(string $name): mixed;
+                    }
+
+                    function save(Bag $row): void {
+                        $row->__set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Bag $row, string $name): void {
+                        echo (string) $row->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicSetterIsCalledUnderAVariableName' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Bag {
+                        /** @var array<string, mixed> */
+                        private array $data = [];
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->data[$name] = $value;
+                        }
+
+                        public function __get(string $name): mixed {
+                            return $this->data[$name] ?? null;
+                        }
+                    }
+
+                    function save(Bag $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Bag $row): void {
+                        echo (string) $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicGetterIsCalledUnderAVariableName' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Bag {
+                        /** @var array<string, mixed> */
+                        private array $data = [];
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->data[$name] = $value;
+                        }
+
+                        public function __get(string $name): mixed {
+                            return $this->data[$name] ?? null;
+                        }
+                    }
+
+                    function save(Bag $row): void {
+                        $row->title = (string) $_GET["x"];
+                    }
+
+                    function show(Bag $row, string $name): void {
+                        echo (string) $row->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOfAMagicGetterCalledUnderAVariableName' => [
+                'code' => '<?php
+                    final class Request {
+                        /** @psalm-taint-source input */
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Request $row, string $name): void {
+                        echo (string) $row->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyTagAssignedUnderAVariableName' => [
+                'code' => '<?php
+                    /** @property string $title */
+                    final class Bag {
+                        public function __set(string $name, mixed $value): void {}
+
+                        public function __get(string $name): mixed {
+                            return "";
+                        }
+                    }
+
+                    function save(Bag $row, string $name): void {
+                        $row->$name = (string) $_GET["x"];
+                    }
+
+                    function show(Bag $row): void {
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAStdClassAssignedUnderAVariableName' => [
+                'code' => '<?php
+                    function show(string $name): void {
+                        $object = new stdClass();
+                        $object->$name = (string) $_GET["x"];
+                        echo (string) $object->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAStdClassFetchedUnderAVariableName' => [
+                'code' => '<?php
+                    function show(string $name): void {
+                        $object = new stdClass();
+                        $object->title = (string) $_GET["x"];
+                        echo (string) $object->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnArrayCastToAnObjectFetchedUnderAVariableName' => [
+                'code' => '<?php
+                    function show(string $name): void {
+                        $object = (object) ["title" => (string) $_GET["x"]];
+                        echo (string) $object->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfASpecializedObjectAssignedUnderAVariableName' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    function show(string $name): void {
+                        $row = new Row();
+                        $row->$name = (string) $_GET["x"];
+                        echo $row->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfASpecializedObjectFetchedUnderAVariableName' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+                    }
+
+                    /** @psalm-suppress InaccessibleProperty */
+                    function show(string $name): void {
+                        $row = new Row();
+                        $row->title = (string) $_GET["x"];
+                        echo (string) $row->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertiesAssignedFromAnArrayUnderItsKeys' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            foreach ($values as $name => $value) {
+                                $this->$name = $value;
+                            }
+                        }
+                    }
+
+                    $row = new Row(["title" => (string) $_GET["x"]]);
+                    echo $row->title;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertiesAssignedFromAnArrayUnderAChangedKey' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            foreach ($values as $name => $value) {
+                                $name = strtolower($name);
+                                $this->$name = $value;
+                            }
+                        }
+                    }
+
+                    $row = new Row(["TITLE" => (string) $_GET["x"]]);
+                    echo $row->title;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertiesAssignedFromAnArrayUnderAKeyAfterAChangeOfTheValue' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $title = "";
+                        public string $text = "";
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            foreach ($values as $name => $value) {
+                                $value .= (string) $_GET["x"];
+                                $this->$name = $value;
+                            }
+                        }
+                    }
+
+                    $row = new Row(["title" => "a"]);
+                    echo $row->title;',
                 'error_message' => 'TaintedHtml',
             ],
             'propertySetUnderAKnownStartIsThePropertiesStartingWithIt' => [
