@@ -41,6 +41,7 @@ use function array_flip;
 use function array_map;
 use function array_values;
 use function basename;
+use function explode;
 use function getcwd;
 use function implode;
 use function in_array;
@@ -50,6 +51,7 @@ use function ksort;
 use function memory_get_peak_usage;
 use function memory_get_usage;
 use function memory_reset_peak_usage;
+use function preg_match;
 use function range;
 use function sort;
 use function str_repeat;
@@ -2456,6 +2458,193 @@ final class TaintTest extends TestCase
         sort($taint_issues);
 
         self::assertSame($expected_issues, $taint_issues);
+    }
+
+    /**
+     * The taint issues expected are those named by the comments ending the lines of the code
+     */
+    #[DataProvider('providerRequestFunctions')]
+    public function testRequestFunctions(string $code, bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $taint_issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $taint_issues[$issue->line_from][] = $issue->type;
+            }
+        }
+        ksort($taint_issues);
+        $taint_issues = array_map(static function (array $types): array {
+            sort($types);
+
+            return $types;
+        }, $taint_issues);
+
+        $expected_issues = [];
+        foreach (explode("\n", $code) as $i => $line) {
+            if (preg_match('~// (Tainted[\w, ]+)$~', $line, $matches)) {
+                $expected_issues[$i + 1] = explode(', ', $matches[1]);
+            }
+        }
+
+        self::assertSame($expected_issues, $taint_issues);
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerRequestFunctions(): array
+    {
+        $cases = [
+            'headers' => '<?php
+                shell_exec(getallheaders()["X-A"]); // TaintedShell
+                shell_exec((string) (apache_request_headers()["X-A"] ?? "")); // TaintedShell
+                foreach (getallheaders() as $name => $value) {
+                    shell_exec($name); // TaintedShell
+                    shell_exec($value); // TaintedShell
+                }
+                echo count(getallheaders());',
+            'body' => '<?php
+                [$post, $files] = request_parse_body();
+                shell_exec((string) $post["a"]); // TaintedShell
+                shell_exec((string) $files["a"]["name"]); // TaintedShell',
+            'terminal' => '<?php
+                shell_exec((string) readline("> ")); // TaintedShell',
+            'filterInput' => '<?php
+                shell_exec((string) filter_input(INPUT_GET, "a")); // TaintedShell
+                shell_exec((string) filter_input(INPUT_POST, "a", FILTER_DEFAULT)); // TaintedShell
+                shell_exec((string) filter_input(INPUT_COOKIE, "a", FILTER_UNSAFE_RAW)); // TaintedShell
+                shell_exec((string) filter_input(var_name: "a", type: INPUT_GET)); // TaintedShell
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_EMAIL)); // TaintedShell
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT));
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_FLOAT));
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_BOOLEAN));
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_NUMBER_INT));
+                shell_exec((string) filter_input(INPUT_GET, "a", filter: FILTER_SANITIZE_NUMBER_INT));
+                $filter = rand(0, 1) ? FILTER_VALIDATE_INT : FILTER_DEFAULT;
+                shell_exec((string) filter_input(INPUT_GET, "a", $filter)); // TaintedShell
+                function filtered(int $filter): void {
+                    shell_exec((string) filter_input(INPUT_GET, "a", $filter)); // TaintedShell
+                }
+                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT])); // TaintedShell
+                $options = ["options" => ["default" => (string) $_GET["b"]]];
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_NUMBER_INT, $options)); // TaintedShell
+                filter_input(INPUT_GET, "a");
+                echo (string) filter_input(INPUT_GET, "a"); // TaintedHtml, TaintedTextWithQuotes
+                echo (string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_SPECIAL_CHARS);
+                echo (string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                echo (string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_ENCODED);
+                echo (string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_FULL_SPECIAL_CHARS, FILTER_FLAG_NO_ENCODE_QUOTES); // TaintedTextWithQuotes
+                echo (string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_EMAIL); // TaintedHtml, TaintedTextWithQuotes
+                echo (string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_IP);',
+            // the server sets the others
+            'filterInputOfTheServer' => '<?php
+                shell_exec((string) filter_input(INPUT_SERVER, "HTTP_X_A")); // TaintedShell
+                shell_exec((string) filter_input(INPUT_SERVER, "REQUEST_URI")); // TaintedShell
+                shell_exec((string) filter_input(INPUT_SERVER, "DOCUMENT_ROOT"));
+                shell_exec((string) filter_input(INPUT_SERVER, "HTTP_X_A", FILTER_VALIDATE_INT));
+                $type = rand(0, 1) ? INPUT_SERVER : INPUT_GET;
+                shell_exec((string) filter_input($type, "DOCUMENT_ROOT")); // TaintedShell
+                function server(string $key): void {
+                    shell_exec((string) filter_input(INPUT_SERVER, $key)); // TaintedShell
+                }
+                shell_exec((string) filter_input(INPUT_ENV, "A")); // TaintedShell',
+            'filterInputArray' => '<?php
+                foreach ((array) filter_input_array(INPUT_POST) as $value) {
+                    shell_exec((string) $value); // TaintedShell
+                }
+                foreach ((array) filter_input_array(INPUT_POST, FILTER_VALIDATE_INT) as $value) {
+                    shell_exec((string) $value);
+                }
+                $values = (array) filter_input_array(INPUT_POST, [
+                    "id" => FILTER_VALIDATE_INT,
+                    "name" => FILTER_DEFAULT,
+                    "ids" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "names" => ["filter" => FILTER_DEFAULT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "unfiltered" => ["flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                shell_exec((string) $values["id"]);
+                shell_exec((string) $values["name"]); // TaintedShell
+                shell_exec((string) $values["ids"][0]);
+                shell_exec((string) $values["names"][0]); // TaintedShell
+                shell_exec((string) $values["unfiltered"][0]); // TaintedShell
+                foreach ((array) filter_input_array(INPUT_POST, ["a" => FILTER_VALIDATE_INT]) as $value) {
+                    shell_exec((string) $value);
+                }
+                /** @param array<string, int> $filters */
+                function filtered(array $filters): void {
+                    $values = (array) filter_input_array(INPUT_POST, $filters);
+                    shell_exec((string) $values["a"]); // TaintedShell
+                }
+                $server = (array) filter_input_array(INPUT_SERVER, ["HTTP_X_A" => FILTER_DEFAULT, "DOCUMENT_ROOT" => FILTER_DEFAULT]);
+                shell_exec((string) $server["HTTP_X_A"]); // TaintedShell
+                shell_exec((string) $server["DOCUMENT_ROOT"]);
+                $all = (array) filter_input_array(INPUT_SERVER);
+                shell_exec((string) $all["HTTP_X_A"]); // TaintedShell',
+            'filterVar' => '<?php
+                $given = (string) $_GET["a"];
+                echo (string) filter_var($given); // TaintedHtml, TaintedTextWithQuotes
+                echo (string) filter_var($given, FILTER_SANITIZE_SPECIAL_CHARS);
+                echo (string) filter_var($given, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                echo (string) filter_var($given, FILTER_SANITIZE_FULL_SPECIAL_CHARS, FILTER_FLAG_NO_ENCODE_QUOTES); // TaintedTextWithQuotes
+                echo (string) filter_var($given, FILTER_SANITIZE_ENCODED);
+                echo (string) filter_var($given, FILTER_VALIDATE_IP);
+                echo (string) filter_var($given, FILTER_VALIDATE_URL); // TaintedHtml, TaintedTextWithQuotes',
+            // what a filter gives instead of an invalid value isn't filtered
+            'filterDefaults' => '<?php
+                $given = (string) $_GET["a"];
+                $default = (string) $_GET["b"];
+                $options = ["options" => ["default" => $default]];
+                shell_exec((string) filter_var($given, FILTER_VALIDATE_IP, ["options" => ["default" => $default]])); // TaintedShell
+                echo (string) filter_var($given, FILTER_VALIDATE_IP, $options); // TaintedHtml, TaintedTextWithQuotes
+                shell_exec((string) filter_var($given, FILTER_VALIDATE_INT, $options)); // TaintedShell
+                shell_exec((string) filter_var($given, FILTER_VALIDATE_BOOLEAN, options: $options)); // TaintedShell
+                shell_exec((string) filter_var(options: $options, filter: FILTER_VALIDATE_FLOAT, value: "a")); // TaintedShell
+                shell_exec((string) filter_var($given, FILTER_VALIDATE_IP, ["options" => ["default" => "127.0.0.1"]]));
+                shell_exec((string) filter_var($given, FILTER_VALIDATE_INT, ["options" => ["default" => 1, "min_range" => 0]]));
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_IP, $options)); // TaintedShell
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, $options)); // TaintedShell
+                shell_exec((string) filter_input(INPUT_SERVER, "DOCUMENT_ROOT", FILTER_VALIDATE_INT, $options)); // TaintedShell
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, ["options" => ["default" => 1]]));
+                $values = (array) filter_input_array(INPUT_GET, [
+                    "ip" => ["filter" => FILTER_VALIDATE_IP, "options" => ["default" => $default]],
+                    "id" => ["filter" => FILTER_VALIDATE_INT, "options" => ["default" => 1]],
+                ]);
+                shell_exec((string) $values["ip"]); // TaintedShell
+                shell_exec((string) $values["id"]);
+                /** @param array<string, array> $filters */
+                function defined(array $filters): void {
+                    $values = (array) filter_input_array(INPUT_GET, $filters);
+                    shell_exec((string) $values["a"]); // TaintedShell
+                }
+                $wrapped = fn(string $default): string
+                    => (string) filter_var("a", FILTER_VALIDATE_INT, ["options" => ["default" => $default]]);
+                shell_exec($wrapped($default)); // TaintedShell',
+            'suppressed' => '<?php
+                /** @psalm-suppress TaintedInput */
+                function run(): void { shell_exec((string) filter_input(INPUT_GET, "a")); shell_exec(getallheaders()["X-A"]); }',
+        ];
+
+        $data = [];
+
+        foreach ($cases as $name => $code) {
+            $data[$name] = [$code, false];
+            $data[$name . ' tracking unused variables'] = [$code, true];
+        }
+
+        return $data;
     }
 
     /**

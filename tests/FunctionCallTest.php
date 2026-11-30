@@ -2711,6 +2711,22 @@ final class FunctionCallTest extends TestCase
                     '$d' => 'string',
                 ],
             ],
+            'filterWithUnpackedArguments' => [
+                'code' => '<?php
+                    $input = filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT]);
+                    $input_filter = filter_input(INPUT_GET, "a", ...[FILTER_VALIDATE_INT]);
+                    $var = filter_var(...["1", FILTER_VALIDATE_INT]);
+                    $var_filter = filter_var("1", ...[FILTER_VALIDATE_INT]);
+                    $reached = 1;',
+                'assertions' => [
+                    '$input===' => 'false|mixed|null',
+                    '$input_filter===' => 'false|mixed|null',
+                    '$var===' => 'mixed',
+                    '$var_filter===' => 'mixed',
+                    '$reached===' => '1',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'filterInput' => [
                 'code' => '<?php
                     $a = filter_input(INPUT_GET, "foo", options: FILTER_FORCE_ARRAY);
