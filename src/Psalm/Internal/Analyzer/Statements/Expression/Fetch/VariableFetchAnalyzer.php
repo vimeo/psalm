@@ -929,7 +929,20 @@ final class VariableFetchAnalyzer
             return new Union([$type]);
         }
 
-        if ($var_id === '$_SERVER' || $var_id === '$_ENV') {
+        if ($var_id === '$_ENV') {
+            // only the environment, which may set any name to ''
+            return new Union([TKeyedArray::make(
+                [
+                    // phpunit
+                    'APP_DEBUG' => new Union([new TBool(), new TString()], ['possibly_undefined' => true]),
+                    'APP_ENV'   => new Union([new TString()], ['possibly_undefined' => true]),
+                ],
+                null,
+                [Type::getNonEmptyString(), Type::getString()],
+            )]);
+        }
+
+        if ($var_id === '$_SERVER') {
             $string_helper = new Union([new TString()], ['possibly_undefined' => true]);
             $non_empty_string_helper = new Union([new TNonEmptyString()], ['possibly_undefined' => true]);
 
@@ -948,7 +961,6 @@ final class VariableFetchAnalyzer
             $bool_string_helper = new Union([new TBool(), new TString()], ['possibly_undefined' => true]);
 
             $arr = [
-                // the headers are the client's, and an empty value is allowed: `curl -H 'Referer;'`
                 // https://www.php.net/manual/en/reserved.variables.server.php
                 'PHP_SELF'             => $non_empty_string_helper,
                 'GATEWAY_INTERFACE'    => $non_empty_string_helper,
@@ -962,7 +974,8 @@ final class VariableFetchAnalyzer
                 'QUERY_STRING'         => $string_helper,
                 // empty in CLI
                 'DOCUMENT_ROOT'        => $string_helper,
-                'HTTP_ACCEPT'          => $string_helper,
+                // the headers are the client's, and an empty value is allowed: `curl -H 'Referer;'`
+                'HTTP_ACCEPT'        => $string_helper,
                 'HTTP_ACCEPT_CHARSET'  => $string_helper,
                 'HTTP_ACCEPT_ENCODING' => $string_helper,
                 'HTTP_ACCEPT_LANGUAGE' => $string_helper,
@@ -1026,12 +1039,9 @@ final class VariableFetchAnalyzer
                 // phpunit
                 'APP_DEBUG' => $bool_string_helper,
                 'APP_ENV'   => $string_helper,
+                'argv'      => $argv_helper,
+                'argc'      => $positive_int_helper,
             ];
-
-            if ($var_id === '$_SERVER') {
-                $arr['argv'] = $argv_helper;
-                $arr['argc'] = $positive_int_helper;
-            }
 
             $detailed_type = TKeyedArray::make(
                 $arr,

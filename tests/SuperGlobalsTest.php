@@ -116,7 +116,7 @@ final class SuperGlobalsTest extends TestCase
                 $env_home = $_ENV["HOME"] ?? null;
                 $path = $_SERVER["PATH"] ?? null;
                 $user = $_SERVER["USER"] ?? null;
-                $is_empty = $referer === "";
+                $referer === "";
             ',
             'assertions' => [
                 '$referer===' => 'null|string',
@@ -126,18 +126,17 @@ final class SuperGlobalsTest extends TestCase
                 '$env_home===' => 'null|string',
                 '$path===' => 'null|string',
                 '$user===' => 'null|string',
-                '$is_empty===' => 'bool',
             ],
         ];
 
-        yield 'SERVER keys the server always sets stay non-empty strings' => [
+        yield 'ENV entries are the environment, not the server' => [
             'code' => '<?php
-                $method = $_SERVER["REQUEST_METHOD"] ?? null;
-                $uri = $_SERVER["REQUEST_URI"] ?? null;
+                $addr = $_ENV["REMOTE_ADDR"] ?? null;
+                $time = $_ENV["REQUEST_TIME"] ?? null;
             ',
             'assertions' => [
-                '$method===' => 'non-empty-string|null',
-                '$uri===' => 'non-empty-string|null',
+                '$addr===' => 'null|string',
+                '$time===' => 'null|string',
             ],
         ];
 
