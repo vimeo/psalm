@@ -192,6 +192,39 @@ final class ClassTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classDeclaredUnderADefinedCheckOfAClassConstantIsTheOneItSelects' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use ReflectionClass;
+
+                    if (defined(ReflectionClass::class . "::IS_FINAL")) {
+                        final class A {
+                            public function v(): bool { return true; }
+                        }
+                    } else {
+                        final class A {
+                            public function v(): void {}
+                        }
+                    }
+
+                    if (defined("ReflectionClass::NO_SUCH_CONSTANT")) {
+                        final class B {
+                            public function v(): bool { return true; }
+                        }
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $a = (new A())->v();
+                    $b = (new B())->v();',
+                'assertions' => [
+                    '$a===' => 'bool',
+                    '$b===' => 'int',
+                ],
+            ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
