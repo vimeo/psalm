@@ -143,10 +143,10 @@ final class CacheTest extends TestCase
         return new ParserCacheProvider($this->newConfig(), '');
     }
 
-    /** The directory of the cache: <cache directory>/<subdir>/<config hash> */
+    /** The directory of the cache: <cache directory>/<subdir>/<config hash>/<analysed PHP version> */
     private function entryDirectory(): string
     {
-        $paths = glob($this->cache_directory . '/*/*', GLOB_ONLYDIR);
+        $paths = glob($this->cache_directory . '/*/*/*', GLOB_ONLYDIR);
 
         self::assertNotFalse($paths);
         self::assertCount(1, $paths);
@@ -731,7 +731,7 @@ final class CacheTest extends TestCase
 
     public function testExistingCacheDirectoryDoesNotRaiseAWarning(): void
     {
-        $this->newCache();
+        $this->newCache()->hasItem(self::KEY);
 
         $errors = [];
         set_error_handler(static function (int $code, string $message) use (&$errors): bool {
@@ -741,8 +741,8 @@ final class CacheTest extends TestCase
         });
 
         try {
-            // the second instance finds the directory created by the first one
-            $this->newCache();
+            // the second instance finds the directory created by the first one, when it opens the cache
+            $this->newCache()->hasItem(self::KEY);
         } finally {
             restore_error_handler();
         }
@@ -816,7 +816,7 @@ final class CacheTest extends TestCase
     {
         self::assertTrue($this->newReadOnlyCache()->isCold());
 
-        $this->newCache();
+        $this->newCache()->saveItem(self::KEY, 'written', 'hash');
 
         self::assertFalse($this->newReadOnlyCache()->isCold());
     }
@@ -831,12 +831,13 @@ final class CacheTest extends TestCase
         // what --clear-cache deleting the lock between is_file() and fopen() looks like to the reader
         chmod($this->entryDirectory() . '/lock', 0o000);
 
-        $cache = null;
-        self::assertSame([], self::errorsRaisedBy(function () use (&$cache): void {
-            $cache = $this->newReadOnlyCache();
+        $cache = $this->newReadOnlyCache();
+        $item = null;
+        // the first read opens the cache
+        self::assertSame([], self::errorsRaisedBy(static function () use ($cache, &$item): void {
+            $item = $cache->getItem(self::KEY, 'hash');
         }));
-        self::assertInstanceOf(Cache::class, $cache);
-        self::assertSame('written', $cache->getItem(self::KEY, 'hash'));
+        self::assertSame('written', $item);
     }
 
     /** @return Cache<string> */

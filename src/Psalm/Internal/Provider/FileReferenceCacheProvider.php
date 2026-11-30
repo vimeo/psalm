@@ -43,6 +43,11 @@ final class FileReferenceCacheProvider
         $this->cache->consolidate();
     }
 
+    public function setAnalysisPhpVersion(int $analysis_php_version_id): void
+    {
+        $this->cache->setAnalysisPhpVersion($analysis_php_version_id);
+    }
+
     public function getCachedFileReferences(): ?array
     {
         return $this->cache->getItem(self::REFERENCE_CACHE_NAME);
