@@ -24,7 +24,8 @@ if ($expected === 'abc') {}                      // no issue: compared with a li
 
 Psalm reports every comparison of the result of a function that takes a key or a password, such as `hash_hmac()`,
 `hash_pbkdf2()`, `hash_hkdf()`, `crypt()`, `password_hash()` or `sodium_crypto_auth()`. Psalm follows the result through
-the functions that return it, but not through properties or arguments:
+the functions that return it. If the result comes through a property or an argument, Psalm only reports a comparison
+with user input:
 
 ```php
 <?php // --taint-analysis
@@ -40,7 +41,8 @@ function check(string $password, string $stored): void {
 
 Psalm reports a comparison of a plain hash, such as `md5()`, `sha1()` or `hash()`, if the hash is compared with user
 input, or is a hash of user input. Psalm doesn't report checksums of other data, or algorithms that aren't
-cryptographic, such as `crc32b` or `xxh128`. Psalm follows a plain hash like the results above:
+cryptographic, such as `crc32b` or `xxh128`. Psalm follows a plain hash through the functions that return it, but not
+through properties or arguments:
 
 ```php
 <?php // --taint-analysis
@@ -51,6 +53,7 @@ function login(string $stored): void {
     if (md5($given) === $stored) {}                     // TaintedTimingComparison
     if (sha1('a') === $given) {}                        // TaintedTimingComparison
     if (md5_file('a.txt') === $stored) {}               // no issue: a checksum
+    if (md5($given) === ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) {} // no issue: an ETag
     if (hash('xxh128', $given) === $stored) {}          // no issue: not cryptographic
 }
 

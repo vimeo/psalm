@@ -2568,9 +2568,105 @@ final class TaintTest extends TestCase
                 }
                 Registry::set("mac", hash_hmac("sha256", "a", "key"));
                 if (Registry::get("name") === (string) $_GET["name"]) {}
-                function same(string $a, string $b): bool { return $a === $b; }
-                same(hash_hmac("sha256", "a", "key"), (string) $_GET["name"]);
-                same("a" . stored(), stored());',
+                function identity(string $value): string { return $value; }
+                identity(hash_hmac("sha256", "a", "key"));
+                if (identity((string) $_GET["name"]) === stored()) {}
+                final class Named {
+                    private string $mac = "";
+                    public string $name = "";
+                    public function __construct() { $this->mac = hash_hmac("sha256", "a", "key"); }
+                    public function isNamed(string $name): bool { return $this->name === $name; }
+                    public function isStored(): bool { return $this->mac === stored(); }
+                }
+                (new Named())->isNamed((string) $_GET["name"]);
+                (new Named())->isStored();',
+            // if compared with user input
+            'macsThroughArguments' => '
+                function same(string $a, string $b): bool {
+                    return $a === $b; // TaintedTimingComparison
+                }
+                function outer(string $mac, string $given): bool { return same($mac, $given); }
+                final class Comparator {
+                    public static function equals(string $known, string $given): bool {
+                        return strcmp($known, $given) === 0; // TaintedTimingComparison
+                    }
+                    public function matches(string $given, string $known): bool {
+                        return $given === $known; // TaintedTimingComparison
+                    }
+                }
+                function unrelated(string $a, string $b): bool { return $a === $b; }
+                function sameStored(string $a, string $b): bool { return $a === $b; }
+                $mac = hash_hmac("sha256", "a", "key");
+                $given = (string) $_GET["t"];
+                outer($mac, $given);
+                Comparator::equals($mac, $given);
+                (new Comparator())->matches($given, $mac);
+                sameStored($mac, stored());
+                unrelated(stored(), (string) $_GET["a"]);',
+            // if compared with user input
+            'macsThroughProperties' => '
+                final class Request {
+                    private string $mac = "";
+                    private static string $static_mac = "";
+                    public function __construct(private string $promoted) {}
+                    public function load(): void {
+                        $this->mac = hash_hmac("sha256", "a", "key");
+                        self::$static_mac = hash_hmac("sha256", "a", "key");
+                    }
+                    public function check(string $given): bool {
+                        return $this->mac === $given; // TaintedTimingComparison
+                    }
+                    public function checkStatic(string $given): bool {
+                        return self::$static_mac === $given; // TaintedTimingComparison
+                    }
+                    public function checkPromoted(string $given): bool {
+                        return $this->promoted === $given;
+                    }
+                    public function getMac(): string { return $this->mac; }
+                }
+                $given = (string) $_GET["t"];
+                $request = new Request(hash_hmac("sha256", "a", "key"));
+                $request->load();
+                $request->check($given);
+                $request->checkStatic($given);
+                $request->checkPromoted($given);
+                if ($request->getMac() === $given) {} // TaintedTimingComparison',
+            'macsInNestedArrays' => '
+                $given = stored();
+                /** @return array{a: array{mac: string, id: string}} */
+                function nested(): array {
+                    return ["a" => ["mac" => hash_hmac("sha256", "a", "key"), "id" => stored()]];
+                }
+                if (nested()["a"]["mac"] === $given) {} // TaintedTimingComparison
+                if (nested()["a"]["id"] === $given) {}
+                $deep = ["a" => ["b" => ["mac" => hash_hmac("sha256", "a", "key"), "id" => stored()]]];
+                if ($deep["a"]["b"]["mac"] === $given) {} // TaintedTimingComparison
+                if ($deep["a"]["b"]["id"] === $given) {}',
+            // whoever sets them can\'t tell the time a comparison takes from the responses, and an ETag is no secret
+            'hashesComparedWithLocalInput' => '
+                $value = md5("a");
+                if ($value === (string) $_ENV["A"]) {}
+                if ($value === (string) getenv("A")) {}
+                if ($value === (string) ($_SERVER["argv"][1] ?? "")) {}
+                if ($value === (string) ($argv[1] ?? "")) {}
+                if (md5((string) getenv("A")) === stored()) {}
+                if (md5((string) $_POST["a"]) === (string) getenv("A")) {} // TaintedTimingComparison
+                if (md5((string) $_GET["a"]) === (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "")) {}
+                if (md5((string) $_GET["a"]) === (string) (int) stored()) {} // TaintedTimingComparison
+                if ($value === (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "")) {}
+                if ($value === stripslashes((string) ($_SERVER["HTTP_IF_MATCH"] ?? ""))) {}
+                if ($value === (string) ($_SERVER["HTTP_X_HASH"] ?? "")) {} // TaintedTimingComparison
+                if (hash_hmac("sha256", "a", "key") === (string) getenv("A")) {} // TaintedTimingComparison
+                $either = rand(0, 1) ? (string) getenv("A") : (string) $_GET["a"];
+                if ($value === $either) {} // TaintedTimingComparison
+                $header = stripslashes((string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? ""));
+                if ($value === $header || $value === trim($header)) {}
+                function query(): string { return (string) $_GET["a"]; }
+                if ($value === (rand(0, 1) ? $header : query())) {} // TaintedTimingComparison
+                final class Holder { public string $value = ""; }
+                $holder = new Holder();
+                $holder->value = (string) $_GET["a"];
+                if ($value === (rand(0, 1) ? $header : $holder->value)) {} // TaintedTimingComparison',
             'incrementalMacs' => '
                 $hmac = hash_init("sha256", HASH_HMAC, "key");
                 hash_update($hmac, "a");
@@ -2715,7 +2811,7 @@ final class TaintTest extends TestCase
                 echo bin2hex(apiKey()); // TaintedSystemSecret
                 echo base64_encode($token);
                 echo bin2hex($given);',
-            // further away, if compared with user input
+            // through properties, if compared with user input
             'declaredSecretsThroughArgumentsAndProperties' => '
                 /** @psalm-taint-source secret_key */
                 function token(): string { return ""; }
@@ -2773,6 +2869,11 @@ final class TaintTest extends TestCase
                 if (array_search($given, ["a" => $mac], true) !== false) {} // TaintedTimingComparison
                 if (array_keys([$mac], $given, true) !== []) {} // TaintedTimingComparison
                 if (array_keys([$mac]) !== []) {}
+                if (array_diff([$given], [$mac]) === []) {} // TaintedTimingComparison
+                if (array_intersect([$mac], [$given]) !== []) {} // TaintedTimingComparison
+                if (similar_text($mac, $given) === 32) {} // TaintedTimingComparison
+                if (levenshtein($mac, $given) === 0) {} // TaintedTimingComparison
+                if (base_convert($mac, 16, 36) === $given) {} // TaintedTimingComparison
                 if ([$mac] === [$given]) {} // TaintedTimingComparison
                 if (["mac" => $mac] == ["mac" => $given]) {} // TaintedTimingComparison
                 echo match ($given) { $mac => 1, default => 2 }; // TaintedTimingComparison
@@ -2936,6 +3037,15 @@ final class TaintTest extends TestCase
                 interface HasKey {
                     /** @psalm-taint-source secret_key */
                     public const KEY = "a";
+                }
+                enum Keys: string {
+                    /** @psalm-taint-source secret_key */
+                    case Secret = "a";
+                    case Other = "b";
+                    public function check(string $token): bool {
+                        return self::Secret->value === $token // TaintedTimingComparison
+                            || self::Other->value === $token;
+                    }
                 }
                 trait HasSalt {
                     /** @psalm-taint-source secret_key */

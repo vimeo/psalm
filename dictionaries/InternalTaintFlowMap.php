@@ -166,6 +166,10 @@ return [
     'transliterator_transliterate' => ['string'],
     'uconverter::convert' => ['str'],
     'uconverter::transcode' => ['str'],
+    // other notations of a number: only a secret survives (see InternalTaintEscapeMap.php)
+    'base_convert' => ['num'],
+    'gmp_init' => ['num'],
+    'gmp_strval' => ['num'],
     // hash: only a secret it is computed from survives (see InternalTaintEscapeMap.php)
     'crypt' => ['string', 'salt'],
     'hash' => ['data'],

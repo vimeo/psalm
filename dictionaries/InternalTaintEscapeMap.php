@@ -12,6 +12,10 @@ use Psalm\Type\TaintKind;
  * @var array<lowercase-string, non-empty-list<key-of<TaintKind::TAINT_NAMES>|'~secret_key'>>
  */
 return [
+    // digits only
+    'base_convert' => ['~secret_key'],
+    'gmp_init' => ['~secret_key'],
+    'gmp_strval' => ['~secret_key'],
     // a hash can't be read back: what it is computed from can only be guessed, if it is no secret
     'crypt' => ['~secret_key'],
     'hash' => ['~secret_key'],

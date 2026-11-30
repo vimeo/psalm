@@ -32,23 +32,27 @@ use function strtolower;
 final class TimingComparisonAnalyzer
 {
     /**
-     * The functions comparing two of their arguments byte by byte => the names of their parameters, and whether
-     * the second is an array of strings to compare the first with
+     * The functions comparing two of their arguments byte by byte => the names and offsets of their parameters, and
+     * whether each is an array of the strings compared
      */
     private const COMPARING_FUNCTIONS = [
-        'array_keys' => ['filter_value', 'array', 1, 0, true],
-        'array_search' => ['needle', 'haystack', 0, 1, true],
-        'in_array' => ['needle', 'haystack', 0, 1, true],
-        'str_ends_with' => ['needle', 'haystack', 1, 0, false],
-        'str_starts_with' => ['needle', 'haystack', 1, 0, false],
-        'strcasecmp' => ['string1', 'string2', 0, 1, false],
-        'strcmp' => ['string1', 'string2', 0, 1, false],
-        'strcoll' => ['string1', 'string2', 0, 1, false],
-        'strnatcasecmp' => ['string1', 'string2', 0, 1, false],
-        'strnatcmp' => ['string1', 'string2', 0, 1, false],
-        'strncasecmp' => ['string1', 'string2', 0, 1, false],
-        'strncmp' => ['string1', 'string2', 0, 1, false],
-        'substr_compare' => ['needle', 'haystack', 1, 0, false],
+        'array_diff' => ['array', 'arrays', 0, 1, true, true],
+        'array_intersect' => ['array', 'arrays', 0, 1, true, true],
+        'array_keys' => ['filter_value', 'array', 1, 0, false, true],
+        'array_search' => ['needle', 'haystack', 0, 1, false, true],
+        'in_array' => ['needle', 'haystack', 0, 1, false, true],
+        'levenshtein' => ['string1', 'string2', 0, 1, false, false],
+        'similar_text' => ['string1', 'string2', 0, 1, false, false],
+        'str_ends_with' => ['needle', 'haystack', 1, 0, false, false],
+        'str_starts_with' => ['needle', 'haystack', 1, 0, false, false],
+        'strcasecmp' => ['string1', 'string2', 0, 1, false, false],
+        'strcmp' => ['string1', 'string2', 0, 1, false, false],
+        'strcoll' => ['string1', 'string2', 0, 1, false, false],
+        'strnatcasecmp' => ['string1', 'string2', 0, 1, false, false],
+        'strnatcmp' => ['string1', 'string2', 0, 1, false, false],
+        'strncasecmp' => ['string1', 'string2', 0, 1, false, false],
+        'strncmp' => ['string1', 'string2', 0, 1, false, false],
+        'substr_compare' => ['needle', 'haystack', 1, 0, false, false],
     ];
 
     private const COMPARING_OPERATORS = ['===', '!==', '==', '!=', '<=>'];
@@ -99,15 +103,17 @@ final class TimingComparisonAnalyzer
             return;
         }
 
-        [$first_name, $second_name, $first_offset, $second_offset, $is_array] = $params;
+        [$first_name, $second_name, $first_offset, $second_offset, $is_first_array, $is_second_array] = $params;
 
         $first = self::getArgTypes($statements_analyzer, $args, $first_offset, $first_name);
         $second = self::getArgTypes($statements_analyzer, $args, $second_offset, $second_name);
 
-        if ($is_array) {
-            foreach ($second as $i => [$type, $_]) {
-                $second[$i] = [$type, true];
-            }
+        foreach ($first as $i => [$type, $is_array]) {
+            $first[$i] = [$type, $is_array || $is_first_array];
+        }
+
+        foreach ($second as $i => [$type, $is_array]) {
+            $second[$i] = [$type, $is_array || $is_second_array];
         }
 
         self::addComparison($statements_analyzer, $stmt, $function_id, $first, $second);

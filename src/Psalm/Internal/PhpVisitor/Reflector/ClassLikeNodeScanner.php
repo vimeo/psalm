@@ -1687,6 +1687,39 @@ final class ClassLikeNodeScanner
     }
 
     /**
+     * The taints of `@psalm-taint-source` of a constant or an enum case
+     */
+    private function getTaintSources(
+        ParsedDocblock $docblock,
+        ClassLikeStorage $storage,
+        CodeLocation $location,
+    ): int {
+        $taints = 0;
+
+        foreach ($docblock->tags['psalm-taint-source'] ?? [] as $source) {
+            $taint_type = explode(' ', trim($source))[0];
+
+            if ($taint_type === '' || $taint_type[0] === '(') {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source of a constant expects a taint',
+                    $location,
+                );
+
+                continue;
+            }
+
+            $taints |= FunctionLikeDocblockParser::registerTaint(
+                $this->codebase,
+                $taint_type,
+                $location,
+                $this->file_storage->scan_issues,
+            ) ?? 0;
+        }
+
+        return $taints;
+    }
+
+    /**
      * The class constants the value of a constant is made of, as classes and names
      *
      * @return list<array{string, string}>
@@ -1761,25 +1794,11 @@ final class ClassLikeNodeScanner
 
             $description = $comments->description;
 
-            foreach ($comments->tags['psalm-taint-source'] ?? [] as $source) {
-                $taint_type = explode(' ', trim($source))[0];
-                $source_location = new CodeLocation($this->file_scanner, $stmt, null, true);
-                if ($taint_type === '' || $taint_type[0] === '(') {
-                    $storage->docblock_issues[] = new InvalidDocblock(
-                        '@psalm-taint-source of a constant expects a taint',
-                        $source_location,
-                    );
-
-                    continue;
-                }
-
-                $taint_source_types |= FunctionLikeDocblockParser::registerTaint(
-                    $this->codebase,
-                    $taint_type,
-                    $source_location,
-                    $this->file_storage->scan_issues,
-                ) ?? 0;
-            }
+            $taint_source_types = $this->getTaintSources(
+                $comments,
+                $storage,
+                new CodeLocation($this->file_scanner, $stmt, null, true),
+            );
 
             try {
                 $var_comments = CommentAnalyzer::getTypeFromComment(
@@ -2029,6 +2048,7 @@ final class ClassLikeNodeScanner
 
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
+            $taint_source_types = 0;
 
             $attrs = $this->getAttributeStorageFromStatement(
                 $this->codebase,
@@ -2057,6 +2077,8 @@ final class ClassLikeNodeScanner
                     if (isset($comments->tags['deprecated'])) {
                         $deprecated = true;
                     }
+
+                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location);
                 } catch (DocblockParseException $e) {
                     $storage->docblock_issues[] = new InvalidDocblock(
                         $e->getMessage(),
@@ -2069,6 +2091,7 @@ final class ClassLikeNodeScanner
                 $case_location,
                 $deprecated,
                 $attrs,
+                $taint_source_types,
             );
         } else {
             $this->file_storage->scan_issues[] = new DuplicateEnumCase(

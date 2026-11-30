@@ -71,7 +71,8 @@ function check(string $key): void {
 
 ### Class constants
 
-If a class hardcodes a secret in a constant, add `@psalm-taint-source` to the constant:
+If a class hardcodes a secret in a constant, add `@psalm-taint-source` to the constant. The same works for the cases of
+a backed enum:
 
 ```php
 <?php // --taint-analysis

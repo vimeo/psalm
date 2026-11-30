@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_diff;
 use function array_flip;
 use function array_keys;
 use function array_pop;
@@ -65,15 +66,17 @@ use function in_array;
 use function ksort;
 use function min;
 use function pack;
-use function sort;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
 use function strcmp;
 use function strlen;
 use function strpos;
+use function strtolower;
 use function substr;
 use function unpack;
+
+use const PHP_INT_MAX;
 
 use const SORT_STRING;
 
@@ -89,13 +92,29 @@ final class TaintFlowGraph extends DataFlowGraph
     public const ARRAY_CONVERSION_SUFFIX = '-of-array';
 
     /**
-     * How many arrays in one another a secret or a hash is followed in: the keys of nested arrays combine into too many
-     * states
+     * How many arrays in one another a secret or a hash is followed in, and in how many if there are more states than
+     * MAX_FOLLOWED_STATES, into which the keys of nested arrays combine
      */
-    private const MAX_FOLLOWED_KEYS = 1;
+    private const MAX_FOLLOWED_KEYS = 3;
+    private const MIN_FOLLOWED_KEYS = 1;
+    private const MAX_FOLLOWED_STATES = 10_000;
+
+    /**
+     * How a secret was followed: into the body of as many function-likes given it, or through a property. One that went
+     * further is hardly one to verify, and reaches what is given and holds other values.
+     */
+    private const FOLLOWED_DIRECTLY = 0;
+    private const MAX_FOLLOWED_CALLS = 2;
+    private const FOLLOWED_THROUGH_PROPERTY = 3;
 
     /** The builtin parameters taking what they put in another string, which is no secret as a whole */
     private const REPLACEMENT_PARAMS = ['preg_replace#2', 'str_ireplace#2', 'str_replace#2', 'substr_replace#2'];
+
+    /** The sources of input from whoever runs the program, who doesn't measure the time it takes to respond to others */
+    private const LOCAL_SOURCES = ['$_env', '$argv', '$_server[\'argv\']', 'getenv', 'getopt'];
+
+    /** The headers compared with hashes that are no secrets */
+    private const ETAG_SOURCES = ['$_server[\'http_if_match\']', '$_server[\'http_if_none_match\']'];
 
     /** The secrets that must not be compared in a time that depends on them */
     public const COMPARED_SECRETS = TaintKind::SECRET_KEY | TaintKind::SYSTEM_SECRET;
@@ -1252,6 +1271,8 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->compared_operands += $other->compared_operands;
 
         foreach ($other->comparison_paths as $operand => $paths) {
+            $this->comparison_paths[$operand] ??= [];
+
             foreach ($paths as $from_id => $types) {
                 $this->comparison_paths[$operand][$from_id] ??= $types;
             }
@@ -1503,24 +1524,6 @@ final class TaintFlowGraph extends DataFlowGraph
     {
         $reached = $this->getNodesSecretsMayReach();
 
-        foreach ($this->forward_edges as $from_id => $destinations) {
-            if (isset($reached[$from_id])) {
-                continue;
-            }
-
-            foreach ($destinations as $to_id => $path) {
-                if ($path->added_taints === 0 && (~$path->removed_taints & ~self::COMPARED_SECRETS) === 0) {
-                    unset($destinations[$to_id]);
-                }
-            }
-
-            if ($destinations === []) {
-                unset($this->forward_edges[$from_id]);
-            } elseif (count($destinations) !== count($this->forward_edges[$from_id])) {
-                $this->forward_edges[$from_id] = $destinations;
-            }
-        }
-
         // in the same order whichever order the analysis of the files added them in
         ksort($this->comparison_paths);
         ksort($this->hashes);
@@ -1548,31 +1551,33 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        if ($operands_of_nodes !== []) {
-            $this->followSecrets($operands_of_nodes);
+        $compared_hashes = $operands_of_nodes === [] ? [] : $this->followSecrets($operands_of_nodes);
 
-            foreach ($this->hashes as $result_id => $hash) {
-                if ($hash['is_secret']) {
-                    continue;
-                }
+        $incoming = $compared_hashes === [] ? [] : $this->getIncomingPaths();
 
-                foreach ($this->getOperandsReached($result_id, TaintKind::SECRET_KEY, $operands_of_nodes) as $operand) {
-                    $comparison = $this->getComparison($operand);
-                    $compared_operand = $this->compared_operands[$operand];
-                    $kind = 'hash ' . $hash['function'];
+        // the paths only secrets take were followed above
+        $this->removePathsOfSecrets($reached);
 
-                    if ($this->comparison_paths[$compared_operand] !== []) {
-                        $operand_taints[$compared_operand] = ($operand_taints[$compared_operand] ?? 0) | $input_taints;
-                        $timing_sinks[$compared_operand][] = [$comparison, $kind];
-                    }
+        foreach ($compared_hashes as [$operand, $hash]) {
+            $comparison = $this->getComparison($operand);
+            $compared_operand = $this->compared_operands[$operand];
+            $kind = 'hash ' . $hash['function'];
 
-                    if ($hash['data'] !== null) {
-                        $timing_sinks[$hash['data'][0]][] = [$comparison, $kind];
-                    }
-                }
+            $sources = $this->getLocalSources(array_keys($this->comparison_paths[$compared_operand]), $incoming);
 
-                if ($hash['data'] !== null && isset($timing_sinks[$hash['data'][0]])) {
-                    [$sink_id, $row, $from_ids] = $hash['data'];
+            if ($sources !== null && $sources !== [] && array_diff($sources, self::ETAG_SOURCES) === []) {
+                continue;
+            }
+
+            if ($sources === null) {
+                $operand_taints[$compared_operand] = ($operand_taints[$compared_operand] ?? 0) | $input_taints;
+                $timing_sinks[$compared_operand][] = [$comparison, $kind];
+            }
+
+            if ($hash['data'] !== null && $this->getLocalSources($hash['data'][2], $incoming) === null) {
+                [$sink_id, $row, $from_ids] = $hash['data'];
+
+                if (!isset($timing_sinks[$sink_id])) {
                     $sink = $this->table->decode($sink_id, $row)->setTaints($input_taints);
                     $this->addSink($sink);
 
@@ -1580,6 +1585,8 @@ final class TaintFlowGraph extends DataFlowGraph
                         $this->addPathToSink($from_id, $sink, 'arg');
                     }
                 }
+
+                $timing_sinks[$sink_id][] = [$comparison, $kind];
             }
         }
 
@@ -1599,12 +1606,41 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * @param array<string, int> $reached see getNodesSecretsMayReach()
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private function removePathsOfSecrets(array $reached): void
+    {
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            if (isset($reached[$from_id])) {
+                continue;
+            }
+
+            foreach ($destinations as $to_id => $path) {
+                if ($path->added_taints === 0 && (~$path->removed_taints & ~self::COMPARED_SECRETS) === 0) {
+                    unset($destinations[$to_id]);
+                }
+            }
+
+            if ($destinations === []) {
+                unset($this->forward_edges[$from_id]);
+            } elseif (count($destinations) !== count($this->forward_edges[$from_id])) {
+                $this->forward_edges[$from_id] = $destinations;
+            }
+        }
+    }
+
+    /**
      * Records the comparisons the sources of secrets and the hashes that are ones reach directly
      *
      * @param array<string, non-empty-list<string>> $operands_of_nodes
+     * @return list<array{
+     *     string,
+     *     array{function: string, data: array{string, string|DataFlowNode, list<string>}|null, ...},
+     * }> the operands the other hashes reach, and those secret ones reach through parameters and properties
      * @psalm-capabilities read-props|write-this-props|write-props
      */
-    private function followSecrets(array $operands_of_nodes): void
+    private function followSecrets(array $operands_of_nodes): array
     {
         $secrets = [];
         foreach ($this->sources as $id => $row) {
@@ -1615,18 +1651,26 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         foreach ($this->hashes as $id => $hash) {
-            if ($hash['is_secret'] && isset($this->nodes[$id])) {
-                $secrets[$id] = [TaintKind::SECRET_KEY, $this->nodes[$id], $hash['function']];
+            if (isset($this->nodes[$id])) {
+                $secrets[$id] = [TaintKind::SECRET_KEY, $this->nodes[$id], $hash];
             }
         }
 
         ksort($secrets);
 
-        foreach ($secrets as $id => [$taints, $row, $function]) {
-            foreach ($this->getOperandsReached($id, $taints, $operands_of_nodes) as $operand) {
-                $this->compared_secrets[$this->getComparison($operand)] ??= [$operand, $id, $row, $function];
+        $compared_hashes = [];
+        foreach ($secrets as $id => [$taints, $row, $hash]) {
+            foreach ($this->getOperandsReached($id, $taints, $hash, $operands_of_nodes) as $operand => $is_direct) {
+                if ($is_direct && ($hash === null || $hash['is_secret'])) {
+                    $this->compared_secrets[$this->getComparison($operand)]
+                        ??= [$operand, $id, $row, $hash['function'] ?? null];
+                } elseif ($hash !== null) {
+                    $compared_hashes[] = [$operand, $hash];
+                }
             }
         }
+
+        return $compared_hashes;
     }
 
     /**
@@ -1714,77 +1758,240 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The operands of comparisons what the node $start_id holds reaches inside its function-like, and those it is
-     * returned to
+     * The operands of comparisons what the node $start_id holds reaches inside its function-like and those it is
+     * returned to, and if it is a secret hash, inside those given it and through properties
      *
+     * @param array{is_secret: bool, ...}|null $hash null for the sources of secrets, whose other flows are resolved
      * @param array<string, non-empty-list<string>> $operands_of_nodes
-     * @return list<string>
+     * @return array<string, bool> whether not through a parameter or a property
      * @psalm-mutation-free
      */
-    private function getOperandsReached(string $start_id, int $taints, array $operands_of_nodes): array
-    {
-        $operands = [];
-        /** @var array<string, array<string, int>> $visited */
-        $visited = [$start_id => ['' => $taints]];
-        // the keys of the arrays it is in, the innermost last
-        $queue = [[$start_id, [], $taints]];
+    private function getOperandsReached(
+        string $start_id,
+        int $taints,
+        ?array $hash,
+        array $operands_of_nodes,
+    ): array {
+        $into_calls = $through_properties = $hash !== null && $hash['is_secret'];
 
-        while (($state = array_pop($queue)) !== null) {
-            [$id, $keys, $taints] = $state;
+        $operands = $this->walkSecret(
+            $start_id,
+            $taints,
+            $into_calls,
+            $through_properties,
+            self::MAX_FOLLOWED_KEYS,
+            self::MAX_FOLLOWED_STATES,
+            $operands_of_nodes,
+        ) ?? $this->walkSecret(
+            $start_id,
+            $taints,
+            $into_calls,
+            $through_properties,
+            self::MIN_FOLLOWED_KEYS,
+            PHP_INT_MAX,
+            $operands_of_nodes,
+        ) ?? [];
 
-            foreach ($operands_of_nodes[$id] ?? [] as $operand) {
-                foreach ($this->comparison_paths[$operand][$id] as $path_type) {
-                    if (self::getKeysAfter($keys, $path_type) === []) {
-                        $operands[$operand] = true;
-                    }
-                }
-            }
-
-            $next = [];
-            foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
-                $next[] = [$to_id, self::getKeysAfter($keys, $path->type), $taints & ~$path->removed_taints];
-            }
-
-            // what a function-like returns goes to its specialized calls, what its parameters are given doesn't
-            if (!str_contains($id, '#')) {
-                foreach ($this->specializations[$id] ?? [] as $specialized_id) {
-                    $next[] = [$specialized_id, $keys, $taints];
-                }
-            }
-
-            foreach ($next as [$to_id, $to_keys, $to_taints]) {
-                if ($to_keys === null || !$this->isLocalOrReturned($to_id)) {
-                    continue;
-                }
-
-                $visited_key = implode("\0", $to_keys);
-                $known = $visited[$to_id][$visited_key] ?? 0;
-
-                if (($to_taints & ~$known) !== 0) {
-                    $visited[$to_id][$visited_key] = $known | $to_taints;
-                    $queue[] = [$to_id, $to_keys, $to_taints];
-                }
-            }
-        }
-
-        $operands = array_keys($operands);
-        sort($operands);
+        ksort($operands);
 
         return $operands;
     }
 
     /**
+     * @param array<string, non-empty-list<string>> $operands_of_nodes
+     * @return array<string, bool>|null null if there are more than $max_states states
+     * @psalm-mutation-free
+     */
+    private function walkSecret(
+        string $start_id,
+        int $taints,
+        bool $into_calls,
+        bool $through_properties,
+        int $max_keys,
+        int $max_states,
+        array $operands_of_nodes,
+    ): ?array {
+        $operands = [];
+        /** @var array<string, array<string, int>> $visited */
+        $visited = [$start_id => ['0' => $taints]];
+        $states = 1;
+        // the keys of the arrays it is in, the innermost last
+        $queue = [[$start_id, [], $taints, self::FOLLOWED_DIRECTLY]];
+
+        while (($state = array_pop($queue)) !== null) {
+            [$id, $keys, $taints, $followed] = $state;
+
+            foreach ($operands_of_nodes[$id] ?? [] as $operand) {
+                foreach ($this->comparison_paths[$operand][$id] as $path_type) {
+                    if (self::getKeysAfter($keys, $path_type, $max_keys) === []) {
+                        $operands[$operand] = ($operands[$operand] ?? false)
+                            || $followed === self::FOLLOWED_DIRECTLY;
+                    }
+                }
+            }
+
+            $is_in_call = $followed > self::FOLLOWED_DIRECTLY && $followed <= self::MAX_FOLLOWED_CALLS;
+            $next = [];
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
+                $to_followed = $followed;
+
+                if ($path->type === 'param') {
+                    $to_followed++;
+                    $to_keys = $into_calls && $to_followed <= self::MAX_FOLLOWED_CALLS ? $keys : null;
+                } elseif ($path->type === 'return' && $is_in_call) {
+                    // to other calls too
+                    $to_keys = null;
+                } elseif ($path->type === 'property-assignment') {
+                    $to_followed = self::FOLLOWED_THROUGH_PROPERTY;
+                    $to_keys = $through_properties && $keys === [] && $followed === self::FOLLOWED_DIRECTLY
+                        ? $keys
+                        : null;
+                } elseif ($path->type === 'property-fetch') {
+                    $to_keys = $followed === self::FOLLOWED_THROUGH_PROPERTY ? $keys : null;
+                } else {
+                    $to_keys = self::getKeysAfter($keys, $path->type, $max_keys);
+                }
+
+                if ($to_keys !== null
+                    && ($this->isLocalOrReturned($to_id)
+                        || ($path->type === 'property-assignment' && isset($this->nodes[$to_id])))
+                ) {
+                    $next[] = [$to_id, $to_keys, $taints & ~$path->removed_taints, $to_followed];
+                }
+            }
+
+            if (!str_contains($id, '#')) {
+                // what a function-like returns goes to its specialized calls
+                foreach ($is_in_call ? [] : $this->specializations[$id] ?? [] as $to_id) {
+                    $next[] = [$to_id, $keys, $taints, $followed];
+                }
+            } elseif ($into_calls && !isset($this->forward_edges[$id])) {
+                // what a specialized call is given goes to the parameter
+                $separator = strpos($id, self::SPECIALIZATION_SEPARATOR);
+
+                if ($separator !== false) {
+                    $next[] = [substr($id, 0, $separator), $keys, $taints, $followed];
+                }
+            }
+
+            foreach ($next as [$to_id, $to_keys, $to_taints, $to_followed]) {
+                $visited_key = $to_followed . implode("\0", $to_keys);
+                $known = $visited[$to_id][$visited_key] ?? null;
+
+                if (($to_taints & ~($known ?? 0)) === 0) {
+                    continue;
+                }
+
+                if ($known === null && ++$states > $max_states) {
+                    return null;
+                }
+
+                $visited[$to_id][$visited_key] = ($known ?? 0) | $to_taints;
+                $queue[] = [$to_id, $to_keys, $to_taints, $to_followed];
+            }
+        }
+
+        return $operands;
+    }
+
+    /**
+     * The nodes with paths into each node
+     *
+     * @return array<string, non-empty-list<string>>
+     * @psalm-mutation-free
+     */
+    private function getIncomingPaths(): array
+    {
+        $incoming = [];
+
+        foreach ($this->forward_edges as $from_id => $destinations) {
+            foreach ($destinations as $to_id => $_) {
+                $incoming[$to_id][] = $from_id;
+            }
+        }
+
+        return $incoming;
+    }
+
+    /**
+     * The sources (see LOCAL_SOURCES and ETAG_SOURCES) of all that flows into the nodes, if it does so inside the
+     * function-like, or null: it may be other input
+     *
+     * @param list<string> $ids
+     * @param array<string, non-empty-list<string>> $incoming
+     * @return list<string>|null
+     * @psalm-mutation-free
+     */
+    private function getLocalSources(array $ids, array $incoming): ?array
+    {
+        $visited = [];
+        $sources = [];
+
+        while (($id = array_pop($ids)) !== null) {
+            if (isset($visited[$id])) {
+                continue;
+            }
+
+            $visited[$id] = true;
+            $separator = strpos($id, self::SPECIALIZATION_SEPARATOR);
+            $source = $this->sources[$id] ?? null;
+
+            if ($source !== null) {
+                $label = strtolower($this->table->getLabel($source));
+
+                if (in_array($label, self::LOCAL_SOURCES, true) || in_array($label, self::ETAG_SOURCES, true)) {
+                    $sources[] = $label;
+
+                    continue;
+                }
+
+                return null;
+            }
+
+            // what a call returns, a parameter or a property
+            $shared_id = $separator === false ? $id : substr($id, 0, $separator);
+            $is_shared = $separator === false && !$this->isLocalOrReturned($id);
+
+            if ($is_shared
+                || ($separator !== false && (isset($incoming[$shared_id]) || isset($this->sources[$shared_id])))
+            ) {
+                return null;
+            }
+
+            foreach ($incoming[$id] ?? [] as $from_id) {
+                $path = $this->forward_edges[$from_id][$id] ?? null;
+
+                if ($path !== null
+                    && ($path->added_taints !== 0
+                        || in_array($path->type, ['param', 'return', 'property-fetch', 'property-assignment'], true))
+                ) {
+                    return null;
+                }
+
+                $ids[] = $from_id;
+            }
+
+            // an unspecialized call
+            if ($separator === false && isset($this->specializations[$id])) {
+                return null;
+            }
+        }
+
+        return $sources;
+    }
+
+    /**
      * The keys of the arrays what is in the arrays under $keys is in after a path, null if it doesn't take the path, or
-     * if it isn't followed there: into the body of a function-like called, or a property
+     * if it isn't followed there
      *
      * @param list<string> $keys
      * @return list<string>|null
      * @psalm-pure
      */
-    private static function getKeysAfter(array $keys, string $path_type): ?array
+    private static function getKeysAfter(array $keys, string $path_type, int $max_keys): ?array
     {
         if (str_starts_with($path_type, 'arrayvalue-assignment')) {
-            return count($keys) < self::MAX_FOLLOWED_KEYS
+            return count($keys) < $max_keys
                 ? [...$keys, substr($path_type, strlen('arrayvalue-assignment'))]
                 : null;
         }
@@ -1797,11 +2004,7 @@ final class TaintFlowGraph extends DataFlowGraph
             return $assigned !== '' && $fetched !== '' && $fetched[0] === '-' && $assigned !== $fetched ? null : $keys;
         }
 
-        return $path_type === 'param'
-            || str_starts_with($path_type, 'arraykey-')
-            || str_starts_with($path_type, 'property-')
-            ? null
-            : $keys;
+        return str_starts_with($path_type, 'arraykey-') || str_starts_with($path_type, 'property-') ? null : $keys;
     }
 
     /**
