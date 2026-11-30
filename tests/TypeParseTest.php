@@ -10,7 +10,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
@@ -37,6 +39,7 @@ use Traversable;
 use function array_keys;
 use function array_map;
 use function function_exists;
+use function gc_collect_cycles;
 use function mb_substr;
 use function print_r;
 use function serialize;
@@ -1676,6 +1679,20 @@ final class TypeParseTest extends TestCase
     {
         $this->expectException(TypeParseTreeException::class);
         Type::parseString('string.');
+    }
+
+    public function testFailedParseLeavesNoReferenceCycles(): void
+    {
+        $tokens = TypeTokenizer::tokenize('array{a: int, b}}');
+        gc_collect_cycles();
+
+        try {
+            (new ParseTreeCreator($tokens))->create();
+            $this->fail('The type should not parse');
+        } catch (TypeParseTreeException) {
+        }
+
+        $this->assertSame(0, gc_collect_cycles());
     }
 
     public function testBadSemicolon(): void

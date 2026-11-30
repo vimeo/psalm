@@ -136,143 +136,146 @@ final class ParseTreeCreator
 
     public function create(): ParseTree
     {
-        while ($this->t < $this->type_token_count) {
-            $type_token = $this->type_tokens[$this->t];
+        try {
+            while ($this->t < $this->type_token_count) {
+                $type_token = $this->type_tokens[$this->t];
 
-            switch ($type_token[0]) {
-                case '{':
-                    throw new TypeParseTreeException('Unexpected token ' . $type_token[0]);
+                switch ($type_token[0]) {
+                    case '{':
+                        throw new TypeParseTreeException('Unexpected token ' . $type_token[0]);
 
-                case ']':
-                    $this->handleClosedSquareBracket();
-                    break;
+                    case ']':
+                        $this->handleClosedSquareBracket();
+                        break;
 
-                case '<':
-                    $this->handleLessThan();
-                    break;
+                    case '<':
+                        $this->handleLessThan();
+                        break;
 
-                case '[':
-                    $this->handleOpenSquareBracket();
-                    break;
+                    case '[':
+                        $this->handleOpenSquareBracket();
+                        break;
 
-                case '(':
-                    $this->handleOpenRoundBracket();
-                    break;
+                    case '(':
+                        $this->handleOpenRoundBracket();
+                        break;
 
-                case ')':
-                    $this->handleClosedRoundBracket();
-                    break;
+                    case ')':
+                        $this->handleClosedRoundBracket();
+                        break;
 
-                case '>':
-                    // after a trailing comma the generic itself is the current leaf
-                    if (!($this->current_leaf instanceof GenericTree
-                        && $this->t > 0
-                        && $this->type_tokens[$this->t - 1][0] === ',')
-                    ) {
-                        do {
-                            if ($this->current_leaf->parent === null || $this->current_leaf instanceof PurityTree) {
-                                throw new TypeParseTreeException('Cannot parse generic type');
-                            }
+                    case '>':
+                        // after a trailing comma the generic itself is the current leaf
+                        if (!($this->current_leaf instanceof GenericTree
+                            && $this->t > 0
+                            && $this->type_tokens[$this->t - 1][0] === ',')
+                        ) {
+                            do {
+                                if ($this->current_leaf->parent === null || $this->current_leaf instanceof PurityTree) {
+                                    throw new TypeParseTreeException('Cannot parse generic type');
+                                }
 
-                            $this->current_leaf = $this->current_leaf->parent;
-                        } while (!$this->current_leaf instanceof GenericTree);
-                    }
+                                $this->current_leaf = $this->current_leaf->parent;
+                            } while (!$this->current_leaf instanceof GenericTree);
+                        }
 
-                    $this->current_leaf->terminated = true;
-
-                    break;
-
-                case '}':
-                    // after a trailing comma the array itself is the current leaf
-                    if ($this->current_leaf instanceof KeyedArrayTree
-                        && $this->current_leaf->children !== []
-                        && $this->t > 0
-                        && $this->type_tokens[$this->t - 1][0] === ','
-                    ) {
                         $this->current_leaf->terminated = true;
 
                         break;
-                    }
 
-                    do {
-                        if ($this->current_leaf->parent === null) {
-                            throw new TypeParseTreeException('Cannot parse array type');
+                    case '}':
+                        // after a trailing comma the array itself is the current leaf
+                        if ($this->current_leaf instanceof KeyedArrayTree
+                            && $this->current_leaf->children !== []
+                            && $this->t > 0
+                            && $this->type_tokens[$this->t - 1][0] === ','
+                        ) {
+                            $this->current_leaf->terminated = true;
+
+                            break;
                         }
 
-                        $this->current_leaf = $this->current_leaf->parent;
-                    } while (!$this->current_leaf instanceof KeyedArrayTree);
+                        do {
+                            if ($this->current_leaf->parent === null) {
+                                throw new TypeParseTreeException('Cannot parse array type');
+                            }
 
-                    $this->current_leaf->terminated = true;
+                            $this->current_leaf = $this->current_leaf->parent;
+                        } while (!$this->current_leaf instanceof KeyedArrayTree);
 
-                    break;
+                        $this->current_leaf->terminated = true;
 
-                case ',':
-                    $this->handleComma();
-                    break;
+                        break;
 
-                case '...':
-                case '=':
-                    $this->handleEllipsisOrEquals($type_token);
-                    break;
+                    case ',':
+                        $this->handleComma();
+                        break;
 
-                case ':':
-                    $this->handleColon();
-                    break;
+                    case '...':
+                    case '=':
+                        $this->handleEllipsisOrEquals($type_token);
+                        break;
 
-                case ' ':
-                    $this->handleSpace();
-                    break;
+                    case ':':
+                        $this->handleColon();
+                        break;
 
-                case '?':
-                    $this->handleQuestionMark();
-                    break;
+                    case ' ':
+                        $this->handleSpace();
+                        break;
 
-                case '|':
-                    $this->handleBar();
-                    break;
+                    case '?':
+                        $this->handleQuestionMark();
+                        break;
 
-                case '&':
-                    $this->handleAmpersand();
-                    break;
+                    case '|':
+                        $this->handleBar();
+                        break;
 
-                case 'is':
-                case 'is not':
-                case 'as':
-                case 'of':
-                    $this->handleIsOrAs($type_token);
-                    break;
+                    case '&':
+                        $this->handleAmpersand();
+                        break;
 
-                case 'covariant':
-                case 'contravariant':
-                    if ($this->isKeyOfKeyedArray()) {
+                    case 'is':
+                    case 'is not':
+                    case 'as':
+                    case 'of':
+                        $this->handleIsOrAs($type_token);
+                        break;
+
+                    case 'covariant':
+                    case 'contravariant':
+                        if ($this->isKeyOfKeyedArray()) {
+                            $this->handleValue($type_token);
+                            break;
+                        }
+
+                        // the variance of a type argument (`Foo<covariant Bar>`); elsewhere the keyword says nothing
+                        if ($this->current_leaf instanceof GenericTree && !$this->current_leaf->terminated) {
+                            $this->current_leaf->projections[count($this->current_leaf->children)]
+                                = $type_token[0] === 'covariant'
+                                    ? TypeArgumentProjection::Covariant
+                                    : TypeArgumentProjection::Contravariant;
+                        }
+
+                        if ($this->t + 1 < $this->type_token_count
+                            && $this->type_tokens[$this->t + 1][0] === ' '
+                        ) {
+                            $this->t++;
+                        }
+                        break;
+
+                    default:
                         $this->handleValue($type_token);
                         break;
-                    }
+                }
 
-                    // the variance of a type argument (`Foo<covariant Bar>`); anywhere else the keyword says nothing
-                    if ($this->current_leaf instanceof GenericTree && !$this->current_leaf->terminated) {
-                        $this->current_leaf->projections[count($this->current_leaf->children)]
-                            = $type_token[0] === 'covariant'
-                                ? TypeArgumentProjection::Covariant
-                                : TypeArgumentProjection::Contravariant;
-                    }
-
-                    if ($this->t + 1 < $this->type_token_count
-                        && $this->type_tokens[$this->t + 1][0] === ' '
-                    ) {
-                        $this->t++;
-                    }
-                    break;
-
-                default:
-                    $this->handleValue($type_token);
-                    break;
+                $this->t++;
             }
-
-            $this->t++;
+        } finally {
+            // Psalm runs with the GC off, so parent links left by an exception would never be freed.
+            $this->parse_tree->cleanParents();
         }
-
-        $this->parse_tree->cleanParents();
 
         if ($this->current_leaf !== $this->parse_tree
             && ($this->parse_tree instanceof GenericTree
