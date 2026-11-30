@@ -107,6 +107,17 @@ is preserved between runs.
 
 Running them together (e.g. `--threads=8 --diff`) will result in the fastest possible Psalm run.
 
+The cache keeps the entries of each analysed PHP version apart, so runs for several versions can share it:
+
+```bash
+vendor/bin/psalm --php-version=8.2  # writes the entries for 8.2
+vendor/bin/psalm --php-version=7.4  # writes the entries for 7.4, reads none of those for 8.2
+vendor/bin/psalm --php-version=8.2  # reads the entries for 8.2 again
+```
+
+Each version keeps its entries until `--clear-cache` deletes them.
+Without a configured PHP version Psalm analyses for the PHP that runs it, down to the patch version, so upgrading that PHP starts a new cache.
+
 ### Consolidating the cache
 
 `--consolidate-cache` merges the cache entries of the project into an index and a data file per cache, without analysing anything.
@@ -120,6 +131,8 @@ vendor/bin/psalm --consolidate-cache  # no analysis: merges them into an index a
 ```
 
 A run reads the index of a consolidated cache and then only the entries it needs.
+`--consolidate-cache` consolidates the entries of every PHP version analysed with the current configuration, so it needs no `--php-version`.
+A changed `psalm.xml` starts a new cache, which a later consolidation doesn't merge with the one before.
 Entries written by later runs are stored as separate files again, so consolidate after the last run before saving the cache.
 With `ext-zstd` the consolidated cache is compressed with a dictionary made from its entries, which makes it about a third smaller than the separate entries.
 With another compressor it takes more disk space than the separate files, because each entry stays compressed on its own.
