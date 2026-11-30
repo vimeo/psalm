@@ -72,6 +72,7 @@ use function is_string;
 use function ltrim;
 use function preg_match;
 use function preg_match_all;
+use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -914,8 +915,9 @@ final class FunctionCallReturnTypeFetcher
 
             $graph->addPath($argument_node, $param_node, 'arg');
 
+            // preg_replace_callback() passes the parts of the subject a pattern matches
             foreach ($argument_source_nodes as [$source_node, $path_type]) {
-                $graph->addPath($source_node, $argument_node, $path_type);
+                $graph->addPath($source_node, $argument_node, $path_type, 0, 0, 0, TaintShadows::ALL);
             }
         }
     }
@@ -2076,6 +2078,83 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The builtins returning the strings given to them, or one of them, with the start they had: one changing the case
+     * of letters, escaping characters as longer text, removing some at the end, or returning a value of an array or
+     * one of its keys. A value after a literal start fixing the server of a URL is still after it in what they return
+     * (see TaintShadows).
+     */
+    private const START_KEEPING_FLOWS = [
+        'strtolower' => true,
+        'strtoupper' => true,
+        'mb_strtolower' => true,
+        'mb_strtoupper' => true,
+        'ucfirst' => true,
+        'lcfirst' => true,
+        'ucwords' => true,
+        'rtrim' => true,
+        'chop' => true,
+        'htmlspecialchars' => true,
+        'htmlentities' => true,
+        'strval' => true,
+        'array_change_key_case' => true,
+        'array_chunk' => true,
+        'array_column' => true,
+        'array_combine' => true,
+        'array_count_values' => true,
+        'array_diff' => true,
+        'array_diff_assoc' => true,
+        'array_diff_key' => true,
+        'array_diff_uassoc' => true,
+        'array_diff_ukey' => true,
+        'array_fill' => true,
+        'array_fill_keys' => true,
+        'array_filter' => true,
+        'array_find' => true,
+        'array_find_key' => true,
+        'array_first' => true,
+        'array_flip' => true,
+        'array_intersect' => true,
+        'array_intersect_assoc' => true,
+        'array_intersect_key' => true,
+        'array_intersect_uassoc' => true,
+        'array_intersect_ukey' => true,
+        'array_key_first' => true,
+        'array_key_last' => true,
+        'array_keys' => true,
+        'array_last' => true,
+        'array_merge' => true,
+        'array_merge_recursive' => true,
+        'array_pad' => true,
+        'array_pop' => true,
+        'array_rand' => true,
+        'array_replace' => true,
+        'array_replace_recursive' => true,
+        'array_reverse' => true,
+        'array_search' => true,
+        'array_shift' => true,
+        'array_slice' => true,
+        'array_splice' => true,
+        'array_udiff' => true,
+        'array_udiff_assoc' => true,
+        'array_udiff_uassoc' => true,
+        'array_uintersect' => true,
+        'array_uintersect_assoc' => true,
+        'array_uintersect_uassoc' => true,
+        'array_unique' => true,
+        'array_values' => true,
+        'current' => true,
+        'end' => true,
+        'iterator_to_array' => true,
+        'key' => true,
+        'max' => true,
+        'min' => true,
+        'next' => true,
+        'pos' => true,
+        'prev' => true,
+        'reset' => true,
+    ];
+
+    /**
      * The builtins putting text before some of the strings given to them, without cutting them
      */
     private const TEXT_PREPENDING_FLOWS = [
@@ -2130,7 +2209,7 @@ final class FunctionCallReturnTypeFetcher
                     $added_taints,
                     $arg_removed_taints[$arg_index] ?? 0,
                     $position_removed_taints,
-                    isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : 0,
+                    self::getRestoredTaints($function_id, $args),
                 );
             }
         }
@@ -2191,7 +2270,7 @@ final class FunctionCallReturnTypeFetcher
         int $added_taints = 0,
         int $arg_removed_taints = 0,
         int $position_removed_taints = 0,
-        int $restored_taints = 0,
+        int $restored_taints = TaintShadows::ALL,
     ): void {
         $param_name = $function_storage->params[$param_offset]->name;
         $path_removed_taints = isset(self::UNESCAPED_RETURN_FLOWS[$function_id][$param_name])
@@ -2219,6 +2298,28 @@ final class FunctionCallReturnTypeFetcher
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * The taints the flows through a `@psalm-flow` of $function_id get back of the shadows they have (see
+     * TaintShadows): what follows a URL start can choose its server again once a builtin cuts the string, or puts
+     * text before it. trim() and ltrim() keep the start of a URL when they only remove whitespace: a URL start
+     * doesn't begin with any.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    private static function getRestoredTaints(string $function_id, array $args): int
+    {
+        if (isset(self::START_KEEPING_FLOWS[$function_id])
+            || (($function_id === 'trim' || $function_id === 'ltrim')
+                && count($args) === 1
+                && !reset($args)->unpack)
+        ) {
+            return 0;
+        }
+
+        return isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : TaintShadows::ALL;
     }
 
     /**
@@ -2258,6 +2359,9 @@ final class FunctionCallReturnTypeFetcher
                 // what the native return type cannot hold, since PHP enforces it
                 $removed_taints
                     | ($function_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
+                0,
+                // preg_replace_callback() puts what the callback returns after a part of the subject
+                TaintShadows::ALL,
             );
         }
     }
