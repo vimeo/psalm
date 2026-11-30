@@ -130,7 +130,7 @@ final class MethodCallReturnTypeFetcher
                     $statements_analyzer,
                 );
 
-                return self::getFirstClassCallableType(
+                $closure_type = self::getFirstClassCallableType(
                     $codebase,
                     $stmt,
                     $closure,
@@ -142,6 +142,18 @@ final class MethodCallReturnTypeFetcher
                     $final_receiver,
                     true,
                 );
+
+                // the closure holds the object, whose `$this` its call takes (see taintCallableReturnType())
+                if ($method_storage->specialize_call
+                    && !$method_storage->is_static
+                    && $statements_analyzer->getTaintFlowGraphWithSuppressed()
+                ) {
+                    $closure_type = $closure_type->setParentNodes(
+                        self::getReceiverParentNodes($statements_analyzer, $stmt->var, $context),
+                    );
+                }
+
+                return $closure_type;
             }
 
             return Type::getClosure();
@@ -533,6 +545,57 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * The node the body of the method, declared by the class or the one it inherits it from, takes `$this` from, for a
+     * call specialized by $specialization_key
+     */
+    public static function getThisInNode(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        MethodIdentifier $declaring_method_id,
+        CodeLocation $method_location,
+        string $specialization_key,
+    ): DataFlowNode {
+        $codebase = $statements_analyzer->getCodebase();
+        $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
+
+        // the body of an inherited method analyzed for the class of the object (see InheritedMethodTaints)
+        $body_suffix = (string) $body_method_id === (string) $method_id
+            ? null
+            : InheritedMethodTaints::getBodySuffix(
+                $statements_analyzer,
+                $method_id->fq_class_name,
+                $declaring_method_id,
+            );
+
+        return InheritedMethodTaints::withMethodSuffix(
+            $declaring_method_id,
+            $body_suffix,
+            static fn(): DataFlowNode => DataFlowNode::getForAssignment(
+                '$this in ' . (string) $body_method_id,
+                $method_location,
+                $specialization_key,
+            ),
+        );
+    }
+
+    /**
+     * The parent nodes of the object a method is called on
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function getReceiverParentNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $var_expr,
+        Context $context,
+    ): array {
+        $var_id = ExpressionIdentifier::getExtendedVarId($var_expr, null, $statements_analyzer);
+
+        return (($var_id !== null && isset($context->vars_in_scope[$var_id])
+            ? $context->vars_in_scope[$var_id]
+            : $statements_analyzer->node_data->getType($var_expr))?->parent_nodes ?? []);
+    }
+
+    /**
      * @param list<PhpParser\Node\Arg> $args
      */
     public static function taintMethodCallResult(
@@ -591,9 +654,7 @@ final class MethodCallReturnTypeFetcher
         );
 
         // what the object holds before the call, which a specialized call may replace in the context below
-        $receiver_parent_nodes = (($var_id !== null && isset($context->vars_in_scope[$var_id])
-            ? $context->vars_in_scope[$var_id]
-            : $statements_analyzer->node_data->getType($var_expr))?->parent_nodes ?? []);
+        $receiver_parent_nodes = self::getReceiverParentNodes($statements_analyzer, $var_expr, $context);
 
         if ($specialize_call && $taint_flow_graph) {
             // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
@@ -630,14 +691,12 @@ final class MethodCallReturnTypeFetcher
                     // the body of the method, declared by this class or the one it inherits it from, takes `$this`
                     // from this node: this call enters it with its own specialization, like the arguments do, so
                     // that what it returns is this object's and not every object's
-                    $this_parent_node = InheritedMethodTaints::withMethodSuffix(
+                    $this_parent_node = self::getThisInNode(
+                        $statements_analyzer,
+                        $method_id,
                         $declaring_method_id,
-                        $body_suffix,
-                        static fn(): DataFlowNode => DataFlowNode::getForAssignment(
-                            '$this in ' . (string) $body_method_id,
-                            $method_location,
-                            $call_specialization_key,
-                        ),
+                        $method_location,
+                        $call_specialization_key,
                     );
 
                     $taint_flow_graph->addNode($this_parent_node);
@@ -695,14 +754,12 @@ final class MethodCallReturnTypeFetcher
                     // a stubbed method has no body to take `$this` through: the object keeps what it has
                     if ($method_storage->stubbed) {
                         $taint_flow_graph->addPath(
-                            InheritedMethodTaints::withMethodSuffix(
+                            self::getThisInNode(
+                                $statements_analyzer,
+                                $method_id,
                                 $declaring_method_id,
-                                $body_suffix,
-                                static fn(): DataFlowNode => DataFlowNode::getForAssignment(
-                                    '$this in ' . (string) $body_method_id,
-                                    $method_location,
-                                    $call_specialization_key,
-                                ),
+                                $method_location,
+                                $call_specialization_key,
                             ),
                             $this_out_node,
                             '$this',

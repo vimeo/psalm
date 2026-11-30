@@ -2353,11 +2353,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $statements_analyzer->taint_flow_graph->addSource($taint_source);
                 }
 
+                // the object of `[$object, 'method']` gives the class, not the name of what is called
+                $path_type = self::isOnlyObjectMethodArrays($stmt_name_type) ? 'arrayvalue-fetch-\'1\'' : 'call';
+
                 foreach ($stmt_name_type->parent_nodes as $parent_node) {
                     $statements_analyzer->data_flow_graph->addPath(
                         $parent_node,
                         $custom_call_sink,
-                        'call',
+                        $path_type,
                         $added_taints,
                         $removed_taints,
                     );
@@ -3110,6 +3113,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     {
         foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TNamedObject && !$atomic instanceof TObject) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOnlyObjectMethodArrays(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TKeyedArray
+                || !isset($atomic->properties[0])
+                || !self::isOnlyObjects($atomic->properties[0])
+            ) {
                 return false;
             }
         }
