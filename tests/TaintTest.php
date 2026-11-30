@@ -3243,6 +3243,28 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     header("Location: ?page=" . rawurlencode((string) $_GET["page"]));',
             ],
+            'dontTaintUrlPathEscapedBeforeAQuestionMarkIsPutBeforeItAndCut' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink url_path $path */
+                    function openPath(string $path): void {}
+
+                    /** @psalm-taint-escape url_path */
+                    function segment(string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function cut(string $value): string {
+                        return substr($value, 1);
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function nullable(string $value): string {
+                        return cut("?" . $value);
+                    }
+
+                    openPath(nullable(segment((string) $_GET["value"])));',
+            ],
             'redirectSinkAfterAQueryOfAnUnknownUrl' => [
                 'code' => '<?php
                     final class Config { public static string $baseUrl = ""; }
@@ -10337,6 +10359,99 @@ final class TaintTest extends TestCase
 
                     redirectTo(substr(sprintf("?%s", (string) $_GET["next"]), 1));',
                 'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAQuestionMarkWithTextBeforeItCutByMbSubstr' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(mixed $url): void {}
+
+                    $url = Config::$base . "?" . (string) $_GET["value"];
+                    redirectTo(mb_substr($url, 20));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAQuestionMarkWithTextBeforeItCutByStrtr' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(mixed $url): void {}
+
+                    $url = Config::$base . "?" . (string) $_GET["value"];
+                    redirectTo(strtr($url, ["?" => ""]));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAQuestionMarkWithTextBeforeItInARegexIterator' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(mixed $url): void {}
+
+                    $url = Config::$base . "?" . (string) $_GET["value"];
+                    $values = new RegexIterator(new ArrayIterator([$url]), "~^.*\\?~", RegexIterator::REPLACE);
+                    $values->rewind();
+                    redirectTo($values->current());',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAQuestionMarkWithTextBeforeItInTheCharactersOfTheUrl' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(mixed $url): void {}
+
+                    $url = Config::$base . "?" . (string) $_GET["value"];
+                    $cut = "";
+                    for ($i = 1; $i < strlen($url); $i++) {
+                        $cut .= $url[$i];
+                    }
+                    redirectTo($cut);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAQuestionMarkWithTextBeforeItCutByACallbackOfArrayWalk' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(mixed $url): void {}
+
+                    $url = Config::$base . "?" . (string) $_GET["value"];
+                    $urls = [$url];
+                    array_walk($urls, function (string &$value): void {
+                        $value = substr($value, 20);
+                    });
+                    redirectTo($urls[0]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintUrlPathAfterAQuestionMarkIsPutBeforeItAndCut' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink url_path $path */
+                    function openPath(string $path): void {}
+
+                    /** @psalm-taint-specialize */
+                    function cut(string $value): string {
+                        return substr($value, 1);
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function nullable(string $value): string {
+                        return cut("?" . $value);
+                    }
+
+                    openPath(nullable((string) $_GET["value"]));',
+                'error_message' => 'TaintedUrlPath',
             ],
             'locationHeaderOfAQueryAlone' => [
                 'code' => '<?php
