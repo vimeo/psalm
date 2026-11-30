@@ -556,6 +556,11 @@ final class TypeParser
             throw new TypeParseTreeException('Invalid conditional, expected ? after is');
         }
 
+        // a callable param that isn't one of the params of a callable, e.g. `callable(...|int)`
+        if ($parse_tree instanceof CallableParamTree) {
+            throw new TypeParseTreeException('Unexpected callable parameter');
+        }
+
         if (!$parse_tree instanceof Value) {
             throw new InvalidArgumentException('Unrecognised parse tree type ' . $parse_tree::class);
         }
