@@ -13,23 +13,31 @@ use LanguageServerProtocol\Location;
 use LanguageServerProtocol\Position;
 use LanguageServerProtocol\Range;
 use LanguageServerProtocol\SignatureHelp;
+use LanguageServerProtocol\SymbolInformation;
+use LanguageServerProtocol\SymbolKind;
 use LanguageServerProtocol\TextDocumentContentChangeEvent;
 use LanguageServerProtocol\TextDocumentIdentifier;
 use LanguageServerProtocol\TextDocumentItem;
 use LanguageServerProtocol\TextEdit;
 use LanguageServerProtocol\VersionedTextDocumentIdentifier;
 use LanguageServerProtocol\WorkspaceEdit;
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnanalyzedFileException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\LanguageServer\DocumentSymbol;
 use Psalm\Internal\LanguageServer\LanguageServer;
+use Psalm\Storage\ClassLikeStorage;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_values;
 use function count;
 use function preg_match;
+use function str_contains;
 use function substr_count;
+use function usort;
 
 /**
  * Provides method handlers for all textDocument/* methods
@@ -433,6 +441,231 @@ final class TextDocument
             new Range($insert_position, $insert_position),
             "{$indentation}/** @psalm-suppress {$issue_type} */\n",
         );
+    }
+
+    /**
+     * The document symbol request is sent from the client to the server to list the classes, interfaces, traits, enums
+     * and functions declared in a document, with their members.
+     *
+     * @return list<DocumentSymbol>|list<SymbolInformation>|null nested symbols if the client supports them
+     */
+    public function documentSymbol(TextDocumentIdentifier $textDocument): ?array
+    {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return null;
+        }
+
+        $this->server->logDebug(
+            'textDocument/documentSymbol',
+        );
+
+        $file_path = $this->server->uriToPath($textDocument->uri);
+
+        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+            return null;
+        }
+
+        $this->server->analyzePendingFile($file_path);
+
+        if (!$this->codebase->file_storage_provider->has($file_path)) {
+            return null;
+        }
+
+        $file_storage = $this->codebase->file_storage_provider->get($file_path);
+
+        $symbols = [];
+        foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
+            if (!$this->codebase->classlike_storage_provider->has($fq_classlike_name)) {
+                continue;
+            }
+            $storage = $this->codebase->classlike_storage_provider->get($fq_classlike_name);
+            if ($storage->anonymous) {
+                continue;
+            }
+            $symbol = $this->getClassLikeSymbol($storage, $file_path);
+            if ($symbol !== null) {
+                $symbols[] = $symbol;
+            }
+        }
+
+        foreach ($file_storage->functions as $function_storage) {
+            // closures and arrow functions have storage too, but no name
+            if ($function_storage->cased_name === null || str_contains($function_storage->cased_name, '{')) {
+                continue;
+            }
+            $symbol = self::getSymbol(
+                $function_storage->cased_name,
+                SymbolKind::FUNCTION,
+                $function_storage->stmt_location,
+                $function_storage->location,
+                $file_path,
+            );
+            if ($symbol !== null) {
+                $symbols[] = $symbol;
+            }
+        }
+
+        $symbols = self::sortByPosition($symbols);
+
+        if ($this->server->clientCapabilities->textDocument->documentSymbol->hierarchicalDocumentSymbolSupport
+            ?? false
+        ) {
+            return $symbols;
+        }
+
+        $symbol_information = [];
+        self::flattenSymbols($symbols, $textDocument->uri, null, $symbol_information);
+
+        return $symbol_information;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function getClassLikeSymbol(ClassLikeStorage $storage, string $file_path): ?DocumentSymbol
+    {
+        $children = [];
+
+        foreach ($storage->enum_cases as $name => $case_storage) {
+            $children[] = self::getSymbol(
+                $name,
+                DocumentSymbol::KIND_ENUM_MEMBER,
+                $case_storage->stmt_location,
+                $case_storage->stmt_location,
+                $file_path,
+            );
+        }
+
+        foreach ($storage->constants as $name => $constant_storage) {
+            $children[] = self::getSymbol(
+                $name,
+                SymbolKind::CONSTANT,
+                $constant_storage->stmt_location,
+                $constant_storage->location,
+                $file_path,
+            );
+        }
+
+        foreach ($storage->properties as $name => $property_storage) {
+            $children[] = self::getSymbol(
+                '$' . $name,
+                SymbolKind::PROPERTY,
+                $property_storage->stmt_location,
+                $property_storage->location,
+                $file_path,
+            );
+        }
+
+        foreach ($storage->methods as $name => $method_storage) {
+            $children[] = self::getSymbol(
+                $method_storage->cased_name ?? $name,
+                $name === '__construct' ? SymbolKind::CONSTRUCTOR : SymbolKind::METHOD,
+                $method_storage->stmt_location,
+                $method_storage->location,
+                $file_path,
+            );
+        }
+
+        if ($storage->is_interface) {
+            $kind = SymbolKind::INTERFACE;
+        } elseif ($storage->is_enum) {
+            $kind = SymbolKind::ENUM;
+        } else {
+            $kind = SymbolKind::CLASS_;
+        }
+
+        return self::getSymbol(
+            $storage->name,
+            $kind,
+            $storage->stmt_location,
+            $storage->location,
+            $file_path,
+            self::sortByPosition(array_values(array_filter($children))),
+        );
+    }
+
+    /**
+     * Symbols declared in another file, e.g. the methods of a used trait, are left out
+     *
+     * @param list<DocumentSymbol> $children
+     * @psalm-pure
+     */
+    private static function getSymbol(
+        string $name,
+        int $kind,
+        ?CodeLocation $stmt_location,
+        ?CodeLocation $location,
+        string $file_path,
+        array $children = [],
+    ): ?DocumentSymbol {
+        $stmt_location ??= $location;
+        $location ??= $stmt_location;
+
+        if ($stmt_location === null || $location === null
+            || $stmt_location->file_path !== $file_path
+            || $location->file_path !== $file_path
+        ) {
+            return null;
+        }
+
+        return new DocumentSymbol(
+            $name,
+            $kind,
+            self::getRange($stmt_location),
+            self::getRange($location),
+            $children,
+        );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getRange(CodeLocation $location): Range
+    {
+        return new Range(
+            new Position($location->getLineNumber() - 1, $location->getColumn() - 1),
+            new Position($location->getEndLineNumber() - 1, $location->getEndColumn() - 1),
+        );
+    }
+
+    /**
+     * @param list<DocumentSymbol> $symbols
+     * @return list<DocumentSymbol>
+     * @psalm-capabilities read-props
+     */
+    private static function sortByPosition(array $symbols): array
+    {
+        usort(
+            $symbols,
+            static fn(DocumentSymbol $a, DocumentSymbol $b): int
+                => [$a->range->start->line, $a->range->start->character]
+                    <=> [$b->range->start->line, $b->range->start->character],
+        );
+
+        return $symbols;
+    }
+
+    /**
+     * @param list<DocumentSymbol> $symbols
+     * @param list<SymbolInformation> $symbol_information
+     * @param-out list<SymbolInformation> $symbol_information
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function flattenSymbols(
+        array $symbols,
+        string $uri,
+        ?string $container_name,
+        array &$symbol_information,
+    ): void {
+        foreach ($symbols as $symbol) {
+            $symbol_information[] = new SymbolInformation(
+                $symbol->name,
+                $symbol->kind,
+                new Location($uri, $symbol->range),
+                $container_name,
+            );
+            self::flattenSymbols($symbol->children, $uri, $symbol->name, $symbol_information);
+        }
     }
 
     /**
