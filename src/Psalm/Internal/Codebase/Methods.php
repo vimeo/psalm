@@ -903,7 +903,11 @@ final class Methods
 
             $overridden_storage = $this->getStorage($overridden_method_id);
 
-            if ($overridden_storage->return_type) {
+            // a method that only documents its params says nothing more of the return type than its signature, which
+            // the signature of the overriding method already fits
+            if ($overridden_storage->return_type
+                && ($overridden_storage->has_docblock_return_type || !$candidate_type)
+            ) {
                 // a docblock `@return null` stands for void, a native `null` return type is a type of its own
                 if ($overridden_storage->return_type->isNull()
                     && !$overridden_storage->signature_return_type?->isNull()
