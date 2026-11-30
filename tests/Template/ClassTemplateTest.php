@@ -964,7 +964,7 @@ final class ClassTemplateTest extends TestCase
                     $copy = getColl()->copy();
                     $std_copy = (new StdColl([]))->copy();',
                 'assertions' => [
-                    '$copy===' => 'Coll<stdClass>&static',
+                    '$copy===' => 'Coll<stdClass>',
                     '$std_copy===' => 'StdColl',
                 ],
                 'ignored_issues' => [],
@@ -2595,6 +2595,39 @@ final class ClassTemplateTest extends TestCase
                             function ($optional) {
                                 return $optional->get();
                             }
+                        );
+                    }',
+            ],
+            'inferredClosureParamHoldsAnyInstanceOfAClassArgumentWithoutArguments' => [
+                'code' => '<?php
+                    interface Item {}
+
+                    /** @template TObject as Entity */
+                    abstract class Mapper {}
+
+                    /** @template-covariant TMapper as Mapper */
+                    class Entity implements Item {}
+
+                    /** @extends Mapper<Order> */
+                    final class OrderMapper extends Mapper {}
+
+                    /** @extends Entity<OrderMapper> */
+                    final class Order extends Entity {}
+
+                    /**
+                     * @param array<array-key, Entity> $entities
+                     * @return array<array-key, bool>
+                     */
+                    function areOrders(array $entities): array {
+                        return array_map(
+                            static function (Item $entity): bool {
+                                if ($entity instanceof Order) {
+                                    return true;
+                                }
+
+                                return false;
+                            },
+                            $entities,
                         );
                     }',
             ],

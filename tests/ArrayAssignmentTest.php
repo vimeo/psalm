@@ -4318,6 +4318,32 @@ final class ArrayAssignmentTest extends TestCase
                     }
                 PHP,
             ],
+            'writeToAShapeInAUnionWithAnObjectUpdatesTheShape' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, string>|array{scheme?: string} $p */
+                    function optionalKey($p): void {
+                        $p["scheme"] = "redis";
+                        /** @psalm-check-type-exact $p = ArrayAccess<string, string>|array{scheme: \'redis\'} */;
+                    }
+
+                    /** @param ArrayAccess<string, string>|array{scheme: string} $p */
+                    function requiredKey($p): void {
+                        $p["scheme"] = "redis";
+                        /** @psalm-check-type-exact $p = ArrayAccess<string, string>|array{scheme: \'redis\'} */;
+                    }
+
+                    /** @param ArrayAccess<string, array{a?: int}>|array{k: array{a?: int}} $p */
+                    function nestedKey($p): void {
+                        $p["k"]["a"] = 1;
+                        /** @psalm-check-type-exact $p = ArrayAccess<string, array{a?: int}>|array{k: array{a: 1}} */;
+                    }
+
+                    /** @param ArrayAccess<string, string> $p */
+                    function objectOnly(ArrayAccess $p): void {
+                        $p["scheme"] = "redis";
+                        /** @psalm-check-type-exact $p = ArrayAccess<string, string> */;
+                    }',
+            ],
         ];
     }
 
