@@ -740,7 +740,11 @@ final class TypeExpander
                     $evaluate_class_constants,
                     $evaluate_conditional_types,
                     $final,
-                    $expand_generic,
+                    // a bare `Bar` in `Foo<Bar>` holds any `Bar`, unlike `Bar<bound>` of a template that is not
+                    // covariant
+                    $expand_generic
+                        && !($return_type instanceof TGenericObject
+                            && self::hasBareInvariantClass($codebase, $type_param)),
                     $expand_templates,
                     $throw_on_unresolvable_constant,
                 );
@@ -1019,6 +1023,46 @@ final class TypeExpander
         }
 
         return [$return_type];
+    }
+
+    /**
+     * Whether a class of the type is used without arguments for a bounded template that is not covariant
+     */
+    private static function hasBareInvariantClass(Codebase $codebase, Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ([$atomic_type, ...array_values($atomic_type->extra_types)] as $class_type) {
+                if ($class_type::class !== TNamedObject::class
+                    || !$codebase->classOrInterfaceExists($class_type->value)
+                ) {
+                    continue;
+                }
+
+                // null for a class that exists but is not scanned yet
+                $storage = $codebase->classlikes->getStorageFor($class_type->value);
+
+                if ($storage === null) {
+                    continue;
+                }
+
+                foreach (array_values($storage->template_types ?? []) as $offset => $type_map) {
+                    $bound = reset($type_map);
+
+                    if (!$bound->hasMixed()
+                        && !Capabilities::isPurityType($bound)
+                        && $storage->getTemplateVariance($offset) !== TemplateVariance::Covariant
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
