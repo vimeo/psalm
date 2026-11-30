@@ -22,6 +22,7 @@ use function preg_match;
 use function preg_replace;
 use function str_contains;
 use function str_split;
+use function strcspn;
 use function strlen;
 use function strpos;
 use function strtolower;
@@ -343,7 +344,10 @@ final class TypeTokenizer
                 self::assertNoSpaceInName($type_tokens, $char);
             }
 
-            $type_tokens[$rtc][0] .= $char;
+            // Stop at the next byte that needs its own token or changes lexer state.
+            $name_length = 1 + strcspn($string_type, ' <>|?,{}[]()&=:."\'', $i + 1);
+            $type_tokens[$rtc][0] .= substr($string_type, $i, $name_length);
+            $i += $name_length - 1;
             $was_char = false;
             $was_space = false;
         }
