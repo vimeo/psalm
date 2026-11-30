@@ -82,6 +82,27 @@ final class TKeyedArray extends Atomic
     public ?array $disjoint_shapes = null;
 
     /**
+     * Whether only a docblock says what the shape or list adds to the native `array` of a signature: an assertion on
+     * that (`array_is_list()`) contradicts the docblock, not the signature
+     *
+     * @internal
+     */
+    public bool $refines_native_array = false;
+
+    /**
+     * @internal
+     */
+    public function setRefinesNativeArray(bool $refines_native_array): self
+    {
+        if ($refines_native_array === $this->refines_native_array) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->refines_native_array = $refines_native_array;
+        return $cloned;
+    }
+
+    /**
      * @param list<TKeyedArray> $disjoint_shapes
      */
     public function setDisjointShapes(array $disjoint_shapes): self
