@@ -10,7 +10,12 @@ use Amp\DeferredFuture;
 use Amp\TimeoutCancellation;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\DiagnosticSeverity;
+use LanguageServerProtocol\DocumentSymbolClientCapabilities;
 use LanguageServerProtocol\MessageType;
+use LanguageServerProtocol\Range;
+use LanguageServerProtocol\SymbolInformation;
+use LanguageServerProtocol\TextDocumentClientCapabilities;
+use LanguageServerProtocol\TextDocumentIdentifier;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
@@ -18,6 +23,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\LanguageServer\ClientConfiguration;
+use Psalm\Internal\LanguageServer\DocumentSymbol;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\LanguageServer\Message;
 use Psalm\Internal\LanguageServer\PathMapper;
@@ -597,6 +603,177 @@ final class DiagnosticTest extends AsyncTestCase
         );
     }
 
+    private const DOCUMENT_SYMBOL_CODE = <<<'PHP'
+        <?php
+        namespace NS;
+
+        interface I
+        {
+            public function i(): void;
+        }
+
+        /** an abstract class */
+        abstract class A implements I
+        {
+            use T;
+            public const C = 1;
+            private string $p = '';
+
+            public function __construct(public int $promoted) {}
+
+            public function i(): void
+            {
+                $closure = function (): void {};
+                $arrow = fn(): int => 1;
+                new class {
+                    public function anonymous(): void {}
+                };
+            }
+        }
+
+        enum E: string
+        {
+            case One = 'one';
+            const D = self::One;
+        }
+
+        trait T
+        {
+            public function t(): void {}
+        }
+
+        function f(): void {}
+        PHP;
+
+    public function testDocumentSymbolsAreNested(): void
+    {
+        // kind, name, range, selection range
+        $this->assertSame(
+            <<<'SYMBOLS'
+            11 NS\I 3:0-6:1 3:10-3:11
+              6 i 5:4-5:30 5:20-5:21
+            5 NS\A 9:0-25:1 9:15-9:16
+              14 C 12:17-12:22 12:17-12:18
+              7 $p 13:4-13:27 13:19-13:21
+              9 __construct 15:4-15:56 15:20-15:31
+              7 $promoted 15:32-15:52 15:43-15:52
+              6 i 17:4-24:5 17:20-17:21
+            10 NS\E 27:0-31:1 27:5-27:6
+              22 One 29:4-29:21 29:4-29:21
+              14 D 30:10-30:23 30:10-30:11
+            5 NS\T 33:0-36:1 33:6-33:7
+              6 t 35:4-35:32 35:20-35:21
+            12 NS\f 38:0-38:21 38:9-38:10
+
+            SYMBOLS,
+            $this->documentSymbols(self::DOCUMENT_SYMBOL_CODE, true),
+        );
+    }
+
+    public function testDocumentSymbolsAreFlatWithoutHierarchicalSupport(): void
+    {
+        // kind, name, range, container
+        $this->assertSame(
+            <<<'SYMBOLS'
+            11 NS\I 3:0-6:1
+            6 i 5:4-5:30 NS\I
+            5 NS\A 9:0-25:1
+            14 C 12:17-12:22 NS\A
+            7 $p 13:4-13:27 NS\A
+            9 __construct 15:4-15:56 NS\A
+            7 $promoted 15:32-15:52 NS\A
+            6 i 17:4-24:5 NS\A
+            10 NS\E 27:0-31:1
+            22 One 29:4-29:21 NS\E
+            14 D 30:10-30:23 NS\E
+            5 NS\T 33:0-36:1
+            6 t 35:4-35:32 NS\T
+            12 NS\f 38:0-38:21
+
+            SYMBOLS,
+            $this->documentSymbols(self::DOCUMENT_SYMBOL_CODE, false),
+        );
+    }
+
+    public function testADocumentSymbolRequestReadsThePendingChange(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A {}"),
+            $this->didChange('a.php', 2, "\nclass B {}"),
+            $this->request(1, 'textDocument/documentSymbol', 'a.php'),
+        ], 2, $clientConfiguration, $times, $responses);
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertStringContainsString('"name":"B"', json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('"name":"A"', json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Analyzes the code as src/a.php and renders its document symbols, one per line
+     */
+    private function documentSymbols(string $code, bool $hierarchical): string
+    {
+        $file_path = self::filePath('a.php');
+        $this->codebase->config->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->file_provider->registerFile($file_path, $code);
+
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            new MockProtocolStream(),
+            $this->project_analyzer,
+            $this->codebase,
+            new ClientConfiguration(),
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+        $server->initialize(new ClientCapabilities(
+            textDocument: new TextDocumentClientCapabilities(
+                documentSymbol: new DocumentSymbolClientCapabilities(
+                    hierarchicalDocumentSymbolSupport: $hierarchical,
+                ),
+            ),
+        ));
+        $server->doVersionedAnalysis([$file_path => self::fileUri('a.php')], 1);
+
+        $symbols = $server->textDocument?->documentSymbol(new TextDocumentIdentifier(self::fileUri('a.php'))) ?? [];
+
+        return self::renderSymbols($symbols, '');
+    }
+
+    /**
+     * @param array<DocumentSymbol|SymbolInformation> $symbols
+     * @psalm-capabilities read-props
+     */
+    private static function renderSymbols(array $symbols, string $indent): string
+    {
+        $lines = '';
+        foreach ($symbols as $symbol) {
+            if ($symbol instanceof DocumentSymbol) {
+                $lines .= $indent . $symbol->kind . ' ' . $symbol->name . ' ' . self::renderRange($symbol->range)
+                    . ' ' . self::renderRange($symbol->selectionRange) . "\n"
+                    . self::renderSymbols($symbol->children, $indent . '  ');
+            } else {
+                $lines .= $symbol->kind . ' ' . $symbol->name . ' ' . self::renderRange($symbol->location->range)
+                    . ($symbol->containerName === null ? '' : ' ' . $symbol->containerName) . "\n";
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function renderRange(Range $range): string
+    {
+        return $range->start->line . ':' . $range->start->character
+            . '-' . $range->end->line . ':' . $range->end->character;
+    }
+
     /**
      * Sends the notifications about src/a.php and src/b.php after the initialize request, by default with a 100 ms
      * debounce of changes and none of opens. Waits for the expected number of publishDiagnostics notifications, and
@@ -719,19 +896,17 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
-     * @param array{line: int, character: int} $position
+     * @param array{line: int, character: int}|null $position
      * @return array<string, mixed>
      */
-    private function request(int $id, string $method, string $file_name, array $position): array
+    private function request(int $id, string $method, string $file_name, ?array $position = null): array
     {
-        return [
-            'id' => $id,
-            'method' => $method,
-            'params' => [
-                'textDocument' => ['uri' => self::fileUri($file_name)],
-                'position' => $position,
-            ],
-        ];
+        $params = ['textDocument' => ['uri' => self::fileUri($file_name)]];
+        if ($position !== null) {
+            $params['position'] = $position;
+        }
+
+        return ['id' => $id, 'method' => $method, 'params' => $params];
     }
 
     /**
