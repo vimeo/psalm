@@ -4691,6 +4691,197 @@ final class TypeAlgebraTest extends TestCase
                     '$var===' => "''|'x'",
                 ],
             ],
+            'offsetKnownBeforeAnArrayUnionIsKeptAfterTheArrayWasAssigned' => [
+                'code' => '<?php
+                    final class O {
+                        public ?int $p = null;
+                    }
+
+                    /** @param array<string, O> $b */
+                    function f(O $o, array $b): int {
+                        $a = ["o" => $o];
+
+                        if ($a["o"]->p === null) {
+                            return 0;
+                        }
+
+                        $a += $b;
+                        $v = $a["o"]->p;
+                        /** @psalm-check-type-exact $v = int */
+
+                        return $v;
+                    }',
+            ],
+            'offsetReadWithAKeyTheRightSideOfAnArrayUnionAssignsIsNotKept' => [
+                'code' => '<?php
+                    /** @param array{1: int, 2: string} $a */
+                    function f(array $a): string {
+                        $k = 1;
+                        $_v = $a[$k];
+                        $a += [$k = 2];
+                        $w = $a[$k];
+                        /** @psalm-check-type-exact $w = string */
+
+                        return $w;
+                    }',
+            ],
+            'offsetKnownBeforeAnArrayUnionIsNotKeptWhenItsRightSideAssignsTheArray' => [
+                'code' => '<?php
+                    final class O {
+                        public ?int $p = null;
+                    }
+
+                    function f(O $o, O $o2): ?int {
+                        $a = ["o" => $o];
+
+                        if ($a["o"]->p === null) {
+                            return 0;
+                        }
+
+                        $a += ($a = ["o" => $o2]);
+                        $v = $a["o"]->p;
+                        /** @psalm-check-type-exact $v = int|null */
+
+                        return $v;
+                    }',
+            ],
+            'offsetKnownBeforeAnArrayUnionIntoAnOffsetIsKept' => [
+                'code' => '<?php
+                    /** @param array<string, int> $b */
+                    function f(array $b, int $i): int {
+                        $a = ["x" => ["y" => $i > 0 ? $i : null]];
+
+                        if ($a["x"]["y"] === null) {
+                            return 0;
+                        }
+
+                        $a["x"] += $b;
+                        $v = $a["x"]["y"];
+                        /** @psalm-check-type-exact $v = int<1, max> */
+
+                        return $v;
+                    }',
+            ],
+            'offsetKnownBeforeAnArrayUnionIntoAPropertyIsKept' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string, int|null> */
+                        public array $a = [];
+                    }
+
+                    /** @param array<string, int> $b */
+                    function f(A $o, array $b): int {
+                        if (!isset($o->a["y"])) {
+                            return 0;
+                        }
+
+                        $o->a += $b;
+                        $v = $o->a["y"];
+                        /** @psalm-check-type-exact $v = int */
+
+                        return $v;
+                    }',
+            ],
+            'referenceToAnOffsetIsDetachedWhenEveryBranchReassignsTheArray' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $_v = $a["x"];
+                    } else {
+                        $a = ["x" => 3];
+                        $_v = $a["x"];
+                    }
+
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 1 */',
+            ],
+            'referenceToAnOffsetFollowsWhatEveryBranchWritesToIt' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a["x"] = 2;
+                    } else {
+                        $a["x"] = 3;
+                    }
+
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 2|3 */',
+            ],
+            'referenceToAnOffsetIsDetachedWhenOneBranchReassignsTheArray' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $_v = $a["x"];
+                    } else {
+                        $_v = $a["x"];
+                    }
+
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 1 */',
+            ],
+            'offsetBoundByReferenceIsDetachedWhenEveryBranchReassignsTheArray' => [
+                'code' => '<?php
+                    $y = 1;
+                    $a = [];
+                    $a["x"] = &$y;
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $_v = $a["x"];
+                    } else {
+                        $a = ["x" => 3];
+                        $_v = $a["x"];
+                    }
+
+                    $s = $y;
+                    /** @psalm-check-type-exact $s = 1 */',
+            ],
+            'referenceToAnOffsetEveryBranchBindsAgainFollowsTheNewOffset' => [
+                'code' => '<?php
+                    $a = ["x" => 1];
+                    $r = &$a["x"];
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 2];
+                        $r = &$a["x"];
+                    } else {
+                        $a = ["x" => 3];
+                        $r = &$a["x"];
+                    }
+
+                    $a["x"] = 7;
+                    $s = $r;
+                    /** @psalm-check-type-exact $s = 7 */',
+            ],
+            'referenceToAPropertyIsDetachedWhenABranchReassignsTheObject' => [
+                'code' => '<?php
+                    final class O {
+                        public int $p = 1;
+                    }
+
+                    function f(O $o): void {
+                        $o->p = 1;
+                        $r = &$o->p;
+
+                        if (rand(0, 1)) {
+                            $o = new O();
+                            $o->p = 2;
+                        } else {
+                            $o->p = 3;
+                        }
+
+                        $s = $r;
+                        /** @psalm-check-type-exact $s = 1|3 */
+                    }',
+            ],
             'offsetKnownFromTheConditionIsKeptWhenTheArrayIsOnlyUnioned' => [
                 'code' => '<?php
                     $a = ["test" => rand(0, 1) ? null : "x"];
@@ -4738,6 +4929,86 @@ final class TypeAlgebraTest extends TestCase
                     }
 
                     $var = $a["test"];',
+                'assertions' => [
+                    '$var===' => "''|'x'",
+                ],
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedInAnElseIf' => [
+                'code' => '<?php
+                    $a = ["test" => rand(0, 1) ? null : "x"];
+
+                    if (rand(0, 1)) {
+                    } elseif ($a["test"] === null) {
+                        $a = ["test" => ""];
+                    }
+
+                    $var = $a["test"];',
+                'assertions' => [
+                    '$var===' => "''|'x'|null",
+                ],
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedInTheElse' => [
+                'code' => '<?php
+                    $a = ["test" => rand(0, 1) ? null : "x"];
+
+                    if ($a["test"] !== null) {
+                    } else {
+                        $a = ["test" => ""];
+                    }
+
+                    $var = $a["test"];',
+                'assertions' => [
+                    '$var===' => "''|'x'",
+                ],
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedInANestedIf' => [
+                'code' => '<?php
+                    $a = ["test" => rand(0, 1) ? null : "x"];
+
+                    if ($a["test"] === null) {
+                        if (rand(0, 1)) {
+                            $a = ["test" => ""];
+                        }
+                    }
+
+                    $var = $a["test"];',
+                'assertions' => [
+                    '$var===' => "''|'x'|null",
+                ],
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenTheArrayIsReassignedInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): string {
+                        $a = ["test" => rand(0, 1) ? null : "x"];
+
+                        if ($a["test"] === null) {
+                            foreach ($xs as $_) {
+                                $a = ["test" => ""];
+                            }
+                        }
+
+                        $var = $a["test"];
+                        /** @psalm-check-type-exact $var = ""|"x"|null */
+
+                        return (string) $var;
+                    }',
+            ],
+            'offsetKnownFromTheConditionIsForgottenWhenThePropertyIsReassigned' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array{test: ""|"x"|null} */
+                        public array $a = ["test" => null];
+                    }
+
+                    $o = new A();
+                    $o->a = ["test" => rand(0, 1) ? null : "x"];
+
+                    if ($o->a["test"] === null) {
+                        $o->a = ["test" => ""];
+                    }
+
+                    $var = $o->a["test"];',
                 'assertions' => [
                     '$var===' => "''|'x'",
                 ],
@@ -5741,6 +6012,54 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'boolVarNarrowingKeptAfterUnrelatedReassignmentInElseifCondition' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+                    function f(?Bag $b, ?Bag $x, ?Bag $y, bool $c, bool $d): void {
+                        $has = $x !== null;
+                        if ($c) {
+                            echo 1;
+                        } elseif ($d && (($y = $b) !== null)) {
+                            echo 2;
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+            ],
+            'boolVarNarrowingKeptAfterUnrelatedReassignmentInConjunctionBeforeOr' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+                    function f(?Bag $b, ?Bag $x, ?Bag $y, bool $c): bool {
+                        $has = $x !== null;
+                        return ($c && (($y = $b) !== null)) || ($has && $x->get() > 0);
+                    }',
+            ],
+            'boolVarNarrowingKeptAfterReferenceAssignmentOfAnotherVariable' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+                    function f(?Bag $b, ?Bag $x, ?Bag $y, bool $c): void {
+                        $has = $x !== null;
+                        if ($c) {
+                            $y = &$b;
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
             ],
         ];
     }
@@ -7951,6 +8270,80 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:46',
+            ],
+            'boolVarNarrowingDroppedAfterReferenceAssignment' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $b, ?Bag $x, bool $c): void {
+                        $has = $x !== null;
+                        if ($c) {
+                            $x = &$b;
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolVarNarrowingDroppedByReassignmentInConjunctionBeforeOr' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $b, ?Bag $x, bool $c): bool {
+                        $has = $x !== null;
+                        return ($c && (($x = $b) !== null)) || ($has && $x->get() > 0);
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolVarNarrowingDroppedAfterReassignmentInElseifCondition' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $b, ?Bag $x, bool $c, bool $d): void {
+                        $has = $x !== null;
+                        if ($c) {
+                            echo 1;
+                        } elseif ($d && (($x = $b) !== null)) {
+                            echo 2;
+                        }
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference',
+            ],
+            'boolVarNarrowingDroppedAfterReassignmentOfAssignedVariableInElseifCondition' => [
+                'code' => '<?php
+                    final class Slot {
+                        public string $attributes = "";
+                    }
+
+                    function f(?Slot $source, ?Slot $other, bool $b, bool $c): void {
+                        $action = $source;
+                        $hasAction = $action !== null;
+                        if ($b) {
+                            echo 1;
+                        } elseif ($c && (($action = $other) !== null)) {
+                            echo 2;
+                        }
+                        if ($hasAction) {
+                            echo $action->attributes;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
             ],
         ];
     }

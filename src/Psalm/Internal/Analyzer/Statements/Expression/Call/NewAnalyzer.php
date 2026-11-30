@@ -1955,6 +1955,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             $bound_template_result->static_class_type = $template_result->static_class_type;
+            $bound_template_result->self_class = $template_result->self_class;
             $template_result = $bound_template_result;
         } else {
             return null;

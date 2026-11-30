@@ -19,11 +19,13 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type\Union;
 
 use function array_keys;
+use function array_map;
 use function array_pop;
 use function count;
 use function is_string;
 use function str_starts_with;
 use function strtolower;
+use function strval;
 use function substr;
 
 /**
@@ -1029,7 +1031,8 @@ final class ReceiverPropertyTaints
             }
         }
 
-        return array_keys($property_names);
+        // the keys of names like '0' are ints
+        return array_map(strval(...), array_keys($property_names));
     }
 
     /**

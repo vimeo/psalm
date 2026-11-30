@@ -2487,7 +2487,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $array_types = [];
 
-        foreach ($existing_var_atomic_types as $type) {
+        foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
                     $array_types[] = new TNonEmptyArray($type->type_params);
@@ -2552,7 +2552,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $array_types = [];
 
-        foreach ($existing_var_atomic_types as $type) {
+        foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithIntOrStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
                     $array_types[] = new TNonEmptyArray($type->type_params);

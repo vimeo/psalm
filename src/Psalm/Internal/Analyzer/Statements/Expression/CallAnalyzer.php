@@ -397,6 +397,9 @@ abstract class CallAnalyzer
 
             $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
+            $template_result->self_class = ($class_storage->appearing_method_ids[$method_name]
+                ?? $declaring_method_id)->fq_class_name;
+
             // the class using a trait holds the docblock its method inherits
             $documenting_class_storage = $declaring_class_storage->is_trait ? $class_storage : $declaring_class_storage;
 
