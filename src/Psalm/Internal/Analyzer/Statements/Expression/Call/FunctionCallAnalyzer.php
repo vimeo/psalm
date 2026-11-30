@@ -34,7 +34,9 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -51,10 +53,12 @@ use Psalm\Issue\ImpureFunctionCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalFunction;
+use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidFunctionCall;
 use Psalm\Issue\MixedFunctionCall;
 use Psalm\Issue\NullFunctionCall;
+use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\PossiblyInvalidFunctionCall;
 use Psalm\Issue\PossiblyNullFunctionCall;
 use Psalm\Issue\UnusedFunctionCall;
@@ -111,6 +115,7 @@ use function array_slice;
 use function array_values;
 use function assert;
 use function count;
+use function end;
 use function explode;
 use function implode;
 use function in_array;
@@ -300,11 +305,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_name instanceof PhpParser\Node\Expr && !$is_first_class_callable) {
+            $callee_type = $statements_analyzer->node_data->getType($function_name);
             $generic_signature = self::getGenericCallableSignature(
                 $statements_analyzer,
                 $context,
-                $statements_analyzer->node_data->getType($function_name),
-            );
+                $callee_type,
+            ) ?? self::getCallableTemplateSignature($callee_type, $function_call_info);
 
             if ($generic_signature !== null) {
                 [
@@ -312,6 +318,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->callable_return_type,
                     $function_call_info->callable_template_types,
                 ] = $generic_signature;
+            } elseif ($function_call_info->generic_callables !== []) {
+                // the arguments are checked against each callable of the union, see analyzeCallOfAUnion()
+                $function_call_info->function_params = [
+                    new FunctionLikeParameter('args', false, Type::getMixed(), is_optional: true, is_variadic: true),
+                ];
             }
         }
 
@@ -382,6 +393,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
                 $template_result,
             );
+
+            if ($function_call_info->generic_callables !== []) {
+                self::analyzeCallOfAUnion($statements_analyzer, $stmt, $real_stmt);
+            }
         }
 
         $context->inside_assert = $was_inside_assert;
@@ -484,6 +499,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->callable_return_type,
                     $function_call_info->callable_template_types,
                     $template_result,
+                    $function_call_info->callable_template_defaults,
                 ),
             );
         }
@@ -573,6 +589,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $candidate_callable->params,
                             $candidate_callable->return_type,
                             $candidate_callable->purity,
+                            templates: $candidate_callable->templates,
                         );
                     }
                 }
@@ -1433,6 +1450,391 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The signature of a generic callable called (`$f` of type `Closure<T>(T): T`), with its templates named for
+     * the call to infer them from its arguments, as for the call of a generic function
+     *
+     * @return array{
+     *     list<FunctionLikeParameter>|null,
+     *     ?Union,
+     *     array<string, non-empty-array<string, Union>>,
+     * }|null
+     */
+    private static function getCallableTemplateSignature(
+        ?Union $callee_type,
+        FunctionCallInfo $function_call_info,
+    ): ?array {
+        $callable = $callee_type !== null && $callee_type->isSingleAtomic() ? $callee_type->getSingleAtomic() : null;
+
+        if ((!$callable instanceof TClosure && !$callable instanceof TCallable) || $callable->templates === null) {
+            return null;
+        }
+
+        [$opened, $template_params, $defaults] = CallableTemplates::open($callable, CallableTemplates::OPEN_OWNER);
+
+        $template_types = [];
+
+        foreach ($template_params as $slot => $template_param) {
+            $template_types[$template_param->param_name][CallableTemplates::OPEN_OWNER] = $template_param->as;
+
+            if ($defaults[$slot] ?? null) {
+                $function_call_info->callable_template_defaults[$template_param->param_name]
+                    [CallableTemplates::OPEN_OWNER] = $defaults[$slot];
+            }
+        }
+
+        // the arguments infer the templates of the only callable called
+        $function_call_info->generic_callables = [];
+
+        return [$opened->params, $opened->return_type, $template_types];
+    }
+
+    /**
+     * The call of a union of callables of which some are generic: each generic callable returns what the arguments
+     * infer of its templates, and the arguments are checked against each callable they may be passed to, reporting
+     * only what PHP would raise
+     */
+    private static function analyzeCallOfAUnion(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        [$positional, $named, $maybe_named, $rest, $unknown_names, $rejected, $values]
+            = self::getCallArguments($statements_analyzer, $stmt);
+        $rejecting = null;
+        $definite_rejections = 0;
+        $callables = [];
+
+        $callee_type = $stmt->name instanceof PhpParser\Node\Expr
+            ? $statements_analyzer->node_data->getType($stmt->name)
+            : null;
+
+        foreach ($callee_type?->getAtomicTypes() ?? [] as $callable) {
+            if ($callable instanceof TClosure || $callable instanceof TCallable) {
+                $callables[] = $callable;
+            }
+        }
+
+        foreach ($callables as $callable) {
+            $binding = $callable->params === null || $rejected
+                ? null
+                : self::bindArguments(
+                    $callable->params,
+                    $positional,
+                    $named,
+                    $maybe_named,
+                    $rest,
+                    $unknown_names,
+                    $values,
+                );
+            $arg_types = $binding[0] ?? null;
+            $instance = $callable;
+
+            if ($callable->templates !== null) {
+                $instance = CallableTemplates::instantiate($codebase, $callable, $arg_types ?? []);
+                self::addToTypeOfCall(
+                    $statements_analyzer,
+                    $real_stmt,
+                    ($instance ?? CallableTemplates::instantiateFor($codebase, $callable, null))->return_type,
+                );
+            }
+
+            if (($callable->params === null && !$rejected)
+                || ($binding !== null
+                    && !$binding[1]
+                    && $instance !== null
+                    && self::acceptsArgTypes($codebase, $instance->params ?? [], $binding[0], false))
+            ) {
+                continue;
+            }
+
+            $rejecting ??= $callable;
+
+            $bound_params = $instance?->params
+                ?? CallableTemplates::instantiateFor($codebase, $callable, null)->params
+                ?? [];
+
+            if ($arg_types === null || !self::acceptsArgTypes($codebase, $bound_params, $arg_types, true)) {
+                $definite_rejections++;
+            }
+        }
+
+        if ($rejecting === null) {
+            return;
+        }
+
+        $message = 'The arguments of the call are not accepted by ' . $rejecting->getId() . ', which it may call';
+        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
+        IssueBuffer::maybeAdd(
+            $definite_rejections >= count($callables)
+                ? new InvalidArgument($message, $location, null)
+                : new PossiblyInvalidArgument($message, $location, null),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * The arguments of a call: those given by position, those given by name, those an unpacked array may give by
+     * name, the type of the elements an unpacked array may give by position after them (null if there's none),
+     * whether an unpacked array may give arguments by names not known, whether PHP rejects them whatever the callable
+     * (a name given twice, a position unpacked after a name), and the arguments given by position or name that PHP
+     * can't pass by reference
+     *
+     * @return array{
+     *     list<Union>,
+     *     array<string, Union>,
+     *     array<string, Union>,
+     *     ?Union,
+     *     bool,
+     *     bool,
+     *     array<int|string, true>,
+     * }
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getCallArguments(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+    ): array {
+        $positional = [];
+        $named = [];
+        $maybe_named = [];
+        $rest = null;
+        $unknown_names = false;
+        $rejected = false;
+        $values = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            $arg_type = $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed();
+            $is_value = $arg->value instanceof PhpParser\Node\Scalar
+                || $arg->value instanceof PhpParser\Node\Expr\Cast
+                || $arg->value instanceof PhpParser\Node\Expr\Array_
+                || $arg->value instanceof PhpParser\Node\Expr\ConstFetch
+                || $arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
+                || $arg->value instanceof PhpParser\Node\Expr\BinaryOp
+                || $arg->value instanceof PhpParser\Node\Expr\Ternary;
+
+            if ($arg->name !== null) {
+                $rejected = $rejected || isset($named[$arg->name->name]);
+                $named[$arg->name->name] = $arg_type;
+
+                if ($is_value) {
+                    $values[$arg->name->name] = true;
+                }
+
+                continue;
+            }
+
+            if (!$arg->unpack) {
+                if ($is_value) {
+                    $values[count($positional)] = true;
+                }
+
+                $positional[] = $arg_type;
+
+                continue;
+            }
+
+            $unpacked = $arg_type->isSingleAtomic() ? $arg_type->getSingleAtomic() : null;
+
+            if (!$unpacked instanceof TKeyedArray || $unpacked->fallback_params !== null) {
+                // an array of unknown length: integer keys give arguments by position, string keys by name
+                foreach ($arg_type->getAtomicTypes() as $atomic) {
+                    [$key_type, $value_type] = $atomic instanceof TKeyedArray
+                        ? [$atomic->getGenericKeyType(), $atomic->getGenericValueType()]
+                        : ($atomic instanceof TArray ? $atomic->type_params : [Type::getArrayKey(), Type::getMixed()]);
+
+                    if ($key_type->hasInt() || $key_type->hasArrayKey() || $key_type->hasMixed()) {
+                        $rest = Type::combineUnionTypes($rest, $value_type);
+                    }
+
+                    $unknown_names = $unknown_names
+                        || $key_type->hasString()
+                        || $key_type->hasArrayKey()
+                        || $key_type->hasMixed();
+                }
+
+                continue;
+            }
+
+            foreach ($unpacked->properties as $key => $property) {
+                if (!$property->possibly_undefined) {
+                    if (is_int($key)) {
+                        $rejected = $rejected || $named !== [];
+                        $positional[] = $property;
+                    } else {
+                        $rejected = $rejected || isset($named[$key]);
+                        $named[$key] = $property;
+                    }
+                } elseif (is_int($key)) {
+                    $rest = Type::combineUnionTypes($rest, $property->setPossiblyUndefined(false));
+                } else {
+                    $maybe_named[$key] = $property->setPossiblyUndefined(false);
+                }
+            }
+        }
+
+        return [$positional, $named, $maybe_named, $rest, $unknown_names, $rejected, $values];
+    }
+
+    /**
+     * The types of the arguments of a call by the offset of the parameter each may be passed to, and whether PHP may
+     * raise an error passing them, depending on what an unpacked array holds. Null if PHP always raises one: a name
+     * that isn't a parameter or that overwrites an argument, a required parameter left out, a value passed by
+     * reference.
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @param list<Union> $positional
+     * @param array<string, Union> $named
+     * @param array<string, Union> $maybe_named the arguments an unpacked array may give by name
+     * @param ?Union $rest the elements an unpacked array of unknown length may give by position
+     * @param bool $unknown_names whether an unpacked array may give arguments by names not known
+     * @param array<int|string, true> $values the arguments PHP can't pass by reference
+     * @return array{array<int, Union>, bool}|null
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function bindArguments(
+        array $params,
+        array $positional,
+        array $named,
+        array $maybe_named,
+        ?Union $rest,
+        bool $unknown_names,
+        array $values,
+    ): ?array {
+        $last_param = end($params) ?: null;
+        $variadic_offset = $last_param?->is_variadic ? count($params) - 1 : null;
+        $arg_types = [];
+
+        foreach ($positional as $offset => $arg_type) {
+            if (isset($params[$offset])) {
+                $param_offset = $offset;
+                $by_ref = $params[$offset]->by_ref;
+            } elseif ($variadic_offset !== null && $last_param) {
+                $param_offset = $variadic_offset;
+                $by_ref = $last_param->by_ref;
+            } else {
+                // a closure ignores the arguments past its parameters
+                continue;
+            }
+
+            if ($by_ref && isset($values[$offset])) {
+                return null;
+            }
+
+            $arg_types[$param_offset] = isset($arg_types[$param_offset])
+                ? Type::combineUnionTypes($arg_types[$param_offset], $arg_type)
+                : $arg_type;
+        }
+
+        foreach ($named as $name => $arg_type) {
+            $param_offset = self::getNamedParamOffset($params, $name) ?? $variadic_offset;
+
+            // PHP rejects a name that isn't a parameter, and a named argument for a parameter an argument given before
+            // it is for
+            if ($param_offset === null
+                || (isset($arg_types[$param_offset]) && $param_offset !== $variadic_offset)
+                || ($params[$param_offset]->by_ref && isset($values[$name]))
+            ) {
+                return null;
+            }
+
+            $arg_types[$param_offset] = isset($arg_types[$param_offset])
+                ? Type::combineUnionTypes($arg_types[$param_offset], $arg_type)
+                : $arg_type;
+        }
+
+        // the parameters the arguments certainly given fill; an unpacked array may fill the others
+        $given = $arg_types;
+        $possibly_rejected = false;
+
+        foreach ($maybe_named as $name => $arg_type) {
+            $param_offset = self::getNamedParamOffset($params, $name) ?? $variadic_offset;
+
+            if ($param_offset === null || (isset($given[$param_offset]) && $param_offset !== $variadic_offset)) {
+                $possibly_rejected = true;
+
+                continue;
+            }
+
+            $arg_types[$param_offset] = isset($arg_types[$param_offset])
+                ? Type::combineUnionTypes($arg_types[$param_offset], $arg_type)
+                : $arg_type;
+        }
+
+        if ($rest !== null) {
+            foreach ($params as $offset => $param) {
+                if ($offset >= count($positional) && (!isset($given[$offset]) || $param->is_variadic)) {
+                    $arg_types[$offset] = isset($arg_types[$offset])
+                        ? Type::combineUnionTypes($arg_types[$offset], $rest)
+                        : $rest;
+                }
+            }
+        }
+
+        foreach ($params as $offset => $param) {
+            if ($param->is_optional || $param->is_variadic || isset($given[$offset])) {
+                continue;
+            }
+
+            if (!isset($arg_types[$offset]) && !$unknown_names) {
+                return null;
+            }
+
+            // whether the unpacked array fills it depends on what it holds
+            $possibly_rejected = true;
+        }
+
+        return [$arg_types, $possibly_rejected];
+    }
+
+    /**
+     * @param list<FunctionLikeParameter> $params
+     * @psalm-capabilities read-props
+     */
+    private static function getNamedParamOffset(array $params, string $name): ?int
+    {
+        foreach ($params as $offset => $param) {
+            if ($param->name === $name && !$param->is_variadic) {
+                return $offset;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param list<FunctionLikeParameter> $params
+     * @param array<int, Union> $arg_types
+     * @param bool $possibly whether an argument has to fit a parameter only in part
+     */
+    private static function acceptsArgTypes(
+        Codebase $codebase,
+        array $params,
+        array $arg_types,
+        bool $possibly,
+    ): bool {
+        $last_param = end($params) ?: null;
+
+        foreach ($arg_types as $offset => $arg_type) {
+            $param = $params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+
+            if ($param === null || $param->type === null) {
+                continue;
+            }
+
+            if ($possibly
+                ? !UnionTypeComparator::canBeContainedBy($codebase, $arg_type, $param->type)
+                : !UnionTypeComparator::isContainedBy($codebase, $arg_type, $param->type)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * @param non-empty-lowercase-string $function_id
      * @return list<array{TClosure, TClosure, non-empty-array<string, non-empty-array<string, Union>>}>
      */
@@ -1755,15 +2157,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
     /**
      * The return type of a call of a first-class callable: the templates of the callable the arguments don't bind
-     * stand for their bounds, as in the type of the closure, while those in scope where it's called stay
+     * stand for their defaults or bounds, as in the type of the closure, while those in scope where it's called stay
      *
      * @param array<string, non-empty-array<string, Union>> $callable_template_types
+     * @param array<string, array<string, Union>> $callable_template_defaults
      */
     private static function getCallableReturnType(
         Codebase $codebase,
         Union $return_type,
         array $callable_template_types,
         TemplateResult $template_result,
+        array $callable_template_defaults = [],
     ): Union {
         $bounds_result = new TemplateResult([], []);
         $bounds_result->lower_bounds = $template_result->lower_bounds;
@@ -1771,7 +2175,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         foreach ($callable_template_types as $template_name => $bounds) {
             foreach ($bounds as $defining_class => $bound) {
                 $bounds_result->lower_bounds[$template_name][$defining_class]
-                    ??= [new TemplateBound($bound)];
+                    ??= [new TemplateBound($callable_template_defaults[$template_name][$defining_class] ?? $bound)];
             }
         }
 
@@ -1935,14 +2339,22 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->function_storage->capabilities |= $closure_capabilities;
         }
 
-        $function_call_info->function_params = $var_type_part->params;
+        if ($var_type_part->templates !== null) {
+            // a call infers the templates of a generic callable of a union once its arguments are analysed; their
+            // bounds are what the arguments are checked against
+            $function_call_info->generic_callables[] = $var_type_part;
+            $function_call_info->function_params = CallableTemplates::instantiate($codebase, $var_type_part, [])
+                ?->params;
+        } else {
+            $function_call_info->function_params = $var_type_part->params;
 
-        // the type variables the closure returns resolve as those a method call returns
-        $closure_return_type = $var_type_part->return_type
-            ? TypeVariableTracker::resolveTypeVariables($var_type_part->return_type, $codebase)
-            : null;
+            // the type variables the closure returns resolve as those a method call returns
+            $closure_return_type = $var_type_part->return_type
+                ? TypeVariableTracker::resolveTypeVariables($var_type_part->return_type, $codebase)
+                : null;
 
-        self::addToTypeOfCall($statements_analyzer, $real_stmt, $closure_return_type);
+            self::addToTypeOfCall($statements_analyzer, $real_stmt, $closure_return_type);
+        }
 
         if ($var_type_part->callable_id !== null) {
             // Collect every known underlying id. When the call target is a union of
@@ -2366,7 +2778,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if (!$statements_analyzer->node_data->getType($real_stmt)) {
+        // the generic callables of a union add what they return once the arguments are analysed
+        if (!$statements_analyzer->node_data->getType($real_stmt) && !$function_call_info->generic_callables) {
             $statements_analyzer->node_data->setType($real_stmt, Type::getMixed());
         }
 

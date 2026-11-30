@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
@@ -234,17 +235,31 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             if ($function_call_type->hasCallableType()) {
-                $closure_types = $function_call_type->getClosureTypes() ?: $function_call_type->getCallableTypes();
-                $closure_atomic_type = reset($closure_types);
-                assert($closure_atomic_type !== false);
+                // any callback of a union of generic ones may be the one called
+                $closure_types = $function_call_arg->value->getAttribute(
+                    ArrayFunctionArgumentsAnalyzer::GENERIC_CALLBACK_ATTRIBUTE,
+                )
+                    ? [...$function_call_type->getClosureTypes(), ...$function_call_type->getCallableTypes()]
+                    : null;
 
-                $closure_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
+                if ($closure_types === null) {
+                    $closure_types = $function_call_type->getClosureTypes() ?: $function_call_type->getCallableTypes();
+                    $closure_atomic_type = reset($closure_types);
+                    assert($closure_atomic_type !== false);
 
-                if ($closure_return_type->isVoid()) {
-                    $closure_return_type = Type::getNull();
+                    $mapping_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
+                } else {
+                    foreach ($closure_types as $closure_atomic_type) {
+                        $mapping_return_type = Type::combineUnionTypes(
+                            $mapping_return_type,
+                            $closure_atomic_type->return_type ?: Type::getMixed(),
+                        );
+                    }
                 }
 
-                $mapping_return_type = $closure_return_type;
+                if ($mapping_return_type?->isVoid()) {
+                    $mapping_return_type = Type::getNull();
+                }
             } elseif ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
                 || $function_call_arg->value instanceof PhpParser\Node\Expr\Array_
                 || $function_call_arg->value instanceof PhpParser\Node\Expr\BinaryOp\Concat

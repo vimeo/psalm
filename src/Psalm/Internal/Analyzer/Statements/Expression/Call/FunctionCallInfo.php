@@ -8,6 +8,8 @@ use PhpParser;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Union;
 
 use function array_intersect_key;
@@ -76,6 +78,21 @@ final class FunctionCallInfo
      * $callable_template_types
      */
     public ?Union $callable_return_type = null;
+
+    /**
+     * The defaults of the templates of $callable_template_types that have one
+     *
+     * @var array<string, array<string, Union>>
+     */
+    public array $callable_template_defaults = [];
+
+    /**
+     * The generic callables of a union called (`Closure<T>(T): T|Closure(int): int`), each of which infers its
+     * templates from the arguments
+     *
+     * @var list<TClosure|TCallable>
+     */
+    public array $generic_callables = [];
 
     /**
      * The variables of the scope the called closure may write, as it captured them by reference

@@ -929,8 +929,10 @@ final class ArgumentsAnalyzer
                 $hint_type = $param_storage->signature_type !== null ? $typed_replaced_type : $untyped_replaced_type;
 
                 foreach ($hint_type->getAtomicTypes() as $replaced_type_part) {
-                    if ($replaced_type_part instanceof TCallable
-                        || $replaced_type_part instanceof TClosure
+                    // a generic callable takes any type its templates allow: it types no parameter of the closure
+                    if (($replaced_type_part instanceof TCallable
+                            || $replaced_type_part instanceof TClosure)
+                        && $replaced_type_part->templates === null
                     ) {
                         if (isset($replaced_type_part->params[$closure_param_offset]->type)) {
                             $replaced_param_type = $replaced_type_part->params[$closure_param_offset]->type;

@@ -7,18 +7,24 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidArgument;
+use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
@@ -74,6 +80,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         $array_arg_types = $array_arg_type->getAtomicTypes();
 
         $array_arg_atomic_type = null;
+        $feeds_back = true;
 
         if (isset($array_arg_types['array'])
             && ($array_arg_types['array'] instanceof TArray
@@ -81,7 +88,11 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         ) {
             $array_arg_atomic_type = $array_arg_types['array'];
 
-
+            // the callback is given what it returns only for an array that may have more than one element
+            $feeds_back = !($array_arg_atomic_type instanceof TKeyedArray
+                ? $array_arg_atomic_type->fallback_params === null && count($array_arg_atomic_type->properties) < 2
+                : $array_arg_atomic_type->isEmptyArray()
+                    || ($array_arg_atomic_type instanceof TNonEmptyArray && $array_arg_atomic_type->count === 1));
 
             if ($array_arg_atomic_type instanceof TKeyedArray) {
                 $array_arg_atomic_type = $array_arg_atomic_type->getGenericArrayType();
@@ -105,6 +116,19 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         $initial_type = $reduce_return_type;
+
+        foreach ($function_call_arg_type->getAtomicTypes() as $callback) {
+            if (($callback instanceof TClosure || $callback instanceof TCallable) && $callback->templates !== null) {
+                return self::getGenericCallbacksReturnType(
+                    $statements_source,
+                    $function_call_arg_type,
+                    $function_call_arg,
+                    $initial_type,
+                    $array_arg_atomic_type?->type_params[1],
+                    $feeds_back,
+                );
+            }
+        }
 
         $closure_types = $function_call_arg_type->getClosureTypes() ?: $function_call_arg_type->getCallableTypes();
 
@@ -304,5 +328,175 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         return Type::getMixed();
+    }
+
+    /**
+     * What array_reduce() returns when a callback it may be given is generic: what any of the callbacks it may be
+     * given makes of the array, see reduce()
+     */
+    private static function getGenericCallbacksReturnType(
+        StatementsAnalyzer $statements_source,
+        Union $callback_type,
+        PhpParser\Node\Expr $callback_arg,
+        Union $initial_type,
+        ?Union $element_type,
+        bool $feeds_back,
+    ): Union {
+        $codebase = $statements_source->getCodebase();
+
+        if ($element_type?->hasMixed()) {
+            $element_type = null;
+        }
+
+        $reduce_return_type = null;
+        $rejection = null;
+        $rejections = 0;
+        $callbacks = 0;
+
+        foreach ($callback_type->getAtomicTypes() as $callback) {
+            if (!$callback instanceof TClosure && !$callback instanceof TCallable) {
+                continue;
+            }
+
+            $callbacks++;
+            $callback_return_type = self::reduce($codebase, $callback, $initial_type, $element_type, $feeds_back);
+
+            if ($callback_return_type instanceof Union) {
+                $reduce_return_type = Type::combineUnionTypes($reduce_return_type, $callback_return_type);
+            } else {
+                $rejection ??= $callback_return_type;
+                $rejections++;
+            }
+        }
+
+        if ($rejection !== null) {
+            $location = new CodeLocation($statements_source, $callback_arg);
+
+            IssueBuffer::maybeAdd(
+                $rejections === $callbacks
+                    ? new InvalidArgument($rejection, $location)
+                    : new PossiblyInvalidArgument($rejection, $location),
+                $statements_source->getSuppressedIssues(),
+            );
+        }
+
+        return $reduce_return_type ?? Type::getMixed();
+    }
+
+    /**
+     * What array_reduce() returns with one callback, or why it can't be given it. The callback is called with the
+     * initial value for the carry, then, if the array may have more elements, with what it returns too, until that
+     * adds nothing to the carry. Past a budget of calls, the templates the carry infers stand for their bounds.
+     */
+    private static function reduce(
+        Codebase $codebase,
+        TClosure|TCallable $callback,
+        Union $initial_type,
+        ?Union $element_type,
+        bool $feeds_back,
+    ): Union|string {
+        $carry_type = $initial_type;
+        $return_type = Type::getNever();
+
+        for ($call = 0; $call < 5; $call++) {
+            $call_return_type = self::callCallback($codebase, $callback, $carry_type, $element_type);
+
+            if (!$call_return_type instanceof Union) {
+                return $call_return_type;
+            }
+
+            $return_type = Type::combineUnionTypes($return_type, $call_return_type);
+
+            if (!$feeds_back || UnionTypeComparator::isContainedBy($codebase, $call_return_type, $carry_type)) {
+                return Type::combineUnionTypes($initial_type, $return_type);
+            }
+
+            $carry_type = Type::combineUnionTypes($carry_type, $call_return_type);
+        }
+
+        // past the budget, the carry is any type the templates allow
+        $instance = $callback;
+
+        if ($callback->templates !== null) {
+            $instance = CallableTemplates::instantiateAtBounds($codebase, $callback);
+            $instance = CallableTemplates::instantiate(
+                $codebase,
+                $callback,
+                [$instance->params[0]->type ?? null, $element_type],
+            ) ?? $instance;
+        }
+
+        $bounds_return_type = self::getCallbackReturnType($instance);
+
+        return Type::combineUnionTypes(
+            $initial_type,
+            UnionTypeComparator::isContainedBy($codebase, $return_type, $bounds_return_type)
+                ? $bounds_return_type
+                : Type::combineUnionTypes($return_type, $bounds_return_type),
+        );
+    }
+
+    /**
+     * What a callback of array_reduce() returns when it is called with a carry and an element of the given types, or
+     * why it can't be
+     */
+    private static function callCallback(
+        Codebase $codebase,
+        TClosure|TCallable $callback,
+        Union $carry_type,
+        ?Union $element_type,
+    ): Union|string {
+        if ($callback->params === null) {
+            return self::getCallbackReturnType($callback);
+        }
+
+        if (!isset($callback->params[0])) {
+            return 'The closure passed to array_reduce at least one parameter';
+        }
+
+        $instance = $callback;
+
+        if ($callback->templates === null) {
+            $carry_param_type = $callback->params[0]->type;
+            $element_param_type = $callback->params[1]->type ?? null;
+            $accepts_carry = $carry_param_type === null
+                || UnionTypeComparator::isContainedBy($codebase, $carry_type, $carry_param_type);
+            $accepts_element = $element_type === null
+                || $element_param_type === null
+                || UnionTypeComparator::isContainedBy($codebase, $element_type, $element_param_type);
+        } else {
+            $instance = CallableTemplates::instantiate($codebase, $callback, [$carry_type, $element_type]);
+
+            if ($instance !== null) {
+                return self::getCallbackReturnType($instance);
+            }
+
+            $accepts_carry = CallableTemplates::instantiate($codebase, $callback, [$carry_type, null]) !== null;
+            $accepts_element = false;
+            $instance = CallableTemplates::instantiateAtBounds($codebase, $callback);
+            $carry_param_type = $instance->params[0]->type ?? null;
+            $element_param_type = $instance->params[1]->type ?? null;
+        }
+
+        if (!$accepts_carry) {
+            return 'The first param of the closure passed to array_reduce must take ' . $carry_type->getId()
+                . ' but only accepts ' . ($carry_param_type?->getId() ?? 'mixed');
+        }
+
+        if (!$accepts_element) {
+            return 'The second param of the closure passed to array_reduce must take '
+                . ($element_type?->getId() ?? 'mixed')
+                . ' but only accepts ' . ($element_param_type?->getId() ?? 'mixed');
+        }
+
+        return self::getCallbackReturnType($instance);
+    }
+
+    /** @psalm-pure */
+    private static function getCallbackReturnType(TClosure|TCallable $callback): Union
+    {
+        $return_type = $callback->return_type ?? Type::getMixed();
+
+        return $return_type->isVoid() ? Type::getNull() : $return_type;
     }
 }

@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -62,6 +63,7 @@ use function array_all;
 use function array_filter;
 use function array_pop;
 use function array_shift;
+use function array_slice;
 use function array_unshift;
 use function array_values;
 use function assert;
@@ -79,6 +81,9 @@ use function substr;
  */
 final class ArrayFunctionArgumentsAnalyzer
 {
+    /** Set on the callback of array_map() when it is the instance of a generic callable, for its return type */
+    public const GENERIC_CALLBACK_ATTRIBUTE = 'psalm-generic-callback';
+
     public static function getArrayWalkOutType(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
@@ -297,6 +302,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     $max_closure_param_count,
                     $array_arg_types,
                     $check_functions,
+                    $args,
                 );
                 $new []= $closure_type;
             }
@@ -920,7 +926,58 @@ final class ArrayFunctionArgumentsAnalyzer
     }
 
     /**
+     * For each array given to array_map() after the callback, whether it may be shorter than another, and so padded
+     * with null
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return array<int, bool>
+     * @psalm-capabilities read-props
+     */
+    private static function getPaddedArrays(StatementsAnalyzer $statements_analyzer, array $args): array
+    {
+        $min_lengths = [];
+        $max_lengths = [];
+
+        foreach (array_slice($args, 1) as $arg) {
+            $array = $statements_analyzer->node_data->getType($arg->value)?->getAtomicTypes()['array'] ?? null;
+            $min_length = 0;
+            $max_length = null;
+
+            if ($array instanceof TKeyedArray) {
+                $min_length = count(array_filter(
+                    $array->properties,
+                    static fn(Union $type): bool => !$type->possibly_undefined,
+                ));
+                $max_length = $array->fallback_params === null ? count($array->properties) : null;
+            } elseif ($array instanceof TNonEmptyArray) {
+                $min_length = $array->min_count ?? $array->count ?? 1;
+                $max_length = $array->count;
+            } elseif ($array instanceof TArray && $array->isEmptyArray()) {
+                $max_length = 0;
+            }
+
+            $min_lengths[] = $min_length;
+            $max_lengths[] = $max_length;
+        }
+
+        $padded = [];
+
+        foreach ($min_lengths as $i => $min_length) {
+            $padded[$i] = false;
+
+            foreach ($max_lengths as $j => $max_length) {
+                if ($i !== $j && ($max_length === null || $max_length > $min_length)) {
+                    $padded[$i] = true;
+                }
+            }
+        }
+
+        return $padded;
+    }
+
+    /**
      * @param  array<int, TArray|null> $array_arg_types
+     * @param  array<int, PhpParser\Node\Arg> $args
      */
     private static function checkClosureType(
         StatementsAnalyzer $statements_analyzer,
@@ -932,8 +989,60 @@ final class ArrayFunctionArgumentsAnalyzer
         int $max_closure_param_count,
         array $array_arg_types,
         bool $check_functions,
+        array $args = [],
     ): void {
         $codebase = $statements_analyzer->getCodebase();
+
+        // a generic callback is the instance the elements it is called with infer, for this call only
+        if (($closure_type instanceof TClosure || $closure_type instanceof TCallable)
+            && $closure_type->templates !== null
+        ) {
+            // array_map() pads the shorter of several arrays with null: what the callback is checked against too
+            if ($method_id === 'array_map' && count($array_arg_types) > 1) {
+                foreach (self::getPaddedArrays($statements_analyzer, $args) as $i => $padded) {
+                    $array_arg_type = $array_arg_types[$i] ?? null;
+
+                    if ($padded && $array_arg_type !== null) {
+                        $array_arg_types[$i] = $array_arg_type->setTypeParams([
+                            $array_arg_type->type_params[0],
+                            Type::combineUnionTypes($array_arg_type->type_params[1], Type::getNull()),
+                        ]);
+                    }
+                }
+            }
+
+            $element_types = [];
+
+            foreach ($array_arg_types as $i => $array_arg_type) {
+                $element_types[$i] = $array_arg_type?->type_params[1];
+            }
+
+            $instance = CallableTemplates::instantiate($codebase, $closure_type, $element_types);
+
+            if ($instance === null) {
+                // the elements break a bound: the callback is checked as the instance its bounds give. A closure is
+                // checked below, like any other; a callable only here, as that check skips callables
+                $instance = CallableTemplates::instantiateFor($codebase, $closure_type, null);
+
+                if ($instance instanceof TCallable) {
+                    $checked_type = new TClosure($instance->params, $instance->return_type, $instance->purity);
+
+                    self::checkClosureTypeArgs(
+                        $statements_analyzer,
+                        $context,
+                        $method_id,
+                        $checked_type,
+                        $closure_arg,
+                        $min_closure_param_count,
+                        $max_closure_param_count,
+                        $array_arg_types,
+                    );
+                }
+            }
+
+            $closure_type = $instance;
+            $closure_arg->value->setAttribute(self::GENERIC_CALLBACK_ATTRIBUTE, true);
+        }
 
         if (!$closure_type instanceof TClosure) {
             if ($method_id === 'array_map') {

@@ -7,12 +7,14 @@ namespace Psalm\Type\Atomic;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
@@ -39,6 +41,27 @@ trait CallableTrait
      */
     public Union $purity;
 
+    /**
+     * The templates the callable declares, as `T` in `Closure<T>(T): T`, which each call infers anew: see
+     * {@see \Psalm\Internal\Type\CallableTemplates} for how the signature refers to them
+     *
+     * @var non-empty-list<CallableTemplateParam>|null
+     */
+    public ?array $templates = null;
+
+    /**
+     * @param non-empty-list<CallableTemplateParam>|null $templates
+     * @return static
+     */
+    public function setTemplates(?array $templates): self
+    {
+        if ($this->templates === $templates) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->templates = $templates;
+        return $cloned;
+    }
 
     /**
      * @param list<FunctionLikeParameter>|null $params
@@ -192,9 +215,47 @@ trait CallableTrait
             return $this->value;
         }
 
+        if ($this->templates === null) {
+            return $this->getNamespacedSignature($namespace, $aliased_classes, $this_class, '');
+        }
+
+        $declarations = [];
+
+        foreach ($this->templates as $slot => $template) {
+            $declarations[] = CallableTemplates::getPlaceholder(0, $slot)
+                . ($template->as->isMixed()
+                    ? ''
+                    : ' of ' . $template->as->toNamespacedString($namespace, $aliased_classes, $this_class, false))
+                . ($template->default
+                    ? ' = '
+                        . $template->default->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                    : '');
+        }
+
+        return CallableTemplates::nameTemplates(
+            $this->getNamespacedSignature(
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                '<' . implode(', ', $declarations) . '>',
+            ),
+            count($this->templates),
+        );
+    }
+
+
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    private function getNamespacedSignature(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        string $header,
+    ): string {
         $prefix = $this->getPurityString(
             $this->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
-        );
+        ) . $header;
 
         $param_string = '';
         $return_type_string = '';
@@ -253,6 +314,26 @@ trait CallableTrait
     #[Override]
     public function getId(bool $exact = true): string
     {
+        if ($this->templates === null) {
+            return $this->getSignatureId($exact, '');
+        }
+
+        $declarations = [];
+
+        foreach ($this->templates as $slot => $template) {
+            $declarations[] = CallableTemplates::getPlaceholder(0, $slot)
+                . ($template->as->isMixed() ? '' : ' of ' . $template->as->getId($exact))
+                . ($template->default ? ' = ' . $template->default->getId($exact) : '');
+        }
+
+        return CallableTemplates::nameTemplates(
+            $this->getSignatureId($exact, '<' . implode(', ', $declarations) . '>'),
+            count($this->templates),
+        );
+    }
+
+    private function getSignatureId(bool $exact, string $header): string
+    {
         $param_string = '';
         $return_type_string = '';
 
@@ -276,7 +357,7 @@ trait CallableTrait
                 . $this->return_type->getId($exact) . ($return_type_multiple ? ')' : '');
         }
 
-        return $this->getPurityString() . $param_string . $return_type_string;
+        return $this->getPurityString() . $header . $param_string . $return_type_string;
     }
 
     /**
@@ -428,6 +509,6 @@ trait CallableTrait
      */
     protected function getCallableChildNodeKeys(): array
     {
-        return ['params', 'return_type', 'purity'];
+        return ['params', 'return_type', 'purity', 'templates'];
     }
 }

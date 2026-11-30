@@ -26,6 +26,164 @@ $adder = delayedAdd(3, 4);
 echo $adder(true);
 ```
 
+## Generic callables
+
+A callable type can declare templates of its own in angle brackets before its parameters:
+
+```
+Closure<T>(T): T                   T is any type
+Closure<T of int>(T): T            T is an int
+Closure<T = int>(T=): T            T is int when no argument sets it
+Closure<T of int = 0>(T=): T       a bound and a default
+Closure<A, B>(A, B): list{A, B}    two templates
+pure-Closure<T>(T): T              a pure closure, also written Closure[pure]<T>(T): T
+callable<covariant T>(T): T        InvalidDocblock: a template of a callable type has no variance
+```
+
+`callable` takes the same forms as `Closure`. `T as int` and `T super int` mean `T of int`, as for `@template`.
+
+### Calls
+
+Each call infers the templates from its arguments, as a call of a
+[templated function](../templated_annotations.md) does:
+
+```php
+<?php
+/**
+ * @param Closure<T>(T): T $id
+ * @param callable<T of int = 0>(T=): T $count
+ */
+function demo(Closure $id, callable $count): void {
+    $id(1);                 // 1
+    $id("a");               // 'a'
+    array_map($id, [1, 2]); // list{1|2, 1|2}
+    $count(5);              // 5
+    $count();               // 0
+    $count("a");            // InvalidArgument
+}
+```
+
+### Assignability
+
+A generic callable fits where one of its instances is expected. Where a generic callable is expected, the
+argument must work for every type the templates allow:
+
+```php
+<?php
+/** @param Closure<T>(T): T $f */
+function takes(Closure $f): void {}
+
+/** @param Closure(int): int $f */
+function takesInt(Closure $f): void {}
+
+/**
+ * @param Closure<U>(U): U $any
+ * @param Closure<U of int>(U): U $ints
+ */
+function forward(Closure $any, Closure $ints): void {
+    takesInt($any);  // no issue
+    takesInt($ints); // no issue
+    takes($any);     // no issue
+    takes($ints);    // InvalidArgument
+}
+
+takes(fn(int $x): int => $x); // InvalidArgument
+```
+
+The names of the templates don't matter: `Closure<T>(T): T` and `Closure<U>(U): U` are the same type. Psalm
+prints each template with the first of the names `T`, `T2`, and so on that nothing else in the type uses:
+
+```
+Closure<U>(U): U                       prints as Closure[impure]<T>(T):T
+Closure<A>(A): Closure<B>(B): (A|B)    prints as Closure[impure]<T2>(T2):Closure[impure]<T>(T):(T|T2)
+```
+
+A closure literal that declares `@template` has a generic type:
+
+```php
+<?php
+$id =
+    /**
+     * @template T
+     * @param T $x
+     * @return T
+     */
+    fn(mixed $x): mixed => $x; // Closure[pure]<T>(T):T
+
+takes($id); // no issue
+```
+
+### Limitations
+
+These cases are not supported yet.
+
+A first-class callable of a generic function has the function's templates replaced by their bounds:
+
+```php
+<?php
+/**
+ * @template T
+ * @param T $x
+ * @return T
+ */
+function id(mixed $x): mixed { return $x; }
+
+/**
+ * @template T of int
+ * @param T $x
+ * @return T
+ */
+function intId(int $x): int { return $x; }
+
+/** @param Closure<T of int>(T): T $f */
+function takesBounded(Closure $f): void {}
+
+takes(id(...));           // no issue: id(...) is Closure(mixed): mixed
+takesBounded(intId(...)); // InvalidArgument: intId(...) is Closure(int): int
+```
+
+Conditional types, `T[K]` and `properties-of<T>` can't use the template of a callable type:
+
+```php
+<?php
+/** @param Closure<T>(T): (T is int ? string : bool) $f */
+function conditional(Closure $f): void {} // InvalidDocblock
+
+/** @param Closure<T of array, K of key-of<T>>(T, K): T[K] $f */
+function indexed(Closure $f): void {} // InvalidDocblock
+
+/** @param Closure<T of object>(T): properties-of<T> $f */
+function properties(Closure $f): void {} // InvalidDocblock
+```
+
+An untyped closure literal gets no parameter types from an expected generic callable:
+
+```php
+<?php
+takesInt(fn($x) => $x); // no issue: $x is int
+takes(fn($x) => $x);    // MissingClosureParamType: $x is mixed
+```
+
+A templated function that takes `callable(A): B` infers `B` from the bound of a generic callback's template:
+
+```php
+<?php
+/**
+ * @template A
+ * @template B
+ * @param callable(A): B $f
+ * @param list<A> $xs
+ * @return list<B>
+ */
+function map(callable $f, array $xs): array { return array_map($f, $xs); }
+
+/** @param Closure<T>(T): T $id */
+function mapBoth(Closure $id): void {
+    map($id, [1, 2]);       // list<mixed>
+    array_map($id, [1, 2]); // list{1|2, 1|2}
+}
+```
+
 ## Pure callables
 
 A callable type carries the capabilities (see [the purity model](../purity_model.md#capabilities))

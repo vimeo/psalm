@@ -6,6 +6,7 @@ namespace Psalm\Type\Atomic;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -33,14 +34,15 @@ final class TTemplateValueOf extends Atomic
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return 'value-of<' . $this->param_name . '>';
+        return 'value-of<' . CallableTemplates::getPrintedName($this->param_name, $this->defining_class) . '>';
     }
 
     #[Override]
     public function getId(bool $exact = true): string
     {
-        if (!$exact) {
-            return 'value-of<' . $this->param_name . '>';
+        // a template of a callable type is declared by the callable it is in, which prints it
+        if (!$exact || CallableTemplates::isCallableTemplateOwner($this->defining_class)) {
+            return 'value-of<' . CallableTemplates::getPrintedName($this->param_name, $this->defining_class) . '>';
         }
 
         return 'value-of<' . $this->as->getId($exact) . '>';
@@ -56,7 +58,7 @@ final class TTemplateValueOf extends Atomic
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        return 'value-of<' . $this->param_name . '>';
+        return 'value-of<' . CallableTemplates::getPrintedName($this->param_name, $this->defining_class) . '>';
     }
 
     /**

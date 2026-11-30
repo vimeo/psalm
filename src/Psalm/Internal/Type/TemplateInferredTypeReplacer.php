@@ -14,6 +14,7 @@ use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
@@ -39,6 +40,7 @@ use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -117,7 +119,7 @@ final class TemplateInferredTypeReplacer
                 $atomic_type = self::expandStaticOfCall($codebase, $atomic_type, $template_result);
             }
 
-            $atomic_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+            $atomic_type = self::replaceInAtomic($atomic_type, $template_result, $codebase);
 
             if ($atomic_type instanceof TTemplateParam) {
                 $template_type = self::replaceTemplateParam(
@@ -265,6 +267,53 @@ final class TemplateInferredTypeReplacer
                 $codebase,
             )->getAtomicTypes(),
         )->freeze();
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceInAtomic(
+        Atomic $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): Atomic {
+        $atomic_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+
+        // the bounds and defaults of the templates a callable declares may use templates of the scope
+        if (($atomic_type instanceof TCallable || $atomic_type instanceof TClosure)
+            && $atomic_type->templates !== null
+        ) {
+            $atomic_type = $atomic_type->setTemplates(
+                self::replaceCallableTemplates($atomic_type->templates, $template_result, $codebase),
+            );
+        }
+
+        return $atomic_type;
+    }
+
+    /**
+     * @param non-empty-list<CallableTemplateParam> $templates
+     * @return non-empty-list<CallableTemplateParam>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceCallableTemplates(
+        array $templates,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): array {
+        $replaced_templates = [];
+        $replaced = false;
+
+        foreach ($templates as $template) {
+            $replaced_template = $template->replace(
+                self::replace($template->as, $template_result, $codebase),
+                $template->default ? self::replace($template->default, $template_result, $codebase) : null,
+            );
+            $replaced = $replaced || $replaced_template !== $template;
+            $replaced_templates[] = $replaced_template;
+        }
+
+        return $replaced ? $replaced_templates : $templates;
     }
 
     /**

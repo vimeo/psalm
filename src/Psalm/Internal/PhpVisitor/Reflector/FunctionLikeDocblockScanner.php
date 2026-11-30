@@ -327,7 +327,8 @@ final class FunctionLikeDocblockScanner
         $class_template_types = $classlike_storage ? ($classlike_storage->template_types ?: []) : [];
 
         if ($docblock_info->templates) {
-            $function_template_types = self::handleTemplates(
+            // a closure declaring templates still sees those of the function-like it is in
+            $function_template_types = array_merge($existing_function_template_types, self::handleTemplates(
                 $storage,
                 $docblock_info,
                 $aliases,
@@ -339,7 +340,7 @@ final class FunctionLikeDocblockScanner
                 $codebase,
                 $file_storage,
                 $classlike_storage,
-            );
+            ));
 
             foreach ($docblock_info->purity_templates as $purity_template) {
                 foreach ($storage->template_types[$purity_template] ?? [] as $bound) {

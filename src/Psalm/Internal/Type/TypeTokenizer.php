@@ -193,7 +193,8 @@ final class TypeTokenizer
                     $type_tokens[++$rtc] = ['', $i];
                 }
             } elseif ($was_space
-                && in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '])
+                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '])
+                    || ($char === 's' && substr($string_type, $i, 6) === 'super '))
             ) {
                 [$keyword, $keyword_end] = self::readKeyword($string_type, $i);
                 $type_tokens[++$rtc] = [$keyword, $i - 1];
@@ -385,14 +386,15 @@ final class TypeTokenizer
     }
 
     /**
-     * Reads the `as`, `is`, `is not` or `of` keyword starting at $i.
+     * Reads the `as`, `is`, `is not`, `of` or `super` keyword starting at $i.
      *
      * @return array{string, int} the keyword, and the offset of its last character
      * @psalm-pure
      */
     private static function readKeyword(string $string_type, int $i): array
     {
-        $keyword = substr($string_type, $i, 2);
+        // `super` bounds a template of a callable type: `callable<T super int>(T): T`
+        $keyword = substr($string_type, $i, 5) === 'super' ? 'super' : substr($string_type, $i, 2);
 
         if ($keyword === 'is') {
             $j = $i + 2;
@@ -406,7 +408,7 @@ final class TypeTokenizer
             }
         }
 
-        return [$keyword, $i + 1];
+        return [$keyword, $i + strlen($keyword) - 1];
     }
 
     /**
@@ -450,6 +452,9 @@ final class TypeTokenizer
         // for each open `<`, whether it starts the arguments of an `int-mask` or `int-mask-of`
         $opens_int_mask = [];
 
+        // how far the tokens were searched for a `<` opening the templates of a callable type, and those found
+        $callable_binders = [1, []];
+
         for ($i = 0, $l = count($type_tokens); $i < $l; ++$i) {
             $string_type_token = $type_tokens[$i];
 
@@ -466,7 +471,9 @@ final class TypeTokenizer
                     'is not', 'covariant', 'contravariant',
                 ],
                 true,
-            ) || ($string_type_token[0] === 'of' && self::isTemplateBoundOf($type_tokens, $i))) {
+            ) || (($string_type_token[0] === 'of' || $string_type_token[0] === 'super')
+                && self::isTemplateBoundOf($type_tokens, $i))
+            ) {
                 continue;
             }
 
@@ -571,11 +578,11 @@ final class TypeTokenizer
                 continue;
             }
 
-            // `Closure[purity]`, like `Closure(...)`, is the built-in type
+            // `Closure[purity]` and `Closure<T>(...)`, like `Closure(...)`, are the built-in type
             if (($string_type_token[0] === 'Closure' || $string_type_token[0] === '\\Closure')
                 && isset($type_tokens[$i + 2])
-                && $type_tokens[$i + 1][0] === '['
-                && $type_tokens[$i + 2][0] !== ']'
+                && ($type_tokens[$i + 1][0] === '<'
+                    || ($type_tokens[$i + 1][0] === '[' && $type_tokens[$i + 2][0] !== ']'))
             ) {
                 continue;
             }
@@ -606,14 +613,14 @@ final class TypeTokenizer
             $type_tokens[$i][2] = $string_type_token[0];
 
             if (isset($type_aliases[$string_type_token[0]])) {
-                $type_alias = $type_aliases[$string_type_token[0]];
+                [$replacement_tokens, $callable_binders] = self::getAliasTokens(
+                    $type_tokens,
+                    $i,
+                    $type_aliases[$string_type_token[0]],
+                    $callable_binders,
+                );
 
-                if ($type_alias instanceof InlineTypeAlias) {
-                    $replacement_tokens = $type_alias->replacement_tokens;
-
-                    array_unshift($replacement_tokens, ['(', $i]);
-                    $replacement_tokens[] = [')', $i];
-
+                if ($replacement_tokens !== null) {
                     $diff = count($replacement_tokens) - 1;
 
                     array_splice($type_tokens, $i, 1, $replacement_tokens);
@@ -634,14 +641,206 @@ final class TypeTokenizer
     }
 
     /**
-     * Whether the token at `$i` is the `of` of a template bound (`<T of Foo`, `, T of Foo`), where ParseTreeCreator
-     * reads it as a keyword; elsewhere it is a class name
+     * The tokens the inline type alias at `$i` stands for, in brackets that give the name of the alias: its type is
+     * written where the alias is defined. Null for another alias, or where the name is a template of a callable type.
+     *
+     * The tokens before `$i` stay as they are from here on, so the `<` that open the templates of a callable type
+     * (`Closure<T>(T): T`) are searched for once: `$callable_binders` is how far, and those found.
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array{int, list<int>} $callable_binders
+     * @return array{list<array{0: string, 1: int, 2?: string}>|null, array{int, list<int>}}
+     * @psalm-pure
+     */
+    private static function getAliasTokens(
+        array $type_tokens,
+        int $i,
+        TypeAlias $type_alias,
+        array $callable_binders,
+    ): array {
+        if (!$type_alias instanceof InlineTypeAlias) {
+            return [null, $callable_binders];
+        }
+
+        [$next, $binders] = $callable_binders;
+
+        for (; $next < $i; ++$next) {
+            if ($type_tokens[$next][0] === '<' && self::endsCallableKeyword($type_tokens, $next - 1)) {
+                $binders[] = $next;
+            }
+        }
+
+        $name = $type_tokens[$i][0];
+
+        if ($binders !== [] && self::isCallableTemplateName($type_tokens, $i, $name, $binders)) {
+            return [null, [$next, $binders]];
+        }
+
+        $replacement_tokens = $type_alias->replacement_tokens;
+        array_unshift($replacement_tokens, ['(', $i, $name]);
+        $replacement_tokens[] = [')', $i];
+
+        return [$replacement_tokens, [$next, $binders]];
+    }
+
+    /**
+     * Whether the name at `$i` is a template that a callable type it is in declares, as `T` in `Closure<T>(T): T`,
+     * or the declaration itself: an alias of the name doesn't apply there. A template is in scope after its
+     * declaration, so its own bound and default may use the alias.
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param non-empty-list<int> $callable_binders the `<` before `$i` that open the templates of a callable type
+     * @psalm-pure
+     */
+    private static function isCallableTemplateName(
+        array $type_tokens,
+        int $i,
+        string $name,
+        array $callable_binders,
+    ): bool {
+        foreach ($callable_binders as $binder) {
+            $scope = self::getCallableTemplateScope($type_tokens, $binder, $name);
+
+            if ($scope !== null && ($i === $scope[0] || ($i > $scope[1] && $i < $scope[2]))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the token at `$j` ends a callable keyword with its purity, as `Closure`, `pure-callable` or
+     * `Closure[pure]`
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @psalm-pure
+     */
+    private static function endsCallableKeyword(array $type_tokens, int $j): bool
+    {
+        if ($type_tokens[$j][0] === ']') {
+            for ($depth = 0; $j >= 0; $j--) {
+                if ($type_tokens[$j][0] === ']') {
+                    $depth++;
+                } elseif ($type_tokens[$j][0] === '[' && --$depth === 0) {
+                    break;
+                }
+            }
+
+            $j--;
+        }
+
+        return $j >= 0 && isset(ParseTreeCreator::CALLABLE_KEYWORDS[$type_tokens[$j][0]]);
+    }
+
+    /**
+     * Where the template `$name` that the callable type of the template list opening at `$binder` declares is: the
+     * offset of its declaration, of the end of the declaration (its bound and default are out of its scope), and of
+     * the end of its scope, after the return type. Null if the callable declares no such template.
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @return array{int, int, int}|null
+     * @psalm-pure
+     */
+    private static function getCallableTemplateScope(array $type_tokens, int $binder, string $name): ?array
+    {
+        $declaration = null;
+        $declaration_end = null;
+        $expects_name = true;
+        $depth = 0;
+        $l = count($type_tokens);
+
+        // the declarations, `<T of Bound = Default, ...>`
+        for ($j = $binder + 1; $j < $l; $j++) {
+            $token = $type_tokens[$j][0];
+
+            if ($token === ' ') {
+                continue;
+            }
+
+            if ($depth === 0 && ($token === '>' || $token === ',')) {
+                if ($declaration !== null) {
+                    $declaration_end ??= $j;
+                }
+
+                if ($token === '>') {
+                    break;
+                }
+
+                $expects_name = true;
+
+                continue;
+            }
+
+            if ($expects_name) {
+                if ($token === $name && $declaration === null) {
+                    $declaration = $j;
+                }
+
+                $expects_name = false;
+            }
+
+            if ($token === '<' || $token === '(' || $token === '[' || $token === '{') {
+                $depth++;
+            } elseif ($token === '>' || $token === ')' || $token === ']' || $token === '}') {
+                $depth--;
+            }
+        }
+
+        if ($declaration === null || $declaration_end === null || ($type_tokens[$j + 1][0] ?? null) !== '(') {
+            return null;
+        }
+
+        // the parameters, then the return type up to what closes the type the callable is in
+        $in_return_type = false;
+
+        for ($j++; $j < $l; $j++) {
+            $token = $type_tokens[$j][0];
+
+            if ($token === '<' || $token === '(' || $token === '[' || $token === '{') {
+                $depth++;
+            } elseif ($token === '>' || $token === ')' || $token === ']' || $token === '}') {
+                $depth--;
+
+                if ($depth < 0) {
+                    return [$declaration, $declaration_end, $j];
+                }
+
+                if ($depth === 0 && !$in_return_type && $token === ')') {
+                    if (($type_tokens[$j + 1][0] ?? null) !== ':') {
+                        return [$declaration, $declaration_end, $j + 1];
+                    }
+
+                    $in_return_type = true;
+                }
+            } elseif ($depth === 0
+                && $in_return_type
+                // the return type ends before a union or an intersection with it, as ParseTreeCreator reads it
+                && ($token === ',' || $token === '|' || $token === '&')
+            ) {
+                return [$declaration, $declaration_end, $j];
+            }
+        }
+
+        return [$declaration, $declaration_end, $l];
+    }
+
+    /**
+     * Whether the token at `$i` is the `of` of a template bound (`<T of Foo`, `, T of Foo`), or the `super` of the
+     * bound of a template of a callable type (`callable<T super Foo>`, which follows a name or a closing bracket,
+     * where no type can start), where ParseTreeCreator reads it as a keyword; elsewhere it is a class name
      *
      * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isTemplateBoundOf(array $type_tokens, int $i): bool
     {
+        if ($type_tokens[$i][0] === 'super') {
+            return $i > 0
+                && isset($type_tokens[$i + 1])
+                && preg_match('/^[a-zA-Z0-9_\\\\>)}\]]/', $type_tokens[$i - 1][0]) === 1;
+        }
+
         return $type_tokens[$i][0] === 'of'
             && $i > 1
             && ($type_tokens[$i - 2][0] === '<' || $type_tokens[$i - 2][0] === ',')

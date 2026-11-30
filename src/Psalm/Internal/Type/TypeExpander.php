@@ -419,7 +419,10 @@ final class TypeExpander
                     $return_type->from_docblock,
                 );
             }
-        } elseif ($return_type instanceof TTemplateParam) {
+        } elseif ($return_type instanceof TTemplateParam
+            // a template a callable type declares is no type of its own until the callable is called
+            && !CallableTemplates::isSlotOwner($return_type->defining_class)
+        ) {
             $new_as_type = self::expandUnion(
                 $codebase,
                 $return_type->as,
@@ -1019,6 +1022,45 @@ final class TypeExpander
                     $expand_templates,
                     $throw_on_unresolvable_constant,
                 ));
+            }
+
+            $templates = $return_type->templates;
+            if ($templates) {
+                foreach ($templates as &$template) {
+                    $template = $template->replace(
+                        self::expandUnion(
+                            $codebase,
+                            $template->as,
+                            $self_class,
+                            $static_class_type,
+                            $parent_class,
+                            $evaluate_class_constants,
+                            $evaluate_conditional_types,
+                            $final,
+                            $expand_generic,
+                            $expand_templates,
+                            $throw_on_unresolvable_constant,
+                        ),
+                        $template->default
+                            ? self::expandUnion(
+                                $codebase,
+                                $template->default,
+                                $self_class,
+                                $static_class_type,
+                                $parent_class,
+                                $evaluate_class_constants,
+                                $evaluate_conditional_types,
+                                $final,
+                                $expand_generic,
+                                $expand_templates,
+                                $throw_on_unresolvable_constant,
+                            )
+                            : null,
+                    );
+                }
+                unset($template);
+
+                $return_type = $return_type->setTemplates($templates);
             }
         }
 

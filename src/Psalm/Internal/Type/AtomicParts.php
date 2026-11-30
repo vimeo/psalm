@@ -70,7 +70,15 @@ final class AtomicParts
             if ($other instanceof TNamedObject) {
                 // a Closure of the signature of the callable
                 return $other->value === 'Closure'
-                    ? [new TClosure($type->params, $type->return_type, $type->purity, [], [], $from_docblock)]
+                    ? [new TClosure(
+                        $type->params,
+                        $type->return_type,
+                        $type->purity,
+                        [],
+                        [],
+                        $from_docblock,
+                        templates: $type->templates,
+                    )]
                     : null;
             }
 
