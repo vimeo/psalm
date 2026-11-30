@@ -321,7 +321,7 @@ final class TypeTokenizer
                     continue;
                 }
 
-                if ($i + 2 > $c || $chars[$i + 1] !== '.' || $chars[$i + 2] !== '.') {
+                if ($i + 2 >= $c || $chars[$i + 1] !== '.' || $chars[$i + 2] !== '.') {
                     throw new TypeParseTreeException('Unexpected token ' . $char);
                 }
 
