@@ -3463,7 +3463,7 @@ final class ArgumentsAnalyzer
         }
 
         return (TaintKind::INPUT_REDIRECT | TaintKind::INPUT_URL_COMPONENT | TaintKind::INPUT_URL_PATH)
-            & ~ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($urls);
+            & ~ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($urls, true);
     }
 
     /**
