@@ -142,7 +142,7 @@ final class DynamicPropertyTaints
                     '__get',
                     [new VirtualArg($name)],
                     $context,
-                )->parent_nodes ?? [];
+                )?->parent_nodes ?? [];
             }
         }
 
@@ -305,6 +305,8 @@ final class DynamicPropertyTaints
     /**
      * The class of an object, null for one whose properties it holds itself as an array does, whatever its class: a
      * stdClass, or an object of a class that isn't known
+     *
+     * @psalm-capabilities read-props
      */
     private static function getClassStorage(
         StatementsAnalyzer $statements_analyzer,

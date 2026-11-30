@@ -375,7 +375,7 @@ final class ArrayAssignmentAnalyzer
                         $root_array_expr->name,
                         $object_type,
                         null,
-                        $root_type->setParentNodes([$array_node->id => $array_node]),
+                        $root_type->addParentNodes([$array_node->id => $array_node]),
                         $context,
                     );
                 }
