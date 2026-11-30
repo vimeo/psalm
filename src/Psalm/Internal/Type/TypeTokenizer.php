@@ -14,6 +14,7 @@ use function array_slice;
 use function array_splice;
 use function array_unshift;
 use function count;
+use function ctype_digit;
 use function end;
 use function implode;
 use function in_array;
@@ -473,7 +474,7 @@ final class TypeTokenizer
                     'is not', 'covariant', 'contravariant',
                 ],
                 true,
-            ) || self::isTemplateBoundOf($type_tokens, $i)) {
+            ) || ($string_type_token[0] === 'of' && self::isTemplateBoundOf($type_tokens, $i))) {
                 continue;
             }
 
@@ -489,7 +490,7 @@ final class TypeTokenizer
 
             if ($string_type_token[0][0] === '"'
                 || $string_type_token[0][0] === '\''
-                || preg_match('/[0-9]/', $string_type_token[0][0])
+                || ctype_digit($string_type_token[0][0])
             ) {
                 continue;
             }
@@ -522,8 +523,14 @@ final class TypeTokenizer
                 ? self::fixScalarTerms($string_type_token[0])
                 : $string_type_token[0];
 
-            $type_tokens[$i][0] = $fixed_token;
-            $string_type_token[0] = $fixed_token;
+            // A write copies the memoized token and the list holding it.
+            if ($fixed_token !== $type_tokens[$i][0]) {
+                $type_tokens[$i][0] = $fixed_token;
+            }
+
+            if ($fixed_token !== $string_type_token[0]) {
+                $string_type_token[0] = $fixed_token;
+            }
 
             if ($string_type_token[0] === 'self' && $self_fqcln) {
                 $type_tokens[$i][0] = $self_fqcln;
