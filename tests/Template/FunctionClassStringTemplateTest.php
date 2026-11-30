@@ -49,6 +49,21 @@ final class FunctionClassStringTemplateTest extends TestCase
                         takesAny(get_class($x));
                     }',
             ],
+            'getClassNotIdenticalToATemplateClassStringNarrowsAfterTheEarlyReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $t
+                     * @return T
+                     */
+                    function cast(object $o, string $t): object {
+                        if (get_class($o) !== $t) {
+                            throw new InvalidArgumentException();
+                        }
+
+                        return $o;
+                    }',
+            ],
             'templateBoundFromGetClassOfAnObjectOfAKnownClass' => [
                 'code' => '<?php
                     /**
