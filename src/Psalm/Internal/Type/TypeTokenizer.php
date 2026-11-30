@@ -14,7 +14,6 @@ use function array_slice;
 use function array_splice;
 use function array_unshift;
 use function count;
-use function ctype_digit;
 use function end;
 use function implode;
 use function in_array;
@@ -490,7 +489,7 @@ final class TypeTokenizer
 
             if ($string_type_token[0][0] === '"'
                 || $string_type_token[0][0] === '\''
-                || ctype_digit($string_type_token[0][0])
+                || str_contains('0123456789', $string_type_token[0][0])
             ) {
                 continue;
             }
