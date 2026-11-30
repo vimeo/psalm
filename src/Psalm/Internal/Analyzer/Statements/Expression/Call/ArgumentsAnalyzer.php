@@ -332,7 +332,8 @@ final class ArgumentsAnalyzer
             $toggled_class_exists = false;
 
             if (in_array($method_id, ['class_exists', 'interface_exists', 'enum_exists', 'trait_exists'], true)
-                && $argument_offset === 0
+                && $param !== null
+                && $param === ($function_params[0] ?? null)
                 && !$context->inside_class_exists
             ) {
                 $context->inside_class_exists = true;
@@ -2458,6 +2459,50 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * The arguments of a call to a function of the call map by the offset of their parameter, so that code reading
+     * them by position also finds named arguments given in another order
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return array<int, PhpParser\Node\Arg>
+     */
+    public static function getCallMapArgs(string $function_id, array $args): array
+    {
+        if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
+            return $args;
+        }
+
+        $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
+
+        return $callables !== null && $callables[0]->params !== null
+            ? self::getArgsByParam($args, $callables[0]->params)
+            : $args;
+    }
+
+    /**
+     * The arguments by the offset of the parameter each one is given to, by position or by name. A variadic parameter
+     * gets its first argument only.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<int, PhpParser\Node\Arg>
+     * @psalm-mutation-free
+     */
+    public static function getArgsByParam(array $args, array $function_params): array
+    {
+        $args_by_param = [];
+
+        foreach ($function_params as $offset => $param) {
+            $arg = self::getArgForParam($args, $function_params, $param->name);
+
+            if ($arg !== null) {
+                $args_by_param[$offset] = $arg;
+            }
+        }
+
+        return $args_by_param;
+    }
+
+    /**
      * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter> $function_params
      * @psalm-mutation-free
@@ -3376,7 +3421,7 @@ final class ArgumentsAnalyzer
 
         if ($param_offset === 0
             && strtolower($function_id) === 'extract'
-            && NamedFunctionCallHandler::getExtractedArray($statements_analyzer, $args)
+            && NamedFunctionCallHandler::getExtractedArray($statements_analyzer, $args, $function_params)
         ) {
             return $sinks & ~TaintKind::INPUT_EXTRACT;
         }

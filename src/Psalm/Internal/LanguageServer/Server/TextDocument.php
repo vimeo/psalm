@@ -165,6 +165,7 @@ final class TextDocument
         $file_path = $this->server->uriToPath($textDocument->uri);
 
         $this->codebase->file_provider->closeFile($file_path);
+        $this->server->cancelPendingAnalysis($file_path);
         $this->server->client->textDocument->publishDiagnostics($textDocument->uri, []);
     }
 
@@ -195,6 +196,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
@@ -250,6 +253,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
@@ -309,6 +314,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $completion_data = $this->codebase->getCompletionDataAtPosition($file_path, $position);
@@ -375,6 +382,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $argument_location = $this->codebase->getFunctionArgumentAtPosition($file_path, $position);
