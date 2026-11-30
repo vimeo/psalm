@@ -131,13 +131,17 @@ final class TextDocument
             throw new UnexpectedValueException('Not expecting partial diff');
         }
 
+        $this->codebase->addTemporaryFileChanges($file_path, $new_content, $textDocument->version);
+
         if ($this->project_analyzer->onchange_line_limit !== null) {
             if (substr_count($new_content, "\n") > $this->project_analyzer->onchange_line_limit) {
+                // analysed with the other open documents when one is saved
+                $this->server->trackDocumentVersion($file_path, $textDocument->version);
+
                 return;
             }
         }
 
-        $this->codebase->addTemporaryFileChanges($file_path, $new_content, $textDocument->version);
         $this->server->queueChangeFileAnalysis($file_path, $textDocument->uri, $textDocument->version);
     }
 
@@ -165,7 +169,7 @@ final class TextDocument
         $file_path = $this->server->uriToPath($textDocument->uri);
 
         $this->codebase->file_provider->closeFile($file_path);
-        $this->server->client->textDocument->publishDiagnostics($textDocument->uri, []);
+        $this->server->closeDocument($file_path, $textDocument->uri);
     }
 
     /**

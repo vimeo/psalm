@@ -28,11 +28,12 @@ final class TextDocument
      * Diagnostics notification are sent from the server to the client to signal results of validation runs.
      *
      * @param Diagnostic[] $diagnostics
+     * @return bool whether the client was sent them
      */
-    public function publishDiagnostics(string $uri, array $diagnostics, ?int $version = null): void
+    public function publishDiagnostics(string $uri, array $diagnostics, ?int $version = null): bool
     {
         if (!$this->server->client->clientConfiguration->provideDiagnostics) {
-            return;
+            return false;
         }
 
         $this->server->logDebug("textDocument/publishDiagnostics");
@@ -42,5 +43,7 @@ final class TextDocument
             'diagnostics' => $diagnostics,
             'version' => $version,
         ]);
+
+        return true;
     }
 }
