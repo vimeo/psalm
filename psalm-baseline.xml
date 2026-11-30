@@ -480,15 +480,6 @@
       <code><![CDATA[$count_expr->getArgs()[0]]]></code>
       <code><![CDATA[$count_expr->getArgs()[0]]]></code>
       <code><![CDATA[$counted_expr->getArgs()[0]]]></code>
-      <code><![CDATA[$expr->getArgs()[0]]]></code>
-      <code><![CDATA[$expr->getArgs()[0]]]></code>
-      <code><![CDATA[$expr->getArgs()[0]]]></code>
-      <code><![CDATA[$expr->getArgs()[0]]]></code>
-      <code><![CDATA[$expr->getArgs()[0]]]></code>
-      <code><![CDATA[$expr->getArgs()[0]]]></code>
-      <code><![CDATA[$expr->getArgs()[0]]]></code>
-      <code><![CDATA[$expr->getArgs()[1]]]></code>
-      <code><![CDATA[$expr->getArgs()[1]]]></code>
       <code><![CDATA[$get_debug_type_expr->getArgs()[0]]]></code>
       <code><![CDATA[$gettype_expr->getArgs()[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
@@ -1637,10 +1628,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/ExpressionScanner.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$node->getArgs()[0]]]></code>
-      <code><![CDATA[$node->getArgs()[1]]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$skip_if_descendants]]></code>
       <code><![CDATA[!$skip_if_descendants]]></code>
