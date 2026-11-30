@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use AssertionError;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -18,6 +19,7 @@ use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
@@ -243,10 +245,37 @@ final class TaintTest extends TestCase
 
         for ($i = 0; $i < TaintKind::BUILTIN_TAINT_COUNT; $i++) {
             $current = 1 << $i;
+            // the shadows are internal: no annotation, plugin or issue names them
+            if ((TaintShadows::ALL & $current) !== 0) {
+                continue;
+            }
+
             if (!isset($constants[$current])) {
                 $this->fail('TaintKind is missing value for bit ' . $i);
             }
         }
+    }
+
+    public function testShadowsOfTaintsHaveNoName(): void
+    {
+        foreach (TaintKind::TAINT_NAMES as $name => $taints) {
+            $this->assertSame(0, $taints & TaintShadows::ALL, $name);
+        }
+
+        $codebase = $this->project_analyzer->getCodebase();
+        foreach (['ssrf', 'file', 'url_path', 'redirect'] as $name) {
+            $taint = $codebase->getOrRegisterTaint($name);
+            $complement = $codebase->getOrRegisterTaint('~' . $name);
+            $this->assertSame(0, $complement & ($taint | TaintShadows::of($taint)), $name);
+            $this->assertSame(
+                TaintShadows::ALL & ~TaintShadows::of($taint),
+                $complement & TaintShadows::ALL,
+                $name,
+            );
+        }
+
+        $this->expectException(AssertionError::class);
+        $codebase->registerTaintAlias('shadow', TaintKind::SHADOW_SSRF);
     }
     private function trackUnusedVariables(): void
     {
@@ -4605,6 +4634,32 @@ final class TaintTest extends TestCase
                     request("/v3/clusters/" . $value);
                     request("/topics/{$value}/partitions");
                     request(sprintf("/consumers/%s/instances/%s", $value, $value));',
+            ],
+            'dontTaintAValueAfterAUrlStartThatStaysThere' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    function same(string $url): string {
+                        return $url;
+                    }
+
+                    $value = (string) $_GET["value"];
+                    redirectTo("https://example.com/" . $value);
+                    redirectTo("/account?tab=" . rawurlencode($value));
+                    redirectTo(same("https://example.com/" . $value));
+                    redirectTo(strtolower("https://example.com/" . $value));
+                    redirectTo(trim("https://example.com/" . $value));
+                    fetch("https://example.com/" . $value);
+                    fetch(same("https://example.com/" . $value));
+                    fetch(rtrim("https://example.com/" . $value, "/"));
+                    fetch("https://example.com" . "/{$value}");
+                    fetch("https://example.com/" . ("/items/" . $value));
+                    $url = "https://example.com/" . $value;
+                    fetch($url);',
             ],
             'dontTaintUrlPathInTheQueryOrTheFragmentOfAUrl' => [
                 'code' => '<?php // --taint-analysis
@@ -15439,6 +15494,34 @@ final class TaintTest extends TestCase
             'taintSsrfInTheHostOfAFormattedUrl' => [
                 'code' => '<?php // --taint-analysis
                     file_get_contents(sprintf("https://%s/items", (string) $_GET["value"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAPathFromTheRootWithTextBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $value = (string) $_GET["value"];
+                    // Config::$base may be `php://filter/read=`: the value can add `/resource=` and any URL
+                    fetch(Config::$base . "/items/{$value}");',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartWithTextBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $value = (string) $_GET["value"];
+                    $url = "https://example.com/" . $value;
+                    fetch(Config::$base . $url);',
                 'error_message' => 'TaintedSSRF',
             ],
             'taintHtmlAfterTheStartOfAUrl' => [

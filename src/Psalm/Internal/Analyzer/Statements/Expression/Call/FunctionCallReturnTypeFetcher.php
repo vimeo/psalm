@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -1829,6 +1830,8 @@ final class FunctionCallReturnTypeFetcher
                 ? self::getSprintfFormatArg($args)
                 : null;
 
+            $position_removed_taints = 0;
+
             if ($format_arg) {
                 $prefixes = [];
 
@@ -1838,7 +1841,7 @@ final class FunctionCallReturnTypeFetcher
                     $prefixes[] = str_replace('%%', '%', $matches[0] ?? '');
                 }
 
-                $removed_taints |= ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($prefixes);
+                $position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($prefixes);
             }
 
             $format_type = $format_arg ? $statements_analyzer->node_data->getType($format_arg->value) : null;
@@ -1888,6 +1891,7 @@ final class FunctionCallReturnTypeFetcher
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
                 $arg_removed_taints,
+                $position_removed_taints,
             );
         }
 
@@ -2072,9 +2076,22 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The builtins putting text before some of the strings given to them, without cutting them
+     */
+    private const TEXT_PREPENDING_FLOWS = [
+        'implode' => true,
+        'join' => true,
+        'sprintf' => true,
+        'str_repeat' => true,
+        'vsprintf' => true,
+    ];
+
+    /**
      * @param array<int, PhpParser\Node\Arg> $args
      * @param int $input_taints the taints of user input (see Codebase::getInputTaints())
      * @param array<int, int> $arg_removed_taints the taints removed from the flows of some of $args only, by index
+     * @param int $position_removed_taints the taints the place of the values in the string returned removes from all
+     *   of them (see TaintShadows)
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function taintUsingFlows(
@@ -2088,6 +2105,7 @@ final class FunctionCallReturnTypeFetcher
         int $removed_taints,
         int $added_taints = 0,
         array $arg_removed_taints = [],
+        int $position_removed_taints = 0,
     ): void {
         foreach ($function_storage->return_source_params as $i => $path_type) {
             $arg_indices = self::callableArgIndices($function_storage->params, $args, $i);
@@ -2111,6 +2129,8 @@ final class FunctionCallReturnTypeFetcher
                     $removed_taints,
                     $added_taints,
                     $arg_removed_taints[$arg_index] ?? 0,
+                    $position_removed_taints,
+                    isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : 0,
                 );
             }
         }
@@ -2170,6 +2190,8 @@ final class FunctionCallReturnTypeFetcher
         int $removed_taints,
         int $added_taints = 0,
         int $arg_removed_taints = 0,
+        int $position_removed_taints = 0,
+        int $restored_taints = 0,
     ): void {
         $param_name = $function_storage->params[$param_offset]->name;
         $path_removed_taints = isset(self::UNESCAPED_RETURN_FLOWS[$function_id][$param_name])
@@ -2194,6 +2216,8 @@ final class FunctionCallReturnTypeFetcher
             $path_removed_taints
                 | ($function_storage->signature_return_type?->getTaintsToRemove($input_taints) ?? 0)
                 | $arg_removed_taints,
+            $position_removed_taints,
+            $restored_taints,
         );
     }
 
