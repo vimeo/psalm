@@ -2207,7 +2207,6 @@
       <code><![CDATA[expandConditional]]></code>
     </ComplexMethod>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$container_class_storage->template_types]]></code>
       <code><![CDATA[$params]]></code>
       <code><![CDATA[$parent_class]]></code>
       <code><![CDATA[$self_class]]></code>
