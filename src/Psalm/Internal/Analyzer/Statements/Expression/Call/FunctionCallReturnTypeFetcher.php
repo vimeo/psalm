@@ -2080,8 +2080,9 @@ final class FunctionCallReturnTypeFetcher
     /**
      * The builtins returning the strings given to them, or one of them, with the start they had: one changing the case
      * of letters, escaping characters as longer text, removing some at the end, or returning a value of an array or
-     * one of its keys. A value after a literal start fixing the server of a URL is still after it in what they return
-     * (see TaintShadows).
+     * one of its keys, and the constructors of the containers and iterators giving back what they are built from as it
+     * is. A value after a literal start fixing the server of a URL is still after it in what they return (see
+     * TaintShadows).
      */
     private const START_KEEPING_FLOWS = [
         'strtolower' => true,
@@ -2152,6 +2153,21 @@ final class FunctionCallReturnTypeFetcher
         'pos' => true,
         'prev' => true,
         'reset' => true,
+        'arrayiterator::__construct' => true,
+        'arrayobject::__construct' => true,
+        'cachingiterator::__construct' => true,
+        'callbackfilteriterator::__construct' => true,
+        'filteriterator::__construct' => true,
+        'infiniteiterator::__construct' => true,
+        'iteratoriterator::__construct' => true,
+        'limititerator::__construct' => true,
+        'norewinditerator::__construct' => true,
+        'parentiterator::__construct' => true,
+        'recursivearrayiterator::__construct' => true,
+        'recursivecachingiterator::__construct' => true,
+        'recursivecallbackfilteriterator::__construct' => true,
+        'recursivefilteriterator::__construct' => true,
+        'recursiveiteratoriterator::__construct' => true,
     ];
 
     /**
@@ -2309,8 +2325,10 @@ final class FunctionCallReturnTypeFetcher
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
      */
-    private static function getRestoredTaints(string $function_id, array $args): int
+    public static function getRestoredTaints(string $function_id, array $args): int
     {
+        $function_id = strtolower($function_id);
+
         if (isset(self::START_KEEPING_FLOWS[$function_id])
             || (($function_id === 'trim' || $function_id === 'ltrim')
                 && count($args) === 1

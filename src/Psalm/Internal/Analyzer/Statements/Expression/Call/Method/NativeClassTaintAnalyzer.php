@@ -32,7 +32,7 @@ use function strtolower;
  * out of the object a method of a builtin class is called on is described by
  * dictionaries/InternalTaintObjectFlowMap.php, and follows the object as it would an array.
  *
- * @psalm-type ObjectFlow = array{in?: non-empty-array<int, non-empty-string>, out?: non-empty-string, key?: int}
+ * @psalm-type ObjectFlow = array{in?: non-empty-array<int, non-empty-string>, out?: non-empty-string, key?: int, keeps?: true}
  * @internal
  */
 final class NativeClassTaintAnalyzer
@@ -67,6 +67,9 @@ final class NativeClassTaintAnalyzer
 
         $key_offset = $flow['key'] ?? null;
 
+        // what a container gives back as it was put in is still after the start of a URL it was after
+        $restored_taints = isset($flow['keeps']) ? 0 : TaintShadows::ALL;
+
         $arg_types = [];
 
         foreach ($args as $offset => $arg) {
@@ -76,7 +79,16 @@ final class NativeClassTaintAnalyzer
         }
 
         if (isset($flow['in'])) {
-            self::taintObject($statements_analyzer, $graph, $stmt, $context, $arg_types, $flow['in'], $key_offset);
+            self::taintObject(
+                $statements_analyzer,
+                $graph,
+                $stmt,
+                $context,
+                $arg_types,
+                $flow['in'],
+                $key_offset,
+                $restored_taints,
+            );
         }
 
         $object_type = $statements_analyzer->node_data->getType($stmt->var);
@@ -93,12 +105,6 @@ final class NativeClassTaintAnalyzer
         $graph->addNode($output_node);
 
         $output = self::addLiteralKey($flow['out'], $arg_types, $key_offset);
-
-        // An element of a container comes back as it was put in. What a file object reads is a part of what was
-        // written to it: a value after a URL start can be one alone (see TaintShadows).
-        $restored_taints = $flow['out'] === 'arrayvalue-fetch' || $flow['out'] === 'arraykey-fetch'
-            ? 0
-            : TaintShadows::ALL;
 
         foreach ($object_type->parent_nodes as $parent_node) {
             $graph->addPath($parent_node, $output_node, $output, 0, 0, 0, $restored_taints);
@@ -198,6 +204,7 @@ final class NativeClassTaintAnalyzer
         array $arg_types,
         array $inputs,
         ?int $key_offset,
+        int $restored_taints,
     ): void {
         $object_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null, $statements_analyzer);
 
@@ -214,7 +221,7 @@ final class NativeClassTaintAnalyzer
             }
 
             foreach (($arg_types[$offset] ?? null)?->parent_nodes ?? [] as $parent_node) {
-                $graph->addPath($parent_node, $object_node, $path_type);
+                $graph->addPath($parent_node, $object_node, $path_type, 0, 0, 0, $restored_taints);
                 $has_input = true;
             }
         }
