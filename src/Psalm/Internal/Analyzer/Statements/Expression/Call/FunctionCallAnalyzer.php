@@ -3109,7 +3109,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      *
      * @psalm-pure
      */
-    private static function isOnlyObjects(Union $type): bool
+    public static function isOnlyObjects(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TNamedObject && !$atomic instanceof TObject) {

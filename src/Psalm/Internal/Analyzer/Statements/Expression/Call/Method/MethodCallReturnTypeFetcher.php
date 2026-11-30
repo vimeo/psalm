@@ -143,7 +143,7 @@ final class MethodCallReturnTypeFetcher
                     true,
                 );
 
-                // the closure holds the object, whose `$this` its call takes (see taintCallableReturnType())
+                // the closure holds the object, whose `$this` its call takes (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
                 if ($method_storage->specialize_call
                     && !$method_storage->is_static
                     && $statements_analyzer->getTaintFlowGraphWithSuppressed()

@@ -5518,6 +5518,18 @@ final class TaintTest extends TestCase
                     $m = [$o, "name"];
                     echo $m();',
             ],
+            'dontTaintAFirstClassCallableOfATaintSpecializedObjectGivenToACallableSink' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $o = new Loader((string) $_GET["x"]);
+                    register_shutdown_function($o->name(...));',
+                'php_version' => '8.1',
+            ],
             'dontTaintAnObjectBuiltFromAnotherCallsArgument' => [
                 'code' => '<?php // --taint-analysis
                     final class Url {
