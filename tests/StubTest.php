@@ -2565,6 +2565,18 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testStubWithoutConstructorKeepsTheRealConstructorUnknown(): void
+    {
+        $this->analyzeChildOfClassStubbedWithoutConstructor(
+            '<?php
+                namespace App;
+
+                final class MyRequest extends \Vendor\Request {
+                    public string $own;
+                }',
+        );
+    }
+
     public function testConstructorOfStubbedAncestorCalledByItsName(): void
     {
         $this->analyzeChildOfClassStubbedWithoutConstructor(
