@@ -192,6 +192,8 @@ final class LoopAnalyzer
             $loop_scope->vars_at_continues = null;
 
             $statements_analyzer->analyze($stmts, $continue_context);
+            // the conditions and the next pass don't run right after what the body assigned
+            $loop_scope->pass_assigned_types = [];
             self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $loop_parent_context);
 
             // a body that always breaks never gets to the condition
@@ -276,6 +278,8 @@ final class LoopAnalyzer
             $loop_scope->vars_at_continues = null;
 
             $statements_analyzer->analyze($stmts, $continue_context);
+            // the conditions and the next pass don't run right after what the body assigned
+            $loop_scope->pass_assigned_types = [];
 
             self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
 
@@ -563,6 +567,8 @@ final class LoopAnalyzer
                 $loop_scope->vars_at_continues = null;
 
                 $statements_analyzer->analyze($stmts, $continue_context);
+                // the conditions and the next pass don't run right after what the body assigned
+                $loop_scope->pass_assigned_types = [];
 
                 self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
 

@@ -4202,6 +4202,34 @@ final class ForeachTest extends TestCase
                     }
                 PHP,
             ],
+            'arithmeticOnAVariableAssignedInTheSamePassIsExact' => [
+                'code' => '<?php
+                    /** @param 2 $n */
+                    function takesTwo(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $names = ["a", "b", "c"];
+
+                        foreach ($list as $_) {
+                            $i = 0;
+                            echo $names[$i++];
+                            echo $names[$i++];
+                            takesTwo($i);
+
+                            $j = 5;
+                            $j -= 2;
+                            $j--;
+                            takesTwo($j);
+
+                            $k = 1;
+                            $k = $k + 1;
+                            takesTwo($k);
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -5405,6 +5433,51 @@ final class ForeachTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'arithmeticOnAVariableThatMayHoldAnEarlierIterationsValueIsARange' => [
+                'code' => '<?php
+                    /** @param 1 $n */
+                    function takesOne(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list, bool $carry): void {
+                        $previous = 0;
+
+                        foreach ($list as $_) {
+                            $i = 0;
+
+                            if ($carry) {
+                                $i = $previous;
+                            }
+
+                            $i++;
+                            $previous = $i;
+                            takesOne($i);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:38',
+            ],
+            'arithmeticInAnInnerLoopOnAVariableAssignedInTheOuterPassIsARange' => [
+                'code' => '<?php
+                    /** @param 1 $n */
+                    function takesOne(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_) {
+                            $i = 0;
+
+                            while (rand(0, 1)) {
+                                $i++;
+                                takesOne($i);
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:42',
             ],
         ];
     }

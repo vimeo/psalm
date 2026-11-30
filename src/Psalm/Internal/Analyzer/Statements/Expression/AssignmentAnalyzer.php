@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -269,7 +270,16 @@ final class AssignmentAnalyzer
             : [];
 
         if (!$keys) {
-            return self::analyzeAfterTheKeys(
+            $loop_var_id = $context->loop_scope !== null
+                && $assign_var instanceof PhpParser\Node\Expr\Variable
+                && is_string($assign_var->name)
+                ? '$' . $assign_var->name
+                : null;
+            $is_unchanged_by_loop = $loop_var_id !== null
+                && $assign_value !== null
+                && !ArithmeticOpAnalyzer::isChangeableByLoop($assign_value, $context, false);
+
+            $assigned_type = self::analyzeAfterTheKeys(
                 $statements_analyzer,
                 $assign_var,
                 $assign_value,
@@ -279,6 +289,16 @@ final class AssignmentAnalyzer
                 $not_ignored_docblock_var_ids,
                 $assign_expr,
             );
+
+            if ($loop_var_id !== null && $context->loop_scope !== null) {
+                if ($is_unchanged_by_loop && isset($context->vars_in_scope[$loop_var_id])) {
+                    $context->loop_scope->pass_assigned_types[$loop_var_id] = $context->vars_in_scope[$loop_var_id];
+                } else {
+                    unset($context->loop_scope->pass_assigned_types[$loop_var_id]);
+                }
+            }
+
+            return $assigned_type;
         }
 
         $was_in_assignment = $context->inside_assignment;
