@@ -15,6 +15,7 @@ use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\VarDocblockComment;
@@ -259,7 +260,9 @@ final class CommentAnalyzer
                     continue;
                 }
                 try {
-                    $var_comment->removed_taints |= $codebase->getOrRegisterTaint($param);
+                    $var_comment->removed_taints |= TaintFlowGraph::withSecretKeys(
+                        $codebase->getOrRegisterTaint($param),
+                    );
                 } catch (RuntimeException $e) {
                     throw new DocblockParseException($e->getMessage(), 0, $e);
                 }

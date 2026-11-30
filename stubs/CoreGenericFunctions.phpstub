@@ -474,6 +474,9 @@ function sodium_bin2base64(string $string, int $id): string {}
 
 /**
  * @psalm-pure
+ *
+ * @psalm-flow ($string) -> return
+ * @psalm-taint-escape input
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)

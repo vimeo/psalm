@@ -63,9 +63,9 @@ final class Config {
 function check(string $key): void {
     $given = (string) $_GET['hash'];
 
-    hash('sha256', Config::get('salt')) === $given; // TaintedTimingComparison
-    hash('sha256', Config::get('name')) === $given; // no issue
-    hash('sha256', Config::get($key)) === $given;   // TaintedTimingComparison: $key may be 'salt'
+    Config::get('salt') === $given; // TaintedTimingComparison
+    Config::get('name') === $given; // no issue
+    Config::get($key) === $given;   // TaintedTimingComparison: $key may be 'salt'
 }
 ```
 

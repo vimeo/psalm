@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
@@ -500,7 +501,7 @@ final class FunctionLikeDocblockScanner
                 $file_storage->scan_issues,
             );
             if ($t !== null) {
-                $storage->removed_taints |= $t;
+                $storage->removed_taints |= TaintFlowGraph::withSecretKeys($t);
             }
         }
         $invalid_annotations = [

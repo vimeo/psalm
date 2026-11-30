@@ -1680,6 +1680,46 @@ final class ClassLikeNodeScanner
         return null;
     }
 
+    /**
+     * The class constants the value of a constant is made of, as classes and names
+     *
+     * @return list<array{string, string}>
+     */
+    private function getValueConstants(
+        PhpParser\Node\Expr $value,
+        string $fq_classlike_name,
+        ?string $parent_class,
+    ): array {
+        if ($value instanceof PhpParser\Node\Scalar) {
+            return [];
+        }
+
+        $constants = [];
+
+        $fetches = (new PhpParser\NodeFinder())->findInstanceOf([$value], PhpParser\Node\Expr\ClassConstFetch::class);
+
+        foreach ($fetches as $fetch) {
+            if (!$fetch->class instanceof Name
+                || !$fetch->name instanceof Identifier
+                || $fetch->name->toLowerString() === 'class'
+            ) {
+                continue;
+            }
+
+            $class = match ($fetch->class->toLowerString()) {
+                'self', 'static' => $fq_classlike_name,
+                'parent' => $parent_class,
+                default => ClassLikeAnalyzer::getFQCLNFromNameObject($fetch->class, $this->aliases),
+            };
+
+            if ($class !== null) {
+                $constants[] = [$class, $fetch->name->name];
+            }
+        }
+
+        return $constants;
+    }
+
     private function visitClassConstDeclaration(
         PhpParser\Node\Stmt\ClassConst $stmt,
         ClassLikeStorage $storage,
@@ -1881,6 +1921,7 @@ final class ClassLikeNodeScanner
                     $this->codebase->analysis_php_version_id,
                 ),
                 $taint_source_types,
+                $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
             );
 
             if ($this->codebase->analysis_php_version_id >= 8_03_00

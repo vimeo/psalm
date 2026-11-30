@@ -47,8 +47,8 @@ final class TaintKind
     public const USER_SECRET = (1 << 25);
     public const SYSTEM_SECRET = (1 << 26);
     /**
-     * A value an attacker must not be able to guess, such as a random token or a hash of data and a secret salt:
-     * comparing it with user input takes a time that depends on how much of it the input matches
+     * A value an attacker must not be able to guess, such as a random token or a hash of data and a secret key:
+     * comparing it takes a time that depends on how much of it the other value matches
      */
     public const SECRET_KEY = (1 << 27);
 

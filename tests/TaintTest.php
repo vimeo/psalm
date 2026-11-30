@@ -41,6 +41,7 @@ use function array_flip;
 use function array_map;
 use function array_values;
 use function basename;
+use function explode;
 use function getcwd;
 use function implode;
 use function in_array;
@@ -50,6 +51,7 @@ use function ksort;
 use function memory_get_peak_usage;
 use function memory_get_usage;
 use function memory_reset_peak_usage;
+use function preg_match;
 use function range;
 use function sort;
 use function str_repeat;
@@ -2459,10 +2461,10 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * @param list<string> $expected_issues
+     * The taint issues expected are those named by the comments ending the lines of the code
      */
     #[DataProvider('providerTimingComparisons')]
-    public function testTimingComparisons(string $code, array $expected_issues, bool $track_unused_variables): void
+    public function testTimingComparisons(string $code, bool $track_unused_variables): void
     {
         if ($track_unused_variables) {
             $this->trackUnusedVariables();
@@ -2471,249 +2473,412 @@ final class TaintTest extends TestCase
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, $code);
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
         $this->project_analyzer->trackTaintedInputs();
 
         $this->analyzeFile($file_path, new Context(), false);
 
-        $taint_issues = array_values(array_filter(
-            array_map(
-                static fn(IssueData $issue): string => $issue->type . ' on line ' . $issue->line_from,
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-            static fn(string $issue): bool => str_starts_with($issue, 'Tainted'),
-        ));
-        sort($taint_issues);
+        $taint_issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $taint_issues[$issue->line_from][] = $issue->type;
+            }
+        }
+        ksort($taint_issues);
+
+        $expected_issues = [];
+        foreach (explode("\n", $code) as $i => $line) {
+            if (preg_match('~// (Tainted\w+)$~', $line, $matches)) {
+                $expected_issues[$i + 1][] = $matches[1];
+            }
+        }
 
         self::assertSame($expected_issues, $taint_issues);
     }
 
     /**
-     * @return array<string, array{string, list<string>, bool}>
+     * @return array<string, array{string, bool}>
      * @psalm-pure
      */
     public static function providerTimingComparisons(): array
     {
         $cases = [
-            'comparedWithInput' => [
-                '<?php
-                    $token = token();
-                    $given = (string) $_GET["t"];
-                    if ($token === $given) {}
-                    if ($given !== $token) {}
-                    if ($token == $given) {}
-                    if ($given != $token) {}
-                    if (strcmp($token, $given) === 0) {}
-                    if (strcasecmp($given, $token) === 0) {}
-                    if (strncmp($token, $given, 8) === 0) {}
-                    if (substr_compare($token, $given, 0) === 0) {}
-                    if (strcmp(string2: $token, string1: $given) === 0) {}
-                    if (hash_equals($token, $given)) {}
-                    if ($token === "abc") {}
-                    if ($given === (string) $_GET["u"]) {}
-                    if ($token === token()) {}
-                    if (substr($token, 0, 8) === $given) {}
-                    if (md5($given) === md5($token)) {}
-                    echo $token;
-                    if (strlen($token) === (int) $_GET["n"]) {}
-                    if ($token === $_GET["m"]) {}
-                    if (bin2hex(random_bytes(16)) === $given) {}
-
-                    /** @psalm-taint-source secret_key */
-                    function token(): string { return ""; }',
-                [
-                    'TaintedTimingComparison on line 10',
-                    'TaintedTimingComparison on line 11',
-                    'TaintedTimingComparison on line 12',
-                    'TaintedTimingComparison on line 17',
-                    'TaintedTimingComparison on line 21',
-                    'TaintedTimingComparison on line 4',
-                    'TaintedTimingComparison on line 5',
-                    'TaintedTimingComparison on line 6',
-                    'TaintedTimingComparison on line 7',
-                    'TaintedTimingComparison on line 8',
-                    'TaintedTimingComparison on line 9',
-                ],
-            ],
-            // only a secret a hash is computed from survives it
-            'hashedSecrets' => [
-                '<?php
-                    /** @psalm-taint-source system_secret */
-                    function apiKey(): string { return ""; }
-
-                    $given = (string) $_GET["t"];
-                    $key = token();
-                    if ($given === apiKey()) {}
-                    if (hash_hmac("sha256", $given, $key) === $given) {}
-                    if (hash("sha256", $key . $given) === $given) {}
-                    if (sha1($key) === $given) {}
-                    if (md5($key) === $given) {}
-                    if (crypt($given, $key) === $given) {}
-                    if (hash_pbkdf2("sha256", $key, "salt", 1000) === $given) {}
-                    if (hash_hkdf("sha256", $key) === $given) {}
-                    echo md5($key);
-                    echo md5(apiKey());
-                    echo bin2hex(apiKey());
-                    echo bin2hex($given);
-                    echo base64_encode($key);
-
-                    /** @psalm-taint-source secret_key */
-                    function token(): string { return ""; }',
-                [
-                    'TaintedSystemSecret on line 17',
-                    'TaintedTimingComparison on line 10',
-                    'TaintedTimingComparison on line 11',
-                    'TaintedTimingComparison on line 12',
-                    'TaintedTimingComparison on line 13',
-                    'TaintedTimingComparison on line 14',
-                    'TaintedTimingComparison on line 7',
-                    'TaintedTimingComparison on line 8',
-                    'TaintedTimingComparison on line 9',
-                ],
-            ],
+            // what a key or a password goes into is a secret, whatever it is compared with
+            'macsAndDerivedKeys' => '
+                $body = (string) $_GET["body"];
+                $stored = stored();
+                if (hash_hmac("sha256", $body, stored()) === (string) $_SERVER["HTTP_X_SIGNATURE"]) {} // TaintedTimingComparison
+                if (hash_hmac("sha256", "a", "key") === $stored) {} // TaintedTimingComparison
+                if ($stored !== hash_hmac_file("sha256", "a.txt", "key")) {} // TaintedTimingComparison
+                if (hash_pbkdf2("sha256", "a", "salt", 1000) == $stored) {} // TaintedTimingComparison
+                if (hash_hkdf("sha256", "a") != $stored) {} // TaintedTimingComparison
+                if (crypt($body, $stored) === $stored) {} // TaintedTimingComparison
+                if (password_hash($body, PASSWORD_DEFAULT) === $stored) {} // TaintedTimingComparison
+                $expected = "sha256=" . hash_hmac("sha256", $body, "key");
+                if (strcmp($expected, $stored) === 0) {} // TaintedTimingComparison
+                if (bin2hex((string) base64_decode($body)) === hash_hmac("sha256", "a", "key")) {} // TaintedTimingComparison
+                if (rtrim(strtr(base64_encode(hash_hmac("sha256", "a", "key", true)), "+/", "-_"), "=") === $stored) {} // TaintedTimingComparison
+                if (substr(hash_hmac("sha256", "a", "key"), 0, 8) === $stored) {} // TaintedTimingComparison
+                $mac = "hash_hmac";
+                if ($mac("sha256", "a", "key") === $stored) {} // TaintedTimingComparison
+                if (call_user_func("hash_hmac", "sha256", "a", "key") === $stored) {} // TaintedTimingComparison
+                if (hash_equals($stored, hash_hmac("sha256", $body, "key"))) {}
+                if (password_verify($body, $stored)) {}
+                if (hash_hmac("sha256", "a", "key") === "literal") {}
+                if (strlen(hash_hmac("sha256", "a", "key")) === (int) $body) {}
+                echo hash_hmac("sha256", "a", "key");',
+            'macsThroughFunctions' => '
+                interface Signer { public function sign(string $d): string; }
+                final class HmacSigner implements Signer {
+                    public function __construct(private string $key) {}
+                    public function sign(string $d): string { return hash_hmac("sha256", $d, $this->key); }
+                }
+                function verify(Signer $s, string $d, string $given): bool {
+                    return $s->sign($d) === $given; // TaintedTimingComparison
+                }
+                verify(new HmacSigner("key"), "d", stored());
+                $signatures = array_map(fn(string $d): string => hash_hmac("sha256", $d, "key"), ["a"]);
+                if ($signatures[0] === stored()) {} // TaintedTimingComparison
+                function same(string $a, string $b): bool {
+                    return $a === $b; // TaintedTimingComparison
+                }
+                same(hash_hmac("sha256", "a", "key"), stored());
+                function unrelated(string $a, string $b): bool {
+                    return $a === $b;
+                }
+                unrelated(stored(), (string) $_GET["a"]);',
+            'incrementalMacs' => '
+                $hmac = hash_init("sha256", HASH_HMAC, "key");
+                hash_update($hmac, "a");
+                if (hash_final($hmac) === stored()) {} // TaintedTimingComparison
+                $copied = hash_init("sha256", HASH_HMAC, "key");
+                if (hash_final(hash_copy($copied)) === stored()) {} // TaintedTimingComparison
+                $checksum = hash_init("sha256");
+                hash_update($checksum, "a");
+                if (hash_final($checksum) === stored()) {}',
+            'sodium' => '
+                $stored = stored();
+                if (sodium_crypto_auth("a", "key") === $stored) {} // TaintedTimingComparison
+                if (sodium_crypto_shorthash("a", "key") === $stored) {} // TaintedTimingComparison
+                if (sodium_crypto_generichash("a", "key") === $stored) {} // TaintedTimingComparison
+                if (sodium_crypto_generichash("a", key: $stored) === $stored) {} // TaintedTimingComparison
+                if (sodium_bin2hex(sodium_crypto_auth("a", "key")) === $stored) {} // TaintedTimingComparison
+                if (sodium_crypto_generichash("a") === $stored) {}
+                if (sodium_crypto_generichash("a", "") === $stored) {}
+                if (sodium_crypto_generichash("a") === (string) $_GET["a"]) {} // TaintedTimingComparison
+                if (sodium_memcmp(sodium_crypto_auth("a", "key"), $stored) === 0) {}',
+            // a plain hash is compared safely unless user input is involved: a checksum is no secret
+            'plainHashes' => '
+                $given = (string) $_GET["t"];
+                $stored = stored();
+                if (md5($stored) === $stored) {}
+                if (hash("sha256", "a") === $stored) {}
+                if (sha1_file("a.txt") !== $stored) {}
+                if (md5($given) === $stored) {} // TaintedTimingComparison
+                if ($stored === sha1("salt" . $given)) {} // TaintedTimingComparison
+                if (hash("sha256", $stored) === $given) {} // TaintedTimingComparison
+                if (hash_file("sha256", "a.txt") === $given) {} // TaintedTimingComparison
+                if (openssl_digest($given, "sha256") === $stored) {} // TaintedTimingComparison
+                if (md5($given) === md5($stored)) {} // TaintedTimingComparison
+                if (md5("a") === md5($stored)) {}
+                $hash = md5($stored . "a");
+                $prefix = strtolower(substr($hash, 0, 8));
+                if ($prefix === $given) {} // TaintedTimingComparison
+                if ($prefix === $stored) {}
+                if (hash_equals(md5($given), $stored)) {}
+                if (md5($given) === "d41d8cd98f00b204e9800998ecf8427e") {}',
+            // not cryptographic: checksums and cache keys
+            'checksumAlgorithms' => '
+                $given = (string) $_GET["t"];
+                if (hash("xxh128", $given) === stored()) {}
+                if (hash("crc32c", $given) === $given) {}
+                if (hash_file("adler32", "a.txt") === $given) {}
+                if ((string) crc32($given) === $given) {}
+                $algorithm = stored();
+                if (hash($algorithm, $given) === stored()) {} // TaintedTimingComparison
+                if (hash(rand(0, 1) ? "xxh3" : "sha256", $given) === stored()) {} // TaintedTimingComparison',
+            // a plain hash is followed inside the function computing it
+            'plainHashesOfOtherFunctions' => '
+                function hashOf(string $value): string { return md5($value); }
+                if (hashOf((string) $_GET["t"]) === stored()) {}
+                final class Holder {
+                    public string $hash = "";
+                    public function set(string $value): void { $this->hash = md5($value); }
+                    public function check(string $given): bool { return $this->hash === $given; }
+                    public function local(string $value, string $given): bool {
+                        $hash = md5($value);
+                        return $hash === $given; // TaintedTimingComparison
+                    }
+                }
+                $holder = new Holder();
+                $holder->set("a");
+                $holder->check((string) $_GET["t"]);
+                $holder->local("a", (string) $_GET["t"]);
+                $check = function (string $given): bool {
+                    $hash = md5("a" . stored());
+                    return $hash === $given; // TaintedTimingComparison
+                };
+                $check((string) $_GET["t"]);',
+            'declaredSecrets' => '
+                /** @psalm-taint-source secret_key */
+                function token(): string { return ""; }
+                /** @psalm-taint-source system_secret */
+                function apiKey(): string { return ""; }
+                $given = (string) $_GET["t"];
+                $token = token();
+                if ($token === $given) {} // TaintedTimingComparison
+                if ($token === stored()) {} // TaintedTimingComparison
+                if ($given === apiKey()) {} // TaintedTimingComparison
+                if (md5($token) === stored()) {} // TaintedTimingComparison
+                if (hash("xxh128", $token) === stored()) {} // TaintedTimingComparison
+                if (md5(apiKey()) === stored()) {} // TaintedTimingComparison
+                if ($token === "abc") {}
+                if ($token === null) {}
+                if (bin2hex(random_bytes(16)) === $given) {}
+                if (substr($token, 0, 8) === $given) {} // TaintedTimingComparison
+                echo $token;
+                echo md5($token);
+                echo md5(apiKey());
+                echo bin2hex(apiKey()); // TaintedSystemSecret
+                echo base64_encode($token);
+                echo bin2hex($given);',
+            'comparisons' => '
+                $given = (string) $_GET["t"];
+                $mac = hash_hmac("sha256", "a", "key");
+                if ($mac === $given) {} // TaintedTimingComparison
+                if ($given !== $mac) {} // TaintedTimingComparison
+                if ($mac == $given) {} // TaintedTimingComparison
+                if ($given != $mac) {} // TaintedTimingComparison
+                if (($mac <=> $given) === 0) {} // TaintedTimingComparison
+                if ($mac < $given) {} // TaintedTimingComparison
+                if ($mac >= $given) {} // TaintedTimingComparison
+                if (strcmp($mac, $given) === 0) {} // TaintedTimingComparison
+                if (strcmp(string2: $mac, string1: $given) === 0) {} // TaintedTimingComparison
+                if (STRCASECMP($given, $mac) === 0) {} // TaintedTimingComparison
+                if (strncmp($mac, $given, 8) === 0) {} // TaintedTimingComparison
+                if (strncasecmp($mac, $given, 8) === 0) {} // TaintedTimingComparison
+                if (substr_compare($mac, $given, 0) === 0) {} // TaintedTimingComparison
+                if (strcoll($mac, $given) === 0) {} // TaintedTimingComparison
+                if (strnatcmp($mac, $given) === 0) {} // TaintedTimingComparison
+                if (strnatcasecmp($mac, $given) === 0) {} // TaintedTimingComparison
+                if (str_starts_with($mac, $given)) {} // TaintedTimingComparison
+                if (str_ends_with($mac, $given)) {} // TaintedTimingComparison
+                if (str_contains($mac, $given)) {} // TaintedTimingComparison
+                if (strpos($mac, $given) === 0) {} // TaintedTimingComparison
+                if (stripos($mac, $given) === 0) {} // TaintedTimingComparison
+                if (strcmp(...[$mac, $given]) === 0) {} // TaintedTimingComparison
+                if (strcmp($given, ...[$mac]) === 0) {} // TaintedTimingComparison
+                if (in_array($given, [$mac], true)) {} // TaintedTimingComparison
+                if (in_array($mac, [$given])) {} // TaintedTimingComparison
+                if (array_search($given, ["a" => $mac], true) !== false) {} // TaintedTimingComparison
+                if (array_keys([$mac], $given, true) !== []) {} // TaintedTimingComparison
+                if (array_keys([$mac]) !== []) {}
+                if ([$mac] === [$given]) {} // TaintedTimingComparison
+                if (["mac" => $mac] == ["mac" => $given]) {} // TaintedTimingComparison
+                echo match ($given) { $mac => 1, default => 2 }; // TaintedTimingComparison
+                switch ($given) {
+                    case "a":
+                        break;
+                    case $mac: // TaintedTimingComparison
+                        break;
+                }
+                $matches = $mac === $given; // TaintedTimingComparison
+                if ($given !== "" && $mac === $given) {} // TaintedTimingComparison
+                /** @var mixed $mixed */
+                $mixed = $_GET["m"];
+                if ($mac === $mixed) {} // TaintedTimingComparison
+                /** @var numeric $numeric */
+                $numeric = $_GET["n"];
+                if ($mac == $numeric) {} // TaintedTimingComparison
+                if (hash_equals($mac, $given)) {}
+                if (strpos($mac, "a") === 0) {}
+                if (in_array($mac, ["a", "b"], true)) {}
+                switch ($mac) { case "a": break; }
+                if ($mac === $given || $matches) {} // TaintedTimingComparison',
             // a token stored in the session is read back by the request checking it
-            'sessionToken' => [
-                '<?php
-                    function issueToken(): string {
-                        $hash = bin2hex(token());
-                        $_SESSION["csrf"] = $hash;
-                        return $hash;
-                    }
-
-                    function checkToken(string $hash): bool {
-                        return $_SESSION["csrf"] === $hash;
-                    }
-
-                    echo issueToken();
-                    checkToken((string) $_POST["csrf"]);
-
-                    /** @psalm-taint-source secret_key */
-                    function token(): string { return ""; }',
-                ['TaintedTimingComparison on line 9'],
-            ],
-            'comparedInAHelper' => [
-                '<?php
-                    function same(string $a, string $b): bool {
-                        return $a === $b;
-                    }
-
-                    same(token(), (string) $_GET["t"]);
-
-                    /** @psalm-taint-source secret_key */
-                    function token(): string { return ""; }',
-                ['TaintedTimingComparison on line 3'],
-            ],
-            // the secret goes through an interface method, a property and a callback
-            'secretThroughObjectsAndCallbacks' => [
-                '<?php
-                    interface Signer { public function sign(string $d): string; }
-                    final class HmacSigner implements Signer {
-                        public function __construct(private string $key) {}
-                        public function sign(string $d): string { return hash_hmac("sha256", $d, $this->key); }
-                    }
-                    function verify(Signer $s, string $d, string $given): bool {
-                        return $s->sign($d) === $given;
-                    }
-                    verify(new HmacSigner(token()), "d", (string) $_GET["sig"]);
-                    $signatures = array_map(fn(string $d): string => hash("sha256", token() . $d), ["a"]);
-                    if ($signatures[0] === (string) $_GET["sig"]) {}
-
-                    /** @psalm-taint-source secret_key */
-                    function token(): string { return ""; }',
-                [
-                    'TaintedTimingComparison on line 12',
-                    'TaintedTimingComparison on line 8',
-                ],
-            ],
-            'conditionalSources' => [
-                '<?php
-                    final class Config {
-                        /**
-                         * @psalm-taint-source ($section is "app" ? ($key is "salt" ? "secret_key" : null) : null)
-                         */
-                        public static function get(string $section, string $key): string { return $section . $key; }
-
-                        /** @psalm-taint-source ($key is "salt" ? "secret_key" : null) */
-                        public function read(string $key): string { return $key; }
-                    }
-
+            'sessionToken' => '
+                /** @psalm-taint-source secret_key */
+                function token(): string { return ""; }
+                function issueToken(): string {
+                    $hash = bin2hex(token());
+                    $_SESSION["csrf"] = $hash;
+                    return $hash;
+                }
+                function checkToken(string $hash): bool {
+                    return $_SESSION["csrf"] === $hash; // TaintedTimingComparison
+                }
+                echo issueToken();
+                checkToken((string) $_POST["csrf"]);',
+            'suppressed' => '
+                /** @psalm-suppress TaintedInput */
+                function verify(string $given): bool {
+                    return hash_hmac("sha256", "a", "key") === $given && md5($given) === stored();
+                }
+                verify((string) $_GET["t"]);',
+            'conditionalSources' => '
+                interface Options {
                     /** @psalm-taint-source ($key is "salt" ? "secret_key" : null) */
-                    function conf(string $key): string { return $key; }
-
-                    function anyKey(string $key, string $given): void {
-                        if (conf($key) === $given) {}
-                    }
-
-                    $given = (string) $_GET["t"];
-                    if (md5("a" . Config::get("app", "salt")) === $given) {}
-                    if (md5("a" . Config::get("app", "name")) === $given) {}
-                    if (md5("a" . Config::get("db", "salt")) === $given) {}
-                    if ((new Config())->read("salt") === $given) {}
-                    if ((new Config())->read("name") === $given) {}
-                    if (conf("salt") === $given) {}
-                    if (conf("name") === $given) {}
-                    if (conf(...["salt"]) === $given) {}
-                    anyKey("name", $given);',
-                [
-                    'TaintedTimingComparison on line 16',
-                    'TaintedTimingComparison on line 20',
-                    'TaintedTimingComparison on line 23',
-                    'TaintedTimingComparison on line 25',
-                    'TaintedTimingComparison on line 27',
-                ],
-            ],
-            'constantSources' => [
-                '<?php
-                    class Bearer {
-                        /** @psalm-taint-source secret_key */
-                        protected const SALT = "abc";
-
-                        public const NAME = "x";
-
-                        public function check(string $token): bool {
-                            return $token === md5(self::SALT);
-                        }
-
-                        public function name(string $token): bool {
-                            return $token === md5(self::NAME);
-                        }
-                    }
-
-                    final class Child extends Bearer {
-                        public function checkInherited(string $token): bool {
-                            return $token === md5(static::SALT);
-                        }
-                    }
-
-                    $given = (string) $_GET["t"];
-                    (new Child())->check($given);
-                    (new Child())->name($given);
-                    (new Child())->checkInherited($given);',
-                [
-                    'TaintedTimingComparison on line 19',
-                    'TaintedTimingComparison on line 9',
-                ],
-            ],
-            // a parameter declared as a sink of secret keys compares them in a time that depends on them
-            'declaredSink' => [
-                '<?php
-                    /** @psalm-taint-sink secret_key $token */
-                    function findByToken(string $token): void {}
-
-                    findByToken(token());
-                    findByToken((string) $_GET["t"]);
-
+                    public function read(string $key): string;
+                }
+                final class Config implements Options {
+                    /**
+                     * @psalm-taint-source ($section is "app" ? ($key is "salt" ? "secret_key" : null) : null)
+                     */
+                    public static function get(string $section, string $key): string { return $section . $key; }
+                    public function read(string $name): string { return $name; }
+                }
+                final class PublicOptions implements Options {
+                    /** @psalm-taint-source html */
+                    public function read(string $key): string { return $key; }
+                }
+                class Values {
+                    /** @psalm-taint-source ($key is "salt" ? "secret_key" : null) */
+                    public static function get(string $key = "salt"): string { return $key; }
+                }
+                final class ChildValues extends Values {
+                    public static function get(string $key = "salt"): string { return $key; }
+                }
+                /** @psalm-taint-source ($key is "salt" ? "secret_key" : null) */
+                function conf(string $key): string { return $key; }
+                function anyKey(string $key, string $given): void {
+                    if (conf($key) === $given) {} // TaintedTimingComparison
+                }
+                function dispatched(Options $options, string $given): bool {
+                    return $options->read("salt") === $given; // TaintedTimingComparison
+                }
+                $given = stored();
+                if (md5("a" . Config::get("app", "salt")) === $given) {} // TaintedTimingComparison
+                if (md5("a" . Config::get("app", "name")) === $given) {}
+                if (md5("a" . Config::get("db", "salt")) === $given) {}
+                if ((new Config())->read("salt") === $given) {} // TaintedTimingComparison
+                if ((new Config())->read(name: "salt") === $given) {} // TaintedTimingComparison
+                if ((new Config())->read("name") === $given) {}
+                if ((new PublicOptions())->read("salt") === $given) {}
+                if (Values::get() === $given) {} // TaintedTimingComparison
+                if (ChildValues::get("salt") === $given) {} // TaintedTimingComparison
+                if (ChildValues::get("name") === $given) {}
+                if (conf("salt") === $given) {} // TaintedTimingComparison
+                if (conf("name") === $given) {}
+                if (conf(...["salt"]) === $given) {} // TaintedTimingComparison
+                anyKey("name", $given);
+                dispatched(new Config(), $given);',
+            'inheritedStaticSources' => '
+                class Source {
+                    /** @psalm-taint-source system_secret */
+                    public static function get(): string { return ""; }
+                }
+                final class ChildSource extends Source {
+                    public static function get(): string { return ""; }
+                }
+                final class OwnSource extends Source {
+                    /** @psalm-taint-source html */
+                    public static function get(): string { return ""; }
+                }
+                echo ChildSource::get(); // TaintedSystemSecret
+                if (OwnSource::get() === stored()) {}',
+            'constantSources' => '
+                class Bearer {
                     /** @psalm-taint-source secret_key */
-                    function token(): string { return ""; }',
-                ['TaintedTimingComparison on line 3'],
-            ],
+                    protected const SALT = "abc";
+                    public const NAME = "x";
+                    protected const DERIVED = self::SALT . "x";
+                    protected const DERIVED_TWICE = ["a" => self::DERIVED, "b" => "c"];
+                    private string $salt = self::SALT;
+                    private static string $static_salt = self::SALT;
+                    public function __construct(private string $promoted = self::SALT) {}
+                    public function check(string $token): bool {
+                        return $token === md5(self::SALT); // TaintedTimingComparison
+                    }
+                    public function literal(string $token): bool {
+                        return self::SALT === $token; // TaintedTimingComparison
+                    }
+                    public function variable(string $token): bool {
+                        $salt = self::SALT;
+                        return strcmp($salt, $token) === 0; // TaintedTimingComparison
+                    }
+                    public function derived(string $token): bool {
+                        return self::DERIVED === $token; // TaintedTimingComparison
+                    }
+                    public function derivedTwice(string $token): bool {
+                        return self::DERIVED_TWICE["a"] === $token; // TaintedTimingComparison
+                    }
+                    public function name(string $token): bool {
+                        return $token === md5(self::NAME);
+                    }
+                    public function property(string $token): bool {
+                        return $this->salt === $token; // TaintedTimingComparison
+                    }
+                    public function staticProperty(string $token): bool {
+                        return self::$static_salt === $token; // TaintedTimingComparison
+                    }
+                    public function promotedProperty(string $token): bool {
+                        return $this->promoted === $token; // TaintedTimingComparison
+                    }
+                    public function parameter(string $token, string $salt = self::SALT): bool {
+                        return $salt === $token; // TaintedTimingComparison
+                    }
+                    public function lateStaticBinding(string $token): bool {
+                        return md5((string) static::SALT) === $token; // TaintedTimingComparison
+                    }
+                    public function twice(string $token): bool {
+                        return md5(self::SALT) . md5(self::SALT) === $token; // TaintedTimingComparison
+                    }
+                }
+                class Child extends Bearer {
+                    protected const SALT = "def";
+                    public function checkOverridden(string $token): bool {
+                        return $token === md5(self::SALT); // TaintedTimingComparison
+                    }
+                    public function checkParent(string $token): bool {
+                        return $token === md5(parent::SALT); // TaintedTimingComparison
+                    }
+                }
+                interface HasKey {
+                    /** @psalm-taint-source secret_key */
+                    public const KEY = "a";
+                }
+                trait HasSalt {
+                    /** @psalm-taint-source secret_key */
+                    private const TRAIT_SALT = "a";
+                }
+                final class Keyed implements HasKey {
+                    use HasSalt;
+                    public function check(string $token): bool {
+                        return $token === self::KEY; // TaintedTimingComparison
+                    }
+                    public function checkTrait(string $token): bool {
+                        return $token === self::TRAIT_SALT; // TaintedTimingComparison
+                    }
+                }',
+            'taintsIncludingSystemSecrets' => '
+                /** @psalm-taint-source ~(header|user_secret|system_secret) */
+                function getRequestPath(): string { return ""; }
+                /** @psalm-taint-source system_secret */
+                function apiKey(): string { return ""; }
+                /** @psalm-taint-escape system_secret */
+                function redact(string $value): string { return $value; }
+                if (getRequestPath() === stored()) {}
+                if (redact(apiKey()) === stored()) {}
+                if (md5(redact(apiKey())) === stored()) {}
+                shell_exec(getRequestPath()); // TaintedShell',
+            // a parameter declared as a sink of secret keys compares them in a time that depends on them
+            'declaredSink' => '
+                /** @psalm-taint-source secret_key */
+                function token(): string { return ""; }
+                /** @psalm-taint-sink secret_key $token */
+                function findByToken(string $token): void {} // TaintedTimingComparison
+                findByToken(token());
+                findByToken((string) $_GET["t"]);
+                echo token();
+                printf("%s", token());',
         ];
 
         $data = [];
 
-        foreach ($cases as $name => [$code, $expected_issues]) {
-            $data[$name] = [$code, $expected_issues, false];
-            $data[$name . ' tracking unused variables'] = [$code, $expected_issues, true];
+        foreach ($cases as $name => $code) {
+            $code = '<?php function stored(): string { return ""; }' . $code;
+            $data[$name] = [$code, false];
+            $data[$name . ' tracking unused variables'] = [$code, true];
         }
 
         return $data;

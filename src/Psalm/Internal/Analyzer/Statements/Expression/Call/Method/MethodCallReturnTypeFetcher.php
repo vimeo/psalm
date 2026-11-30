@@ -470,10 +470,10 @@ final class MethodCallReturnTypeFetcher
      * @param array<string, true> $visited
      * @psalm-capabilities read-props
      */
-    private static function getInheritedTaintSources(
+    public static function getInheritedTaintSources(
         Codebase $codebase,
         MethodIdentifier $method_id,
-        array $visited,
+        array $visited = [],
     ): int {
         $visited[(string) $method_id] = true;
 
@@ -497,6 +497,50 @@ final class MethodCallReturnTypeFetcher
         }
 
         return $taints;
+    }
+
+    /**
+     * The storages of the methods with conditional sources that $method_id implements or overrides, without sources of
+     * its own nor of another kind in between
+     *
+     * @param array<string, true> $visited
+     * @return list<MethodStorage>
+     * @psalm-capabilities read-props
+     */
+    public static function getInheritedConditionalTaintSources(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        array $visited = [],
+    ): array {
+        $visited[(string) $method_id] = true;
+
+        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
+            return [];
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        $storages = [];
+
+        foreach ($class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_method_id) {
+            if (isset($visited[(string) $overridden_method_id])
+                || !$codebase->methods->hasStorage($overridden_method_id)
+            ) {
+                continue;
+            }
+
+            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+
+            if ($overridden_storage->conditional_taint_sources !== []) {
+                $storages[] = $overridden_storage;
+            } elseif ($overridden_storage->taint_source_types === 0) {
+                $storages = [
+                    ...$storages,
+                    ...self::getInheritedConditionalTaintSources($codebase, $overridden_method_id, $visited),
+                ];
+            }
+        }
+
+        return $storages;
     }
 
     /**
@@ -848,8 +892,8 @@ final class MethodCallReturnTypeFetcher
 
         // a method implementing or overriding a source is one too, unless it says what it returns itself: a source
         // replaces the one of the node taintUsingStorage() added, so it adds the taints of the method too
-        if ($method_storage->taint_source_types === 0) {
-            $inherited_taints = self::getInheritedTaintSources($codebase, $method_id, []);
+        if ($method_storage->taint_source_types === 0 && $method_storage->conditional_taint_sources === []) {
+            $inherited_taints = self::getInheritedTaintSources($codebase, $method_id);
             $taints = ($inherited_taints === 0 ? 0 : $inherited_taints | $method_storage->added_taints)
                 & ~$method_storage->removed_taints
                 & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
@@ -899,6 +943,7 @@ final class MethodCallReturnTypeFetcher
             $cased_method_id,
             $node_location,
             $return_type_candidate,
+            $method_id,
         );
 
         $return_type_candidate = ReceiverPropertyTaints::taintCall(

@@ -745,6 +745,11 @@ final class Codebase
             $excluded_taints |= $taint;
         }
 
+        // what goes with system secrets (see TaintFlowGraph::withSecretKeys())
+        if (($excluded_taints & TaintKind::SYSTEM_SECRET) !== 0) {
+            $excluded_taints |= TaintKind::SECRET_KEY;
+        }
+
         return TaintKind::ALL & ~$excluded_taints;
     }
 

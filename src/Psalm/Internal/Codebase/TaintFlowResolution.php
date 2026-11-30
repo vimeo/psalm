@@ -4181,8 +4181,8 @@ final class TaintFlowResolution
         }
 
         // a compared string is a secret or user input whatever kinds of them reach it: one flow of each is enough
-        // (see TaintFlowGraph::addComparisonSinks())
-        if ($this->graph->isComparisonSink($sink_id)) {
+        // (see TaintFlowGraph::connectTimingComparisons())
+        if ($this->graph->isTimingSink($sink_id)) {
             $secrets = $taints & TaintFlowGraph::COMPARED_SECRETS;
             $input_taints = $taints & ~TaintFlowGraph::COMPARED_SECRETS;
             $taints = ($secrets & -$secrets) | ($input_taints & -$input_taints);

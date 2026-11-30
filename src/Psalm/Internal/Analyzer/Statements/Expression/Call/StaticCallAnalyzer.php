@@ -766,13 +766,21 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($method_storage
-            && $get_return_node
-            && $method_storage->taint_source_types
-        ) {
+        // as for the methods of objects (see MethodCallReturnTypeFetcher)
+        $taint_source_types = 0;
+        if ($method_storage && $get_return_node) {
+            $taint_source_types = $method_storage->taint_source_types;
+
+            if ($taint_source_types === 0 && $method_storage->conditional_taint_sources === []) {
+                $taint_source_types = MethodCallReturnTypeFetcher::getInheritedTaintSources($codebase, $method_id)
+                    & ~$method_storage->removed_taints;
+            }
+        }
+
+        if ($method_storage && $get_return_node && $taint_source_types !== 0) {
             $method_node = $get_return_node(
                 null,
-                $method_storage->taint_source_types
+                $taint_source_types
                     & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
             );
 
@@ -853,6 +861,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $cased_method_id,
                 $node_location,
                 $return_type_candidate,
+                $method_id,
             );
 
             // a method of `$this` called through its class or a parent class (`parent::set()`): the receiver is

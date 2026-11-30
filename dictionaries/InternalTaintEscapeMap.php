@@ -20,9 +20,9 @@ return [
     'hash_hmac_file' => ['~secret_key'],
     'hash_pbkdf2' => ['~secret_key'],
     'md5' => ['~secret_key'],
+    'openssl_digest' => ['~secret_key'],
     'sha1' => ['~secret_key'],
-    // hexadecimal digits only
-    'sodium_bin2hex' => ['input'],
+    'sodium_crypto_generichash' => ['~secret_key'],
     // the strings it is given are length-prefixed: they can't change which values unserializing it creates
     'serialize' => ['unserialize'],
 ];
