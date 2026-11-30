@@ -14,6 +14,7 @@ use function dirname;
 use function file_exists;
 use function filemtime;
 use function hash;
+use function hash_file;
 use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
@@ -49,7 +50,12 @@ final class FileStorageCacheProvider
                 throw new UnexpectedValueException($dependent_file_path . ' must exist');
             }
 
-            $dependencies []= (int) filemtime($dependent_file_path);
+            $source_hash = hash_file('xxh128', $dependent_file_path);
+            if ($source_hash === false) {
+                throw new UnexpectedValueException($dependent_file_path . ' must be readable');
+            }
+
+            $dependencies[] = $source_hash;
         }
 
         $this->cache = new Cache($config, self::FILE_STORAGE_CACHE_DIRECTORY, $dependencies, $mode);
