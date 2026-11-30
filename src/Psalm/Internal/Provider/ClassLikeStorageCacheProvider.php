@@ -10,11 +10,11 @@ use Psalm\Internal\CacheMode;
 use Psalm\Storage\ClassLikeStorage;
 use UnexpectedValueException;
 
-use function array_merge;
 use function dirname;
 use function file_exists;
 use function filemtime;
 use function hash;
+use function hash_file;
 use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
@@ -41,10 +41,6 @@ final class ClassLikeStorageCacheProvider
             $storage_dir . 'EnumCaseStorage.php',
         ];
 
-        if ($config->eventDispatcher->hasAfterClassLikeVisitHandlers()) {
-            $dependent_files = array_merge($dependent_files, $config->plugin_paths);
-        }
-        
         $dependencies = [$composerLock];
 
         foreach ($dependent_files as $dependent_file_path) {
@@ -52,7 +48,22 @@ final class ClassLikeStorageCacheProvider
                 throw new UnexpectedValueException($dependent_file_path . ' must exist');
             }
 
-            $dependencies []= filemtime($dependent_file_path);
+            $source_hash = hash_file('xxh128', $dependent_file_path);
+            if ($source_hash === false) {
+                throw new UnexpectedValueException($dependent_file_path . ' must be readable');
+            }
+
+            $dependencies[] = $source_hash;
+        }
+
+        if ($config->eventDispatcher->hasAfterClassLikeVisitHandlers()) {
+            foreach ($config->plugin_paths as $plugin_path) {
+                if (!file_exists($plugin_path)) {
+                    throw new UnexpectedValueException($plugin_path . ' must exist');
+                }
+
+                $dependencies[] = filemtime($plugin_path);
+            }
         }
 
         $this->cache = new Cache($config, 'classlike_cache', $dependencies, $mode);

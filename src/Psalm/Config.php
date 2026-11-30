@@ -581,6 +581,9 @@ final class Config
 
     public string $hash = '';
 
+    /** Digest of the configuration with its XIncludes resolved */
+    private string $effective_xml_hash = '';
+
     /** Whether loading a config adds the paths passed on the command line to its project files */
     private static bool $add_command_line_paths = false;
 
@@ -879,13 +882,13 @@ final class Config
     }
 
     /**
-     * Computes the hash to use for a cache folder from CLI flags and from the config file's xml contents
+     * Computes the hash to use for a cache folder from CLI flags and from the config's XML, XIncludes resolved
      *
      * @psalm-mutation-free
      */
     public function computeHash(): string
     {
-        return hash('xxh3', $this->hash . ':' . $this->level);
+        return hash('xxh3', $this->hash . ':' . $this->effective_xml_hash . ':' . $this->level);
     }
 
     /**
@@ -1248,6 +1251,9 @@ final class Config
         $config = new static();
 
         $dom_document = self::loadDomDocument($base_dir, $file_contents);
+        $effective_xml = $dom_document->saveXML();
+        assert($effective_xml !== false);
+        $config->effective_xml_hash = hash('xxh128', $effective_xml);
 
         if (null !== $config_path) {
             self::processConfigDeprecations(
