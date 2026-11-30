@@ -4625,6 +4625,24 @@ final class TaintTest extends TestCase
                     fetch($origin . "/" . $value);
                     fetch("https://api.example.com" . "/{$value}");',
             ],
+            'dontTaintAnElementOfAnArrayOfUrls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @param array<string, string> $urls */
+                    function redirectToOneOf(array $urls, string $key): void {
+                        redirectTo($urls[$key]);
+                    }
+
+                    $value = (string) $_GET["value"];
+                    $urls = ["https://example.com/" . $value, "/account?tab=" . $value];
+                    redirectTo($urls[0]);
+                    redirectTo($urls[1]);
+                    redirectToOneOf(["url" => "https://example.com/" . $value], "url");
+                    ["first" => $first] = ["first" => "https://example.com/" . $value];
+                    redirectTo($first);',
+            ],
             'dontTaintSsrfAfterAPathFromTheRoot' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink ssrf $uri */
@@ -15372,6 +15390,24 @@ final class TaintTest extends TestCase
                     $value = (string) $_GET["value"];
                     file_get_contents("https://api.example.com/items/{$value}/details");',
                 'error_message' => 'TaintedUrlComponent',
+            ],
+            'taintRedirectInTheCharactersOfAUrl' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $value = (string) $_GET["value"];
+                    $url = "https://example.com/?" . $value;
+                    $cut = "";
+                    for ($i = 21; $i < strlen($url); $i++) {
+                        $cut .= $url[$i];
+                    }
+                    redirectTo($cut);',
+                'error_message' => 'TaintedRedirect',
             ],
             'taintUrlComponentInTheFragmentOfAFormattedUrl' => [
                 'code' => '<?php // --taint-analysis
