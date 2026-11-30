@@ -838,7 +838,9 @@ final class ClassLikeNodeScanner
             if ($docblock_info->extension_requirement !== null) {
                 try {
                     $requirement_type = $this->parseRequirement($docblock_info->extension_requirement);
-                    $requirement_atomic = $requirement_type->isSingle() ? $requirement_type->getSingleAtomic() : null;
+                    $requirement_atomic = $requirement_type->isSingleAtomic()
+                        ? $requirement_type->getSingleAtomic()
+                        : null;
 
                     $storage->extension_requirement = $this->getRequirementName($docblock_info->extension_requirement);
                     $storage->extension_requirement_type = $requirement_atomic instanceof TGenericObject
@@ -856,7 +858,9 @@ final class ClassLikeNodeScanner
                 try {
                     $requirement_name = $this->getRequirementName($implementation_requirement);
                     $requirement_type = $this->parseRequirement($implementation_requirement);
-                    $requirement_atomic = $requirement_type->isSingle() ? $requirement_type->getSingleAtomic() : null;
+                    $requirement_atomic = $requirement_type->isSingleAtomic()
+                        ? $requirement_type->getSingleAtomic()
+                        : null;
 
                     $storage->implementation_requirements[] = $requirement_name;
 
@@ -927,10 +931,12 @@ final class ClassLikeNodeScanner
 
                         if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
                             $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
+                            $storage->declared_pseudo_property_set_names[$property['name']] = true;
                         }
 
                         if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
                             $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
+                            $storage->declared_pseudo_property_get_names[$property['name']] = true;
                         }
                     } catch (TypeParseTreeException $e) {
                         $storage->docblock_issues[] = new InvalidDocblock(
@@ -1068,7 +1074,7 @@ final class ClassLikeNodeScanner
                     $storage->template_types ?: [],
                 );
 
-                if ($mixin_type->isSingle()) {
+                if ($mixin_type->isSingleAtomic()) {
                     $mixin_type = $mixin_type->getSingleAtomic();
 
                     if ($mixin_type instanceof TNamedObject) {
@@ -1545,7 +1551,7 @@ final class ClassLikeNodeScanner
         }
 
         // a union is still read member by member, so the parents it names don't also miss their arguments
-        if (!$union_type->isSingle()) {
+        if (!$union_type->isSingleAtomic()) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 $tag . ' cannot be a union type',
                 new CodeLocation($this->file_scanner, $node, null, true),
@@ -1865,7 +1871,7 @@ final class ClassLikeNodeScanner
             if ($inferred_type
                 && !(
                     $const->value instanceof Concat
-                    && $inferred_type->isSingle()
+                    && $inferred_type->isSingleAtomic()
                     && $inferred_type->getSingleAtomic()::class === TString::class
                 )
             ) {
@@ -2961,7 +2967,7 @@ final class ClassLikeNodeScanner
     {
         $type = $this->parseRequirement($docblock_type);
 
-        $atomic_type = $type->isSingle() ? $type->getSingleAtomic() : null;
+        $atomic_type = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
 
         return $atomic_type instanceof TNamedObject ? $atomic_type->value : (string) $type;
     }

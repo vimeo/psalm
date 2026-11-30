@@ -1271,6 +1271,93 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'classImplementingAMissingInterfaceUnderInterfaceExistsInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\RunnerInterface::class)) {
+                        final class Runner implements \Missing\RunnerInterface {
+                            public function run(): int {
+                                return 0;
+                            }
+                        }
+                    } else {
+                        final class Runner {
+                            public function run(): void {}
+                        }
+                    }',
+            ],
+            'classImplementingAMissingInterfaceUnderInterfaceExists' => [
+                'code' => '<?php
+                    if (interface_exists(\Missing\CacheException::class)) {
+                        final class CacheException extends \Exception implements \Missing\CacheException {}
+                    } else {
+                        final class CacheException extends \Exception {}
+                    }',
+            ],
+            'interfaceExtendingAMissingInterfaceUnderInterfaceExistsInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\Base::class)) {
+                        interface I extends \Missing\Base {}
+                    } else {
+                        interface I {}
+                    }',
+            ],
+            'enumImplementingAMissingInterfaceUnderInterfaceExistsInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\Base::class)) {
+                        enum E implements \Missing\Base {
+                            case A;
+                        }
+                    } else {
+                        enum E {
+                            case A;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traitWithAMissingAttributeUnderClassExistsInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (class_exists(\Missing\Attr::class)) {
+                        #[\Missing\Attr]
+                        trait T {}
+                    } else {
+                        trait T {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorOfTheElseParentOfAFalseInterfaceExistsInitializesTheProperty' => [
+                'code' => '<?php
+                    if (interface_exists(\Missing\I::class)) {
+                        abstract class P implements \Missing\I {
+                            protected int $x;
+                            public function __construct() {}
+                        }
+                    } else {
+                        abstract class P {
+                            protected int $x;
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
             'classOfANegatedClassExistsInAnElseifExistsInItsElse' => [
                 'code' => '<?php
                     function f(bool $c): void {
@@ -1562,7 +1649,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, b&static>',
+                    '$a===' => 'iter<int, b>',
                 ],
             ],
             'preventDoubleStaticResolution2' => [
@@ -1600,7 +1687,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolution3' => [
@@ -1638,7 +1725,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolutionAfterUnionWithNull' => [
@@ -1676,9 +1763,9 @@ final class ClassTest extends TestCase
                     $b = $a->same();
                     $c = $b->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>&static|null>',
-                    '$b===' => 'Box<Bag<int>&static|null>',
-                    '$c===' => 'Box<Bag<int>&static|null>',
+                    '$a===' => 'Box<Bag<int>|null>',
+                    '$b===' => 'Box<Bag<int>|null>',
+                    '$c===' => 'Box<Bag<int>|null>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1720,7 +1807,7 @@ final class ClassTest extends TestCase
                     $a = box(rand(0, 1) ? $bag->toInt() : $bag->toFloat());
                     $b = $a->same();',
                 'assertions' => [
-                    '$b===' => 'Box<Bag<float>&static|Bag<int>&static>',
+                    '$b===' => 'Box<Bag<float>|Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1767,8 +1854,8 @@ final class ClassTest extends TestCase
                     $a = box(bag()->map())->apply(fn($x) => $x);
                     $b = $a->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>&static>',
-                    '$b===' => 'Box<Bag<int>&static>',
+                    '$a===' => 'Box<Bag<int>>',
+                    '$b===' => 'Box<Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -2434,6 +2521,44 @@ final class ClassTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:44',
+            ],
+            'methodOfTheElseClassOfAFalseInterfaceExistsInANamespaceIsAnalyzed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\RunnerInterface::class)) {
+                        final class Runner implements \Missing\RunnerInterface {}
+                    } else {
+                        final class Runner {
+                            public function run(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40',
+            ],
+            'traitOfTheElseOfAFalseInterfaceExistsIsTheOneAClassUses' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (interface_exists(\Missing\I::class)) {
+                        trait T {
+                            public function f(): int {
+                                return \Missing\Util::x();
+                            }
+                        }
+                    } else {
+                        trait T {
+                            public function f(): int {
+                                return "s";
+                            }
+                        }
+                    }
+
+                    final class U {
+                        use T;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:50',
             ],
             'newStaticOfAClassImplementingAnInterfaceWithoutAConstructor' => [
                 'code' => '<?php

@@ -21,6 +21,74 @@ final class WhileTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testAVariableDefinedOnSomeWaysOutOfTheLoopKeepsItsType(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function nextRow(): ?int {
+                    return rand(0, 1) ? 1 : null;
+                }
+
+                function inAWhile(): void {
+                    while ($row = nextRow()) {
+                        $last = $row;
+                    }
+                    /** @psalm-check-type-exact $last? = int */;
+                }
+
+                function atABreakOfAWhile(int $i): void {
+                    while ($i > 0) {
+                        if ($i === 5) {
+                            $found = "a";
+                            break;
+                        }
+                        $i--;
+                    }
+                    /** @psalm-check-type-exact $found? = "a" */;
+                }
+
+                function inAFor(int $n): void {
+                    for ($i = 0; $i < $n; $i++) {
+                        $x = $i;
+                    }
+                    /** @psalm-check-type-exact $x? = int<0, max> */;
+                }
+
+                function notFromTheEndOfALoopOnlyLeftByABreak(): void {
+                    while (true) {
+                        $x = 1;
+                        if (rand(0, 1)) {
+                            unset($x);
+                            break;
+                        }
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                    }
+                    echo $x;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'PossiblyUndefinedVariable 42:26',
+                'MixedArgument 42:26',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAnIssueInTheLoopDoesNotChangeTheUndefinedVariableIssues(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -363,6 +431,36 @@ final class WhileTest extends TestCase
                     '$a===' => "'s'|0",
                     '$first===' => "'s'|0",
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'whileChainOfPropertiesNotInScopeBeforeTheLoopKeepsTheirDeclaredType' => [
+                'code' => '<?php
+                    final class P {
+                        public static int|string $first = 0;
+                        public static int|string $second = 0;
+
+                        public int|string $a = 0;
+                        public int|string $b = 0;
+                    }
+
+                    function f(P $p): void {
+                        $c = 0;
+
+                        while (rand(0, 1)) {
+                            $p->a = $p->b;
+                            $p->b = $c;
+                            P::$first = P::$second;
+                            P::$second = $c;
+                            $c = "s";
+                        }
+
+                        $a = $p->a;
+                        $first = P::$first;
+                        /** @psalm-check-type-exact $a = int|string */
+                        /** @psalm-check-type-exact $first = int|string */
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -2885,6 +2983,33 @@ final class WhileTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'whileGenericPropertyNotInScopeCarriesTheTypeAssignedToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $box = new Box(0);
+                        $a = $c = 0;
+
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $box->value;
+                            $box->value = $c;
+                            $c = true;
+                        }
+
+                        takesInt($a);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:34 - Argument 1 of takesInt expects int, but 0|true provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

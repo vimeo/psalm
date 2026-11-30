@@ -13,6 +13,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class IssetTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -148,6 +150,41 @@ final class IssetTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'offsetOfAnUnsealedShapeSetWhereIssetIsFalseIsDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a: string, ...<array-key, mixed>} $a */
+                    function f(array $a): void {
+                        if (!isset($a['b'])) {
+                            $a['b'] = 'x';
+                        }
+                        if ($a['b'] === 'z') {}
+                    }
+
+                    /** @param array{a: string, ...<array-key, mixed>} $a */
+                    function g(array $a): void {
+                        if (!isset($a['b'])) {
+                            return;
+                        }
+                        if ($a['b'] === 'z') {}
+                    }
+                    PHP,
+            ],
+            'offsetOfAnUnsealedShapeThatExistsWhereIssetIsFalseIsDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var array{a: string, ...<array-key, mixed>} */
+                    $a = ['a' => 'x'];
+                    if (isset($a['b']) || !array_key_exists('b', $a)) {
+                        exit;
+                    }
+                    $b = $a['b'];
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'array{a: string, b: null, ...<array-key, mixed>}',
+                    '$b===' => 'null',
+                ],
+            ],
             'negatedIssetAlternativeKeepsNonEmptyArray' => [
                 'code' => '<?php
                     /** @return non-empty-array<string, int|string|null> */
@@ -302,6 +339,7 @@ final class IssetTest extends TestCase
                 'assertions' => [
                     '$a===' => 'array{k: string}',
                 ],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
             'negatedIssetKeepsRequiredNullableOffset' => [
                 'code' => '<?php
@@ -717,7 +755,7 @@ final class IssetTest extends TestCase
                         }
 
                         if (isset($a[$k])) {
-                            /** @psalm-check-type-exact $a = list<int> */
+                            /** @psalm-check-type-exact $a = list{0: int, 1: int, 2?: int, ...<int>} */
                         }
 
                         if (isset($a[0])) {
@@ -2744,6 +2782,77 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['RedundantCondition', 'RedundantConditionGivenDocblockType', 'TypeDoesNotContainType'],
                 'php_version' => '8.1',
             ],
+            'assertionOnAListItemWithAUnionKeyOnlyRequiresTheItemsUpToTheSmallestKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<array{string}|string> $l */
+                    function bigFirst(array $l, bool $b): void {
+                        $i = $b ? 5 : 2;
+                        if (is_array($l[$i])) {
+                            /** @psalm-check-type-exact $l = list{0: list{string}|string, 1: list{string}|string, 2: list{string}|string, 3?: list{string}|string, 4?: list{string}|string, 5?: list{string}, ...<list{string}|string>} */
+                        }
+                    }
+
+                    /** @param list<array{string}|string> $l */
+                    function smallFirst(array $l, bool $b): void {
+                        $i = $b ? 2 : 5;
+                        if (is_array($l[$i])) {
+                            /** @psalm-check-type-exact $l = list{0: list{string}|string, 1: list{string}|string, 2: list{string}|string, 3?: list{string}|string, 4?: list{string}|string, 5?: list{string}, ...<list{string}|string>} */
+                        }
+                    }
+
+                    /** @param list<string> $l */
+                    function issetBigFirst(array $l, bool $b): void {
+                        $i = $b ? 5 : 2;
+                        if (isset($l[$i])) {
+                            /** @psalm-check-type-exact $l = list{0: string, 1: string, 2: string, 3?: string, 4?: string, 5?: string, ...<string>} */
+                        }
+                    }
+
+                    /** @param list<string> $l */
+                    function notIsset(array $l, bool $b): void {
+                        $i = $b ? 5 : 2;
+                        if (!isset($l[$i])) {
+                            /** @psalm-check-type-exact $l = list<string> */
+                        }
+                    }
+                    PHP,
+            ],
+            'issetOnAListItemWithAUnionKeyIgnoresTheNegativeKeysForTheItemsItRequires' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $l */
+                    function negativeLast(array $l, bool $b): void {
+                        $i = $b ? 5 : -1;
+                        if (isset($l[$i])) {
+                            /** @psalm-check-type-exact $l = list{string, string, string, string, string, string, ...<string>} */
+                        }
+                    }
+
+                    /** @param list<string> $l */
+                    function negativeFirst(array $l, bool $b): void {
+                        $i = $b ? -1 : 5;
+                        if (isset($l[$i])) {
+                            /** @psalm-check-type-exact $l = list{string, string, string, string, string, string, ...<string>} */
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArrayOffset'],
+            ],
+            'checkOfEachItemOfAnArrayInALoopNarrowsAllTheItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(array $payload): void {
+                        foreach (['iv', 'mac'] as $item) {
+                            if (!isset($payload[$item]) || !is_string($payload[$item])) {
+                                return;
+                            }
+                        }
+                        /** @psalm-check-type-exact $payload = array{iv?: string, mac?: string, ...<array-key, mixed>} */
+                    }
+                    PHP,
+            ],
             'comparisonOfAnItemWithAUnionKeyKeepsTheOtherItemsDefined' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3266,6 +3375,20 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'optionalObjectShapePropertyMayStayUnsetAfterAnIssetAlternative' => [
+                'code' => '<?php
+                    /** @param object{p?: mixed} $o */
+                    function f(object $o): bool {
+                        if (isset($o->p) && !is_bool($o->p)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $o->p ?? false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -3276,6 +3399,71 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'listItemAfterTheSmallestKeyOfAUnionKeyAssertionIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $l */
+                    function f(array $l, bool $b): string {
+                        $i = $b ? 5 : 2;
+                        if (isset($l[$i])) {
+                            return $l[4];
+                        }
+                        return '';
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'offsetOfAnUnsealedShapeAfterIssetAndItsElseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a: string, ...<array-key, mixed>} $a */
+                    function f(array $a): void {
+                        if (isset($a['b'])) {
+                            assert(is_string($a['b']));
+                        } else {
+                            echo 'not set';
+                        }
+                        if ($a['b'] === 'z') {}
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:9',
+            ],
+            'offsetOfAnUnsealedShapeAfterIssetWithoutElseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a: string, ...<array-key, mixed>} $a */
+                    function f(array $a): void {
+                        if (isset($a['b'])) {}
+                        if ($a['b'] === 'z') {}
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:9',
+            ],
+            'offsetOfAnUnsealedShapeWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a: string, ...<array-key, mixed>} $a */
+                    function f(array $a): void {
+                        if (!isset($a['b'])) {
+                            echo 'not set';
+                        }
+                        if ($a['b'] === 'z') {}
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:9',
+            ],
+            'offsetOfAnUnsealedShapeReadWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a: string, ...<array-key, mixed>} $a */
+                    function f(array $a): void {
+                        if (!isset($a['b'])) {
+                            echo (string) $a['b'];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
             'appendUnderAnIntOffsetOfADeclaredStringCheckedWithIssetIsReported' => [
                 'code' => '<?php
                     /** @param array{x: non-empty-array|non-empty-string|ArrayAccess} $a */

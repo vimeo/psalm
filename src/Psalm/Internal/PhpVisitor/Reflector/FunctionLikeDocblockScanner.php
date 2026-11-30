@@ -25,6 +25,7 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TypeAlias;
@@ -58,6 +59,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -737,7 +739,7 @@ final class FunctionLikeDocblockScanner
             $type_aliases,
         );
 
-        if (!$type->isSingle()
+        if (!$type->isSingleAtomic()
             || !$type->getSingleAtomic() instanceof TConditional
             || !Capabilities::isPurityType($type)
         ) {
@@ -785,12 +787,13 @@ final class FunctionLikeDocblockScanner
         foreach ($fixed_type_tokens as $i => $type_token) {
             $token_body = $type_token[0];
 
-            if ($token_body[0] === '$') {
+            // the name of a parameter of a callable type is not a reference to a parameter of the function
+            if ($token_body[0] === '$' && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)) {
                 foreach ($storage->params as $j => $param_storage) {
                     if ('$' . $param_storage->name === $token_body) {
                         if (!isset($param_type_mapping[$token_body])) {
                             $template_name = 'TGeneratedFromParam' . $j;
-                            $param_atomic = $param_storage->type?->isSingle()
+                            $param_atomic = $param_storage->type?->isSingleAtomic()
                                 ? $param_storage->type->getSingleAtomic()
                                 : null;
                             // a stub re-scanning the method replaces its params, so the generated template of the
@@ -1352,11 +1355,10 @@ final class FunctionLikeDocblockScanner
                     && !$storage->return_type->hasConditional()
                 ) {
                     //don't add null to final type if signature type don't match the docblock type
-                    // however, we can't check for object types or type aliases (whose class may not be scanned yet)
+                    // however, we can't check for the types that depend on class-likes (which may not be scanned yet)
                     // at this point (#6931), so we'll assume it's ok
-                    if ($storage->return_type->hasObjectType()
-                        || $storage->return_type->hasTypeAlias() ||
-                        UnionTypeComparator::isContainedBy(
+                    if (self::dependsOnClassLikes($storage->return_type, $storage->signature_return_type)
+                        || UnionTypeComparator::isContainedBy(
                             $codebase,
                             $storage->return_type,
                             $storage->signature_return_type,
@@ -1429,6 +1431,50 @@ final class FunctionLikeDocblockScanner
         }
 
         $storage->return_type_description = $docblock_info->return_type_description;
+    }
+
+    /**
+     * Whether comparing a docblock type with a signature type takes the storage of class-likes (or the constants of
+     * files), which may not be scanned yet: the types in an array or an iterable don't, as any of them is contained
+     * by those of a signature type, but the keys of an array have to be array keys.
+     *
+     * @psalm-pure
+     */
+    private static function dependsOnClassLikes(Union $type, Union $signature_type): bool
+    {
+        if ($type->hasObjectType()) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (TypeParser::hasUnresolvedReference($atomic_type)) {
+                return true;
+            }
+
+            // Traversable, compared with the class of the signature
+            if ($atomic_type instanceof TIterable && $signature_type->hasObjectType()) {
+                return true;
+            }
+
+            if (!$atomic_type instanceof TArray && !$atomic_type instanceof TKeyedArray) {
+                continue;
+            }
+
+            // the method of a class, or not
+            if ($signature_type->getCallableTypes() !== []) {
+                return true;
+            }
+
+            $key_type = $atomic_type instanceof TArray
+                ? $atomic_type->type_params[0]
+                : $atomic_type->fallback_params[0] ?? null;
+
+            if ($key_type !== null && self::dependsOnClassLikes($key_type, $signature_type)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function handleTaintFlow(
@@ -2147,6 +2193,7 @@ final class FunctionLikeDocblockScanner
                                 $aliases,
                                 $storage->template_types + ($template_types ?: []) + $declared_template_types,
                                 $type_aliases,
+                                $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
                             ),
                             null,
                             $storage->template_types + ($template_types ?: []) + $declared_template_types,
@@ -2203,6 +2250,7 @@ final class FunctionLikeDocblockScanner
                             $aliases,
                             $known_template_types,
                             $type_aliases,
+                            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
                         ),
                         null,
                         $known_template_types,

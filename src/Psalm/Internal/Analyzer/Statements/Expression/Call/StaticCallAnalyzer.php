@@ -40,6 +40,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -148,7 +149,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 } elseif ($context->self) {
                     if ($stmt->class->getFirst() === 'static' && isset($context->vars_in_scope['$this'])) {
                         $lhs_type = $context->vars_in_scope['$this'];
-                        $this_atomic = $lhs_type->isSingle() ? $lhs_type->getSingleAtomic() : null;
+                        $this_atomic = $lhs_type->isSingleAtomic() ? $lhs_type->getSingleAtomic() : null;
                         $fq_class_name = $this_atomic instanceof TNamedObject ? $this_atomic->value : $context->self;
                     } else {
                         $fq_class_name = $context->self;
@@ -354,45 +355,18 @@ final class StaticCallAnalyzer extends CallAnalyzer
             ? NullsafeChainState::of($stmt->class)
             : NullsafeChainState::None;
 
-        $lhs_type_parts = $lhs_type->getAtomicTypes();
-
-        // a call to one of several classes asserts only what each of them asserts
-        $targets_if_true_assertions = [];
-        $targets_if_false_assertions = [];
-
-        foreach ($lhs_type_parts as $lhs_type_part) {
-            AtomicStaticCallAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $lhs_type_part,
-                $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit(),
-                $moved_call,
-                $has_mock,
-                $has_existing_method,
-                $args_analyzed,
-                $template_result,
-            );
-
-            if (count($lhs_type_parts) > 1) {
-                $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt) ?? [];
-                $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt) ?? [];
-
-                $statements_analyzer->node_data->setIfTrueAssertions($stmt, []);
-                $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
-            }
-        }
-
-        if ($targets_if_true_assertions && $targets_if_false_assertions) {
-            $statements_analyzer->node_data->setIfTrueAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_true_assertions),
-            );
-            $statements_analyzer->node_data->setIfFalseAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_false_assertions),
-            );
-        }
+        self::analyzeAtomicCalls(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $lhs_type->getAtomicTypes(),
+            $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit(),
+            $moved_call,
+            $has_mock,
+            $has_existing_method,
+            $args_analyzed,
+            $template_result,
+        );
 
         if ($class_state !== NullsafeChainState::None) {
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -431,6 +405,84 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Analyses the call on each class it can be made on, with each method its name can be
+     *
+     * @param array<Atomic> $lhs_type_parts
+     */
+    private static function analyzeAtomicCalls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+        array $lhs_type_parts,
+        bool $ignore_nullable_issues,
+        bool &$moved_call,
+        bool &$has_mock,
+        bool &$has_existing_method,
+        bool &$args_analyzed,
+        ?TemplateResult $template_result,
+    ): void {
+        // `A::$name()` with `$name` one of known strings calls each of those methods
+        $name = $stmt->name;
+        $method_names = self::getLiteralMethodNames($statements_analyzer, $stmt) ?? [$name];
+
+        // a call to one of several methods asserts only what each method it can run asserts
+        $targets_if_true_assertions = [];
+        $targets_if_false_assertions = [];
+
+        foreach ($lhs_type_parts as $lhs_type_part) {
+            foreach ($method_names as $method_name) {
+                $stmt->name = $method_name;
+                $had_existing_method = $has_existing_method;
+                $has_existing_method = false;
+
+                try {
+                    AtomicStaticCallAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $ignore_nullable_issues,
+                        $moved_call,
+                        $has_mock,
+                        $has_existing_method,
+                        $args_analyzed,
+                        $template_result,
+                    );
+                } finally {
+                    $stmt->name = $name;
+                }
+
+                $found_method = $has_existing_method;
+                $has_existing_method = $had_existing_method || $found_method;
+
+                if (count($lhs_type_parts) * count($method_names) > 1) {
+                    // a class without the method never returns
+                    if ($found_method) {
+                        $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
+                            ?? [];
+                        $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
+                            ?? [];
+                    }
+
+                    $statements_analyzer->node_data->setIfTrueAssertions($stmt, []);
+                    $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
+                }
+            }
+        }
+
+        if ($targets_if_true_assertions && $targets_if_false_assertions) {
+            $statements_analyzer->node_data->setIfTrueAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_true_assertions),
+            );
+            $statements_analyzer->node_data->setIfFalseAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_false_assertions),
+            );
+        }
     }
 
     /**

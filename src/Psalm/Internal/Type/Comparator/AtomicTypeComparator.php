@@ -100,7 +100,7 @@ final class AtomicTypeComparator
         }
 
         if ($container_type_part instanceof TIntersection) {
-            // the input has all the types of the intersection
+            // the input has all the types of the intersection, the keys of an array shape being some of its keys
             $input_type = new Union([$input_type_part]);
 
             return array_all(
@@ -108,7 +108,7 @@ final class AtomicTypeComparator
                 static fn(Union $type): bool => UnionTypeComparator::isContainedBy(
                     $codebase,
                     $input_type,
-                    $type,
+                    self::getUnsealedShape($type),
                     false,
                     false,
                     null,
@@ -437,6 +437,20 @@ final class AtomicTypeComparator
             && $input_type_part->is_stringable_object_only
         ) {
             return true;
+        }
+
+        // an object shape intersected with classes has their properties too
+        if ($container_type_part instanceof TObjectWithProperties
+            && $input_type_part instanceof TObjectWithProperties
+            && $input_type_part->extra_types
+        ) {
+            return KeyedArrayComparator::isContainedByObjectWithProperties(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            );
         }
 
         if (($container_type_part instanceof TKeyedArray
@@ -942,6 +956,21 @@ final class AtomicTypeComparator
             }
         }
 
+        // an object `is_callable()` found callable, of a class or interface not declaring __invoke() itself
+        if ($container_type_part instanceof TCallable
+            && $input_type_part instanceof TNamedObject
+            && isset($input_type_part->extra_types['callable-object'])
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $input_type_part->extra_types['callable-object'],
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         if ($container_type_part instanceof TCallable &&
             (
                 $input_type_part instanceof TLiteralString
@@ -1107,7 +1136,7 @@ final class AtomicTypeComparator
                     foreach ($iterable_params as $traversable_template => $iterable_param) {
                         $standing_for = $extended_params[$traversable_template];
 
-                        if ($standing_for->isSingle()
+                        if ($standing_for->isSingleAtomic()
                             && $standing_for->getSingleAtomic() instanceof TTemplateParam
                             && $standing_for->getSingleAtomic()->param_name === $template_name
                         ) {
@@ -1120,7 +1149,7 @@ final class AtomicTypeComparator
                     $purity_standing_for = $extended_params['TPurity'] ?? null;
 
                     if ($purity_standing_for !== null
-                        && $purity_standing_for->isSingle()
+                        && $purity_standing_for->isSingleAtomic()
                         && $purity_standing_for->getSingleAtomic() instanceof TTemplateParam
                         && $purity_standing_for->getSingleAtomic()->param_name === $template_name
                     ) {
@@ -1167,6 +1196,18 @@ final class AtomicTypeComparator
                 && (StringRefinement::getImplied($type1_part) & StringRefinement::NUMERIC) !== 0)
         ) {
             return false;
+        }
+
+        // an interface or a class that isn't final can have a child or an implementation with __invoke(), or with the
+        // properties of an object shape, and two arrays that can be empty can both be []
+        if ($allow_interface_equality
+            && (self::mayBeTheSameCallableObject($codebase, $type1_part, $type2_part)
+                || self::mayBeTheSameCallableObject($codebase, $type2_part, $type1_part)
+                || self::mayBeTheSameShapedObject($codebase, $type1_part, $type2_part)
+                || self::mayBeTheSameShapedObject($codebase, $type2_part, $type1_part)
+                || (self::canBeTheEmptyArray($type1_part) && self::canBeTheEmptyArray($type2_part)))
+        ) {
+            return true;
         }
 
         if ($type1_part instanceof TIterable && $type2_part instanceof TNamedObject) {
@@ -1339,6 +1380,41 @@ final class AtomicTypeComparator
     }
 
     /**
+     * Whether a $callable (`callable`, `callable-object`) may be an $object: a child of its class, or an implementation
+     * of its interface, may declare __invoke()
+     *
+     * @psalm-assert-if-true TNamedObject $object
+     * @psalm-capabilities read-props
+     */
+    public static function mayBeTheSameCallableObject(Codebase $codebase, Atomic $callable, Atomic $object): bool
+    {
+        return ($callable instanceof TCallableObject || $callable::class === TCallable::class)
+            && $object instanceof TNamedObject
+            && $codebase->classlike_storage_provider->has($object->value)
+            && !$codebase->classlike_storage_provider->get($object->value)->final;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function mayBeTheSameShapedObject(Codebase $codebase, Atomic $shape, Atomic $object): bool
+    {
+        return $shape instanceof TObjectWithProperties
+            && $object instanceof TNamedObject
+            && $codebase->classlike_storage_provider->has($object->value)
+            && !$codebase->classlike_storage_provider->get($object->value)->final;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function canBeTheEmptyArray(Atomic $type): bool
+    {
+        return $type::class === TArray::class
+            || ($type instanceof TKeyedArray && !$type->isNonEmpty());
+    }
+
+    /**
      * Whether some array could have the shape of both: each key that one of them requires is allowed by the other
      * (as a key it declares, or by its fallback), and the values of such a key can be identical.
      */
@@ -1455,5 +1531,29 @@ final class AtomicTypeComparator
 
         return $codebase->classlike_storage_provider->get($template->defining_class)
             ->template_lower_bounds[$template->param_name] ?? Capabilities::NONE;
+    }
+
+    /**
+     * A member of an intersection such as `T&array{id: int}`: the other members can have other keys
+     *
+     * @psalm-pure
+     */
+    private static function getUnsealedShape(Union $type): Union
+    {
+        $shape = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        if (!$shape instanceof TKeyedArray || $shape->fallback_params !== null || $shape->is_list) {
+            return $type;
+        }
+
+        return new Union([
+            TKeyedArray::make(
+                $shape->properties,
+                $shape->class_strings,
+                [Type::getArrayKey(), Type::getMixed()],
+                false,
+                $shape->from_docblock,
+            ),
+        ]);
     }
 }
