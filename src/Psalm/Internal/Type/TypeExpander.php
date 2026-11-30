@@ -269,7 +269,8 @@ final class TypeExpander
             return false;
         }
 
-        $type_aliases = $codebase->classlike_storage_provider->get($declaring_fq_classlike_name)->type_aliases;
+        // null for a class that exists but is not scanned yet
+        $type_aliases = $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)?->type_aliases;
 
         if (!isset($type_aliases[$atomic->alias_name])) {
             return false;
@@ -1040,12 +1041,12 @@ final class TypeExpander
             && !($return_type->is_static && !$return_type->is_static_resolved)
             && $codebase->classOrInterfaceExists($return_type->value)
         ) {
-            $value = $codebase->classlikes->getUnAliasedName($return_type->value);
-            $container_class_storage = $codebase->classlike_storage_provider->get(
-                $value,
-            );
+            // null for a class that exists but is not scanned yet
+            $container_class_storage = $codebase->classlikes->getStorageFor($return_type->value);
 
-            if ($container_class_storage->template_types
+            if ($container_class_storage !== null
+                && $container_class_storage->template_types !== null
+                && $container_class_storage->template_types !== []
                 && array_any(
                     $container_class_storage->template_types,
                     static fn($type_map): bool => !reset($type_map)->hasMixed(),
@@ -1586,21 +1587,18 @@ final class TypeExpander
 
         $class_storage = null;
         if ($codebase->classExists($return_type->classlike_type->value)) {
-            $class_storage = $codebase->classlike_storage_provider->get(
-                $codebase->classlikes->getUnAliasedName($return_type->classlike_type->value),
-            );
+            $class_storage = $codebase->classlikes->getStorageFor($return_type->classlike_type->value);
         } else {
             foreach ($return_type->classlike_type->extra_types as $type) {
                 if ($type instanceof TNamedObject && $codebase->classExists($type->value)) {
-                    $class_storage = $codebase->classlike_storage_provider->get(
-                        $codebase->classlikes->getUnAliasedName($type->value),
-                    );
+                    $class_storage = $codebase->classlikes->getStorageFor($type->value);
                     break;
                 }
             }
         }
 
-        if (!$class_storage) {
+        // a class that exists but is not scanned (or populated) yet
+        if (!$class_storage?->populated) {
             return [$return_type];
         }
 
