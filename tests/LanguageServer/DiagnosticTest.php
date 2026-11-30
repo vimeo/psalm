@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests\LanguageServer;
 
 use AdvancedJsonRpc\Notification;
+use AdvancedJsonRpc\SuccessResponse;
 use Amp\DeferredFuture;
 use Amp\TimeoutCancellation;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\DiagnosticSeverity;
 use LanguageServerProtocol\MessageType;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -40,6 +42,7 @@ use function defined;
 use function file_put_contents;
 use function getcwd;
 use function hrtime;
+use function is_int;
 use function json_decode;
 use function json_encode;
 use function ltrim;
@@ -496,12 +499,87 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
+     * @return iterable<string, array{string, array{line: int, character: int}, string}>
+     * @psalm-pure
+     */
+    public static function providerRequestsAboutAPendingChange(): iterable
+    {
+        $call = ['line' => 6, 'character' => 1];
+        yield 'definition' => ['textDocument/definition', $call, '"start":{"line":5,"character":9}'];
+        yield 'hover' => ['textDocument/hover', $call, '"start":{"line":6,"character":0}'];
+        yield 'completion' => ['textDocument/completion', ['line' => 9, 'character' => 4], '"label":"bar"'];
+        $argument = ['line' => 6, 'character' => 4];
+        yield 'signatureHelp' => ['textDocument/signatureHelp', $argument, '"label":"foo(int $x)"'];
+    }
+
+    /**
+     * @param array{line: int, character: int} $position
+     */
+    #[DataProvider('providerRequestsAboutAPendingChange')]
+    public function testARequestReadsTheAnalysisOfThePendingChange(
+        string $method,
+        array $position,
+        string $expected,
+    ): void {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+
+        // the change moves the code down by three lines and adds the completion target
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nfunction foo(int \$x): void {}\nfoo(1);"),
+            $this->didChange(
+                'a.php',
+                2,
+                "\n\n\n\nfunction foo(int \$x): void {}\nfoo(1);"
+                . "\nclass A { public function bar(): void {} }\n\$a = new A;\n\$a->",
+            ),
+            $this->request(1, $method, 'a.php', $position),
+        ], 2, $clientConfiguration, $times, $responses);
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertStringContainsString($expected, json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+    }
+
+    public function testARequestLeavesTheDeadlinesOfTheOtherPendingFiles(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+
+        $published = $this->publishedDiagnostics([
+            $this->didChange('b.php', 5),
+            $this->didChange('a.php', 2, "\nfunction foo(): void {}\nfoo();"),
+            $this->request(1, 'textDocument/definition', 'a.php', ['line' => 3, 'character' => 1]),
+        ], 2, $clientConfiguration, $times);
+
+        $this->assertSame([['a.php', 2], ['b.php', 5]], $published);
+        $this->assertGreaterThan(1.0, $times[1] - $times[0]);
+    }
+
+    public function testARequestAnalyzesAFileWhoseOpenIsPending(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onOpenDebounceMs = 2000;
+
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nfunction foo(): void {}\nfoo();"),
+            $this->request(1, 'textDocument/definition', 'a.php', ['line' => 3, 'character' => 1]),
+        ], 1, $clientConfiguration, $times, $responses);
+
+        $this->assertSame([['a.php', 1]], $published);
+        $this->assertStringContainsString(
+            '"start":{"line":2,"character":9}',
+            json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR),
+        );
+    }
+
+    /**
      * Sends the notifications about src/a.php and src/b.php after the initialize request, by default with a 100 ms
      * debounce of changes and none of opens. Waits for the expected number of publishDiagnostics notifications, and
      * 0.5 s longer for unexpected ones, and returns the file and version of each, in order.
      *
-     * @param list<array<string, mixed>> $notifications
+     * @param list<array<string, mixed>> $notifications the notifications and requests
      * @param-out list<float> $times the hrtime() of each publication, in seconds
+     * @param-out array<int, mixed> $responses the result of each request, by id
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -509,8 +587,10 @@ final class DiagnosticTest extends AsyncTestCase
         int $expected,
         ?ClientConfiguration $clientConfiguration = null,
         ?array &$times = null,
+        ?array &$responses = null,
     ): array {
         $times = [];
+        $responses = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
             $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;");
@@ -521,6 +601,10 @@ final class DiagnosticTest extends AsyncTestCase
             $clientConfiguration->onChangeDebounceMs = 100;
         }
         $clientConfiguration->provideDiagnostics = true;
+        $clientConfiguration->provideDefinition = true;
+        $clientConfiguration->provideHover = true;
+        $clientConfiguration->provideCompletion = true;
+        $clientConfiguration->provideSignatureHelp = true;
         $clientConfiguration->logLevel = MessageType::ERROR;
 
         $read = new MockProtocolStream();
@@ -545,7 +629,12 @@ final class DiagnosticTest extends AsyncTestCase
         $all_published = new DeferredFuture;
         $write->on(
             'message',
-            static function (Message $message) use (&$published, &$times, $expected, $all_published): void {
+            static function (Message $message) use (&$published, &$times, &$responses, $expected, $all_published): void {
+                if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
+                    /** @psalm-suppress MixedAssignment */
+                    $responses[$message->body->id] = $message->body->result;
+                    return;
+                }
                 if (!$message->body instanceof Notification
                     || $message->body->method !== 'textDocument/publishDiagnostics'
                 ) {
@@ -598,9 +687,25 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
+     * @param array{line: int, character: int} $position
      * @return array<string, mixed>
      */
-    private function didOpen(string $file_name, int $version): array
+    private function request(int $id, string $method, string $file_name, array $position): array
+    {
+        return [
+            'id' => $id,
+            'method' => $method,
+            'params' => [
+                'textDocument' => ['uri' => self::fileUri($file_name)],
+                'position' => $position,
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function didOpen(string $file_name, int $version, string $text = ''): array
     {
         return [
             'method' => 'textDocument/didOpen',
@@ -609,7 +714,7 @@ final class DiagnosticTest extends AsyncTestCase
                     'uri' => self::fileUri($file_name),
                     'languageId' => 'php',
                     'version' => $version,
-                    'text' => "<?php\necho $version;",
+                    'text' => "<?php\necho $version;$text",
                 ],
             ],
         ];
