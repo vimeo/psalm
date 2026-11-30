@@ -54,7 +54,9 @@ use Revolt\EventLoop;
 use Throwable;
 
 use function array_combine;
+use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_reduce;
@@ -120,6 +122,27 @@ final class LanguageServer extends Dispatcher
      * The AMP Delay token
      */
     private string $versionedAnalysisDelayToken = '';
+
+    /**
+     * The version of each document the client opened, as of its last didOpen or didChange
+     *
+     * @var array<string, int>
+     */
+    private array $document_versions = [];
+
+    /**
+     * The files whose diagnostics the client last received are not empty
+     *
+     * @var array<string, true>
+     */
+    private array $files_with_diagnostics = [];
+
+    /**
+     * The open files replaced on disk without being analysed, which the codebase forgets once they are closed
+     *
+     * @var array<string, true>
+     */
+    private array $files_replaced_while_open = [];
 
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
@@ -585,6 +608,7 @@ final class LanguageServer extends Dispatcher
      */
     public function queueChangeFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
+        $this->trackDocumentVersion($file_path, $version);
         $this->doVersionedAnalysisOnChangeDebounce([$file_path => $uri], $version);
     }
 
@@ -593,7 +617,20 @@ final class LanguageServer extends Dispatcher
      */
     public function queueOpenFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
+        $this->trackDocumentVersion($file_path, $version);
         $this->doVersionedAnalysisOnOpenDebounce([$file_path => $uri], $version);
+    }
+
+    /**
+     * Records the version of an open document the client sent, whether or not it is analysed
+     *
+     * @psalm-external-mutation-free
+     */
+    public function trackDocumentVersion(string $file_path, ?int $version): void
+    {
+        if ($version !== null) {
+            $this->document_versions[$file_path] = $version;
+        }
     }
 
     /**
@@ -601,7 +638,62 @@ final class LanguageServer extends Dispatcher
      */
     public function queueClosedFileAnalysis(string $file_path, string $uri): void
     {
-        $this->doVersionedAnalysis([$file_path => $uri]);
+        // a file changed on disk doesn't replace the pending analysis of an edited document
+        $this->analyzeAndEmit([$file_path => $uri]);
+    }
+
+    /**
+     * Reloads the codebase without files deleted from disk, and clears the diagnostics published for them
+     *
+     * @param array<string, string> $files
+     */
+    public function queueDeletedFilesAnalysis(array $files): void
+    {
+        $this->analyzeAndEmit($files, null, array_intersect_key($files, $this->files_with_diagnostics));
+    }
+
+    /**
+     * Has the codebase forget the file once its document is closed: the file was replaced on disk while open
+     *
+     * @psalm-external-mutation-free
+     */
+    public function invalidateOnClose(string $file_path): void
+    {
+        $this->files_replaced_while_open[$file_path] = true;
+    }
+
+    /**
+     * Clears the diagnostics of a closed document if the client has any, and forgets a file replaced while open
+     */
+    public function closeDocument(string $file_path, string $uri): void
+    {
+        if (isset($this->files_replaced_while_open[$file_path])) {
+            unset($this->files_replaced_while_open[$file_path]);
+            $this->codebase->invalidateInformationForFile($file_path);
+        }
+
+        if (isset($this->files_with_diagnostics[$file_path])
+            && $this->client->textDocument->publishDiagnostics($uri, [])
+        ) {
+            unset($this->files_with_diagnostics[$file_path]);
+        }
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @return array<string, string> those the client sent no other version of since $version
+     */
+    private function withoutNewerVersions(array $files, ?int $version): array
+    {
+        if ($version === null) {
+            return $files;
+        }
+
+        return array_filter(
+            $files,
+            fn(string $file_path): bool => ($this->document_versions[$file_path] ?? $version) === $version,
+            ARRAY_FILTER_USE_KEY,
+        );
     }
 
     /**
@@ -648,7 +740,14 @@ final class LanguageServer extends Dispatcher
             /** @psalm-suppress MixedAssignment,UnusedPsalmSuppress */
             $this->versionedAnalysisDelayToken = EventLoop::delay(
                 $this->client->clientConfiguration->onChangeDebounceMs / 1000,
-                fn() => $this->doVersionedAnalysis($files, $version),
+                function () use ($files, $version): void {
+                    // a later change, analysed or not, replaced the contents of this version
+                    $files = $this->withoutNewerVersions($files, $version);
+
+                    if ($files) {
+                        $this->doVersionedAnalysis($files, $version);
+                    }
+                },
             );
         }
     }
@@ -667,7 +766,7 @@ final class LanguageServer extends Dispatcher
                 $this->client->clientConfiguration->onOpenDebounceMs / 1000,
                 function () use ($files, $version): void {
                     $files = array_filter(
-                        $files,
+                        $this->withoutNewerVersions($files, $version),
                         fn(string $file_path) => $this->project_analyzer->getCodebase()->file_provider
                         ->isOpen($file_path),
                         ARRAY_FILTER_USE_KEY,
@@ -686,6 +785,15 @@ final class LanguageServer extends Dispatcher
     public function doVersionedAnalysis(array $files, ?int $version = null): void
     {
         EventLoop::cancel($this->versionedAnalysisDelayToken);
+        $this->analyzeAndEmit($files, $version);
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param array<string, string>|null $files_to_publish the files of $files to publish issues for, all if null
+     */
+    private function analyzeAndEmit(array $files, ?int $version = null, ?array $files_to_publish = null): void
+    {
         try {
             $this->logDebug("Doing Analysis from version: $version");
             $this->codebase->reloadFiles(
@@ -700,7 +808,7 @@ final class LanguageServer extends Dispatcher
             $this->logDebug("Reloading Files");
             $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
-            $this->emitVersionedIssues($files, $version);
+            $this->emitVersionedIssues($files_to_publish ?? $files, $version);
         } catch (Throwable $e) {
             $this->logError((string) $e);
         }
@@ -709,10 +817,22 @@ final class LanguageServer extends Dispatcher
     /**
      * Emit Publish Diagnostics
      *
+     * Also publishes the other open documents the reload queued for analysis. A document gets $version if it is one
+     * of $files, and otherwise the version the client last sent for it.
+     *
      * @param array<string, string> $files
      */
     public function emitVersionedIssues(array $files, ?int $version = null): void
     {
+        $versions = $version === null ? [] : array_fill_keys(array_keys($files), $version);
+        $open_files = $this->codebase->file_provider->getOpenFilesPath();
+
+        foreach ($this->codebase->analyzer->getFilesToAnalyze() as $file_path => $_) {
+            if (!isset($files[$file_path]) && isset($open_files[$file_path])) {
+                $files[$file_path] = $this->pathToUri($file_path);
+            }
+        }
+
         $this->logDebug("Perform Analysis", [
             'files' => array_keys($files),
             'version' => $version,
@@ -802,7 +922,20 @@ final class LanguageServer extends Dispatcher
                 ),
             );
 
-            $this->client->textDocument->publishDiagnostics($uri, array_values($diagnostics), $version);
+            if (!$this->client->textDocument->publishDiagnostics(
+                $uri,
+                array_values($diagnostics),
+                $versions[$file_path]
+                    ?? (isset($open_files[$file_path]) ? $this->document_versions[$file_path] ?? null : null),
+            )) {
+                continue;
+            }
+
+            if ($diagnostics) {
+                $this->files_with_diagnostics[$file_path] = true;
+            } else {
+                unset($this->files_with_diagnostics[$file_path]);
+            }
         }
     }
 

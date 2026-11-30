@@ -71,6 +71,10 @@ final class Workspace
             return;
         }
 
+        $open_files = $this->codebase->file_provider->getOpenFilesPath();
+        $deleted = [];
+        $changed = [];
+        $recreated = [];
         foreach ($changes as $change) {
             $file_path = $this->server->uriToPath($change->uri);
 
@@ -78,23 +82,52 @@ final class Workspace
                 continue;
             }
 
-            if ($change->type === FileChangeType::DELETED) {
-                $this->codebase->invalidateInformationForFile($file_path);
+            if (!isset($open_files[$file_path])) {
+                // drops the contents read from disk before the change
+                $this->codebase->file_provider->closeFile($file_path);
+            }
+
+            // the file as it is now decides, whatever the events about it and their order
+            if ($this->codebase->file_provider->fileExists($file_path)) {
+                $changed[$file_path] = $change->uri;
+
+                if ($change->type === FileChangeType::DELETED) {
+                    $recreated[$file_path] = true;
+                }
+            } else {
+                $deleted[$file_path] = $change->uri;
+            }
+        }
+
+        // before the other changes, so that their files are not analysed against the deleted ones
+        if ($deleted) {
+            $this->server->queueDeletedFilesAnalysis($deleted);
+        }
+
+        foreach ($changed as $file_path => $uri) {
+            $analysed = $this->codebase->config->isInProjectDirs($file_path)
+                && $this->project_analyzer->onchange_line_limit !== 0;
+
+            // an open document is analysed for its didChange
+            if (isset($open_files[$file_path])) {
+                // what was scanned of a file not analysed is out of date once the editor no longer has it
+                if (!$analysed && isset($recreated[$file_path])) {
+                    $this->server->invalidateOnClose($file_path);
+                }
+
                 continue;
             }
 
-            if (!$this->codebase->config->isInProjectDirs($file_path)) {
+            if (!$analysed) {
+                // not analysed, but what was scanned of it before it was deleted is out of date
+                if (isset($recreated[$file_path])) {
+                    $this->codebase->invalidateInformationForFile($file_path);
+                }
+
                 continue;
             }
 
-            if ($this->project_analyzer->onchange_line_limit === 0) {
-                continue;
-            }
-
-            //If the file is currently open then dont analyze it because its tracked in didChange
-            if (!$this->codebase->file_provider->isOpen($file_path)) {
-                $this->server->queueClosedFileAnalysis($file_path, $change->uri);
-            }
+            $this->server->queueClosedFileAnalysis($file_path, $uri);
         }
     }
 

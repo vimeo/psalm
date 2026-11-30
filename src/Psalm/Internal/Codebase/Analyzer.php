@@ -212,6 +212,17 @@ final class Analyzer
     }
 
     /**
+     * The files of the batch to analyse, the ones that no longer exist dropped once analyzeFiles() ran
+     *
+     * @return array<string, string>
+     * @psalm-mutation-free
+     */
+    public function getFilesToAnalyze(): array
+    {
+        return $this->files_to_analyze;
+    }
+
+    /**
      * @param array<string, string> $files_to_analyze
      * @psalm-external-mutation-free
      */
@@ -700,6 +711,11 @@ final class Analyzer
         foreach ($this->files_to_analyze as $file_path) {
             $file_reference_provider->clearExistingIssuesForFile($file_path);
             $file_reference_provider->clearExistingFileMapsForFile($file_path);
+
+            // a deleted file created again is analysed again, even with the same contents
+            if (!$this->file_provider->fileExists($file_path)) {
+                unset($this->analyzed_methods[$file_path]);
+            }
 
             $this->setMixedCountsForFile($file_path, [0, 0]);
 
