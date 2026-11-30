@@ -435,6 +435,7 @@ final class CacheTest extends TestCase
     public function testWriteIsSkippedWhenTheEntryCannotBeReplaced(): void
     {
         $cache = $this->newCache();
+        $cache->hasItem(self::KEY);
         $directory = $this->entryDirectory();
         mkdir($directory . '/' . hash('xxh128', self::KEY));
 
