@@ -238,9 +238,11 @@ final class ExpressionScanner
             return;
         }
 
+        $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $node->getArgs());
+
         if ($function_id === 'define') {
-            $first_arg_value = isset($node->getArgs()[0]) ? $node->getArgs()[0]->value : null;
-            $second_arg_value = isset($node->getArgs()[1]) ? $node->getArgs()[1]->value : null;
+            $first_arg_value = isset($args[0]) ? $args[0]->value : null;
+            $second_arg_value = isset($args[1]) ? $args[1]->value : null;
             if ($first_arg_value && $second_arg_value) {
                 $type_provider = new NodeDataProvider();
                 $const_name = ConstFetchAnalyzer::getConstName(
@@ -315,10 +317,12 @@ final class ExpressionScanner
 
         $mapping_function_ids = [];
 
-        if (($function_id === 'array_map' && isset($node->getArgs()[0]))
-            || (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true) && isset($node->getArgs()[1]))
-        ) {
-            $node_arg_value = $function_id === 'array_map' ? $node->getArgs()[0]->value : $node->getArgs()[1]->value;
+        $callback_arg = $function_id === 'array_map'
+            ? $args[0] ?? null
+            : (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true) ? $args[1] ?? null : null);
+
+        if ($callback_arg !== null) {
+            $node_arg_value = $callback_arg->value;
 
             if ($node_arg_value instanceof PhpParser\Node\Scalar\String_
                 || $node_arg_value instanceof PhpParser\Node\Expr\Array_
@@ -355,7 +359,7 @@ final class ExpressionScanner
         }
 
         if ($function_id === 'is_a' || $function_id === 'is_subclass_of') {
-            $second_arg = $node->getArgs()[1]->value ?? null;
+            $second_arg = $args[1]->value ?? null;
 
             if ($second_arg instanceof PhpParser\Node\Scalar\String_) {
                 $codebase->scanner->queueClassLikeForScanning(
@@ -365,8 +369,8 @@ final class ExpressionScanner
         }
 
         if ($function_id === 'class_alias' && !$skip_if_descendants) {
-            $first_arg = $node->getArgs()[0]->value ?? null;
-            $second_arg = $node->getArgs()[1]->value ?? null;
+            $first_arg = $args[0]->value ?? null;
+            $second_arg = $args[1]->value ?? null;
 
             if ($first_arg instanceof PhpParser\Node\Scalar\String_) {
                 $first_arg_value = $first_arg->value;
