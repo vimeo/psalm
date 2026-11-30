@@ -44,7 +44,7 @@ final class PluginRegistrationSocket implements RegistrationInterface
     #[Override]
     public function addStubFile(string $file_name): void
     {
-        $this->config->addStubFile($file_name);
+        $this->config->addPluginStubFile($file_name);
     }
 
     #[Override]

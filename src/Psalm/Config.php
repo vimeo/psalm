@@ -370,6 +370,11 @@ final class Config
      */
     private array $stub_files = [];
 
+    /**
+     * @var array<string, string>
+     */
+    private array $project_stub_files = [];
+
     public bool $hide_external_errors = false;
 
     public bool $hide_all_errors_except_passed_files = false;
@@ -3973,6 +3978,16 @@ final class Config
     public function addStubFile(string $stub_file): void
     {
         $this->stub_files[$stub_file] = $stub_file;
+        $this->project_stub_files[$stub_file] = $stub_file;
+    }
+
+    /**
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function addPluginStubFile(string $stub_file): void
+    {
+        $this->stub_files[$stub_file] = $stub_file;
     }
 
     private function addStubFileFromXml(string $file_path, SimpleXMLElement $stub): void
@@ -3999,6 +4014,14 @@ final class Config
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public function hasProjectStubFile(string $stub_file): bool
+    {
+        return isset($this->project_stub_files[$stub_file]);
+    }
+
+    /**
      * @return array<string, string>
      */
     public function getStubFiles(): array
@@ -4012,6 +4035,7 @@ final class Config
     public function addPreloadedStubFile(string $stub_file): void
     {
         $this->preloaded_stub_files[$stub_file] = $stub_file;
+        $this->project_stub_files[$stub_file] = $stub_file;
     }
 
     /**
