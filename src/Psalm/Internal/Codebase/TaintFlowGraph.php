@@ -53,7 +53,6 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_flip;
-use function array_key_first;
 use function array_keys;
 use function array_pop;
 use function array_unshift;
@@ -67,11 +66,11 @@ use function min;
 use function pack;
 use function sort;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 use function strcmp;
 use function strlen;
 use function strpos;
-use function strtolower;
 use function substr;
 use function unpack;
 
@@ -87,6 +86,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * CastAnalyzer::getArrayConversionSuffix()).
      */
     public const ARRAY_CONVERSION_SUFFIX = '-of-array';
+
+    /** How many arrays in one another a secret or a hash is followed in */
+    private const MAX_FOLLOWED_KEYS = 3;
 
     /** The secrets that must not be compared in a time that depends on them */
     public const COMPARED_SECRETS = TaintKind::SECRET_KEY | TaintKind::SYSTEM_SECRET;
@@ -262,35 +264,40 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $compared_operands = [];
 
     /**
-     * The results of functions computing plain hashes, by the id of their node: the function, the part of the
-     * file to follow the result in, and the row of the sink of what is hashed and the ids of what flows there
+     * The results of functions computing hashes, by the id of their node: the function, whether the hash is a secret,
+     * and the row of the sink of what is hashed and the ids of what flows there
      *
      * @var array<string, array{
      *     function: string,
-     *     file_path: string,
-     *     file_name: string,
-     *     start: int,
-     *     end: int,
+     *     is_secret: bool,
      *     data: array{string, string|DataFlowNode, list<string>}|null,
      * }>
      */
     private array $hashes = [];
 
     /**
-     * The sinks connectTimingComparisons() added => the comparisons they are of, as their first operands, and the
-     * function computing the hash compared, or an empty string for the sinks of secrets
+     * The sinks connectTimingComparisons() added => the comparisons they are of, as their first operands, and what of
+     * them the sink is: an operand, or what a function computes the hash of an operand with
      *
      * @var array<string, list<array{string, string}>>
      */
     private array $timing_sinks = [];
 
     /**
-     * The first flow that reached the sinks of the comparisons, by their first operands and the function computing the
-     * hash compared (see $timing_sinks)
+     * The first flows that reached the sinks of the comparisons, by their first operands, what of them the sink is
+     * (see $timing_sinks), and whether a secret or user input
      *
-     * @var array<string, array<string, array{DataFlowNode, DataFlowNode}>>
+     * @var array<string, array<string, array<'secret'|'input', array{DataFlowNode, DataFlowNode}>>>
      */
     private array $timing_flows = [];
+
+    /**
+     * The comparisons of secrets followed to them without resolving the taints: first operand => the operand, the id
+     * and row (see NodeTable) of the node of the secret, and the function computing it, if a hash
+     *
+     * @var array<string, array{string, string, string|DataFlowNode, string|null}>
+     */
+    private array $compared_secrets = [];
 
     /**
      * Call sites specialized speculatively, before knowing whether the callee is pure:
@@ -707,8 +714,8 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Records that $result holds a plain hash, which must not be compared in a time that depends on it, in the part of
-     * the file of $location between $start and $end, with user input, or if user input was hashed
+     * Records that $result holds a hash, which must not be compared in a time that depends on it if it is a secret, or
+     * else with user input, or if user input was hashed
      *
      * @param DataFlowNode|null $data_sink the sink of what is hashed, null if it isn't known
      * @param array<string, DataFlowNode> $data the nodes of what is hashed
@@ -717,18 +724,13 @@ final class TaintFlowGraph extends DataFlowGraph
     public function addHash(
         DataFlowNode $result,
         string $function_id,
-        CodeLocation $location,
-        int $start,
-        int $end,
+        bool $is_secret,
         ?DataFlowNode $data_sink,
         array $data,
     ): void {
         $this->hashes[$result->id] = [
             'function' => $function_id,
-            'file_path' => $location->file_path,
-            'file_name' => strtolower($location->file_name),
-            'start' => $start,
-            'end' => $end,
+            'is_secret' => $is_secret,
             'data' => $data_sink ? [$data_sink->id, $this->table->encode($data_sink), array_keys($data)] : null,
         ];
     }
@@ -1480,9 +1482,10 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Adds the sinks of the operands of the comparisons (see addTimingComparison()), only where they may be reached,
-     * as the resolution replays a sink inside a function-like for each of its calls: those a secret may reach, and
-     * those of a hash, of what it is compared with and of what is hashed, for user input.
+     * Finds the secrets that reach the comparisons (see addTimingComparison()) directly, and adds the sinks of their
+     * operands, only where they may be reached, as the resolution replays a sink inside a function-like for each of its
+     * calls: for secrets and user input where a secret may reach one of them, and for user input where a plain hash
+     * reaches the other, or is one of it.
      *
      * Removes the paths only secrets take, such as those of hashes, where no secret can reach: a path from a node
      * keeps its specializations (see connectSinksAndSources()), which changes how flows of user input leave them.
@@ -1518,46 +1521,57 @@ final class TaintFlowGraph extends DataFlowGraph
         $operands_of_nodes = [];
         $operand_taints = [];
 
-        foreach ($this->comparison_paths as $operand => $paths) {
-            foreach ($paths as $from_id => $_) {
-                if (isset($reached[$from_id])) {
-                    $operand_taints[$operand] = self::COMPARED_SECRETS;
-                }
-
-                if ($this->hashes !== []) {
-                    $operands_of_nodes[$from_id][] = $operand;
-                }
-            }
-        }
-
         /** @var array<string, list<array{string, string}>> $timing_sinks */
         $timing_sinks = [];
-        foreach ($operand_taints as $operand => $_) {
-            $timing_sinks[$operand][] = [$this->getComparison($operand), ''];
-        }
 
-        foreach ($this->hashes as $result_id => $hash) {
-            foreach ($this->getNodesHashReaches($result_id, $hash, $operands_of_nodes) as $operand) {
-                $comparison = $this->getComparison($operand);
-                $compared_operand = $this->compared_operands[$operand];
+        foreach ($this->comparison_paths as $operand => $paths) {
+            foreach ($paths as $from_id => $_) {
+                $operands_of_nodes[$from_id][] = $operand;
 
-                if ($this->comparison_paths[$compared_operand] !== []) {
-                    $operand_taints[$compared_operand] = ($operand_taints[$compared_operand] ?? 0) | $input_taints;
-                    $timing_sinks[$compared_operand][] = [$comparison, $hash['function']];
-                }
+                if (isset($reached[$from_id])) {
+                    $comparison = $this->getComparison($operand);
 
-                if ($hash['data'] !== null) {
-                    $timing_sinks[$hash['data'][0]][] = [$comparison, $hash['function']];
+                    foreach ([$operand, $this->compared_operands[$operand]] as $sink_id) {
+                        if (!isset($operand_taints[$sink_id])) {
+                            $operand_taints[$sink_id] = self::COMPARED_SECRETS | $input_taints;
+                            $timing_sinks[$sink_id][] = [$comparison, $sink_id];
+                        }
+                    }
                 }
             }
+        }
 
-            if ($hash['data'] !== null && isset($timing_sinks[$hash['data'][0]])) {
-                [$sink_id, $row, $from_ids] = $hash['data'];
-                $sink = $this->table->decode($sink_id, $row)->setTaints($input_taints);
-                $this->addSink($sink);
+        if ($operands_of_nodes !== []) {
+            $this->followSecrets($operands_of_nodes);
 
-                foreach ($from_ids as $from_id) {
-                    $this->addPathToSink($from_id, $sink, 'arg');
+            foreach ($this->hashes as $result_id => $hash) {
+                if ($hash['is_secret']) {
+                    continue;
+                }
+
+                foreach ($this->getOperandsReached($result_id, TaintKind::SECRET_KEY, $operands_of_nodes) as $operand) {
+                    $comparison = $this->getComparison($operand);
+                    $compared_operand = $this->compared_operands[$operand];
+                    $kind = 'hash ' . $hash['function'];
+
+                    if ($this->comparison_paths[$compared_operand] !== []) {
+                        $operand_taints[$compared_operand] = ($operand_taints[$compared_operand] ?? 0) | $input_taints;
+                        $timing_sinks[$compared_operand][] = [$comparison, $kind];
+                    }
+
+                    if ($hash['data'] !== null) {
+                        $timing_sinks[$hash['data'][0]][] = [$comparison, $kind];
+                    }
+                }
+
+                if ($hash['data'] !== null && isset($timing_sinks[$hash['data'][0]])) {
+                    [$sink_id, $row, $from_ids] = $hash['data'];
+                    $sink = $this->table->decode($sink_id, $row)->setTaints($input_taints);
+                    $this->addSink($sink);
+
+                    foreach ($from_ids as $from_id) {
+                        $this->addPathToSink($from_id, $sink, 'arg');
+                    }
                 }
             }
         }
@@ -1574,7 +1588,38 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->timing_sinks = $timing_sinks;
-        $this->comparison_paths = $this->compared_operands = $this->hashes = [];
+        $this->comparison_paths = $this->hashes = [];
+    }
+
+    /**
+     * Records the comparisons the sources of secrets and the hashes that are ones reach directly
+     *
+     * @param array<string, non-empty-list<string>> $operands_of_nodes
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
+    private function followSecrets(array $operands_of_nodes): void
+    {
+        $secrets = [];
+        foreach ($this->sources as $id => $row) {
+            $taints = $this->table->getTaints($row) & self::COMPARED_SECRETS;
+            if ($taints !== 0) {
+                $secrets[$id] = [$taints, $row, null];
+            }
+        }
+
+        foreach ($this->hashes as $id => $hash) {
+            if ($hash['is_secret'] && isset($this->nodes[$id])) {
+                $secrets[$id] = [TaintKind::SECRET_KEY, $this->nodes[$id], $hash['function']];
+            }
+        }
+
+        ksort($secrets);
+
+        foreach ($secrets as $id => [$taints, $row, $function]) {
+            foreach ($this->getOperandsReached($id, $taints, $operands_of_nodes) as $operand) {
+                $this->compared_secrets[$this->getComparison($operand)] ??= [$operand, $id, $row, $function];
+            }
+        }
     }
 
     /**
@@ -1662,35 +1707,55 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The operands of comparisons the hash $result_id reaches without leaving the function-like computing it
+     * The operands of comparisons what the node $start_id holds reaches inside its function-like, and those it is
+     * returned to
      *
-     * @param array{function: string, file_path: string, file_name: string, start: int, end: int, ...} $hash
      * @param array<string, non-empty-list<string>> $operands_of_nodes
      * @return list<string>
      * @psalm-mutation-free
      */
-    private function getNodesHashReaches(string $result_id, array $hash, array $operands_of_nodes): array
+    private function getOperandsReached(string $start_id, int $taints, array $operands_of_nodes): array
     {
         $operands = [];
-        $visited = [$result_id => true];
-        $queue = [$result_id];
+        /** @var array<string, array<string, int>> $visited */
+        $visited = [$start_id => ['' => $taints]];
+        // the keys of the arrays it is in, the innermost last
+        $queue = [[$start_id, [], $taints]];
 
-        while (($id = array_pop($queue)) !== null) {
+        while (($state = array_pop($queue)) !== null) {
+            [$id, $keys, $taints] = $state;
+
             foreach ($operands_of_nodes[$id] ?? [] as $operand) {
-                [$start, $end] = $this->table->getRawBounds($this->comparison_operands[$operand]);
-
-                if ($this->table->getFilePath($this->comparison_operands[$operand]) === $hash['file_path']
-                    && $start >= $hash['start']
-                    && $end <= $hash['end']
-                ) {
-                    $operands[$operand] = true;
+                foreach ($this->comparison_paths[$operand][$id] as $path_type) {
+                    if (self::getKeysAfter($keys, $path_type) === []) {
+                        $operands[$operand] = true;
+                    }
                 }
             }
 
-            foreach ($this->forward_edges[$id] ?? [] as $to_id => $_) {
-                if (!isset($visited[$to_id]) && $this->isInScope($to_id, $hash)) {
-                    $visited[$to_id] = true;
-                    $queue[] = $to_id;
+            $next = [];
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
+                $next[] = [$to_id, self::getKeysAfter($keys, $path->type), $taints & ~$path->removed_taints];
+            }
+
+            // what a function-like returns goes to its specialized calls, what its parameters are given doesn't
+            if (!str_contains($id, '#')) {
+                foreach ($this->specializations[$id] ?? [] as $specialized_id) {
+                    $next[] = [$specialized_id, $keys, $taints];
+                }
+            }
+
+            foreach ($next as [$to_id, $to_keys, $to_taints]) {
+                if ($to_keys === null || !$this->isLocalOrReturned($to_id)) {
+                    continue;
+                }
+
+                $visited_key = implode("\0", $to_keys);
+                $known = $visited[$to_id][$visited_key] ?? 0;
+
+                if (($to_taints & ~$known) !== 0) {
+                    $visited[$to_id][$visited_key] = $known | $to_taints;
+                    $queue[] = [$to_id, $to_keys, $to_taints];
                 }
             }
         }
@@ -1702,39 +1767,52 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Whether the node is at a location of the scope of $hash, or of a call there: not the node of a property, of what
-     * the calls of a function-like give its parameters, or of what it returns to them
+     * The keys of the arrays what is in the arrays under $keys is in after a path, null if it doesn't take the path, or
+     * if it isn't followed there: into the body of a function-like called, or a property
      *
-     * @param array{file_path: string, file_name: string, start: int, end: int, ...} $hash
+     * @param list<string> $keys
+     * @return list<string>|null
+     * @psalm-pure
+     */
+    private static function getKeysAfter(array $keys, string $path_type): ?array
+    {
+        if (str_starts_with($path_type, 'arrayvalue-assignment')) {
+            return count($keys) < self::MAX_FOLLOWED_KEYS
+                ? [...$keys, substr($path_type, strlen('arrayvalue-assignment'))]
+                : null;
+        }
+
+        if (str_starts_with($path_type, 'arrayvalue-fetch')) {
+            // all that is in an array that is a secret, or in a string
+            $assigned = array_pop($keys) ?? '';
+            $fetched = substr($path_type, strlen('arrayvalue-fetch'));
+
+            return $assigned !== '' && $fetched !== '' && $fetched[0] === '-' && $assigned !== $fetched ? null : $keys;
+        }
+
+        return $path_type === 'param'
+            || str_starts_with($path_type, 'arraykey-')
+            || str_starts_with($path_type, 'property-')
+            ? null
+            : $keys;
+    }
+
+    /**
+     * Whether the node is at a location, or what the virtual calls of a method get: not a property, a global variable
+     * or a static one
+     *
      * @psalm-mutation-free
      */
-    private function isInScope(string $id, array $hash): bool
+    private function isLocalOrReturned(string $id): bool
     {
-        $separator = strpos($id, self::SPECIALIZATION_SEPARATOR);
-
-        // see DataFlowNode::getSpecializationKey()
-        if ($separator !== false) {
-            $key = substr($id, $separator + strlen(self::SPECIALIZATION_SEPARATOR));
-            $prefix = $hash['file_name'] . ':';
-
-            if (!str_starts_with($key, $prefix)) {
-                return false;
-            }
-
-            $start = (int) substr($key, strlen($prefix));
-
-            return $start >= $hash['start'] && $start <= $hash['end'];
+        if (str_contains($id, self::SPECIALIZATION_SEPARATOR)) {
+            return true;
         }
 
         $row = $this->nodes[$id] ?? null;
 
-        if ($row === null || $this->table->getFilePath($row) !== $hash['file_path']) {
-            return false;
-        }
-
-        [$start, $end] = $this->table->getRawBounds($row);
-
-        return $start >= $hash['start'] && $end <= $hash['end'];
+        return $row !== null
+            && ($this->table->hasLocation($row) || (str_starts_with($id, 'dispatch of ') && !str_contains($id, '#')));
     }
 
     /**
@@ -2049,12 +2127,10 @@ final class TaintFlowGraph extends DataFlowGraph
         Codebase $codebase,
     ): void {
         if (isset($this->timing_sinks[$sink->id])) {
-            $is_secret = ($taints & self::COMPARED_SECRETS) !== 0;
+            $kind = ($taints & self::COMPARED_SECRETS) !== 0 ? 'secret' : 'input';
 
-            foreach ($this->timing_sinks[$sink->id] as [$comparison, $hash_function]) {
-                if ($is_secret === ($hash_function === '')) {
-                    $this->timing_flows[$comparison][$hash_function] ??= [$predecessor, $sink];
-                }
+            foreach ($this->timing_sinks[$sink->id] as [$comparison, $part]) {
+                $this->timing_flows[$comparison][$part][$kind] ??= [$predecessor, $sink];
             }
 
             return;
@@ -2178,8 +2254,8 @@ final class TaintFlowGraph extends DataFlowGraph
                     $path,
                 ),
                 TaintKind::SECRET_KEY => new TaintedTimingComparison(
-                    'Detected a secret compared in a time that depends on how much of it the other value matches: compare it'
-                        . ' with hash_equals()',
+                    'Detected a secret compared in a time that depends on how much of it the other value matches:'
+                        . ' use hash_equals()',
                     $issue_location,
                     $issue_trace,
                     $path,
@@ -2269,41 +2345,84 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Reports the comparisons of secrets, or else of hashes user input is compared with or was hashed into, once each,
-     * at the comparison
+     * Reports each comparison once, at the comparison: of a secret that reaches it directly, or else of a secret with
+     * user input, or of a plain hash with user input or computed from it
      */
     private function reportTimingComparisons(): void
     {
-        ksort($this->timing_flows);
+        $comparisons = $this->compared_secrets + $this->timing_flows;
+        ksort($comparisons);
 
-        foreach ($this->timing_flows as $comparison => $flows) {
-            $hash_function = isset($flows['']) ? '' : (string) array_key_first($flows);
-            [$predecessor, $sink] = $flows[$hash_function];
-
+        foreach ($comparisons as $comparison => $_) {
             $location = $this->table->decode($comparison, $this->comparison_operands[$comparison])->code_location;
-            if ($location === null) {
+            $found = $this->getTimingComparison($comparison);
+
+            if ($location === null || $found === null) {
                 continue;
             }
 
-            $origin = $predecessor;
-            while ($origin->taintSource !== null && $origin->taintSource !== $origin) {
-                $origin = $origin->taintSource;
-            }
-
-            $compared = $origin->label
-                . ($origin->code_location ? ' (' . $origin->code_location->getShortSummary() . ')' : '');
+            [$compared, $predecessor, $sink] = $found;
 
             IssueBuffer::maybeAdd(new TaintedTimingComparison(
-                ($hash_function === ''
-                    ? 'Detected the secret of ' . $compared . ' compared'
-                    : 'Detected a hash of ' . $hash_function . '() and user input of ' . $compared . ' compared')
-                    . ' in a time that depends on how much of it the other value matches: use hash_equals()',
+                'Detected ' . $compared . ' compared in a time that depends on how much of it the other value matches:'
+                    . ' use hash_equals()',
                 $location,
                 $this->getIssueTrace($predecessor),
                 $this->getPredecessorPath($predecessor) . ' -> ' . $this->getSuccessorPath($sink),
             ));
         }
 
-        $this->timing_flows = $this->timing_sinks = $this->comparison_operands = [];
+        $this->timing_flows = $this->timing_sinks = $this->compared_secrets = [];
+        $this->comparison_operands = $this->compared_operands = [];
+    }
+
+    /**
+     * What a comparison must not compare, and the flow reaching it, if any
+     *
+     * @return array{string, DataFlowNode, DataFlowNode}|null
+     * @psalm-capabilities read-props
+     */
+    private function getTimingComparison(string $comparison): ?array
+    {
+        if (isset($this->compared_secrets[$comparison])) {
+            [$operand, $secret_id, $row, $function] = $this->compared_secrets[$comparison];
+            $secret = $this->table->decode($secret_id, $row);
+
+            return [
+                $function === null ? 'the secret of ' . self::describe($secret) : 'the result of ' . $function . '()',
+                $secret,
+                $this->table->decode($operand, $this->comparison_operands[$operand]),
+            ];
+        }
+
+        $flows = $this->timing_flows[$comparison];
+        $other = $this->compared_operands[$comparison];
+
+        foreach ([[$comparison, $other], [$other, $comparison]] as [$operand, $compared_operand]) {
+            if (isset($flows[$operand]['secret'], $flows[$compared_operand]['input'])) {
+                $origin = $flows[$operand]['secret'][0];
+                while ($origin->taintSource !== null && $origin->taintSource !== $origin) {
+                    $origin = $origin->taintSource;
+                }
+
+                return ['the secret of ' . self::describe($origin), ...$flows[$compared_operand]['input']];
+            }
+        }
+
+        foreach ($flows as $part => $flow) {
+            if (str_starts_with($part, 'hash ') && isset($flow['input'])) {
+                return ['the result of ' . substr($part, strlen('hash ')) . '()', ...$flow['input']];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function describe(DataFlowNode $node): string
+    {
+        return $node->label . ($node->code_location ? ' (' . $node->code_location->getShortSummary() . ')' : '');
     }
 }

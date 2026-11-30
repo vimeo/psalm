@@ -1414,8 +1414,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
-     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php. Those computing hashes return
-     * secrets: see HashTaints.
+     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php. What those computing hashes
+     * return must be compared with hash_equals(): see HashTaints.
      */
     private static function taintInternalSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1424,7 +1424,7 @@ final class FunctionCallReturnTypeFetcher
         Union &$stmt_type,
         Context $context,
     ): void {
-        $stmt_type = HashTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
+        $stmt_type = HashTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type);
 
         $taints = InternalTaintSourceMap::getTaints(
             $function_id,

@@ -23,7 +23,8 @@ if ($expected === 'abc') {}                      // no issue: compared with a li
 ## Keys and passwords
 
 Psalm reports every comparison of the result of a function that takes a key or a password, such as `hash_hmac()`,
-`hash_pbkdf2()`, `hash_hkdf()`, `crypt()`, `password_hash()` or `sodium_crypto_auth()`:
+`hash_pbkdf2()`, `hash_hkdf()`, `crypt()`, `password_hash()` or `sodium_crypto_auth()`. Psalm follows the result through
+the functions that return it, but not through properties or arguments:
 
 ```php
 <?php // --taint-analysis
@@ -39,7 +40,7 @@ function check(string $password, string $stored): void {
 
 Psalm reports a comparison of a plain hash, such as `md5()`, `sha1()` or `hash()`, if the hash is compared with user
 input, or is a hash of user input. Psalm doesn't report checksums of other data, or algorithms that aren't
-cryptographic, such as `crc32b` or `xxh128`. Psalm follows a plain hash inside the function that computes it:
+cryptographic, such as `crc32b` or `xxh128`. Psalm follows a plain hash like the results above:
 
 ```php
 <?php // --taint-analysis
@@ -54,12 +55,19 @@ function login(string $stored): void {
 }
 
 login('5f4dcc3b5aa765d61d8327deb882cf99');
+
+function sign(string $data): string {
+    return md5($data . 'key');
+}
+
+if (sign('id=1') === (string) $_GET['sign']) {}         // TaintedTimingComparison
 ```
 
 ## Your own secrets
 
 Add the `secret_key` taint to the functions and constants that hold your own secrets, such as tokens. Psalm reports
-every comparison of a value with the `secret_key` or `system_secret` taint, and of its hashes:
+every comparison of the value they return, or of its hashes. If the value comes through a property or an argument, Psalm
+only reports a comparison with user input. Psalm treats the `system_secret` taint the same way:
 
 ```php
 <?php // --taint-analysis

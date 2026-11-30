@@ -2537,16 +2537,34 @@ final class TaintTest extends TestCase
                     return $s->sign($d) === $given; // TaintedTimingComparison
                 }
                 verify(new HmacSigner("key"), "d", stored());
-                $signatures = array_map(fn(string $d): string => hash_hmac("sha256", $d, "key"), ["a"]);
-                if ($signatures[0] === stored()) {} // TaintedTimingComparison
-                function same(string $a, string $b): bool {
-                    return $a === $b; // TaintedTimingComparison
+                $sign = fn(string $d): string => hash_hmac("sha256", $d, "key");
+                if ($sign("a") === stored()) {} // TaintedTimingComparison
+                /** @return list<string> */
+                function signatures(): array { return [hash_hmac("sha256", "a", "key")]; }
+                if (signatures()[0] === stored()) {} // TaintedTimingComparison
+                foreach (signatures() as $signature) {
+                    if ($signature === stored()) {} // TaintedTimingComparison
                 }
-                same(hash_hmac("sha256", "a", "key"), stored());
-                function unrelated(string $a, string $b): bool {
-                    return $a === $b;
+                function nullable(bool $signed): ?string {
+                    return $signed ? hash_hmac("sha256", "a", "key") : null;
                 }
-                unrelated(stored(), (string) $_GET["a"]);',
+                if ((nullable(true) ?? "") === stored()) {} // TaintedTimingComparison
+                function tokens(): array { return ["signature" => hash_hmac("sha256", "a", "key"), "id" => stored()]; }
+                if (tokens()["id"] === stored()) {}
+                if (tokens()["signature"] === stored()) {} // TaintedTimingComparison',
+            // what is stored with a secret is compared with others
+            'macsNotFollowed' => '
+                final class Registry {
+                    /** @var array<string, string> */
+                    private static array $values = [];
+                    public static function set(string $name, string $value): void { self::$values[$name] = $value; }
+                    public static function get(string $name): string { return self::$values[$name] ?? ""; }
+                }
+                Registry::set("mac", hash_hmac("sha256", "a", "key"));
+                if (Registry::get("name") === (string) $_GET["name"]) {}
+                function same(string $a, string $b): bool { return $a === $b; }
+                same(hash_hmac("sha256", "a", "key"), (string) $_GET["name"]);
+                same("a" . stored(), stored());',
             'incrementalMacs' => '
                 $hmac = hash_init("sha256", HASH_HMAC, "key");
                 hash_update($hmac, "a");
@@ -2597,10 +2615,53 @@ final class TaintTest extends TestCase
                 $algorithm = stored();
                 if (hash($algorithm, $given) === stored()) {} // TaintedTimingComparison
                 if (hash(rand(0, 1) ? "xxh3" : "sha256", $given) === stored()) {} // TaintedTimingComparison',
-            // a plain hash is followed inside the function computing it
-            'plainHashesOfOtherFunctions' => '
+            // a plain hash is followed through the functions returning it
+            'returnedHashes' => '
+                function sign(string $data): string { return md5($data . stored()); }
+                function signed(string $data): string {
+                    $hash = hash("sha256", $data . stored());
+                    return "sig=" . substr($hash, 0, 8);
+                }
+                function wrapped(string $data): string { return strtolower(sign($data)); }
+                /** @psalm-impure */
+                function impure(string $data): string { echo 1; return sha1($data); }
+                function checksum(string $file): string { return md5_file($file) ?: ""; }
+                function cacheKey(string $data): string { return hash("xxh128", $data); }
+                interface Hasher { public function hash(string $data): string; }
+                final class Md5Hasher implements Hasher {
+                    public function __construct(private string $key) {}
+                    public function hash(string $data): string { return md5($data . $this->key); }
+                    public static function of(string $data): string { return md5($data); }
+                }
+                function dispatched(Hasher $hasher, string $given): bool {
+                    return $hasher->hash("a") === $given; // TaintedTimingComparison
+                }
+                /** @return array{hash: string, name: string} */
+                function described(string $name): array { return ["hash" => md5("a"), "name" => $name]; }
+                $given = (string) $_GET["t"];
+                if (sign("a") === $given) {} // TaintedTimingComparison
+                if (signed("a") === $given) {} // TaintedTimingComparison
+                if (wrapped("a") === $given) {} // TaintedTimingComparison
+                if (impure("a") === $given) {} // TaintedTimingComparison
+                if (checksum("a.txt") === $given) {} // TaintedTimingComparison
+                if ((new Md5Hasher("key"))->hash("a") === $given) {} // TaintedTimingComparison
+                if (Md5Hasher::of("a") === $given) {} // TaintedTimingComparison
+                if (described("a")["hash"] === $given) {} // TaintedTimingComparison
+                $described = described("a");
+                if ($described["name"] === $given) {}
+                if (in_array($given, [sign("a")], true)) {} // TaintedTimingComparison
+                if (cacheKey("a") === $given) {}
+                if (sign("a") === stored()) {}
+                if (checksum("a.txt") === stored()) {}
+                if (hash_equals(sign("a"), $given)) {}
+                dispatched(new Md5Hasher("key"), $given);',
+            'returnedHashesOfInput' => '
+                function hashPassword(string $password): string { return md5($password); }
+                if (hashPassword((string) $_POST["password"]) === stored()) {} // TaintedTimingComparison
                 function hashOf(string $value): string { return md5($value); }
-                if (hashOf((string) $_GET["t"]) === stored()) {}
+                if (hashOf("a") === stored()) {}',
+            // not through properties, arguments and other keys of arrays
+            'hashesNotFollowed' => '
                 final class Holder {
                     public string $hash = "";
                     public function set(string $value): void { $this->hash = md5($value); }
@@ -2610,15 +2671,21 @@ final class TaintTest extends TestCase
                         return $hash === $given; // TaintedTimingComparison
                     }
                 }
+                function same(string $a, string $b): bool { return $a === $b; }
+                $given = (string) $_GET["t"];
                 $holder = new Holder();
                 $holder->set("a");
-                $holder->check((string) $_GET["t"]);
-                $holder->local("a", (string) $_GET["t"]);
+                $holder->check($given);
+                $holder->local("a", $given);
+                same(md5(stored()), $given);
+                $values = ["hash" => md5("a"), "name" => stored()];
+                if ($values["name"] === $given) {}
+                if ($values["hash"] === $given) {} // TaintedTimingComparison
                 $check = function (string $given): bool {
                     $hash = md5("a" . stored());
                     return $hash === $given; // TaintedTimingComparison
                 };
-                $check((string) $_GET["t"]);',
+                $check($given);',
             'declaredSecrets' => '
                 /** @psalm-taint-source secret_key */
                 function token(): string { return ""; }
@@ -2642,6 +2709,34 @@ final class TaintTest extends TestCase
                 echo bin2hex(apiKey()); // TaintedSystemSecret
                 echo base64_encode($token);
                 echo bin2hex($given);',
+            // further away, if compared with user input
+            'declaredSecretsThroughArgumentsAndProperties' => '
+                /** @psalm-taint-source secret_key */
+                function token(): string { return ""; }
+                final class Tokens {
+                    private string $token = "";
+                    public function load(): void { $this->token = token(); }
+                    public function check(string $given): bool {
+                        return $this->token === $given; // TaintedTimingComparison
+                    }
+                    public function checkStored(string $stored): bool {
+                        return $this->token === $stored;
+                    }
+                }
+                function same(string $a, string $b): bool {
+                    return $a === $b; // TaintedTimingComparison
+                }
+                function sameStored(string $a, string $b): bool {
+                    return $a === $b;
+                }
+                $given = (string) $_GET["t"];
+                $tokens = new Tokens();
+                $tokens->load();
+                $tokens->check($given);
+                $tokens->checkStored(stored());
+                same(token(), $given);
+                sameStored(token(), stored());
+                sameStored($given, stored());',
             'comparisons' => '
                 $given = (string) $_GET["t"];
                 $mac = hash_hmac("sha256", "a", "key");
@@ -2849,7 +2944,12 @@ final class TaintTest extends TestCase
                     public function checkTrait(string $token): bool {
                         return $token === self::TRAIT_SALT; // TaintedTimingComparison
                     }
-                }',
+                }
+                $given = (string) $_GET["t"];
+                $bearer = new Bearer();
+                $bearer->property($given);
+                $bearer->staticProperty($given);
+                $bearer->promotedProperty($given);',
             'taintsIncludingSystemSecrets' => '
                 /** @psalm-taint-source ~(header|user_secret|system_secret) */
                 function getRequestPath(): string { return ""; }

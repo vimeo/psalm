@@ -6,13 +6,9 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
 use Psalm\CodeLocation;
-use Psalm\Context;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function in_array;
@@ -20,11 +16,10 @@ use function preg_match;
 use function strtolower;
 
 use const HASH_HMAC;
-use const PHP_INT_MAX;
 
 /**
- * What the builtin hash functions return. What a key or a password goes into is a secret. A plain hash is not, but must
- * not be compared with user input in a time that depends on it, nor if it is one of user input (see
+ * What the builtin hash functions return must not be compared in a time that depends on it: what a key or a password
+ * goes into, whatever it is compared with, and a plain hash with user input, or if it is one of user input (see
  * TaintFlowGraph::addHash()).
  *
  * @internal
@@ -71,7 +66,6 @@ final class HashTaints
         PhpParser\Node\Expr\FuncCall $stmt,
         string $function_id,
         Union $type,
-        Context $context,
     ): Union {
         $function_id = strtolower($function_id);
         $is_secret = in_array($function_id, self::SECRET_FUNCTIONS, true);
@@ -85,49 +79,32 @@ final class HashTaints
             return $type;
         }
 
-        if ($is_secret || self::hasKey($statements_analyzer, $function_id, $stmt->getArgs())) {
-            return InternalTaintSourceMap::addSource(
-                $graph,
-                $statements_analyzer,
-                $stmt,
-                $function_id,
-                TaintKind::SECRET_KEY,
-                $context,
-                $type,
-            );
-        }
+        $args = $stmt->getArgs();
+        $is_secret = $is_secret || self::hasKey($statements_analyzer, $function_id, $args);
 
-        if ($function_id === 'hash_init') {
+        if (!$is_secret && $function_id === 'hash_init') {
             return $type;
         }
 
-        [$data_param, $algorithm_param] = self::PLAIN_HASH_FUNCTIONS[$function_id];
+        [$data_param, $algorithm_param] = self::PLAIN_HASH_FUNCTIONS[$function_id] ?? [null, null];
 
-        if ($algorithm_param !== null && self::isChecksum($statements_analyzer, $stmt->getArgs(), $algorithm_param)) {
+        if ($algorithm_param !== null && self::isChecksum($statements_analyzer, $args, $algorithm_param)) {
             return $type;
         }
 
         $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
-        $result = DataFlowNode::getForAssignment($function_id . ' hash', $location);
+        $result = DataFlowNode::getForAssignment($function_id . ' result', $location);
         $graph->addNode($result);
 
-        $data_type = $data_param === null
+        $data_type = $data_param === null || $is_secret
             ? null
-            : self::getArgType($statements_analyzer, $stmt->getArgs(), $data_param);
-
-        // what the function-like calls and is called by is not followed
-        $source = $statements_analyzer->getSource();
-        $scope = $source instanceof FunctionLikeAnalyzer
-            ? $source->getFunctionLikeStorage($statements_analyzer)->stmt_location
-            : null;
+            : self::getArgType($statements_analyzer, $args, $data_param);
 
         $graph->addHash(
             $result,
             $function_id,
-            $location,
-            $scope?->raw_file_start ?? 0,
-            $scope?->raw_file_end ?? PHP_INT_MAX,
+            $is_secret,
             $data_type ? DataFlowNode::getForAssignment($function_id . ' data', $location) : null,
             $data_type->parent_nodes ?? [],
         );
