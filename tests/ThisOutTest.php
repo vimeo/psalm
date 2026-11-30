@@ -22,6 +22,20 @@ final class ThisOutTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticSelfOutOfACallOnAnObjectIsItsClass' => [
+                'code' => '<?php
+                    class S {
+                        /** @psalm-self-out static */
+                        public function touch(): void {}
+                    }
+
+                    /** @var S */
+                    $s = null;
+                    $s->touch();',
+                'assertions' => [
+                    '$s===' => 'S',
+                ],
+            ],
             'fluentMethodReturnsTheThisOutType' => [
                 'code' => '<?php
                     /**
@@ -43,9 +57,9 @@ final class ThisOutTest extends TestCase
                     $returned = $prophecy->willExtend(Countable::class);
                     $chained = (new ObjectProphecy())->willExtend(Countable::class);',
                 'assertions' => [
-                    '$prophecy===' => 'ObjectProphecy<Countable>&static',
-                    '$returned===' => 'ObjectProphecy<Countable>&static',
-                    '$chained===' => 'ObjectProphecy<Countable>&static',
+                    '$prophecy===' => 'ObjectProphecy<Countable>',
+                    '$returned===' => 'ObjectProphecy<Countable>',
+                    '$chained===' => 'ObjectProphecy<Countable>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -74,7 +88,7 @@ final class ThisOutTest extends TestCase
 
                     $added = makeBox()->add("x");',
                 'assertions' => [
-                    '$added===' => 'Box<\'x\'|int>&static',
+                    '$added===' => 'Box<\'x\'|int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -99,7 +113,7 @@ final class ThisOutTest extends TestCase
                     /** @var Builder<Exception> $builder */
                     $copy = $builder->with(Countable::class);',
                 'assertions' => [
-                    '$copy===' => 'Builder<Exception>&static',
+                    '$copy===' => 'Builder<Exception>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -241,8 +255,8 @@ final class ThisOutTest extends TestCase
                     $c2->prepend(true, 0);
                 ',
                 'assertions' => [
-                    '$c1===' => 'Coll<int|string, bool>&static',
-                    '$c2===' => 'Coll<string, bool>&static',
+                    '$c1===' => 'Coll<int|string, bool>',
+                    '$c2===' => 'Coll<string, bool>',
                 ],
             ],
             'parameterConditionalOnBothReturnAndSelfOutForSameParam' => [
@@ -265,9 +279,9 @@ final class ThisOutTest extends TestCase
                     $r2 = $h2->m(5);
                 ',
                 'assertions' => [
-                    '$h1===' => 'H<int>&static',
+                    '$h1===' => 'H<int>',
                     '$r1===' => 'int',
-                    '$h2===' => 'H<string>&static',
+                    '$h2===' => 'H<string>',
                     '$r2===' => 'string',
                 ],
             ],

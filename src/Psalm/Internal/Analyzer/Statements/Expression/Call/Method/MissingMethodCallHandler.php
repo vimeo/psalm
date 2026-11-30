@@ -241,7 +241,9 @@ final class MissingMethodCallHandler
             // for a method of a mixin
             $static_type = $mixin_type ?? $lhs_type_part;
             $static_is_final = $mixin_type === null ? $class_storage->final : $pseudo_method_class_storage->final;
-            $resolve_return_type = $mixin_type === null;
+            // a return type that binds `static` to the object is expanded after the conditions are resolved
+            $resolve_return_type = $mixin_type === null
+                && !MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part);
 
             $pseudo_method_storage = self::selectOverload(
                 $statements_analyzer,
@@ -341,6 +343,9 @@ final class MissingMethodCallHandler
                     $defining_class_storage->name,
                     $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $fq_class_name,
                     $defining_class_storage->parent_class,
+                    true,
+                    false,
+                    MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
                 );
 
                 if ($all_intersection_return_type) {
@@ -813,7 +818,8 @@ final class MissingMethodCallHandler
                     $defining_class_storage->parent_class,
                     true,
                     false,
-                    $class_storage->final,
+                    $class_storage->final
+                        || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
                 );
 
                 $result->return_type = Type::combineUnionTypes($return_type_candidate, $result->return_type);
@@ -913,7 +919,7 @@ final class MissingMethodCallHandler
             $defining_class_storage->name,
             $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $method_id->fq_class_name,
             $defining_class_storage->parent_class,
-            $class_storage->final,
+            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
         );
     }
 

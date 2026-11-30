@@ -192,6 +192,39 @@ final class ClassTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classDeclaredUnderADefinedCheckOfAClassConstantIsTheOneItSelects' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use ReflectionClass;
+
+                    if (defined(ReflectionClass::class . "::IS_FINAL")) {
+                        final class A {
+                            public function v(): bool { return true; }
+                        }
+                    } else {
+                        final class A {
+                            public function v(): void {}
+                        }
+                    }
+
+                    if (defined("ReflectionClass::NO_SUCH_CONSTANT")) {
+                        final class B {
+                            public function v(): bool { return true; }
+                        }
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $a = (new A())->v();
+                    $b = (new B())->v();',
+                'assertions' => [
+                    '$a===' => 'bool',
+                    '$b===' => 'int',
+                ],
+            ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
@@ -1243,6 +1276,48 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'classExistsProvedInAnElseThatFallsThroughIsKeptAfterTheIf' => [
+                'code' => '<?php
+                    function elseProvesFalls(bool $f): void {
+                        if ($f) {
+                            return;
+                        } else {
+                            if (!class_exists(Missing\\B::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\B::run();
+                    }
+
+                    function ifAndElseBothProve(bool $f): void {
+                        if ($f) {
+                            if (!class_exists(Missing\\C::class)) {
+                                return;
+                            }
+                        } else {
+                            if (!class_exists(Missing\\C::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\C::run();
+                    }
+
+                    function negatedElseIfReturns(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!class_exists(Missing\\A::class)) {
+                            return;
+                        } else {
+                            echo 1;
+                        }
+
+                        Missing\\A::run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'classNameOfAClassThatANegatedClassExistsFoundMissing' => [
                 'code' => '<?php
                     function install(): void {
@@ -1649,7 +1724,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, b&static>',
+                    '$a===' => 'iter<int, b>',
                 ],
             ],
             'preventDoubleStaticResolution2' => [
@@ -1687,7 +1762,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolution3' => [
@@ -1725,7 +1800,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolutionAfterUnionWithNull' => [
@@ -1763,9 +1838,9 @@ final class ClassTest extends TestCase
                     $b = $a->same();
                     $c = $b->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>&static|null>',
-                    '$b===' => 'Box<Bag<int>&static|null>',
-                    '$c===' => 'Box<Bag<int>&static|null>',
+                    '$a===' => 'Box<Bag<int>|null>',
+                    '$b===' => 'Box<Bag<int>|null>',
+                    '$c===' => 'Box<Bag<int>|null>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1807,7 +1882,7 @@ final class ClassTest extends TestCase
                     $a = box(rand(0, 1) ? $bag->toInt() : $bag->toFloat());
                     $b = $a->same();',
                 'assertions' => [
-                    '$b===' => 'Box<Bag<float>&static|Bag<int>&static>',
+                    '$b===' => 'Box<Bag<float>|Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1854,8 +1929,8 @@ final class ClassTest extends TestCase
                     $a = box(bag()->map())->apply(fn($x) => $x);
                     $b = $a->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>&static>',
-                    '$b===' => 'Box<Bag<int>&static>',
+                    '$a===' => 'Box<Bag<int>>',
+                    '$b===' => 'Box<Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -2087,6 +2162,21 @@ final class ClassTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classExistsProvedOnlyInAnElseThatFallsThroughIsNotKeptAfterTheIf' => [
+                'code' => '<?php
+                    function f(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } else {
+                            if (!class_exists(Missing\\D::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\D::run();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
             'paramNamedAsInNoneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
