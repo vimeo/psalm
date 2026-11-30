@@ -1481,12 +1481,7 @@ final class TypeCombiner
         ?Codebase $codebase,
         int $literal_limit,
     ): void {
-        $untied_type = self::untieDependentStrings($type, $combination);
-
-        if ($untied_type !== $type) {
-            $type = $untied_type;
-            $type_key = 'string';
-        }
+        $type = self::untieDependentStrings($type, $combination);
 
         if ($type instanceof TCallableString && isset($combination->value_types['callable[impure]'])) {
             return;
