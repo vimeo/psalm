@@ -22,7 +22,6 @@ use PhpParser\Node\VariadicPlaceholder;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
@@ -51,7 +50,6 @@ use UnexpectedValueException;
 use function array_pop;
 use function count;
 use function end;
-use function is_string;
 use function str_contains;
 use function strtolower;
 
@@ -697,11 +695,6 @@ final class PartialApplicationAnalyzer
         }
 
         if ($location instanceof Variable) {
-            $function_analyzer = $statements_analyzer->getSource();
-            if ($function_analyzer instanceof FunctionLikeAnalyzer && is_string($location->name)) {
-                $function_analyzer->markPassedByReference('$' . $location->name);
-            }
-
             AssignmentAnalyzer::assignByRefParam($statements_analyzer, $location, $param_type, $type, $context, false);
         } elseif ($location instanceof ArrayDimFetch) {
             // PHP creates a missing item, but a property holding the array is not assigned

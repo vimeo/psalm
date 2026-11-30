@@ -27,6 +27,7 @@ use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -2241,19 +2242,6 @@ final class ArgumentsAnalyzer
                 );
             }
 
-            // a builtin function doesn't keep a reference to it, nor return one, but a method of a builtin class may
-            // (mysqli_stmt::bind_param())
-            $function_analyzer = $statements_analyzer->getSource();
-            if ($function_analyzer instanceof FunctionLikeAnalyzer
-                && $arg->value instanceof PhpParser\Node\Expr\Variable
-                && is_string($arg->value->name)
-                && (!$method_id
-                    || str_contains($method_id, '::')
-                    || !InternalCallMapHandler::inCallMap($method_id))
-            ) {
-                $function_analyzer->markPassedByReference('$' . $arg->value->name);
-            }
-
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
                 $arg->value,
@@ -2444,6 +2432,9 @@ final class ArgumentsAnalyzer
                 $statements_analyzer,
             );
         }
+
+        // it may be passed by reference
+        ReceiverPropertyTaints::markPassedByReference($statements_analyzer, $arg->value);
 
         if ($var_id) {
             if ($arg->value instanceof PhpParser\Node\Expr\Variable) {

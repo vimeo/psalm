@@ -6,6 +6,9 @@ namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node;
 use PhpParser\Node\Arg;
+use PhpParser\Node\ArrayItem;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\AssignRef;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Expr\Eval_;
@@ -1049,7 +1052,8 @@ final class ReceiverPropertyTaints
                         || $node instanceof Do_)
                     && $node->getStartFilePos() <= $call_start
                     && $node->getEndFilePos() >= $call_start
-                    && self::anyIn($node_starts, $node->getStartFilePos(), $node->getEndFilePos())),
+                    && self::anyIn($node_starts, $node->getStartFilePos(), $node->getEndFilePos()))
+                || self::referencesVariable($node, $var_name),
         );
 
         if ($escape !== null) {
@@ -1075,6 +1079,44 @@ final class ReceiverPropertyTaints
             . ' ' . ($object_hash ?? '-')
             . ' ' . ($object_hash === null ? '-' : $class)
             . $name_marker[1];
+    }
+
+    /**
+     * A callee takes the variable $expr by reference, or may: it can return the reference, or keep it, and the variable
+     * then change without an assignment the analysis sees (see getVariableHash()). Those it shares a reference with do
+     * too, but have no hash anyway (see referencesVariable()).
+     */
+    public static function markPassedByReference(StatementsAnalyzer $statements_analyzer, Expr $expr): void
+    {
+        $source = $statements_analyzer->getSource();
+
+        if ($source instanceof FunctionLikeAnalyzer && $expr instanceof Variable && is_string($expr->name)) {
+            $source->markPassedByReference('$' . $expr->name);
+        }
+    }
+
+    /**
+     * Whether $node makes the variable share a reference with something else, which may outlive the one the analysis
+     * follows (the other variable may be unset, or a callee may have it too)
+     *
+     * @psalm-mutation-free
+     */
+    private static function referencesVariable(Node $node, string $var_name): bool
+    {
+        $exprs = match (true) {
+            $node instanceof AssignRef => [$node->var, $node->expr],
+            $node instanceof Foreach_ && $node->byRef => [$node->valueVar, $node->expr],
+            $node instanceof ArrayItem && $node->byRef => [$node->value],
+            default => [],
+        };
+
+        foreach ($exprs as $expr) {
+            if ($expr instanceof Variable && $expr->name === $var_name) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
