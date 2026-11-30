@@ -2238,8 +2238,9 @@ final class ArgumentAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         // an element of an unpacked array whose elements aren't known one by one has no flow of its own from it:
-        // it gets a fetch of any element of the array, added to the flow it has
+        // it gets a fetch of any element of the array
         if ($unpacked_argument_offset !== null
+            && !$input_type->parent_nodes
             && $statements_analyzer->data_flow_graph
             && ($unpacked_type = $statements_analyzer->node_data->getType($expr))
             && $unpacked_type->parent_nodes
@@ -2248,19 +2249,15 @@ final class ArgumentAnalyzer
                 if ($unpacked_atomic instanceof TArray
                     || ($unpacked_atomic instanceof TKeyedArray && $unpacked_atomic->fallback_params)
                 ) {
-                    $fetched_type = $input_type->setParentNodes([]);
                     $fetched_key = Type::getArrayKey();
                     ArrayFetchAnalyzer::taintArrayFetch(
                         $statements_analyzer,
                         $expr,
                         'unpacked #' . ($unpacked_argument_offset + 1),
-                        $fetched_type,
+                        $input_type,
                         $fetched_key,
                         null,
                         $unpacked_type,
-                    );
-                    $input_type = $input_type->setParentNodes(
-                        $input_type->parent_nodes + $fetched_type->parent_nodes,
                     );
                     break;
                 }
