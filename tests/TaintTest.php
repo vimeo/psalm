@@ -2643,6 +2643,73 @@ final class TaintTest extends TestCase
                         shell_exec((string) $key); // TaintedShell
                     }
                 }',
+            // in nested arrays too
+            'filterNestedKeys' => '<?php
+                foreach ((array) filter_var($_GET["a"], FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY) as $first) {
+                    foreach ((array) $first as $second => $inner) {
+                        shell_exec((string) $second); // TaintedShell
+                        foreach ((array) $inner as $third => $innermost) {
+                            shell_exec((string) $third); // TaintedShell
+                            shell_exec((string) $innermost);
+                        }
+                    }
+                }
+                foreach ((array) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY) as $first) {
+                    foreach ((array) $first as $second => $inner) {
+                        shell_exec((string) $second); // TaintedShell
+                        foreach ((array) $inner as $third => $innermost) {
+                            shell_exec((string) $third); // TaintedShell
+                            shell_exec((string) $innermost);
+                        }
+                    }
+                }
+                $values = (array) filter_input_array(INPUT_POST, [
+                    "ids" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                foreach ((array) $values["ids"] as $first) {
+                    foreach ((array) $first as $second => $inner) {
+                        shell_exec((string) $second); // TaintedShell
+                        foreach ((array) $inner as $third => $value) {
+                            shell_exec((string) $third); // TaintedShell
+                            shell_exec((string) $value);
+                        }
+                    }
+                }',
+            // as many as the taint resolution keeps apart
+            'filterManyNames' => '<?php
+                $values = (array) filter_input_array(INPUT_POST, [
+                    "id" => FILTER_VALIDATE_INT,
+                    "a" => FILTER_DEFAULT,
+                    "b" => FILTER_DEFAULT,
+                    "c" => FILTER_DEFAULT,
+                    "d" => FILTER_DEFAULT,
+                    "e" => FILTER_DEFAULT,
+                    "f" => FILTER_DEFAULT,
+                    "ids" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "others" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                shell_exec((string) $values["id"]);
+                shell_exec((string) $values["a"]); // TaintedShell
+                shell_exec((string) $values["ids"][0]);
+                foreach ((array) $values["ids"] as $key => $value) {
+                    shell_exec((string) $key); // TaintedShell
+                    shell_exec((string) $value);
+                }',
+            // names of variables are case-sensitive
+            'filterNames' => '<?php
+                $values = (array) filter_input_array(INPUT_POST, ["A" => FILTER_DEFAULT, "a" => FILTER_VALIDATE_INT]);
+                shell_exec((string) $values["A"]); // TaintedShell
+                shell_exec((string) $values["a"]);
+                $reversed = (array) filter_input_array(INPUT_POST, ["b" => FILTER_VALIDATE_INT, "B" => FILTER_DEFAULT]);
+                shell_exec((string) $reversed["B"]); // TaintedShell
+                shell_exec((string) $reversed["b"]);
+                $keys = (array) filter_input_array(INPUT_POST, [
+                    "C" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "c" => FILTER_VALIDATE_INT,
+                ]);
+                foreach ((array) $keys["C"] as $key => $_) {
+                    shell_exec((string) $key); // TaintedShell
+                }',
             'unknownFlags' => '<?php
                 /** @param array{filter: 522, ...<string, int>} $open */
                 function open(array $open): void {

@@ -20,6 +20,10 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function array_all;
+use function count;
+use function intdiv;
+use function max;
+use function min;
 use function strtolower;
 
 use const FILTER_FORCE_ARRAY;
@@ -41,6 +45,15 @@ final class FilterInputTaints
         'filter_input_array' => ['type', 'options', 'add_empty'],
         'filter_var' => ['value', 'filter', 'options'],
     ];
+
+    /** How many arrays in one another the keys are followed in */
+    private const MAX_KEY_DEPTH = 3;
+
+    /**
+     * How many flows into the array filter_input_array() gives are kept apart: the taint resolution merges more (see
+     * TaintFlowResolution), and takes them for those under another name
+     */
+    private const MAX_FLOWS = 12;
 
     public static function taintCall(
         StatementsAnalyzer $statements_analyzer,
@@ -197,6 +210,8 @@ final class FilterInputTaints
 
         $graph->addNode($result);
         $is_server = self::isServer($args);
+        $key_depth = self::getKeyDepth($filters);
+        $offset = 0;
 
         foreach ($filters as $name => [$filter, $flags, $is_flags_known, $may_be_array]) {
             $type = self::addDefaults($graph, $result, $location, $definition, (string) $name, $type);
@@ -205,7 +220,8 @@ final class FilterInputTaints
                 continue;
             }
 
-            $source_id = 'filter_input_array[\'' . $name . '\']';
+            // the ids of sources are lowercased, the names of variables are not
+            $source_id = 'filter_input_array[\'' . $name . '\']#' . $offset++;
             $path_type = 'arrayvalue-assignment-\'' . $name . '\'';
 
             $value = self::addSource(
@@ -224,12 +240,43 @@ final class FilterInputTaints
 
             if ($may_be_array) {
                 $keys = DataFlowNode::getForAssignment($source_id, $location);
-                self::addKeys($graph, $statements_analyzer, $stmt, $source_id, $input_taints, $context, $type, $keys);
+                self::addKeys(
+                    $graph,
+                    $statements_analyzer,
+                    $stmt,
+                    $source_id,
+                    $input_taints,
+                    $context,
+                    $type,
+                    $keys,
+                    $key_depth,
+                );
                 $graph->addPath($keys, $result, $path_type);
             }
         }
 
         return $type->addParentNodes([$result->id => $result]);
+    }
+
+    /**
+     * How many arrays in one another the keys are followed in, within MAX_FLOWS
+     *
+     * @param array<array-key, array{Union|null, Union|null, bool, bool}> $filters
+     * @psalm-pure
+     */
+    private static function getKeyDepth(array $filters): int
+    {
+        $arrays = 0;
+
+        foreach ($filters as [, , , $may_be_array]) {
+            if ($may_be_array) {
+                $arrays++;
+            }
+        }
+
+        return $arrays === 0
+            ? self::MAX_KEY_DEPTH
+            : max(1, min(self::MAX_KEY_DEPTH, intdiv(self::MAX_FLOWS - count($filters), $arrays)));
     }
 
     /**
@@ -282,6 +329,7 @@ final class FilterInputTaints
         Context $context,
         Union $type,
         DataFlowNode $result,
+        int $depth = self::MAX_KEY_DEPTH,
     ): Union {
         $keys = self::addSource(
             $graph,
@@ -293,21 +341,37 @@ final class FilterInputTaints
             $type->setParentNodes([]),
         );
 
-        $inner = DataFlowNode::getForAssignment(
-            $source_id . ' inner keys',
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
-        );
         $graph->addNode($result);
-        $graph->addNode($inner);
+        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
         foreach ($keys->parent_nodes as $key_node) {
-            $graph->addPath($key_node, $result, 'arraykey-assignment');
-            $graph->addPath($key_node, $inner, 'arraykey-assignment');
+            self::addKey($graph, $key_node, $source_id, $location, $result, $depth);
         }
 
-        $graph->addPath($inner, $result, 'arrayvalue-assignment');
-
         return $type->addParentNodes([$result->id => $result]);
+    }
+
+    /**
+     * Makes $key a key of the array in $result, and of the arrays in it, up to $max_depth arrays in one another
+     */
+    private static function addKey(
+        TaintFlowGraph $graph,
+        DataFlowNode $key,
+        string $id,
+        CodeLocation $location,
+        DataFlowNode $result,
+        int $max_depth,
+    ): void {
+        $graph->addPath($key, $result, 'arraykey-assignment');
+
+        $outer = $result;
+        for ($depth = 2; $depth <= $max_depth; $depth++) {
+            $inner = DataFlowNode::getForAssignment($id . ' keys at depth ' . $depth, $location);
+            $graph->addNode($inner);
+            $graph->addPath($key, $inner, 'arraykey-assignment');
+            $graph->addPath($inner, $outer, 'arrayvalue-assignment');
+            $outer = $inner;
+        }
     }
 
     /**
@@ -328,11 +392,26 @@ final class FilterInputTaints
         $graph->addNode($key);
         $graph->addNode($result);
 
+        $graph->addNode($result);
+
         foreach ($value->parent_nodes as $parent_node) {
             $graph->addPath($parent_node, $key, 'arraykey-fetch');
         }
 
-        $graph->addPath($key, $result, 'arraykey-assignment');
+        $outer_nodes = $value->parent_nodes;
+        for ($depth = 2; $depth <= self::MAX_KEY_DEPTH; $depth++) {
+            $inner = DataFlowNode::getForAssignment('filter_var value at depth ' . $depth, $location);
+            $graph->addNode($inner);
+
+            foreach ($outer_nodes as $outer_node) {
+                $graph->addPath($outer_node, $inner, 'arrayvalue-fetch');
+            }
+
+            $graph->addPath($inner, $key, 'arraykey-fetch');
+            $outer_nodes = [$inner];
+        }
+
+        self::addKey($graph, $key, 'filter_var', $location, $result, self::MAX_KEY_DEPTH);
 
         return $type->addParentNodes([$result->id => $result]);
     }
