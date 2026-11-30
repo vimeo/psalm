@@ -632,7 +632,15 @@ final class FunctionCallReturnTypeFetcher
                 }
 
                 foreach ($arg_type->parent_nodes as $parent_node) {
-                    $graph->addPath($parent_node, $return_node, $path_type);
+                    $graph->addPath(
+                        $parent_node,
+                        $return_node,
+                        $path_type,
+                        0,
+                        0,
+                        0,
+                        self::getRestoredTaints($target_id, $args),
+                    );
                 }
             }
         }
@@ -1493,6 +1501,8 @@ final class FunctionCallReturnTypeFetcher
                         $path_type,
                         0,
                         $removed_taints | $arg_type->getTaintsToRemove($input_taints),
+                        0,
+                        self::getRestoredTaints($function_id, $args),
                     );
                 }
             }
@@ -2089,6 +2099,10 @@ final class FunctionCallReturnTypeFetcher
         'strtoupper' => true,
         'mb_strtolower' => true,
         'mb_strtoupper' => true,
+        'mb_convert_case' => true,
+        'mb_lcfirst' => true,
+        'mb_ucfirst' => true,
+        'mb_rtrim' => true,
         'ucfirst' => true,
         'lcfirst' => true,
         'ucwords' => true,
@@ -2145,6 +2159,7 @@ final class FunctionCallReturnTypeFetcher
         'array_values' => true,
         'current' => true,
         'end' => true,
+        'get_object_vars' => true,
         'iterator_to_array' => true,
         'key' => true,
         'max' => true,
@@ -2319,8 +2334,8 @@ final class FunctionCallReturnTypeFetcher
     /**
      * The taints the flows through a `@psalm-flow` of $function_id get back of the shadows they have (see
      * TaintShadows): what follows a URL start can choose its server again once a builtin cuts the string, or puts
-     * text before it. trim() and ltrim() keep the start of a URL when they only remove whitespace: a URL start
-     * doesn't begin with any.
+     * text before it. trim(), ltrim() and their multibyte versions keep the start of a URL when they only remove
+     * whitespace: a URL start doesn't begin with any.
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
@@ -2330,7 +2345,7 @@ final class FunctionCallReturnTypeFetcher
         $function_id = strtolower($function_id);
 
         if (isset(self::START_KEEPING_FLOWS[$function_id])
-            || (($function_id === 'trim' || $function_id === 'ltrim')
+            || (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true)
                 && count($args) === 1
                 && !reset($args)->unpack)
         ) {
