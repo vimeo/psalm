@@ -656,6 +656,22 @@ final class IntRangeTest extends TestCase
                         return $d;
                     }',
             ],
+            'negatedFloatCheckNarrowsPossiblyOverflowingAddition' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPositive(): int { return 1; }
+
+                    function f(): int {
+                        $sum = getPositive() + getPositive();
+                        if (!is_float($sum)) {
+                            /** @psalm-check-type-exact $sum = int<2, max> */;
+                            return $sum;
+                        }
+
+                        /** @psalm-check-type-exact $sum = float */;
+                        return 0;
+                    }',
+            ],
             'castOfAnAdditionWithAnIntRangeIsNotRedundant' => [
                 'code' => '<?php
                     function f(int $a, int $b): int {
@@ -1690,6 +1706,30 @@ final class IntRangeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'floatCheckAfterExcludingOverflowIsImpossible' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPositive(): int { return 1; }
+
+                    function f(): void {
+                        $sum = getPositive() + getPositive();
+                        if (!is_float($sum)) {
+                            if (is_float($sum)) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negatedFloatCheckOnBoundedAdditionIsRedundant' => [
+                'code' => '<?php
+                    /** @return int<1, 3> */
+                    function getSmall(): int { return 1; }
+
+                    function f(): void {
+                        $sum = getSmall() + getSmall();
+                        if (!is_float($sum)) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
             'additionOfBoundedRangesCannotOverflowToFloat' => [
                 'code' => '<?php
                     /** @return int<1, 3> */
