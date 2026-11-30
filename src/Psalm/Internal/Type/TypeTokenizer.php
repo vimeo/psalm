@@ -34,6 +34,9 @@ use function substr;
  */
 final class TypeTokenizer
 {
+    private const SINGLE_BYTE_DELIMITERS = ' <>|?,{}[]()&=';
+    private const NAME_DELIMITERS = self::SINGLE_BYTE_DELIMITERS . ":.\"'";
+
     /**
      * @var array<string, bool>
      */
@@ -243,21 +246,7 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($char === '<'
-                || $char === '>'
-                || $char === '|'
-                || $char === '?'
-                || $char === ','
-                || $char === '{'
-                || $char === '}'
-                || $char === '['
-                || $char === ']'
-                || $char === '('
-                || $char === ')'
-                || $char === ' '
-                || $char === '&'
-                || $char === '='
-            ) {
+            if (str_contains(self::SINGLE_BYTE_DELIMITERS, $char)) {
                 if ($char === '('
                     && $type_tokens[$rtc][0] === 'func_num_args'
                     && isset($chars[$i + 1])
@@ -345,7 +334,7 @@ final class TypeTokenizer
             }
 
             // Stop at the next byte that needs its own token or changes lexer state.
-            $name_length = 1 + strcspn($string_type, ' <>|?,{}[]()&=:."\'', $i + 1);
+            $name_length = 1 + strcspn($string_type, self::NAME_DELIMITERS, $i + 1);
             $type_tokens[$rtc][0] .= substr($string_type, $i, $name_length);
             $i += $name_length - 1;
             $was_char = false;
