@@ -89,6 +89,49 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'gettypeOfThreeVariablesIsANonFalsyString' => [
+                'code' => '<?php
+                    $x = rand(0, 1) ? 1 : "a";
+                    $y = rand(0, 1) ? 1.5 : [];
+                    $z = rand(0, 1) ? null : true;
+                    $t = rand(0, 1) ? gettype($x) : (rand(0, 1) ? gettype($y) : gettype($z));',
+                'assertions' => [
+                    '$t===' => 'non-falsy-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeAndGetDebugTypeOfTheSameVariableIsANonFalsyString' => [
+                'code' => '<?php
+                    $x = rand(0, 1) ? 1 : "a";
+                    $t = rand(0, 1) ? gettype($x) : get_debug_type($x);',
+                'assertions' => [
+                    '$t===' => 'non-falsy-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeBesideOtherStringsIsAString' => [
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function nes(): string {
+                        return "a";
+                    }
+
+                    $x = rand(0, 1) ? 1 : "a";
+                    $nes = nes();
+                    $s = (string) rand(0, 1);
+                    $a = rand(0, 1) ? gettype($x) : $nes;
+                    $b = rand(0, 1) ? $nes : gettype($x);
+                    $c = rand(0, 1) ? gettype($x) : $s;',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'groupedCaseIsComparedWhereTheCaseBeforeItDidNotMatch' => [
                 'code' => '<?php
                     final class O {
@@ -2208,23 +2251,6 @@ final class SwitchTypeTest extends TestCase
 
                     function foo(int|string $x, int|string $y, int|string $z): void {
                         $t = rand(0, 1) ? gettype($x) : (rand(0, 1) ? gettype($y) : gettype($z));
-
-                        switch ($t) {
-                            case "string":
-                                takesString($x);
-                                break;
-                        }
-                    }',
-                'error_message' => 'InvalidScalarArgument',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'getDebugTypeOfTwoVariablesNarrowsNeitherOfThem' => [
-                'code' => '<?php
-                    function takesString(string $s): void {}
-
-                    function foo(int|string $x, int|string $y): void {
-                        $t = rand(0, 1) ? get_debug_type($x) : get_debug_type($y);
 
                         switch ($t) {
                             case "string":

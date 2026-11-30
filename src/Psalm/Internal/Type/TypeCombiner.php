@@ -1383,36 +1383,10 @@ final class TypeCombiner
         ?Codebase $codebase,
         int $literal_limit,
     ): void {
-        $existing_string = $combination->value_types['string'] ?? null;
+        $untied_type = self::untieDependentStrings($type, $combination);
 
-        // the results of gettype() or get_debug_type() of different variables are no longer tied to any of them
-        if (($type instanceof TDependentGetType || $type instanceof TDependentGetDebugType)
-            && ($existing_string instanceof TDependentGetType || $existing_string instanceof TDependentGetDebugType)
-            && ($type::class !== $existing_string::class || $type->typeof !== $existing_string->typeof)
-        ) {
-            $combination->value_types['string'] = $type->getReplacement();
-
-            return;
-        }
-
-        // beside other strings, the class name `get_class()` gives is a non-falsy string
-        $is_class_string = $type instanceof TClassString || $type instanceof TLiteralClassString;
-
-        if ($existing_string instanceof TDependentGetClass
-            && !$type instanceof TDependentGetClass
-            && !$is_class_string
-        ) {
-            $combination->value_types['string'] = new TNonFalsyString();
-        }
-
-        if ($type instanceof TDependentGetClass
-            && (($existing_string !== null && !$existing_string instanceof TDependentGetClass)
-                || array_any(
-                    $combination->strings ?? [],
-                    static fn(TLiteralString $string): bool => !$string instanceof TLiteralClassString,
-                ))
-        ) {
-            $type = new TNonFalsyString();
+        if ($untied_type !== $type) {
+            $type = $untied_type;
             $type_key = 'string';
         }
 
@@ -1769,6 +1743,57 @@ final class TypeCombiner
                 }
             }
         }
+    }
+
+    /**
+     * The result of gettype(), get_debug_type() or get_class() beside another string is no longer tied to its
+     * variable: replaces it by the string it stands for, in the combination and in the returned type
+     */
+    private static function untieDependentStrings(Atomic $type, TypeCombination $combination): Atomic
+    {
+        $existing_string = $combination->value_types['string'] ?? null;
+
+        $is_same_dependent = ($type instanceof TDependentGetType || $type instanceof TDependentGetDebugType)
+            && $existing_string !== null
+            && $existing_string::class === $type::class
+            && ($existing_string instanceof TDependentGetType || $existing_string instanceof TDependentGetDebugType)
+            && $existing_string->typeof === $type->typeof;
+
+        if (!$is_same_dependent) {
+            if (($type instanceof TDependentGetType || $type instanceof TDependentGetDebugType)
+                && $existing_string !== null
+            ) {
+                $type = $type->getReplacement();
+            }
+
+            if (($existing_string instanceof TDependentGetType || $existing_string instanceof TDependentGetDebugType)
+                && !$type instanceof TLiteralString
+            ) {
+                $combination->value_types['string'] = $existing_string->getReplacement();
+            }
+        }
+
+        // beside other strings, the class name `get_class()` gives is a non-falsy string
+        $is_class_string = $type instanceof TClassString || $type instanceof TLiteralClassString;
+
+        if ($existing_string instanceof TDependentGetClass
+            && !$type instanceof TDependentGetClass
+            && !$is_class_string
+        ) {
+            $combination->value_types['string'] = new TNonFalsyString();
+        }
+
+        if ($type instanceof TDependentGetClass
+            && (($existing_string !== null && !$existing_string instanceof TDependentGetClass)
+                || array_any(
+                    $combination->strings ?? [],
+                    static fn(TLiteralString $string): bool => !$string instanceof TLiteralClassString,
+                ))
+        ) {
+            $type = new TNonFalsyString();
+        }
+
+        return $type;
     }
 
     /**
