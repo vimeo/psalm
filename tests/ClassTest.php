@@ -1276,6 +1276,48 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'classExistsProvedInAnElseThatFallsThroughIsKeptAfterTheIf' => [
+                'code' => '<?php
+                    function elseProvesFalls(bool $f): void {
+                        if ($f) {
+                            return;
+                        } else {
+                            if (!class_exists(Missing\\B::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\B::run();
+                    }
+
+                    function ifAndElseBothProve(bool $f): void {
+                        if ($f) {
+                            if (!class_exists(Missing\\C::class)) {
+                                return;
+                            }
+                        } else {
+                            if (!class_exists(Missing\\C::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\C::run();
+                    }
+
+                    function negatedElseIfReturns(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!class_exists(Missing\\A::class)) {
+                            return;
+                        } else {
+                            echo 1;
+                        }
+
+                        Missing\\A::run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'classNameOfAClassThatANegatedClassExistsFoundMissing' => [
                 'code' => '<?php
                     function install(): void {
@@ -2120,6 +2162,21 @@ final class ClassTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classExistsProvedOnlyInAnElseThatFallsThroughIsNotKeptAfterTheIf' => [
+                'code' => '<?php
+                    function f(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } else {
+                            if (!class_exists(Missing\\D::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\D::run();
+                    }',
+                'error_message' => 'UndefinedClass',
+            ],
             'paramNamedAsInNoneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
