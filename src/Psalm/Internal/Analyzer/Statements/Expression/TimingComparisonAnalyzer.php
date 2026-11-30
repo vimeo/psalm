@@ -32,12 +32,12 @@ use function strtolower;
 final class TimingComparisonAnalyzer
 {
     /**
-     * The functions comparing two of their arguments byte by byte => the names and offsets of their parameters, and
-     * whether each is an array of the strings compared
+     * The functions comparing two of their arguments byte by byte => the names (null if variadic) and offsets of
+     * their parameters, and whether each is an array of the strings compared
      */
     private const COMPARING_FUNCTIONS = [
-        'array_diff' => ['array', 'arrays', 0, 1, true, true],
-        'array_intersect' => ['array', 'arrays', 0, 1, true, true],
+        'array_diff' => ['array', null, 0, 1, true, true],
+        'array_intersect' => ['array', null, 0, 1, true, true],
         'array_keys' => ['filter_value', 'array', 1, 0, false, true],
         'array_search' => ['needle', 'haystack', 0, 1, false, true],
         'in_array' => ['needle', 'haystack', 0, 1, false, true],
@@ -260,8 +260,8 @@ final class TimingComparisonAnalyzer
     }
 
     /**
-     * The types the argument given to the parameter at $offset named $name may be of, or those of the arrays unpacked
-     * it may be a value of
+     * The types the arguments given to the parameter at $offset named $name, or the variadic one at $offset, may be of,
+     * or those of the arrays unpacked they may be a value of
      *
      * @param list<PhpParser\Node\Arg> $args
      * @return list<array{Union, bool}>
@@ -271,7 +271,7 @@ final class TimingComparisonAnalyzer
         StatementsAnalyzer $statements_analyzer,
         array $args,
         int $offset,
-        string $name,
+        ?string $name,
     ): array {
         $types = [];
         $is_unpacked = false;
@@ -282,8 +282,17 @@ final class TimingComparisonAnalyzer
             if ($arg->unpack) {
                 $is_unpacked = true;
 
-                if ($type) {
+                if ($type && $name === null) {
+                    // the arrays unpacked are those compared
+                    foreach (self::getValues($type) as $value) {
+                        $types[] = [$value, false];
+                    }
+                } elseif ($type) {
                     $types[] = [$type, true];
+                }
+            } elseif ($name === null) {
+                if ($type && $arg->name === null && ($is_unpacked || $i >= $offset)) {
+                    $types[] = [$type, false];
                 }
             } elseif ($arg->name !== null ? $arg->name->name === $name : (!$is_unpacked && $i === $offset)) {
                 return $type ? [[$type, false]] : [];

@@ -52,7 +52,6 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
-use function array_diff;
 use function array_flip;
 use function array_keys;
 use function array_pop;
@@ -92,8 +91,8 @@ final class TaintFlowGraph extends DataFlowGraph
     public const ARRAY_CONVERSION_SUFFIX = '-of-array';
 
     /**
-     * How many arrays in one another a secret or a hash is followed in, and in how many if there are more states than
-     * MAX_FOLLOWED_STATES, into which the keys of nested arrays combine
+     * How many arrays in one another a secret is followed in, and in how many a plain hash is, as well as a secret if
+     * there are more states than MAX_FOLLOWED_STATES, into which the keys of nested arrays combine
      */
     private const MAX_FOLLOWED_KEYS = 3;
     private const MIN_FOLLOWED_KEYS = 1;
@@ -109,9 +108,6 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /** The builtin parameters taking what they put in another string, which is no secret as a whole */
     private const REPLACEMENT_PARAMS = ['preg_replace#2', 'str_ireplace#2', 'str_replace#2', 'substr_replace#2'];
-
-    /** The sources of input from whoever runs the program, who doesn't measure the time it takes to respond to others */
-    private const LOCAL_SOURCES = ['$_env', '$argv', '$_server[\'argv\']', 'getenv', 'getopt'];
 
     /** The headers compared with hashes that are no secrets */
     private const ETAG_SOURCES = ['$_server[\'http_if_match\']', '$_server[\'http_if_none_match\']'];
@@ -1553,7 +1549,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $compared_hashes = $operands_of_nodes === [] ? [] : $this->followSecrets($operands_of_nodes);
 
-        $incoming = $compared_hashes === [] ? [] : $this->getIncomingPaths();
+        $incoming = $compared_hashes !== [] && $this->hasETags() ? $this->getIncomingPaths() : null;
 
         // the paths only secrets take were followed above
         $this->removePathsOfSecrets($reached);
@@ -1563,18 +1559,18 @@ final class TaintFlowGraph extends DataFlowGraph
             $compared_operand = $this->compared_operands[$operand];
             $kind = 'hash ' . $hash['function'];
 
-            $sources = $this->getLocalSources(array_keys($this->comparison_paths[$compared_operand]), $incoming);
+            $compared_ids = array_keys($this->comparison_paths[$compared_operand]);
 
-            if ($sources !== null && $sources !== [] && array_diff($sources, self::ETAG_SOURCES) === []) {
+            if ($incoming !== null && $this->isETag($compared_ids, $incoming)) {
                 continue;
             }
 
-            if ($sources === null) {
+            if ($compared_ids !== []) {
                 $operand_taints[$compared_operand] = ($operand_taints[$compared_operand] ?? 0) | $input_taints;
                 $timing_sinks[$compared_operand][] = [$comparison, $kind];
             }
 
-            if ($hash['data'] !== null && $this->getLocalSources($hash['data'][2], $incoming) === null) {
+            if ($hash['data'] !== null) {
                 [$sink_id, $row, $from_ids] = $hash['data'];
 
                 if (!isset($timing_sinks[$sink_id])) {
@@ -1589,6 +1585,8 @@ final class TaintFlowGraph extends DataFlowGraph
                 $timing_sinks[$sink_id][] = [$comparison, $kind];
             }
         }
+
+        unset($incoming);
 
         foreach ($operand_taints as $operand => $taints) {
             $sink = $this->table->decode($operand, $this->comparison_operands[$operand])->setTaints($taints);
@@ -1779,7 +1777,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $taints,
             $into_calls,
             $through_properties,
-            self::MAX_FOLLOWED_KEYS,
+            $hash === null || $hash['is_secret'] ? self::MAX_FOLLOWED_KEYS : self::MIN_FOLLOWED_KEYS,
             self::MAX_FOLLOWED_STATES,
             $operands_of_nodes,
         ) ?? $this->walkSecret(
@@ -1895,6 +1893,20 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    private function hasETags(): bool
+    {
+        foreach ($this->sources as $row) {
+            if (in_array(strtolower($this->table->getLabel($row)), self::ETAG_SOURCES, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The nodes with paths into each node
      *
      * @return array<string, non-empty-list<string>>
@@ -1914,18 +1926,16 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The sources (see LOCAL_SOURCES and ETAG_SOURCES) of all that flows into the nodes, if it does so inside the
-     * function-like, or null: it may be other input
+     * Whether all that flows into the nodes does so inside the function-like, from the headers of ETags
      *
      * @param list<string> $ids
      * @param array<string, non-empty-list<string>> $incoming
-     * @return list<string>|null
      * @psalm-mutation-free
      */
-    private function getLocalSources(array $ids, array $incoming): ?array
+    private function isETag(array $ids, array $incoming): bool
     {
         $visited = [];
-        $sources = [];
+        $is_etag = false;
 
         while (($id = array_pop($ids)) !== null) {
             if (isset($visited[$id])) {
@@ -1939,13 +1949,13 @@ final class TaintFlowGraph extends DataFlowGraph
             if ($source !== null) {
                 $label = strtolower($this->table->getLabel($source));
 
-                if (in_array($label, self::LOCAL_SOURCES, true) || in_array($label, self::ETAG_SOURCES, true)) {
-                    $sources[] = $label;
-
-                    continue;
+                if (!in_array($label, self::ETAG_SOURCES, true)) {
+                    return false;
                 }
 
-                return null;
+                $is_etag = true;
+
+                continue;
             }
 
             // what a call returns, a parameter or a property
@@ -1955,7 +1965,7 @@ final class TaintFlowGraph extends DataFlowGraph
             if ($is_shared
                 || ($separator !== false && (isset($incoming[$shared_id]) || isset($this->sources[$shared_id])))
             ) {
-                return null;
+                return false;
             }
 
             foreach ($incoming[$id] ?? [] as $from_id) {
@@ -1965,7 +1975,7 @@ final class TaintFlowGraph extends DataFlowGraph
                     && ($path->added_taints !== 0
                         || in_array($path->type, ['param', 'return', 'property-fetch', 'property-assignment'], true))
                 ) {
-                    return null;
+                    return false;
                 }
 
                 $ids[] = $from_id;
@@ -1973,11 +1983,11 @@ final class TaintFlowGraph extends DataFlowGraph
 
             // an unspecialized call
             if ($separator === false && isset($this->specializations[$id])) {
-                return null;
+                return false;
             }
         }
 
-        return $sources;
+        return $is_etag;
     }
 
     /**
@@ -2565,6 +2575,9 @@ final class TaintFlowGraph extends DataFlowGraph
         $comparisons = $this->compared_secrets + $this->timing_flows;
         ksort($comparisons);
 
+        // a method may be analyzed for each class inheriting it
+        $reported_locations = [];
+
         foreach ($comparisons as $comparison => $_) {
             $location = $this->table->decode($comparison, $this->comparison_operands[$comparison])->code_location;
             $found = $this->getTimingComparison($comparison);
@@ -2572,6 +2585,14 @@ final class TaintFlowGraph extends DataFlowGraph
             if ($location === null || $found === null) {
                 continue;
             }
+
+            $location_key = $location->file_path . ':' . $location->raw_file_start . '-' . $location->raw_file_end;
+
+            if (isset($reported_locations[$location_key])) {
+                continue;
+            }
+
+            $reported_locations[$location_key] = true;
 
             [$compared, $predecessor, $sink] = $found;
 

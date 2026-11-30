@@ -2,20 +2,19 @@
 
 declare(strict_types=1);
 
-use Psalm\Type\TaintKind;
-
 /**
  * The builtin functions only declared by the call map whose return value can't carry some of the taints of what they
  * are given (see dictionaries/InternalTaintFlowMap.php), as with `@psalm-taint-escape`. The builtins declared by stubs
- * carry `@psalm-taint-escape` annotations in the stubs instead. `~secret_key` escapes every taint but secret_key.
+ * carry `@psalm-taint-escape` annotations in the stubs instead. `~secret_key` escapes every taint but secret_key,
+ * `~secret_key|callable` every one but these.
  *
- * @var array<lowercase-string, non-empty-list<key-of<TaintKind::TAINT_NAMES>|'~secret_key'>>
+ * @var array<lowercase-string, non-empty-list<non-empty-string>>
  */
 return [
-    // digits only
-    'base_convert' => ['~secret_key'],
-    'gmp_init' => ['~secret_key'],
-    'gmp_strval' => ['~secret_key'],
+    // letters and digits only, which may be the name of a function
+    'base_convert' => ['~secret_key|system_secret|user_secret|callable'],
+    'gmp_init' => ['~secret_key|system_secret|user_secret|callable'],
+    'gmp_strval' => ['~secret_key|system_secret|user_secret|callable'],
     // a hash can't be read back: what it is computed from can only be guessed, if it is no secret
     'crypt' => ['~secret_key'],
     'hash' => ['~secret_key'],

@@ -2642,22 +2642,39 @@ final class TaintTest extends TestCase
                 $deep = ["a" => ["b" => ["mac" => hash_hmac("sha256", "a", "key"), "id" => stored()]]];
                 if ($deep["a"]["b"]["mac"] === $given) {} // TaintedTimingComparison
                 if ($deep["a"]["b"]["id"] === $given) {}',
-            // whoever sets them can\'t tell the time a comparison takes from the responses, and an ETag is no secret
-            'hashesComparedWithLocalInput' => '
+            // a plain hash in nested arrays is hardly one to verify
+            'plainHashesInNestedArrays' => '
+                $given = (string) $_GET["t"];
+                $one = ["hash" => md5("a")];
+                if ($one["hash"] === $given) {} // TaintedTimingComparison
+                $two = ["a" => ["hash" => md5("a")]];
+                if ($two["a"]["hash"] === $given) {}',
+            // once, though the method is analyzed for each class inheriting it
+            'inheritedComparisons' => '
+                abstract class Base {
+                    public function __construct(protected string $data) {}
+                    public function check(): bool {
+                        return md5($this->data) === (string) $_GET["t"]; // TaintedTimingComparison
+                    }
+                }
+                final class First extends Base {}
+                final class Second extends Base {}
+                (new First(stored()))->check();
+                (new Second("a"))->check();',
+            // an ETag is no secret
+            'hashesComparedWithETags' => '
                 $value = md5("a");
-                if ($value === (string) $_ENV["A"]) {}
-                if ($value === (string) getenv("A")) {}
-                if ($value === (string) ($_SERVER["argv"][1] ?? "")) {}
-                if ($value === (string) ($argv[1] ?? "")) {}
-                if (md5((string) getenv("A")) === stored()) {}
-                if (md5((string) $_POST["a"]) === (string) getenv("A")) {} // TaintedTimingComparison
-                if (md5((string) $_GET["a"]) === (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "")) {}
-                if (md5((string) $_GET["a"]) === (string) (int) stored()) {} // TaintedTimingComparison
                 if ($value === (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "")) {}
                 if ($value === stripslashes((string) ($_SERVER["HTTP_IF_MATCH"] ?? ""))) {}
                 if ($value === (string) ($_SERVER["HTTP_X_HASH"] ?? "")) {} // TaintedTimingComparison
-                if (hash_hmac("sha256", "a", "key") === (string) getenv("A")) {} // TaintedTimingComparison
-                $either = rand(0, 1) ? (string) getenv("A") : (string) $_GET["a"];
+                if (md5((string) $_GET["a"]) === (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "")) {}
+                if (md5((string) $_GET["a"]) === (string) (int) stored()) {} // TaintedTimingComparison
+                // the client chooses the HTTP_* variables of the environment, and may choose the arguments
+                if ($value === (string) getenv("HTTP_X_SIGNATURE")) {} // TaintedTimingComparison
+                if ($value === (string) $_ENV["HTTP_X_SIGNATURE"]) {} // TaintedTimingComparison
+                if ($value === (string) ($argv[1] ?? "")) {} // TaintedTimingComparison
+                if ($value === (string) ($_SERVER["argv"][1] ?? "")) {} // TaintedTimingComparison
+                $either = rand(0, 1) ? (string) ($_SERVER["HTTP_IF_MATCH"] ?? "") : (string) $_GET["a"];
                 if ($value === $either) {} // TaintedTimingComparison
                 $header = stripslashes((string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? ""));
                 if ($value === $header || $value === trim($header)) {}
@@ -2809,6 +2826,9 @@ final class TaintTest extends TestCase
                 echo md5($token);
                 echo md5(apiKey());
                 echo bin2hex(apiKey()); // TaintedSystemSecret
+                echo base_convert(apiKey(), 16, 36); // TaintedSystemSecret
+                echo base_convert($given, 16, 36);
+                call_user_func(base_convert($given, 10, 36)); // TaintedCallable
                 echo base64_encode($token);
                 echo bin2hex($given);',
             // through properties, if compared with user input
@@ -2870,6 +2890,8 @@ final class TaintTest extends TestCase
                 if (array_keys([$mac], $given, true) !== []) {} // TaintedTimingComparison
                 if (array_keys([$mac]) !== []) {}
                 if (array_diff([$given], [$mac]) === []) {} // TaintedTimingComparison
+                if (array_diff([$given], ["a"], [$mac]) === []) {} // TaintedTimingComparison
+                if (array_intersect([$mac], ["a"], ...[["b"], [$given]]) !== []) {} // TaintedTimingComparison
                 if (array_intersect([$mac], [$given]) !== []) {} // TaintedTimingComparison
                 if (similar_text($mac, $given) === 32) {} // TaintedTimingComparison
                 if (levenshtein($mac, $given) === 0) {} // TaintedTimingComparison
