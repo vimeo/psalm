@@ -20,10 +20,10 @@ See [What Psalm can't see](index.md#what-psalm-cant-see).
 
 ## Taint type complements
 
-Wherever these annotations take a `<taint-type>`, `~(<taint-type>|<taint-type>)` (or `~<taint-type>` for one) stands
-for every taint but the ones listed: the built-in ones (`user_secret`, `system_secret` and `secret_key` too), the custom ones,
-including those other annotations only register later. The ones listed may be aliases, like `input`. Write it without
-spaces.
+You can write `~(<taint-type>|<taint-type>)` (or `~<taint-type>` for one) for any `<taint-type>` in these annotations
+to match every taint except the ones you list. It matches built-in taints (`user_secret`, `system_secret` and
+`secret_key` too) and custom taints, even if another annotation registers them later. You can list aliases, like
+`input`. Write it without spaces.
 
 ```php
 <?php // --taint-analysis

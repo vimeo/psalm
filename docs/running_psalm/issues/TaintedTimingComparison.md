@@ -2,9 +2,9 @@
 
 This is a **security issue**, reported by [security analysis](https://psalm.dev/docs/security_analysis/): it flags a potential vulnerability.
 
-Emitted when user input is compared with a secret by `==`, `===`, `!=`, `!==`, `strcmp()`, `strcasecmp()`,
-`strncmp()`, `strncasecmp()` or `substr_compare()`. These stop at the first byte that differs, so the time a
-comparison takes tells an attacker how much of the secret their input matches.
+Emitted when code compares a secret with user input using `==`, `===`, `!=`, `!==`, `strcmp()`, `strcasecmp()`,
+`strncmp()`, `strncasecmp()` or `substr_compare()`. These stop at the first byte that differs. An attacker who measures
+how long the comparison takes learns how much of the secret their input matches.
 
 ```php
 <?php // --taint-analysis
@@ -22,13 +22,13 @@ function check(string $given): bool {
     $expected === $given;                     // TaintedTimingComparison
     strcmp($expected, $given) === 0;          // TaintedTimingComparison
     hash_equals($expected, $given);           // no issue
-    return hash('sha256', $given) === hash('sha256', $expected); // no issue: neither hash is a secret or input
+    return hash('sha256', $given) === hash('sha256', $expected); // no issue: a hash of user input isn't user input
 }
 
 check((string) $_POST['csrf']);
 ```
 
-The secrets are values with the `secret_key` or `system_secret` taint:
+A value is a secret if it has the `secret_key` or `system_secret` taint:
 
 ```php
 <?php // --taint-analysis
@@ -48,13 +48,15 @@ function apiKey(): string { return ''; }
 $given = (string) $_GET['sign'];
 
 Signer::sign('id=1') === $given;                       // TaintedTimingComparison
-hash_hmac('sha256', 'id=1', apiKey()) === $given;      // no issue: hashes keep secret_key only
+hash_hmac('sha256', 'id=1', apiKey()) === $given;      // no issue: hash_hmac() only keeps secret_key
 apiKey() === $given;                                   // TaintedTimingComparison
 ```
 
-`md5()`, `sha1()`, `hash()`, `hash_hmac()`, `hash_hkdf()`, `hash_pbkdf2()` and `crypt()` keep a `secret_key`, and
-`bin2hex()` and `base64_encode()` keep both. A value read from a configuration takes the taint from a conditional
-source:
+`md5()`, `sha1()`, `hash()`, `hash_hmac()`, `hash_hkdf()`, `hash_pbkdf2()` and `crypt()` keep the `secret_key`
+taint. `bin2hex()` and `base64_encode()` keep both taints.
+
+If a method returns both secrets and other values, use a
+[conditional source](../../security_analysis/custom_taint_sources.md#conditional-sources):
 
 ```php
 <?php // --taint-analysis
@@ -70,18 +72,19 @@ hash('sha256', 'id=1' . Config::get('salt')) === $given; // TaintedTimingCompari
 hash('sha256', 'id=1' . Config::get('name')) === $given; // no issue
 ```
 
-A parameter with `@psalm-taint-sink secret_key` compares what it is given in a time that depends on it, such as a
-database lookup by token, and reports this issue for a `secret_key` it is given.
+If a function leaks a parameter through its timing in another way, for example because it looks up a token in a
+database, add `@psalm-taint-sink secret_key` for the parameter. Psalm then reports this issue if a call passes a
+`secret_key` to it.
 
 ## Risk
 
-An attacker who can measure the response time guesses the secret byte by byte: a signature, a CSRF token or an API
-key, and with it, the requests it protects.
+An attacker who can measure the response time can guess the secret byte by byte. If the secret is a signature, a CSRF
+token or an API key, the attacker can then forge the requests it protects.
 
 ## Mitigations
 
-- Compare with `hash_equals($secret, $input)`: it takes the same time whatever the strings are.
-- Compare hashes of both values, so that neither side is the secret or the input.
+- Compare with `hash_equals($secret, $input)`, which doesn't stop at the first byte that differs.
+- Hash both values and compare the hashes, so that the code compares neither the secret nor the input.
 
 ## Further resources
 

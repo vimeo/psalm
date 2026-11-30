@@ -48,9 +48,9 @@ function show(QueryInput $input): void {
 
 ### Conditional sources
 
-A conditional type on the parameters chooses the taint of each call, as with
-[conditional sinks](custom_taint_sinks.md#conditional-sinks). A condition the arguments don't decide gives the taints of
-both branches.
+Like in [conditional sinks](custom_taint_sinks.md#conditional-sinks), the taint type can be a conditional type on the
+parameters. Psalm resolves it with the arguments of each call. If the arguments don't decide the condition, the call
+returns the taints of both branches.
 
 ```php
 <?php // --taint-analysis
@@ -71,7 +71,7 @@ function check(string $key): void {
 
 ### Class constants
 
-A class constant can be a source too, such as a secret hardcoded in the class:
+If a class hardcodes a secret in a constant, add `@psalm-taint-source` to the constant:
 
 ```php
 <?php // --taint-analysis
