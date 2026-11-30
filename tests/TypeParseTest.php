@@ -847,6 +847,26 @@ final class TypeParseTest extends TestCase
         Type::parseString('array(A)');
     }
 
+    public function testHyphenatedNameWithGenericParams(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unrecognized type has-array-key');
+        Type::parseString('has-array-key<int>');
+    }
+
+    public function testHyphenatedNameWithPurityArguments(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unrecognized type has-array-key');
+        Type::parseString('has-array-key[pure]<int>');
+    }
+
+    public function testOciClassWithGenericParams(): void
+    {
+        $this->assertSame('OCI-Lob<int>', (string) Type::parseString('OCI-Lob<int>'));
+        $this->assertSame('OCI-Lob[pure]<int>', (string) Type::parseString('OCI-Lob[pure]<int>'));
+    }
+
 
     public function testBracketInUnion(): void
     {

@@ -2811,6 +2811,31 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'Cannot create generic object with reserved word',
             ],
+            'hyphenatedNameWithGenericParams' => [
+                'code' => '<?php
+                    /** @param has-array-key<int> $a */
+                    function f($a): void {
+                        echo gettype($a);
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Unrecognized type has-array-key',
+            ],
+            'hyphenatedNameWithGenericParamsInsideGenericType' => [
+                'code' => '<?php
+                    /** @return list<has-array-key<int>> */
+                    function f(): array {
+                        return [];
+                    }',
+                'error_message' => 'Unrecognized type has-array-key',
+            ],
+            'hyphenatedNameWithPurityArguments' => [
+                'code' => '<?php
+                    /** @param has-array-key[pure]<int> $a */
+                    function f($a): void {
+                        echo gettype($a);
+                    }',
+                'error_message' => 'Unrecognized type has-array-key',
+            ],
             'spaceInsideTypeName' => [
                 'code' => '<?php
                     /**

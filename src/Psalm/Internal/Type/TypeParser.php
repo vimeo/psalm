@@ -1432,6 +1432,10 @@ final class TypeParser
             throw new TypeParseTreeException('Cannot create generic object with reserved word');
         }
 
+        if (str_contains($generic_type_value, '-') && !str_starts_with($generic_type_value, 'OCI-')) {
+            throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
+        }
+
         return (new TGenericObject($generic_type_value, $generic_params, false, false, [], $from_docblock))
             ->setProjections(self::getStarProjections($generic_params, $star_params, $variance_params));
     }
@@ -1553,6 +1557,10 @@ final class TypeParser
                 $generic_type_value . ' takes no purity arguments: only iterable, Closure, callable and'
                 . ' classes with purity templates do',
             );
+        }
+
+        if (str_contains($generic_type_value, '-') && !str_starts_with($generic_type_value, 'OCI-')) {
+            throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
         }
 
         $generic_type_value_lc = strtolower($generic_type_value);
