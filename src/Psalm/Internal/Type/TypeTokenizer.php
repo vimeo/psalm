@@ -487,14 +487,14 @@ final class TypeTokenizer
                 throw new TypeParseTreeException("Backslash \"\\\" has to be part of class name.");
             }
 
-            if ($string_type_token[0][0] === '"'
-                || $string_type_token[0][0] === '\''
-                || str_contains('0123456789', $string_type_token[0][0])
+            $first_byte = $string_type_token[0][0];
+            if ($first_byte === '"' || $first_byte === '\''
+                || ($first_byte >= '0' && $first_byte <= '9')
             ) {
                 continue;
             }
 
-            if ($string_type_token[0][0] === '-' && is_numeric($string_type_token[0])) {
+            if ($first_byte === '-' && is_numeric($string_type_token[0])) {
                 continue;
             }
 
