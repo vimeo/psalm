@@ -932,6 +932,121 @@ final class IntersectionTypeTest extends TestCase
                         $both->with($second);
                     }',
             ],
+            'typeParamsOfEachGenericPartOfAnIntersectionAreCompared' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {}
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    /** @template-covariant T */
+                    interface Box {}
+
+                    /** @extends Box<object> */
+                    interface Wide extends Box {}
+
+                    interface Other {}
+
+                    class C {}
+
+                    class D extends C {}
+
+                    /** @implements IParent<C> */
+                    final class GoodC implements IChild, IParent {}
+
+                    /** @return IChild&IParent<C> */
+                    function genericPartSecond(GoodC $x): IChild {
+                        return $x;
+                    }
+
+                    /**
+                     * @param IChild&IParent<C> $x
+                     * @return IParent<C>
+                     */
+                    function toTheGenericPart($x): IParent {
+                        return $x;
+                    }
+
+                    /**
+                     * @param Other&Box<D> $x
+                     * @return Box<C>&Other
+                     */
+                    function covariant($x): Other {
+                        return $x;
+                    }
+
+                    /**
+                     * @param Countable&iterable<int, string> $x
+                     * @return Countable&iterable<int, string>
+                     */
+                    function iterableParams($x): Countable {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of Other&IParent<C>
+                     * @param T $x
+                     * @return Other&IParent<C>
+                     */
+                    function templateBound($x): Other {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of Box<stdClass>
+                     * @param T&Wide $x
+                     * @return Wide&Box<stdClass>
+                     */
+                    function templatePart($x): Wide {
+                        return $x;
+                    }',
+            ],
+            'argumentIntersectionIsWidenedToTheTypeParamsOfEachGenericPart' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @param T $v */
+                        public function set(mixed $v): void;
+                    }
+
+                    interface Marker {}
+
+                    /** @param Box<int> $b */
+                    function takesBox(Box $b): void {}
+
+                    /** @param Box<int>&Marker $b */
+                    function takesBoxAndMarker(Box&Marker $b): void {}
+
+                    /** @return Box<1>&Marker */
+                    function boxFirst(): Box&Marker {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Marker&Box<1> */
+                    function boxSecond(): Box&Marker {
+                        throw new RuntimeException();
+                    }
+
+                    $a = boxFirst();
+                    takesBox($a);
+                    $a->set(2);
+
+                    $b = boxSecond();
+                    takesBox($b);
+                    $b->set(2);
+
+                    $c = boxFirst();
+                    takesBoxAndMarker($c);
+                    $c->set(2);',
+                'assertions' => [
+                    '$a===' => 'Box<int>&Marker',
+                    '$b===' => 'Marker&Box<int>',
+                    '$c===' => 'Box<int>&Marker',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
@@ -1576,6 +1691,199 @@ final class IntersectionTypeTest extends TestCase
                         $consumer->consume("a");
                     }',
                 'error_message' => 'Argument 1 of IntConsumer::consume expects int, but \'a\' provided',
+            ],
+            'rawObjectIsCoercedToAGenericPartWrittenSecondInAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {
+                        /** @return T */
+                        function foo();
+                    }
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    class C {}
+
+                    /** @return IChild&IParent<C> */
+                    function second(): IChild {
+                        return new class() implements IChild {
+                            public function foo() {
+                                return new C();
+                            }
+                        };
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
+            ],
+            'objectWithOtherTypeParamsIsNotAGenericPartWrittenSecondInAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {}
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    class C {}
+
+                    class D {}
+
+                    /** @implements IParent<D> */
+                    final class BadD implements IChild, IParent {}
+
+                    /** @return IChild&IParent<C> */
+                    function second(BadD $x): IChild {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'intersectionWithOtherTypeParamsIsNotAnIntersectionWithTheGenericPart' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {}
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    class C {}
+
+                    class D {}
+
+                    /**
+                     * @param IParent<D>&IChild $x
+                     * @return IParent<C>&IChild
+                     */
+                    function f($x): IChild {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'intersectionWithOtherTypeParamsInItsSecondPartIsNotThatGenericType' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {}
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    class C {}
+
+                    class D {}
+
+                    /**
+                     * @param IChild&IParent<D> $x
+                     * @return IParent<C>
+                     */
+                    function f($x): IParent {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'templateBoundWithOtherTypeParamsIsNotAnIntersectionWithTheGenericPart' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    interface Other {}
+
+                    interface Marker {}
+
+                    class A {}
+
+                    class B {}
+
+                    /**
+                     * @template T of Marker&Other<A>
+                     * @param T $x
+                     * @return Marker&Other<B>
+                     */
+                    function f($x): Marker {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'iterableWithOtherTypeParamsIsNotAnIntersectionWithIterable' => [
+                'code' => '<?php
+                    /**
+                     * @param Countable&iterable<int, int> $x
+                     * @return Countable&iterable<int, string>
+                     */
+                    function f($x): Countable {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mismatchedLaterPartIsReportedAfterACoercedOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    interface Other {}
+
+                    interface Marker {}
+
+                    class A {}
+
+                    class B {}
+
+                    /**
+                     * @param Marker&Box<mixed>&Other<A> $x
+                     * @return Marker&Box<string>&Other<B>
+                     */
+                    function f($x): Marker {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mismatchedPartIsReportedBeforeACoercedOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    interface Other {}
+
+                    interface Marker {}
+
+                    class A {}
+
+                    class B {}
+
+                    /**
+                     * @param Marker&Other<A>&Box<mixed> $x
+                     * @return Marker&Other<B>&Box<string>
+                     */
+                    function f($x): Marker {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'classWithOtherTypeParamsInALaterGenericPartIsNotAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    interface Other {}
+
+                    interface Marker {}
+
+                    class A {}
+
+                    class B {}
+
+                    /**
+                     * @implements Box<mixed>
+                     * @implements Other<A>
+                     */
+                    final class X implements Box, Other {}
+
+                    /** @return Box<string>&Other<B> */
+                    function f(X $x): Box {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
         ];
     }

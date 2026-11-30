@@ -164,6 +164,8 @@ use const LIBXML_NONET;
 use const LIBXML_NOWARNING;
 use const LOCK_EX;
 use const PHP_EOL;
+use const PHP_MAJOR_VERSION;
+use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
@@ -311,6 +313,12 @@ final class Config
     public string $base_dir;
 
     public ?string $source_filename = null;
+
+    /**
+     * The `major.minor` PHP version the analysis assumes, null for the PHP version Psalm runs on. Part of the cache
+     * hash, because what a scan reports depends on the PHP version.
+     */
+    public ?string $analysis_php_version = null;
 
     /**
      * The PHP version to assume as declared in the config file
@@ -885,7 +893,11 @@ final class Config
      */
     public function computeHash(): string
     {
-        return hash('xxh3', $this->hash . ':' . $this->level);
+        return hash(
+            'xxh3',
+            $this->hash . ':' . $this->level . ':'
+                . ($this->analysis_php_version ?? PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION),
+        );
     }
 
     /**
