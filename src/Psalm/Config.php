@@ -48,6 +48,7 @@ use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Internal\VersionUtils;
 use Psalm\Internal\ZstdSerializer;
 use Psalm\Issue\ArgumentIssue;
 use Psalm\Issue\ClassConstantIssue;
@@ -609,7 +610,7 @@ final class Config
 
     public string $hash = '';
 
-    /** Digest of the configuration with its XIncludes resolved */
+    /** Digest of the configuration with its XIncludes resolved, and of the Psalm version */
     private string $effective_xml_hash = '';
 
     /** Whether loading a config adds the paths passed on the command line to its project files */
@@ -1390,7 +1391,7 @@ final class Config
         $dom_document = self::loadDomDocument($base_dir, $file_contents);
         $effective_xml = $dom_document->saveXML();
         assert($effective_xml !== false);
-        $config->effective_xml_hash = hash('xxh128', $effective_xml);
+        $config->effective_xml_hash = hash('xxh128', $effective_xml . VersionUtils::getPsalmVersion());
 
         if (null !== $config_path) {
             self::processConfigDeprecations(

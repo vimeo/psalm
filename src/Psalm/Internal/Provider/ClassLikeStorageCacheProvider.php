@@ -29,6 +29,11 @@ final class ClassLikeStorageCacheProvider
 
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
+        if ($mode === CacheMode::Memory) {
+            $this->cache = new Cache($config, 'classlike_cache', mode: $mode);
+            return;
+        }
+
         $storage_dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Storage' . DIRECTORY_SEPARATOR;
 
         $dependent_files = [
