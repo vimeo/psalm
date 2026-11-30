@@ -262,9 +262,7 @@ final class Psalter
             $config->cache_directory = null;
         }
 
-        if (isset($options['php-version']) && is_string($options['php-version'])) {
-            $config->cli_php_version = $options['php-version'];
-        }
+        CliUtils::initCachePhpVersion($options, $config);
 
         $config->setIncludeCollector($include_collector);
 
