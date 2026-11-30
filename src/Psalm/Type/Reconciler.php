@@ -27,6 +27,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -354,6 +355,7 @@ class Reconciler
 
             foreach (self::orderExclusionOfEmptyStringFirst($new_type_parts) as $offset => $new_type_part_parts) {
                 $orred_type = null;
+                $may_stay_unset = false;
                 $report_location = $code_location
                     && isset($referenced_var_ids[$key])
                     && isset($active_new_types[$key][$offset])
@@ -479,6 +481,17 @@ class Reconciler
                         $result_type_candidate = $result_type_candidate->getBuilder()->addType(new TNever)->freeze();
                     }
 
+                    // one of several alternatives is the property not being set: it has no value there, and the
+                    // other alternatives don't make it set
+                    if ($new_type_part_part instanceof IsNotIsset
+                        && count($new_type_part_parts) > 1
+                        && $result_type?->possibly_undefined
+                        && $result_type_candidate->isNever()
+                        && str_contains($key, '->')
+                    ) {
+                        $may_stay_unset = true;
+                    }
+
                     $orred_type = Type::combineUnionTypes(
                         $result_type_candidate,
                         $orred_type,
@@ -521,7 +534,7 @@ class Reconciler
                     }
                 }
 
-                $result_type = $orred_type;
+                $result_type = $may_stay_unset && $orred_type ? $orred_type->setPossiblyUndefined(true) : $orred_type;
             }
 
             if (!$result_type) {
@@ -1779,7 +1792,10 @@ class Reconciler
 
                     $lookup_key = $lookup_keys[0];
 
-                    $atomic_types = $existing_keys[$base_key]->getAtomicTypes();
+                    $atomic_types = AtomicParts::splitIterables(
+                        $existing_keys[$base_key]->getAtomicTypes(),
+                        $codebase,
+                    );
 
                     $offset_is_set = true;
 
@@ -1789,7 +1805,10 @@ class Reconciler
 
 
                         if ($existing_key_type_part instanceof TTemplateParam) {
-                            $atomic_types = array_merge($atomic_types, $existing_key_type_part->as->getAtomicTypes());
+                            $atomic_types = array_merge(
+                                $atomic_types,
+                                AtomicParts::splitIterables($existing_key_type_part->as->getAtomicTypes(), $codebase),
+                            );
                             continue;
                         }
 

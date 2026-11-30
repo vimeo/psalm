@@ -3375,6 +3375,20 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'optionalObjectShapePropertyMayStayUnsetAfterAnIssetAlternative' => [
+                'code' => '<?php
+                    /** @param object{p?: mixed} $o */
+                    function f(object $o): bool {
+                        if (isset($o->p) && !is_bool($o->p)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $o->p ?? false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
