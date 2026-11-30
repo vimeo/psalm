@@ -4636,6 +4636,25 @@ final class CallableTest extends TestCase
                     '$c===' => 'string',
                 ],
             ],
+            'arrayAndStringCallablesWithoutTheOptionalParamsBeforeAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int=, int...):string $function */
+                    function withOptionalThenVariadic(callable $function): string { return $function(); }
+
+                    /** @param callable(int, int=, int...):string $function */
+                    function withRequiredOptionalThenVariadic(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function none(): string { return "a"; }
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    function none(): string { return "a"; }
+
+                    withOptionalThenVariadic([C::class, "none"]);
+                    withOptionalThenVariadic("none");
+                    withRequiredOptionalThenVariadic([C::class, "one"]);',
+            ],
             'callableOptionalOrAdditionalOptional' => [
                 'code' => '<?php
                     /**
@@ -6017,6 +6036,18 @@ final class CallableTest extends TestCase
                     }
 
                     withAnyArgs([C::class, "one"]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamForAnOptionalOneBeforeAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int=, int...):string $function */
+                    function withOptionalThenVariadic(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    withOptionalThenVariadic([C::class, "one"]);',
                 'error_message' => 'PossiblyInvalidArgument',
             ],
             'callableMissingOptional' => [

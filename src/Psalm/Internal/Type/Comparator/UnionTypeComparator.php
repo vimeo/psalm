@@ -256,9 +256,9 @@ final class UnionTypeComparator
                     $container_required_param_count = 0;
                     foreach ($container_type_part->params as $index => $container_param) {
                         if ($container_param->is_variadic === true) {
-                            // a variadic parameter may get no argument at all
+                            // a variadic parameter and the optional ones before it may get no argument at all
                             $container_all_param_count = PHP_INT_MAX;
-                            $container_fixed_param_count = $index;
+                            $container_fixed_param_count = $container_required_param_count;
                         } elseif (!$container_param->is_optional) {
                             $container_required_param_count = $index + 1;
                         }
