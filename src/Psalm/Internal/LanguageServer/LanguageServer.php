@@ -682,6 +682,7 @@ final class LanguageServer extends Dispatcher
     /**
      * @param array<string, string> $files
      * @return array<string, string> those the client sent no other version of since $version
+     * @psalm-capabilities read-props
      */
     private function withoutNewerVersions(array $files, ?int $version): array
     {
