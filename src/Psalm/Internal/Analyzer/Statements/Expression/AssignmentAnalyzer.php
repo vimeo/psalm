@@ -48,9 +48,11 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\VarDocblockComment;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\AssignmentToVoid;
@@ -452,10 +454,6 @@ final class AssignmentAnalyzer
             unset($context->cond_referenced_var_ids[$extended_var_id]);
             $context->assigned_var_ids[$extended_var_id] = (int) $assign_var->getAttribute('startFilePos');
             $context->possibly_assigned_var_ids[$extended_var_id] = true;
-
-            if (!$assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                $context->fully_assigned_var_ids[$extended_var_id] = true;
-            }
         }
 
         $root_expr = $assign_var;
@@ -608,6 +606,24 @@ final class AssignmentAnalyzer
             }
 
             $context->inside_general_use = $was_inside_general_use;
+
+            // the offsets an array union keeps are those still known once its right side has run
+            /** @var string|null $union_var_id */
+            $union_var_id = $assign_value->getAttribute('unionKeepsOffsetsOf');
+
+            if ($union_var_id !== null) {
+                $kept_offsets = [];
+
+                foreach ($context->vars_in_scope as $offset_var_id => $offset_type) {
+                    if (str_starts_with($offset_var_id, $union_var_id . '[')
+                        || str_starts_with($offset_var_id, $union_var_id . '->')
+                    ) {
+                        $kept_offsets[$offset_var_id] = $offset_type;
+                    }
+                }
+
+                $assign_value->setAttribute('keptOffsets', $kept_offsets);
+            }
         }
 
         if ($comment_type && $comment_type_location) {
@@ -1189,7 +1205,7 @@ final class AssignmentAnalyzer
                 $statements_analyzer->getParentFQCLN(),
             );
 
-            $var_comment_type = $var_comment_type->setProperties([
+            $var_comment_type = TypeParser::narrowIntersectedTemplates($var_comment_type, $codebase)->setProperties([
                 'from_docblock' => true,
                 'by_ref' => $by_ref,
             ]);
@@ -1394,25 +1410,14 @@ final class AssignmentAnalyzer
                 $statements_analyzer,
             )
             : null;
-        // only where it was not assigned as a whole before in the branch, whichever union follows
         $array_union_var_id = $union_var_id !== null
             && isset($context->vars_in_scope[$union_var_id])
             && $context->vars_in_scope[$union_var_id]->isArray()
-            && !isset($context->fully_assigned_var_ids[$union_var_id])
                 ? $union_var_id
                 : null;
 
-        // what is known of the offsets of the array before the union holds after it
-        $kept_offsets = [];
-
-        if ($stmt instanceof PhpParser\Node\Expr\AssignOp\Plus && $array_union_var_id !== null) {
-            foreach ($context->vars_in_scope as $offset_var_id => $offset_type) {
-                if (str_starts_with($offset_var_id, $array_union_var_id . '[')
-                    || str_starts_with($offset_var_id, $array_union_var_id . '->')
-                ) {
-                    $kept_offsets[$offset_var_id] = $offset_type;
-                }
-            }
+        if ($array_union_var_id !== null) {
+            $operation->setAttribute('unionKeepsOffsetsOf', $array_union_var_id);
         }
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
@@ -1420,8 +1425,8 @@ final class AssignmentAnalyzer
         }
 
         if ($array_union_var_id !== null) {
-            // the union is not an assignment of the array as a whole
-            unset($context->fully_assigned_var_ids[$array_union_var_id]);
+            /** @var array<string, Union> $kept_offsets */
+            $kept_offsets = $operation->getAttribute('keptOffsets', []);
 
             foreach ($kept_offsets as $offset_var_id => $offset_type) {
                 $context->vars_in_scope[$offset_var_id] ??= $offset_type;
@@ -1707,6 +1712,9 @@ final class AssignmentAnalyzer
             }
         }
 
+        // the variable is another value now: what was known of it before holds no more
+        $context->removeVarFromConflictingClauses($lhs_var_id);
+
         $context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$rhs_var_id];
         $context->hasVariable($lhs_var_id);
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
@@ -1807,10 +1815,6 @@ final class AssignmentAnalyzer
         unset($context->cond_referenced_var_ids[$lhs_var_id]);
         $context->assigned_var_ids[$lhs_var_id] = (int) $stmt->var->getAttribute('startFilePos');
         $context->possibly_assigned_var_ids[$lhs_var_id] = true;
-
-        if (!$stmt->var instanceof ArrayDimFetch) {
-            $context->fully_assigned_var_ids[$lhs_var_id] = true;
-        }
 
         $lhs_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
         if (!$stmt->var instanceof ArrayDimFetch
@@ -3001,6 +3005,13 @@ final class AssignmentAnalyzer
         self::reportDestructuringCompileError($statements_analyzer, $assign_var);
 
         $assign_value_type = TypeVariableResolver::resolveTopLevel($assign_value_type, $codebase);
+
+        // an iterable is destructured as the array and the Traversable it may be
+        if ($assign_value_type->hasIterable()) {
+            $assign_value_type = $assign_value_type->setTypes(
+                AtomicParts::splitIterables($assign_value_type->getAtomicTypes(), $codebase),
+            );
+        }
 
         if (!$assign_value_type->hasArray()
             && !$assign_value_type->isMixed()

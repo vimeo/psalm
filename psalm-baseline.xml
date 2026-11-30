@@ -2207,7 +2207,6 @@
       <code><![CDATA[expandConditional]]></code>
     </ComplexMethod>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$container_class_storage->template_types]]></code>
       <code><![CDATA[$params]]></code>
       <code><![CDATA[$parent_class]]></code>
       <code><![CDATA[$self_class]]></code>
@@ -2239,7 +2238,6 @@
       <code><![CDATA[array_keys($template_type_map[$template_param_name])[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$extra_params]]></code>
       <code><![CDATA[strpos($parse_tree->value, '::')]]></code>
       <code><![CDATA[strpos($property_branch->value, '::')]]></code>
     </RiskyTruthyFalsyComparison>

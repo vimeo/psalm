@@ -1687,9 +1687,19 @@ final class ArithmeticOpAnalyzer
         $min_value = $calculated_min_type !== null ? $calculated_min_type->getSingleIntLiteral()->value : null;
         $max_value = $calculated_max_type !== null ? $calculated_max_type->getSingleIntLiteral()->value : null;
 
-        $new_result_type = Type::getIntRange($min_value, $max_value);
+        // an unbounded operand side is at most PHP_INT_MAX or at least PHP_INT_MIN
+        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Minus) {
+            $extreme_min = ($min_operand1 ?? PHP_INT_MIN) - ($min_operand2 ?? PHP_INT_MAX);
+            $extreme_max = ($max_operand1 ?? PHP_INT_MAX) - ($max_operand2 ?? PHP_INT_MIN);
+        } else {
+            $extreme_min = ($min_operand1 ?? PHP_INT_MIN) + ($min_operand2 ?? PHP_INT_MIN);
+            $extreme_max = ($max_operand1 ?? PHP_INT_MAX) + ($max_operand2 ?? PHP_INT_MAX);
+        }
 
-        $result_type = Type::combineUnionTypes($new_result_type, $result_type);
+        $result_type = Type::combineUnionTypes(
+            self::getCalculatedIntRange($min_value, $max_value, !is_int($extreme_min) || !is_int($extreme_max)),
+            $result_type,
+        );
     }
 
     /**
@@ -1735,13 +1745,32 @@ final class ArithmeticOpAnalyzer
         $min_bound = is_int($min_value) ? $min_value : null;
         $max_bound = is_int($max_value) ? $max_value : null;
 
-        // an unbounded side may overflow to a float
-        $new_result_type = new Union(
-            [$min_bound === null && $max_bound === null ? new TInt() : new TIntRange($min_bound, $max_bound)],
-            ['from_calculation' => $min_bound === null || $max_bound === null],
-        );
+        // an unbounded operand side is at most PHP_INT_MAX or at least PHP_INT_MIN; the extremes are at the corners
+        $left_min = $left_type_part->min_bound ?? PHP_INT_MIN;
+        $left_max = $left_type_part->max_bound ?? PHP_INT_MAX;
+        $right_min = $right_type_part->min_bound ?? PHP_INT_MIN;
+        $right_max = $right_type_part->max_bound ?? PHP_INT_MAX;
+        $may_overflow = !is_int(self::multiplyBounds($left_min, -1, $right_min, -1))
+            || !is_int(self::multiplyBounds($left_min, -1, $right_max, 1))
+            || !is_int(self::multiplyBounds($left_max, 1, $right_min, -1))
+            || !is_int(self::multiplyBounds($left_max, 1, $right_max, 1));
 
-        $result_type = Type::combineUnionTypes($new_result_type, $result_type);
+        $result_type = Type::combineUnionTypes(
+            self::getCalculatedIntRange($min_bound, $max_bound, $may_overflow),
+            $result_type,
+        );
+    }
+
+    /**
+     * @param bool $may_overflow whether the result may leave the int range and be a float
+     * @psalm-pure
+     */
+    private static function getCalculatedIntRange(?int $min_bound, ?int $max_bound, bool $may_overflow): Union
+    {
+        return new Union(
+            [$min_bound === null && $max_bound === null ? new TInt() : new TIntRange($min_bound, $max_bound)],
+            ['from_calculation' => $may_overflow],
+        );
     }
 
     /**
