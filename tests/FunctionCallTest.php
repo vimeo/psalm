@@ -5171,6 +5171,66 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'negatedArrayIsListOfADocblockListOverANativeArrayContradictsTheDocblock' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function guardList(array $items): void {
+                        if (!array_is_list($items)) {
+                            throw new InvalidArgumentException("Expected a list.");
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Docblock-defined type list<string> for $items is always list',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfANullableDocblockListOverANativeArrayContradictsTheDocblock' => [
+                'code' => '<?php
+                    /** @param list<string>|null $items */
+                    function nullableList(?array $items): void {
+                        if ($items === null) {
+                            return;
+                        }
+                        if (!array_is_list($items)) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfADocblockListInAUnionOverANativeArrayContradictsTheDocblock' => [
+                'code' => '<?php
+                    /** @param list<string>|string $items */
+                    function unionNative(array|string $items): void {
+                        if (is_string($items)) {
+                            return;
+                        }
+                        if (!array_is_list($items)) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListOfADocblockListOverANativeArrayIsRedundantGivenTheDocblock' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function guardList(array $items): void {
+                        if (array_is_list($items)) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedIsArrayOfADocblockListOverANativeArrayContradictsTheSignature' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function guardArray(array $items): void {
+                        if (!is_array($items)) {
+                            throw new InvalidArgumentException("Expected an array.");
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'negatedDocblockShapeAssertionOfAShapeIsImpossible' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true array{a: int} $x */
@@ -6864,7 +6924,7 @@ final class FunctionCallTest extends TestCase
                     function f(array $arr): void {
                         assert(array_is_list($arr));
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantConditionGivenDocblockType',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
