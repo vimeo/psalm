@@ -6614,7 +6614,7 @@ final class ClassTemplateTest extends TestCase
                     $builder = $GLOBALS["b"];
                     $twice = $builder->leaf()->end()->leaf()->end();',
                 'assertions' => [
-                    '$twice===' => 'NodeBuilder<null>&static',
+                    '$twice===' => 'NodeBuilder<null>',
                 ],
                 'ignored_issues' => ['ClassMustBeFinal'],
                 'php_version' => '8.0',
