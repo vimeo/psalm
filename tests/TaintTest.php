@@ -2554,6 +2554,12 @@ final class TaintTest extends TestCase
                 if (tokens()["signature"] === stored()) {} // TaintedTimingComparison',
             // what is stored with a secret is compared with others
             'macsNotFollowed' => '
+                $query = str_replace("%", hash_hmac("sha256", "a", "key"), stored());
+                if ($query === stored()) {}
+                $path = preg_replace("/a/", md5("a"), stored());
+                if ($path === (string) $_GET["path"]) {}
+                $encoded = str_replace(["+", "/"], ["-", "_"], base64_encode(hash_hmac("sha256", "a", "key")));
+                if ($encoded === stored()) {} // TaintedTimingComparison
                 final class Registry {
                     /** @var array<string, string> */
                     private static array $values = [];
@@ -2745,8 +2751,8 @@ final class TaintTest extends TestCase
                 if ($mac == $given) {} // TaintedTimingComparison
                 if ($given != $mac) {} // TaintedTimingComparison
                 if (($mac <=> $given) === 0) {} // TaintedTimingComparison
-                if ($mac < $given) {} // TaintedTimingComparison
-                if ($mac >= $given) {} // TaintedTimingComparison
+                if ($mac < $given) {}
+                if ($mac >= $given) {}
                 if (strcmp($mac, $given) === 0) {} // TaintedTimingComparison
                 if (strcmp(string2: $mac, string1: $given) === 0) {} // TaintedTimingComparison
                 if (STRCASECMP($given, $mac) === 0) {} // TaintedTimingComparison
@@ -2758,9 +2764,8 @@ final class TaintTest extends TestCase
                 if (strnatcasecmp($mac, $given) === 0) {} // TaintedTimingComparison
                 if (str_starts_with($mac, $given)) {} // TaintedTimingComparison
                 if (str_ends_with($mac, $given)) {} // TaintedTimingComparison
-                if (str_contains($mac, $given)) {} // TaintedTimingComparison
-                if (strpos($mac, $given) === 0) {} // TaintedTimingComparison
-                if (stripos($mac, $given) === 0) {} // TaintedTimingComparison
+                if (str_contains($mac, $given)) {}
+                if (strpos($mac, $given) === 0) {}
                 if (strcmp(...[$mac, $given]) === 0) {} // TaintedTimingComparison
                 if (strcmp($given, ...[$mac]) === 0) {} // TaintedTimingComparison
                 if (in_array($given, [$mac], true)) {} // TaintedTimingComparison

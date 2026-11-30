@@ -39,22 +39,19 @@ final class TimingComparisonAnalyzer
         'array_keys' => ['filter_value', 'array', 1, 0, true],
         'array_search' => ['needle', 'haystack', 0, 1, true],
         'in_array' => ['needle', 'haystack', 0, 1, true],
-        'str_contains' => ['needle', 'haystack', 1, 0, false],
         'str_ends_with' => ['needle', 'haystack', 1, 0, false],
         'str_starts_with' => ['needle', 'haystack', 1, 0, false],
         'strcasecmp' => ['string1', 'string2', 0, 1, false],
         'strcmp' => ['string1', 'string2', 0, 1, false],
         'strcoll' => ['string1', 'string2', 0, 1, false],
-        'stripos' => ['needle', 'haystack', 1, 0, false],
         'strnatcasecmp' => ['string1', 'string2', 0, 1, false],
         'strnatcmp' => ['string1', 'string2', 0, 1, false],
         'strncasecmp' => ['string1', 'string2', 0, 1, false],
         'strncmp' => ['string1', 'string2', 0, 1, false],
-        'strpos' => ['needle', 'haystack', 1, 0, false],
         'substr_compare' => ['needle', 'haystack', 1, 0, false],
     ];
 
-    private const COMPARING_OPERATORS = ['===', '!==', '==', '!=', '<=>', '<', '<=', '>', '>='];
+    private const COMPARING_OPERATORS = ['===', '!==', '==', '!=', '<=>'];
 
     public static function analyzeBinaryOp(
         StatementsAnalyzer $statements_analyzer,

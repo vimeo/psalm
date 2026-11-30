@@ -61,6 +61,7 @@ use function count;
 use function end;
 use function get_object_vars;
 use function implode;
+use function in_array;
 use function ksort;
 use function min;
 use function pack;
@@ -87,8 +88,14 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public const ARRAY_CONVERSION_SUFFIX = '-of-array';
 
-    /** How many arrays in one another a secret or a hash is followed in */
-    private const MAX_FOLLOWED_KEYS = 3;
+    /**
+     * How many arrays in one another a secret or a hash is followed in: the keys of nested arrays combine into too many
+     * states
+     */
+    private const MAX_FOLLOWED_KEYS = 1;
+
+    /** The builtin parameters taking what they put in another string, which is no secret as a whole */
+    private const REPLACEMENT_PARAMS = ['preg_replace#2', 'str_ireplace#2', 'str_replace#2', 'substr_replace#2'];
 
     /** The secrets that must not be compared in a time that depends on them */
     public const COMPARED_SECRETS = TaintKind::SECRET_KEY | TaintKind::SYSTEM_SECRET;
@@ -1805,8 +1812,10 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     private function isLocalOrReturned(string $id): bool
     {
-        if (str_contains($id, self::SPECIALIZATION_SEPARATOR)) {
-            return true;
+        $separator = strpos($id, self::SPECIALIZATION_SEPARATOR);
+
+        if ($separator !== false) {
+            return !in_array(substr($id, 0, $separator), self::REPLACEMENT_PARAMS, true);
         }
 
         $row = $this->nodes[$id] ?? null;
