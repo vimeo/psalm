@@ -2328,6 +2328,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     'TaintedInput',
                 )
                 && !self::isOnlyObjects($stmt_name_type)
+                && !self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
             ) {
                 assert($statements_analyzer->data_flow_graph !== null);
                 $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);
@@ -2353,14 +2354,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $statements_analyzer->taint_flow_graph->addSource($taint_source);
                 }
 
-                // the object of `[$object, 'method']` gives the class, not the name of what is called
-                $path_type = self::isOnlyObjectMethodArrays($stmt_name_type) ? 'arrayvalue-fetch-\'1\'' : 'call';
-
                 foreach ($stmt_name_type->parent_nodes as $parent_node) {
                     $statements_analyzer->data_flow_graph->addPath(
                         $parent_node,
                         $custom_call_sink,
-                        $path_type,
+                        'call',
                         $added_taints,
                         $removed_taints,
                     );
@@ -3123,12 +3121,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /**
      * @psalm-pure
      */
-    private static function isOnlyObjectMethodArrays(Union $type): bool
+    private static function isOnlyLiteralMethodsOfObjects(Union $type): bool
     {
+        // the object of `[$object, 'method']` gives the class, not the name of what is called
         foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TKeyedArray
-                || !isset($atomic->properties[0])
+                || !isset($atomic->properties[0], $atomic->properties[1])
                 || !self::isOnlyObjects($atomic->properties[0])
+                || !$atomic->properties[1]->allStringLiterals()
             ) {
                 return false;
             }
