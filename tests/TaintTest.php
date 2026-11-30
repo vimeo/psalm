@@ -2602,6 +2602,62 @@ final class TaintTest extends TestCase
                 echo (string) filter_var($given, FILTER_SANITIZE_ENCODED);
                 echo (string) filter_var($given, FILTER_VALIDATE_IP);
                 echo (string) filter_var($given, FILTER_VALIDATE_URL); // TaintedHtml, TaintedTextWithQuotes',
+            'caseOfNames' => '<?php
+                shell_exec((string) FILTER_INPUT(INPUT_GET, "a")); // TaintedShell
+                shell_exec((string) \\Filter_Input(INPUT_GET, "a")); // TaintedShell
+                shell_exec((string) ((array) Filter_Input_Array(INPUT_GET))["a"]); // TaintedShell
+                shell_exec(GetAllHeaders()["X-A"]); // TaintedShell
+                shell_exec((string) Filter_Var("a", FILTER_VALIDATE_INT, ["options" => ["default" => (string) $_GET["a"]]])); // TaintedShell',
+            // the client chooses the keys, which filters leave as they are
+            'filterKeys' => '<?php
+                foreach ((array) filter_input_array(INPUT_POST, FILTER_VALIDATE_INT) as $key => $value) {
+                    shell_exec((string) $key); // TaintedShell
+                    shell_exec((string) $value);
+                }
+                foreach ((array) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY) as $key => $value) {
+                    shell_exec((string) $key); // TaintedShell
+                    shell_exec((string) $value);
+                }
+                foreach ((array) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, ["flags" => FILTER_FORCE_ARRAY]) as $key => $value) {
+                    shell_exec((string) $key); // TaintedShell
+                }
+                $values = (array) filter_input_array(INPUT_POST, [
+                    "ids" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "id" => FILTER_VALIDATE_INT,
+                ]);
+                foreach ($values as $name => $_) {
+                    shell_exec((string) $name);
+                }
+                foreach ((array) $values["ids"] as $key => $value) {
+                    shell_exec((string) $key); // TaintedShell
+                    shell_exec((string) $value);
+                }
+                foreach ((array) filter_var($_GET["a"], FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY) as $key => $value) {
+                    shell_exec((string) $key); // TaintedShell
+                    shell_exec((string) $value);
+                }
+                shell_exec((string) filter_var((string) $_GET["a"], FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE));
+                shell_exec((string) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE));
+                function keys(int $flags): void {
+                    foreach ((array) filter_input(INPUT_GET, "a", FILTER_VALIDATE_INT, $flags) as $key => $value) {
+                        shell_exec((string) $key); // TaintedShell
+                    }
+                }',
+            'unknownFlags' => '<?php
+                /** @param array{filter: 522, ...<string, int>} $open */
+                function open(array $open): void {
+                    $values = (array) filter_input_array(INPUT_POST, ["a" => $open]);
+                    echo (string) $values["a"]; // TaintedTextWithQuotes
+                }
+                /** @param array{filter: 522, flags?: 128} $optional */
+                function optional(array $optional): void {
+                    $values = (array) filter_input_array(INPUT_POST, ["a" => $optional]);
+                    echo (string) $values["a"]; // TaintedTextWithQuotes
+                }
+                function flags(int $flags): void {
+                    echo (string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_FULL_SPECIAL_CHARS, $flags); // TaintedTextWithQuotes
+                    echo (string) filter_var((string) $_GET["a"], FILTER_SANITIZE_FULL_SPECIAL_CHARS, $flags); // TaintedTextWithQuotes
+                }',
             // what a filter gives instead of an invalid value isn't filtered
             'filterDefaults' => '<?php
                 $given = (string) $_GET["a"];
