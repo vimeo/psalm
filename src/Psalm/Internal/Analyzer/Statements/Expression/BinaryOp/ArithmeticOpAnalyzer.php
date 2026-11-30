@@ -153,6 +153,7 @@ final class ArithmeticOpAnalyzer
             if ($context !== null
                 && $context->inside_loop
                 && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)
+                && self::isChangeableByLoop($left, $context)
             ) {
                 $left_type_parts = self::getLiteralIntsAsRange($left_type_parts);
             }
@@ -188,6 +189,15 @@ final class ArithmeticOpAnalyzer
             }
 
             self::combineLiteralResults($literal_results, $result_type);
+
+            // an operand that may already be a float from an overflow stays one after another int operation
+            if ($int_operation === null
+                && ($left_type->from_calculation || $right_type->from_calculation)
+                && $result_type !== null
+                && $result_type->isInt()
+            ) {
+                $result_type = $result_type->setProperties(['from_calculation' => true]);
+            }
 
             if ($invalid_left_messages && $statements_source) {
                 $first_left_message = $invalid_left_messages[0];
@@ -1396,9 +1406,19 @@ final class ArithmeticOpAnalyzer
      * passes to a call, and what is computed from those or from a variable the loop assigns (`$a ?? 0`,
      * `max($a, 0)`). What only selects between values (the condition of `$a ? 1 : 2`) doesn't count.
      */
-    private static function isChangeableByLoop(PhpParser\Node $expr, ?Context $context, bool $is_operand = true): bool
+    public static function isChangeableByLoop(PhpParser\Node $expr, ?Context $context, bool $is_operand = true): bool
     {
         if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            // a variable still holding what this pass assigned it, of a value the loop doesn't change
+            if (is_string($expr->name)
+                && $context?->loop_scope !== null
+                && isset($context->loop_scope->pass_assigned_types['$' . $expr->name])
+                && ($context->vars_in_scope['$' . $expr->name] ?? null)
+                    === $context->loop_scope->pass_assigned_types['$' . $expr->name]
+            ) {
+                return false;
+            }
+
             return $is_operand
                 || !is_string($expr->name)
                 || $context?->loop_scope === null

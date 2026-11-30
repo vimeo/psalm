@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -269,7 +270,16 @@ final class AssignmentAnalyzer
             : [];
 
         if (!$keys) {
-            return self::analyzeAfterTheKeys(
+            $loop_var_id = $context->loop_scope !== null
+                && $assign_var instanceof PhpParser\Node\Expr\Variable
+                && is_string($assign_var->name)
+                ? '$' . $assign_var->name
+                : null;
+            $is_unchanged_by_loop = $loop_var_id !== null
+                && $assign_value !== null
+                && !ArithmeticOpAnalyzer::isChangeableByLoop($assign_value, $context, false);
+
+            $assigned_type = self::analyzeAfterTheKeys(
                 $statements_analyzer,
                 $assign_var,
                 $assign_value,
@@ -279,6 +289,16 @@ final class AssignmentAnalyzer
                 $not_ignored_docblock_var_ids,
                 $assign_expr,
             );
+
+            if ($loop_var_id !== null && $context->loop_scope !== null) {
+                if ($is_unchanged_by_loop && isset($context->vars_in_scope[$loop_var_id])) {
+                    $context->loop_scope->pass_assigned_types[$loop_var_id] = $context->vars_in_scope[$loop_var_id];
+                } else {
+                    unset($context->loop_scope->pass_assigned_types[$loop_var_id]);
+                }
+            }
+
+            return $assigned_type;
         }
 
         $was_in_assignment = $context->inside_assignment;
@@ -454,10 +474,6 @@ final class AssignmentAnalyzer
             unset($context->cond_referenced_var_ids[$extended_var_id]);
             $context->assigned_var_ids[$extended_var_id] = (int) $assign_var->getAttribute('startFilePos');
             $context->possibly_assigned_var_ids[$extended_var_id] = true;
-
-            if (!$assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                $context->fully_assigned_var_ids[$extended_var_id] = true;
-            }
         }
 
         $root_expr = $assign_var;
@@ -610,6 +626,24 @@ final class AssignmentAnalyzer
             }
 
             $context->inside_general_use = $was_inside_general_use;
+
+            // the offsets an array union keeps are those still known once its right side has run
+            /** @var string|null $union_var_id */
+            $union_var_id = $assign_value->getAttribute('unionKeepsOffsetsOf');
+
+            if ($union_var_id !== null) {
+                $kept_offsets = [];
+
+                foreach ($context->vars_in_scope as $offset_var_id => $offset_type) {
+                    if (str_starts_with($offset_var_id, $union_var_id . '[')
+                        || str_starts_with($offset_var_id, $union_var_id . '->')
+                    ) {
+                        $kept_offsets[$offset_var_id] = $offset_type;
+                    }
+                }
+
+                $assign_value->setAttribute('keptOffsets', $kept_offsets);
+            }
         }
 
         if ($comment_type && $comment_type_location) {
@@ -1007,7 +1041,6 @@ final class AssignmentAnalyzer
                 $assign_value_type,
                 $context,
                 $doc_comment,
-                $extended_var_id,
                 $var_comments,
                 $removed_taints,
             );
@@ -1396,25 +1429,14 @@ final class AssignmentAnalyzer
                 $statements_analyzer,
             )
             : null;
-        // only where it was not assigned as a whole before in the branch, whichever union follows
         $array_union_var_id = $union_var_id !== null
             && isset($context->vars_in_scope[$union_var_id])
             && $context->vars_in_scope[$union_var_id]->isArray()
-            && !isset($context->fully_assigned_var_ids[$union_var_id])
                 ? $union_var_id
                 : null;
 
-        // what is known of the offsets of the array before the union holds after it
-        $kept_offsets = [];
-
-        if ($stmt instanceof PhpParser\Node\Expr\AssignOp\Plus && $array_union_var_id !== null) {
-            foreach ($context->vars_in_scope as $offset_var_id => $offset_type) {
-                if (str_starts_with($offset_var_id, $array_union_var_id . '[')
-                    || str_starts_with($offset_var_id, $array_union_var_id . '->')
-                ) {
-                    $kept_offsets[$offset_var_id] = $offset_type;
-                }
-            }
+        if ($array_union_var_id !== null) {
+            $operation->setAttribute('unionKeepsOffsetsOf', $array_union_var_id);
         }
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
@@ -1422,8 +1444,8 @@ final class AssignmentAnalyzer
         }
 
         if ($array_union_var_id !== null) {
-            // the union is not an assignment of the array as a whole
-            unset($context->fully_assigned_var_ids[$array_union_var_id]);
+            /** @var array<string, Union> $kept_offsets */
+            $kept_offsets = $operation->getAttribute('keptOffsets', []);
 
             foreach ($kept_offsets as $offset_var_id => $offset_type) {
                 $context->vars_in_scope[$offset_var_id] ??= $offset_type;
@@ -1709,6 +1731,9 @@ final class AssignmentAnalyzer
             }
         }
 
+        // the variable is another value now: what was known of it before holds no more
+        $context->removeVarFromConflictingClauses($lhs_var_id);
+
         $context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$rhs_var_id];
         $context->hasVariable($lhs_var_id);
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
@@ -1809,10 +1834,6 @@ final class AssignmentAnalyzer
         unset($context->cond_referenced_var_ids[$lhs_var_id]);
         $context->assigned_var_ids[$lhs_var_id] = (int) $stmt->var->getAttribute('startFilePos');
         $context->possibly_assigned_var_ids[$lhs_var_id] = true;
-
-        if (!$stmt->var instanceof ArrayDimFetch) {
-            $context->fully_assigned_var_ids[$lhs_var_id] = true;
-        }
 
         $lhs_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
         if (!$stmt->var instanceof ArrayDimFetch
@@ -2613,12 +2634,12 @@ final class AssignmentAnalyzer
         PhpParser\Node\Expr $var,
         Atomic $assign_value_atomic_type,
         Union $assign_value_type,
-        ?string $extended_var_id,
+        ?string $array_id,
     ): bool {
         if ($assign_value_atomic_type instanceof TMixed) {
             IssueBuffer::maybeAdd(
                 new MixedArrayAccess(
-                    'Cannot access array value on mixed variable ' . $extended_var_id,
+                    'Cannot access array value on mixed variable ' . ($array_id ?? '(expression)'),
                     new CodeLocation($statements_analyzer->getSource(), $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2636,7 +2657,7 @@ final class AssignmentAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidArrayAccess(
                             'Cannot access array value on non-array variable '
-                            . $extended_var_id . ' of type ' . $assign_value_atomic_type->getId(),
+                            . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId(),
                             new CodeLocation($statements_analyzer->getSource(), $var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -2646,7 +2667,7 @@ final class AssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidArrayAccess(
                         'Cannot access array value on non-array variable '
-                        . $extended_var_id . ' of type ' . $assign_value_atomic_type->getId(),
+                        . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId(),
                         new CodeLocation($statements_analyzer->getSource(), $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -2996,7 +3017,6 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         Context $context,
         ?PhpParser\Comment\Doc $doc_comment,
-        ?string $extended_var_id,
         array $var_comments,
         int $removed_taints,
     ): void {
@@ -3028,15 +3048,13 @@ final class AssignmentAnalyzer
 
         // the items are fetched from what $assign_value_type holds, located at $assign_value if it is what's assigned
         $array = $assign_value ?? $assign_var;
-        $array_id = null;
-
-        if ($assign_value && $statements_analyzer->data_flow_graph) {
-            $array_id = ExpressionIdentifier::getExtendedVarId(
+        $array_id = $assign_value
+            ? ExpressionIdentifier::getExtendedVarId(
                 $assign_value,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
-            );
-        }
+            )
+            : null;
 
         foreach ($assign_var->items as $offset => $assign_var_item) {
             // $assign_var_item can be null e.g. list($a, ) = ['a', 'b']
@@ -3140,7 +3158,7 @@ final class AssignmentAnalyzer
                     $var,
                     $assign_value_atomic_type,
                     $assign_value_type,
-                    $extended_var_id,
+                    $array_id,
                 )) {
                     $has_null = true;
                 }
@@ -3215,7 +3233,7 @@ final class AssignmentAnalyzer
             if (!$assigned && $has_null && !$has_shape_with_key) {
                 IssueBuffer::maybeAdd(
                     new PossiblyNullArrayAccess(
-                        'Cannot access array value on null variable ' . $extended_var_id,
+                        'Cannot access array value on null variable ' . ($array_id ?? '(expression)'),
                         new CodeLocation($statements_analyzer->getSource(), $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
