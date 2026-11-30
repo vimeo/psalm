@@ -1021,7 +1021,6 @@ final class AssignmentAnalyzer
                 $assign_value_type,
                 $context,
                 $doc_comment,
-                $extended_var_id,
                 $var_comments,
                 $removed_taints,
             );
@@ -2615,12 +2614,12 @@ final class AssignmentAnalyzer
         PhpParser\Node\Expr $var,
         Atomic $assign_value_atomic_type,
         Union $assign_value_type,
-        ?string $extended_var_id,
+        ?string $array_id,
     ): bool {
         if ($assign_value_atomic_type instanceof TMixed) {
             IssueBuffer::maybeAdd(
                 new MixedArrayAccess(
-                    'Cannot access array value on mixed variable ' . $extended_var_id,
+                    'Cannot access array value on mixed variable ' . ($array_id ?? '(expression)'),
                     new CodeLocation($statements_analyzer->getSource(), $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2638,7 +2637,7 @@ final class AssignmentAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidArrayAccess(
                             'Cannot access array value on non-array variable '
-                            . $extended_var_id . ' of type ' . $assign_value_atomic_type->getId(),
+                            . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId(),
                             new CodeLocation($statements_analyzer->getSource(), $var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -2648,7 +2647,7 @@ final class AssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidArrayAccess(
                         'Cannot access array value on non-array variable '
-                        . $extended_var_id . ' of type ' . $assign_value_atomic_type->getId(),
+                        . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId(),
                         new CodeLocation($statements_analyzer->getSource(), $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -2998,7 +2997,6 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         Context $context,
         ?PhpParser\Comment\Doc $doc_comment,
-        ?string $extended_var_id,
         array $var_comments,
         int $removed_taints,
     ): void {
@@ -3030,15 +3028,13 @@ final class AssignmentAnalyzer
 
         // the items are fetched from what $assign_value_type holds, located at $assign_value if it is what's assigned
         $array = $assign_value ?? $assign_var;
-        $array_id = null;
-
-        if ($assign_value && $statements_analyzer->data_flow_graph) {
-            $array_id = ExpressionIdentifier::getExtendedVarId(
+        $array_id = $assign_value
+            ? ExpressionIdentifier::getExtendedVarId(
                 $assign_value,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
-            );
-        }
+            )
+            : null;
 
         foreach ($assign_var->items as $offset => $assign_var_item) {
             // $assign_var_item can be null e.g. list($a, ) = ['a', 'b']
@@ -3142,7 +3138,7 @@ final class AssignmentAnalyzer
                     $var,
                     $assign_value_atomic_type,
                     $assign_value_type,
-                    $extended_var_id,
+                    $array_id,
                 )) {
                     $has_null = true;
                 }
@@ -3217,7 +3213,7 @@ final class AssignmentAnalyzer
             if (!$assigned && $has_null && !$has_shape_with_key) {
                 IssueBuffer::maybeAdd(
                     new PossiblyNullArrayAccess(
-                        'Cannot access array value on null variable ' . $extended_var_id,
+                        'Cannot access array value on null variable ' . ($array_id ?? '(expression)'),
                         new CodeLocation($statements_analyzer->getSource(), $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
