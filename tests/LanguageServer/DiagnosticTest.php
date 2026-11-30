@@ -779,7 +779,7 @@ final class DiagnosticTest extends AsyncTestCase
             $notify();
             delay($wait);
         } finally {
-            $write->removeListener('message', $listener);
+            $this->assertTrue($write->removeListener('message', $listener));
         }
 
         $by_uri = [];

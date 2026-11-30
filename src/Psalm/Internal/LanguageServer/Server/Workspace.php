@@ -22,7 +22,6 @@ use function realpath;
  * Provides method handlers for all workspace/* methods
  *
  * @internal
- * @psalm-suppress PossiblyUnusedProperty deps read only from reflection-invoked JSON-RPC handlers
  */
 final class Workspace
 {
@@ -45,7 +44,6 @@ final class Workspace
      * pushed file events without the server actively asking for it.
      *
      * @param FileEvent[] $changes
-     * @psalm-suppress PossiblyUnusedMethod
      */
     public function didChangeWatchedFiles(array $changes): void
     {
