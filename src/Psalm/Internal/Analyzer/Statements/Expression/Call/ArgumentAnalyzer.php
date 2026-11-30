@@ -74,6 +74,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -2523,6 +2524,12 @@ final class ArgumentAnalyzer
             }
         }
 
+        // an object, a closure of a method included, gives the class of what is called, not its name
+        $argument_removed_taints = ($function_param->sinks & TaintKind::INPUT_CALLABLE) !== 0
+            && FunctionCallAnalyzer::isOnlyObjects($input_type)
+                ? $removed_taints | TaintKind::INPUT_CALLABLE
+                : $removed_taints;
+
         foreach ($input_type->parent_nodes as $parent_node) {
             $graph->addNode($method_node);
             $graph->addPath(
@@ -2530,7 +2537,7 @@ final class ArgumentAnalyzer
                 $argument_value_node,
                 'arg',
                 $added_taints,
-                $removed_taints,
+                $argument_removed_taints,
             );
         }
 
