@@ -9568,6 +9568,12 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     echo strip_tags("a") . dechex((int) $_GET["x"]);',
             ],
+            'dontTaintTheDigitsOfAConvertedNumber' => [
+                'code' => '<?php
+                    echo base_convert((string) $_GET["x"], 10, 36);
+                    echo hexdec((string) $_GET["x"]);
+                    echo sprintf("%ld", (string) $_GET["x"]);',
+            ],
             'dontTaintANumberInDecodedText' => [
                 'code' => '<?php
                     echo html_entity_decode((string) (int) $_GET["x"]);
@@ -11253,6 +11259,24 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     echo sprintf("%*c", 1, (int) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfAParsedNumber' => [
+                'code' => '<?php
+                    echo chr((int) hexdec((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfALongNumberFormatted' => [
+                'code' => '<?php
+                    echo sprintf("%lc", (int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedFunctionNameOfAConvertedNumber' => [
+                'code' => '<?php
+                    $f = base_convert((string) $_GET["x"], 10, 36);
+                    if (is_callable($f)) {
+                        $f();
+                    }',
+                'error_message' => 'TaintedCallable',
             ],
             'taintedCharacterOfTheHexadecimalDigitsOfANumber' => [
                 'code' => '<?php

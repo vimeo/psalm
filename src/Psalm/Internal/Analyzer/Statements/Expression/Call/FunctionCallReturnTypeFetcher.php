@@ -2474,7 +2474,7 @@ final class FunctionCallReturnTypeFetcher
 
         foreach ($formats as $format) {
             preg_match_all(
-                '~%(?:(\d+)\$)?(?:[-+ 0]|\'.)*\d*(?:\.\d*)?([bcdeEfFgGhHosuxX%])?~s',
+                '~%(?:(\d+)\$)?(?:[-+ 0]|\'.)*\d*(?:\.\d*)?l?([bcdeEfFgGhHosuxX%])?~s',
                 $format,
                 $matches,
                 PREG_SET_ORDER,
@@ -2527,7 +2527,7 @@ final class FunctionCallReturnTypeFetcher
         // one whose arguments can't be told may take any of them as a character
         $takes_any = $string_args === null && array_any(
             $formats,
-            static fn(string $format): bool => preg_match('~%(?:[-+ 0-9.*$]|\'.)*c~s', $format) === 1,
+            static fn(string $format): bool => preg_match('~%(?:[-+ 0-9.*$l]|\'.)*c~s', $format) === 1,
         );
 
         if (!$takes_any && !in_array(true, $string_args ?? [], true)) {

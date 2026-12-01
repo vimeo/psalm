@@ -12,6 +12,23 @@ use Psalm\Type\TaintKind;
  * @var array<lowercase-string, non-empty-list<key-of<TaintKind::TAINT_NAMES>>>
  */
 return [
+    // letters and digits
+    'base_convert' => [
+        'cookie',
+        'eval',
+        'has_quotes',
+        'header',
+        'html',
+        'html_attribute',
+        'ldap',
+        'shell',
+        'sql',
+        'unserialize',
+        'url_component',
+        'url_path',
+        'url_scheme',
+        'xpath',
+    ],
     // the strings it is given are length-prefixed: they can't change which values unserializing it creates
     'serialize' => ['unserialize'],
 ];

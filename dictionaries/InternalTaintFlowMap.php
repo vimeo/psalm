@@ -18,14 +18,19 @@ return [
     // standard: strings
     'chr' => ['codepoint'],
     'count_chars' => ['string'],
-    'decbin' => ['num'],
-    'dechex' => ['num'],
-    'decoct' => ['num'],
     'hebrev' => ['string'],
     'number_format' => ['decimal_separator', 'thousands_separator'],
     'strtok' => ['string'],
     'utf8_decode' => ['string'],
     'utf8_encode' => ['string'],
+    // standard: numbers
+    'base_convert' => ['num'],
+    'bindec' => ['binary_string'],
+    'decbin' => ['num'],
+    'dechex' => ['num'],
+    'decoct' => ['num'],
+    'hexdec' => ['hex_string'],
+    'octdec' => ['octal_string'],
     // standard: arrays
     'array_chunk' => [
         // without the keys kept, the elements are under other keys
