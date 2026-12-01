@@ -2551,7 +2551,6 @@ final class TaintTest extends TestCase
                 shell_exec((string) $files["a"]["name"]); // TaintedShell',
             'terminal' => '<?php
                 shell_exec((string) readline("> ")); // TaintedShell',
-<<<<<<< HEAD
             'closuresOfMethods' => '<?php
                 /** @psalm-taint-specialize */
                 final class Holder {
@@ -2570,7 +2569,6 @@ final class TaintTest extends TestCase
                 function strings(): array { return $_GET["a"]; }
                 $copy = copy(...);
                 $copy(...strings()); // TaintedFile, TaintedFile, TaintedSSRF',
-=======
             'terminalCallback' => '<?php
                 function onLine(?string $line): void {
                     shell_exec((string) $line); // TaintedShell
@@ -2593,7 +2591,6 @@ final class TaintTest extends TestCase
                     shell_exec((string) $line); // TaintedShell
                 }
                 shell_exec((string) (new SplFileObject("/etc/hosts"))->fgets());',
->>>>>>> origin/master
             'filterInput' => '<?php
                 shell_exec((string) filter_input(INPUT_GET, "a")); // TaintedShell
                 shell_exec((string) filter_input(INPUT_POST, "a", FILTER_DEFAULT)); // TaintedShell
@@ -3154,7 +3151,6 @@ final class TaintTest extends TestCase
                     echo joined(...new ArrayIterator(["safe"]));
                     echo joinedIterable(["safe"]);',
             ],
-<<<<<<< HEAD
             'closureFromCallableReturnsTheTaintsOfItsOwnCall' => [
                 'code' => '<?php // --taint-analysis
                     function same(string $s): string { return $s; }
@@ -3165,7 +3161,7 @@ final class TaintTest extends TestCase
                     $g = Closure::fromCallable("escapeshellarg");
                     $h = Closure::fromCallable("intval");
                     echo $h((string) $_GET["a"]);',
-=======
+            ],
             'funcGetArgsGivesEachArgumentAtItsPosition' => [
                 'code' => '<?php // --taint-analysis
                     function second(string $a, string $b): string { return (string) func_get_args()[1]; }
@@ -3185,7 +3181,6 @@ final class TaintTest extends TestCase
                     echo overwritten($tainted);
                     strlen(first($tainted));
                     echo first("safe");',
->>>>>>> origin/master
             ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
@@ -10289,7 +10284,6 @@ final class TaintTest extends TestCase
                     shell_exec(...strings());',
                 'error_message' => 'TaintedShell',
             ],
-<<<<<<< HEAD
             'closureFromCallableOfANamedFunctionReturnsItsTaints' => [
                 'code' => '<?php // --taint-analysis
                     function same(string $s): string { return $s; }
@@ -10393,7 +10387,8 @@ final class TaintTest extends TestCase
                     });
                     $f();
                     echo $value;',
-=======
+                'error_message' => 'TaintedHtml',
+            ],
             'funcGetArgsGivesAnArgumentWithoutAParameter' => [
                 'code' => '<?php // --taint-analysis
                     function first(): string { return (string) func_get_args()[0]; }
@@ -10542,7 +10537,6 @@ final class TaintTest extends TestCase
                     }
 
                     echo first(new Child());',
->>>>>>> origin/master
                 'error_message' => 'TaintedHtml',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
