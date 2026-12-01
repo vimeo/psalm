@@ -1897,10 +1897,8 @@ function base64_encode(string $string) : string {}
  * @psalm-taint-escape url_path
  * @psalm-taint-escape sql
  * @psalm-taint-escape ldap
- * @psalm-taint-escape shell
  * @psalm-taint-escape header
  * @psalm-taint-escape cookie
- * @psalm-taint-escape eval
  * @psalm-taint-escape unserialize
  * @psalm-taint-escape xpath
  * @psalm-taint-escape include
