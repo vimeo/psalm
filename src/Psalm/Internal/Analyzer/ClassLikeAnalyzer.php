@@ -1169,9 +1169,10 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     if (isset($parent_storage->template_covariants[$i])) {
                         $parent_variance = $parent_storage->getTemplateVariance($i);
 
-                        // an invariant param is invariant at any depth of its type: `list<T>` too
+                        // an invariant param is invariant at any depth of its type: `list<T>` too, but not in the
+                        // bound of a template, which an argument for that template doesn't change
                         if ($parent_variance === TemplateVariance::Invariant) {
-                            $template_collector = new TemplateTypeCollector();
+                            $template_collector = new TemplateTypeCollector(with_bounds: false);
                             $template_collector->traverseArray($extended_type->getAtomicTypes());
                             $extended_templates = [];
 

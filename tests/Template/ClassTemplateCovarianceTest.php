@@ -711,6 +711,24 @@ final class ClassTemplateCovarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'allowCovarianceOnlyInTheBoundOfATemplateInAnInvariantArg' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class BaseA {
+                        /** @param T $v */
+                        abstract public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template-covariant U
+                     * @template T of list<U>
+                     * @extends BaseA<T>
+                     */
+                    abstract class ChildBound extends BaseA {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
