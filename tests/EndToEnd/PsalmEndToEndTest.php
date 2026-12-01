@@ -757,22 +757,58 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame('', $process->getErrorOutput());
     }
 
-    public function testRefactorDryRunPrintsTheDiffAndWritesNothing(): void
+    /**
+     * @return iterable<string, array{list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerRefactorings(): iterable
+    {
+        yield 'renamed method' => [
+            ['--rename', 'Acme\\SampleProject\\Moved::old', '--to', 'Acme\\SampleProject\\Moved::new'],
+            ['+echo Moved::new();', '2 files would be changed (dry run)'],
+        ];
+        // changes both files once for the calls and again for the method itself
+        yield 'moved method' => [
+            ['--move', 'Acme\\SampleProject\\Moved::old', '--into', 'Acme\\SampleProject\\Target'],
+            [
+                '-public static function old(): int { return 1; }',
+                '+public static function old(): int { return 1; }',
+                '+echo Target::old();',
+                '2 files would be changed (dry run)',
+            ],
+        ];
+        yield 'moved class' => [
+            ['--rename', 'Acme\\SampleProject\\Moved', '--to', 'Acme\\SampleProject\\Sub\\Other'],
+            [
+                '+final class Other ',
+                'src/Moved.php would be moved to src/Sub/Other.php',
+                '2 files would be changed (dry run)',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerRefactorings')]
+    public function testRefactorDryRunPrintsTheChangesAndWritesNothing(array $arguments, array $expected): void
     {
         $this->runPsalmInit(1);
-        $file = self::$tmpDir . '/src/Renamed.php';
-        $code = "<?php\nnamespace Acme\\SampleProject;\nfinal class Renamed { public static function old(): int { return 1; } }\n"
-            . "echo Renamed::old();\n";
-        file_put_contents($file, $code);
+        $namespace = "<?php\nnamespace Acme\\SampleProject;\n";
+        $files = [
+            'Moved' => "final class Moved {\npublic static function old(): int { return 1; }\n}\n",
+            'Target' => "final class Target {\n}\nfunction call(): void {\necho Moved::old();\n}\n",
+        ];
+        foreach ($files as $name => $code) {
+            file_put_contents(self::$tmpDir . '/src/' . $name . '.php', $namespace . $code);
+        }
 
         $process = self::newProcess(
             [
                 PHP_BINARY,
                 __DIR__ . '/../../psalm-refactor',
-                '--rename',
-                'Acme\SampleProject\Renamed::old',
-                '--to',
-                'Acme\SampleProject\Renamed::new',
+                ...$arguments,
                 '--dry-run',
                 '--monochrome',
                 '--no-progress',
@@ -782,10 +818,15 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         );
         $process->run();
 
-        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
-        $this->assertStringContainsString('+echo Renamed::new();', $process->getOutput());
-        $this->assertStringContainsString('1 file would be changed (dry run)', $process->getOutput());
-        $this->assertSame($code, file_get_contents($file));
+        $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $output = str_replace('\\', '/', $process->getOutput());
+        foreach ($expected as $text) {
+            $this->assertStringContainsString($text, $output);
+        }
+        foreach ($files as $name => $code) {
+            $this->assertStringEqualsFile(self::$tmpDir . '/src/' . $name . '.php', $namespace . $code);
+        }
+        $this->assertDirectoryDoesNotExist(self::$tmpDir . '/src/Sub');
     }
 
     public function testRefactorHelpListsMonochromeOnceAndRejectsTheUnusedFileOption(): void
