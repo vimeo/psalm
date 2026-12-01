@@ -455,6 +455,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $stmt_type = $result->return_type;
 
+        foreach ($result->magic_call_classes as $magic_call_class) {
+            $stmt_type = MagicCallTaints::taintCall(
+                $statements_analyzer,
+                $stmt,
+                $magic_call_class,
+                '__call',
+                $stmt_type,
+            );
+        }
+
         // `$a?->b->c()` short-circuits the whole chain, so null from the nullsafe hop survives the call
         if ($receiver_state !== NullsafeChainState::None
             && TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $class_type)->isNullable()

@@ -3111,6 +3111,28 @@ final class TaintTest extends TestCase
                     echo joined(...new ArrayIterator(["safe"]));
                     echo joinedIterable(["safe"]);',
             ],
+            'magicCallReturnsTheTaintsOfTheArgumentItReturnsOnly' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string $a, string $b) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[1];
+                        }
+                    }
+
+                    echo (new Magic())->pick((string) $_GET["a"], "safe");',
+            ],
+            'magicCallReturnsWhatItEscapes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string $a) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) (int) $arguments[0];
+                        }
+                    }
+
+                    echo (new Magic())->pick((string) $_GET["a"]);',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -10114,6 +10136,147 @@ final class TaintTest extends TestCase
 
                     shell_exec(...strings());',
                 'error_message' => 'TaintedShell',
+            ],
+            'magicCallOfAPseudoMethodReturnsItsArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string $a) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    echo (new Magic())->pick((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallReturnsTheUnpackedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string ...$a) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    echo (new Magic())->pick(...strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallReturnsItsNamedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string $a) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments["a"];
+                        }
+                    }
+
+                    echo (new Magic())->pick(a: (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallPassesItsArgumentToASink' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method void run(string $a) */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): void {
+                            shell_exec((string) $arguments[0]);
+                        }
+                    }
+
+                    (new Magic())->run((string) $_GET["a"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'magicCallReturnsATaintSource' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string read() */
+                    final class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $_GET["a"];
+                        }
+                    }
+
+                    echo (new Magic())->read();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallOfAnInaccessibleMethodReturnsItsArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-no-seal-methods */
+                    final class Magic {
+                        private function pick(string $a): string { return "safe"; }
+
+                        public function callsPick(): string { return $this->pick("a"); }
+
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    echo (new Magic())->pick((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallRunsTheOverrideOfASubclass' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string $a) */
+                    class Magic {
+                        public function __call(string $name, array $arguments): string { return "safe"; }
+                    }
+
+                    final class SubMagic extends Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    function pick(Magic $magic): string {
+                        return $magic->pick((string) $_GET["a"]);
+                    }
+
+                    echo pick(new SubMagic());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodReturnsItsArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static string pick(string $a) */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    echo Magic::pick((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallPassesItsArgumentToASink' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method static void run(string $a) */
+                    final class Magic {
+                        public static function __callStatic(string $name, array $arguments): void {
+                            shell_exec((string) $arguments[0]);
+                        }
+                    }
+
+                    Magic::run((string) $_GET["a"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'magicStaticCallFromAnObjectRunsCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string $a) */
+                    class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    final class SubMagic extends Magic {
+                        public function pickFromParent(): string {
+                            return parent::pick((string) $_GET["a"]);
+                        }
+                    }
+
+                    echo (new SubMagic())->pickFromParent();',
+                'error_message' => 'TaintedHtml',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
