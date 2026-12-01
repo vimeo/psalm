@@ -1092,6 +1092,39 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Collects the ids of the variables written by a (possibly nested) destructuring target.
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    public static function getDestructuredVarIds(PhpParser\Node $target): array
+    {
+        $var_ids = [];
+
+        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
+            return $var_ids;
+        }
+
+        $stack = [$target];
+
+        while ($list = array_pop($stack)) {
+            foreach ($list->items as $item) {
+                $value = $item?->value;
+
+                if ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
+                    $var_ids['$' . $value->name] = true;
+                } elseif ($value instanceof PhpParser\Node\Expr\List_
+                    || $value instanceof PhpParser\Node\Expr\Array_
+                ) {
+                    $stack[] = $value;
+                }
+            }
+        }
+
+        return $var_ids;
+    }
+
+    /**
      * @param list<VarDocblockComment> $var_comments
      */
     private static function analyzeDocComment(
@@ -1279,6 +1312,10 @@ final class AssignmentAnalyzer
                 && !$var_comment->from_phpstan
                 && (!$not_ignored_docblock_var_ids || isset($not_ignored_docblock_var_ids[$var_comment->var_id]))
                 && isset($context->vars_in_scope[$var_comment->var_id])
+                // a destructuring assignment overwrites its targets, so the @var narrows the earlier type
+                && !isset(self::getDestructuredVarIds($stmt)[$var_comment->var_id])
+                // a possibly undefined variable is defined by the annotation
+                && !$context->vars_in_scope[$var_comment->var_id]->possibly_undefined
                 && $context->vars_in_scope[$var_comment->var_id]->getId() === $var_comment_type->getId()
                 && !$var_comment_type->isMixed()
             ) {
