@@ -14,7 +14,6 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function array_any;
-use function array_map;
 use function array_values;
 use function preg_match;
 use function str_contains;
@@ -230,35 +229,59 @@ final class DecodingCalls
      */
     private static function getReplacementPathType(?Union $search, ?Union $replace, bool $is_regex = false): ?string
     {
-        return array_any(
-            self::getReplacements($search, $replace),
-            /** @param array{string, string} $replacement */
-            static fn(array $replacement): bool => self::isDecoding($replacement[0], $replacement[1], $is_regex),
-        ) ? DataFlowGraph::HTML_DECODING_PATH_TYPE : null;
+        $path_type = null;
+
+        foreach (self::getReplacements($search, $replace) as [$searched, $replacement]) {
+            $path_type = self::combine($path_type, self::getDecodedPathType($searched, $replacement, $is_regex));
+        }
+
+        return $path_type;
     }
 
     /**
-     * Whether a text, or what a regex matches, replaced by another gives a special character that wasn't there
+     * The type of the path of a string in which a text, or what a regex matches, is replaced by another, if that gives
+     * a special character that wasn't there
      *
      * @psalm-pure
      */
-    private static function isDecoding(string $searched, string $replacement, bool $is_regex = false): bool
+    private static function getDecodedPathType(string $searched, string $replacement, bool $is_regex = false): ?string
     {
         // a regex may match anything but if it is only special characters, or a class of them
         $matches_special_character = $is_regex
             ? preg_match('~^[^\w\s]?\[?[<>"\']+\]?\+?(?:[^\w\s][a-z]*)?$~iD', $searched) === 1
             : strpbrk($searched, '<>"\'') !== false;
+        $path_type = null;
 
         foreach (self::ENCODED_CHARACTERS as $character => $encoded) {
             if (str_contains($replacement, $character)
                 && (preg_match($encoded, $searched) === 1
                     || ($replacement === $character && !$matches_special_character))
             ) {
-                return true;
+                $path_type = self::combine($path_type, self::getCharacterPathType($character));
             }
         }
 
-        return false;
+        return $path_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getCharacterPathType(string $character): string
+    {
+        return $character === '<' || $character === '>'
+            ? DataFlowGraph::HTML_DECODING_PATH_TYPE
+            : DataFlowGraph::QUOTE_DECODING_PATH_TYPE;
+    }
+
+    /**
+     * The type of the path that gives back what both do
+     *
+     * @psalm-pure
+     */
+    private static function combine(?string $a, ?string $b): ?string
+    {
+        return $a === DataFlowGraph::HTML_DECODING_PATH_TYPE || $b === null ? $a : $b;
     }
 
     /**
@@ -321,40 +344,31 @@ final class DecodingCalls
      */
     public static function getTranslationPathType(?Union $from, ?Union $to): ?string
     {
-        if ($from === null) {
-            return null;
-        }
+        $path_type = null;
 
-        foreach ($from->getAtomicTypes() as $atomic) {
+        foreach ($from?->getAtomicTypes() ?? [] as $atomic) {
             if ($atomic instanceof TKeyedArray) {
                 foreach ($atomic->properties as $searched => $replacement) {
-                    $replacement_texts = array_map(
-                        static fn(TLiteralString $literal): string => $literal->value,
-                        $replacement->getLiteralStrings(),
-                    );
-
-                    if (array_any(
-                        $replacement_texts,
-                        static fn(string $text): bool => self::isDecoding((string) $searched, $text),
-                    )) {
-                        return DataFlowGraph::HTML_DECODING_PATH_TYPE;
+                    foreach ($replacement->getLiteralStrings() as $literal) {
+                        $path_type = self::combine(
+                            $path_type,
+                            self::getDecodedPathType((string) $searched, $literal->value),
+                        );
                     }
                 }
             } elseif ($atomic instanceof TLiteralString) {
                 // each character by the one at its position
-                foreach ($to?->getLiteralStrings() ?? [] as $replacement) {
+                foreach ($to?->getLiteralStrings() ?? [] as $literal) {
                     foreach (str_split($atomic->value) as $position => $character) {
-                        if (isset($replacement->value[$position])
-                            && strpbrk($replacement->value[$position], '<>"\'') !== false
-                            && strpbrk($character, '<>"\'') === false
-                        ) {
-                            return DataFlowGraph::HTML_DECODING_PATH_TYPE;
-                        }
+                        $path_type = self::combine(
+                            $path_type,
+                            self::getDecodedPathType($character, $literal->value[$position] ?? ''),
+                        );
                     }
                 }
             }
         }
 
-        return null;
+        return $path_type;
     }
 }
