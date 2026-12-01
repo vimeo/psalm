@@ -566,6 +566,30 @@ final class MissingExtensionRequirementTest extends TestCase
                         return ZipArchive::CREATE;
                     }',
             ],
+            'objectIsAnInstanceOfAClassOfTheExtension' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if ($o instanceof XMLReader) {
+                            return XMLReader::ELEMENT;
+                        }
+                        return 0;
+                    }
+
+                    function g(object $o): int {
+                        if (!$o instanceof XMLReader) {
+                            return 0;
+                        }
+                        return XMLReader::ELEMENT;
+                    }
+
+                    function h(object $o): int {
+                        return $o instanceof XMLReader ? XMLReader::ELEMENT : 0;
+                    }
+
+                    function i(Closure $c): int {
+                        return $c() instanceof XMLReader ? XMLReader::ELEMENT : 0;
+                    }',
+            ],
             'closureOfAGuardedBranch' => [
                 'code' => '<?php
                     function f(): ?Closure {
@@ -614,6 +638,14 @@ final class MissingExtensionRequirementTest extends TestCase
                     }',
                 'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:68'
                     . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'classOfTheExtensionUsedWhereTheObjectIsNotAnInstanceOfIt' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        return $o instanceof XMLReader ? 0 : XMLReader::ELEMENT;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:62'
+                    . ' - XMLReader is part of the ext-xmlreader extension',
             ],
             'extensionCheckedOnlyInAnIf' => [
                 'code' => '<?php
