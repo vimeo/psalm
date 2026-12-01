@@ -7173,6 +7173,53 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'classStringOfAnUnboundedTemplatePassedToTheSameTemplateClassString' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+
+                        /**
+                         * @param Factory<T> $other
+                         * @param class-string<T> $class
+                         */
+                        public function copy(Factory $other, string $class): void {
+                            $this->setClass($class);
+                            $other->setClass($class);
+                        }
+                    }
+
+                    /**
+                     * @template X
+                     * @param Factory<X> $factory
+                     * @param class-string<X> $class
+                     */
+                    function configure(Factory $factory, string $class): void {
+                        $factory->setClass($class);
+                    }',
+            ],
+            'classStringOfAnUnboundedTemplateAssignedToItsPromotedProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param class-string<T> $class */
+                        public function __construct(private string $class) {}
+
+                        /** @return class-string<T> */
+                        public function get(): string {
+                            return $this->class;
+                        }
+
+                        /** @param class-string<T> $class */
+                        public function set(string $class): void {
+                            $this->class = $class;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 

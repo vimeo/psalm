@@ -1530,7 +1530,7 @@ final class TemplateStandinTypeReplacer
 
                     $atomic_types[] = new TTemplateParamClass(
                         $template_atomic_type->param_name,
-                        $template_atomic_type->as->getId(),
+                        $template_atomic_type->as->hasMixed() ? 'object' : $template_atomic_type->as->getId(),
                         $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
                         $template_atomic_type->defining_class,
                     );
