@@ -1511,6 +1511,121 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A decoder gives back the kinds the escapes before it removed, since the text it decodes can hold any character
+     * encoded: what is escaped, validated as a number or hashed before it has none.
+     */
+    public function testDecodersGiveBackWhatTheEscapesBeforeThemRemoved(): void
+    {
+        // the stubs of a project don't change what the builtins decode
+        $this->addStubFile(
+            'decoders.phpstub',
+            '<?php
+                /**
+                 * @psalm-pure
+                 * @psalm-flow ($json) -> return
+                 */
+                function json_decode(string $json, ?bool $associative = null, int $depth = 512, int $flags = 0): mixed {}
+
+                /**
+                 * @psalm-pure
+                 * @psalm-flow ($string) -> return
+                 */
+                function hex2bin(string $string): string {}
+            ',
+        );
+
+        $html = ['TaintedHtml', 'TaintedTextWithQuotes'];
+        $cases = [
+            'exec("ls " . stripcslashes(escapeshellarg($x)));' => ['TaintedShell'],
+            'exec("ls " . stripslashes(escapeshellarg($x)));' => ['TaintedShell'],
+            'exec("ls " . htmlspecialchars_decode(escapeshellarg($x)));' => ['TaintedShell'],
+            'exec("ls " . htmlspecialchars_decode(escapeshellarg($x), ENT_NOQUOTES));' => [],
+            'exec("ls " . html_entity_decode(escapeshellarg($x)));' => ['TaintedShell'],
+            'exec("ls " . json_decode(escapeshellarg($x)));' => ['TaintedShell'],
+            'header("Location: https://e.com/?p=" . urldecode(rawurlencode($x)));' => ['TaintedUrlComponent'],
+            'header("Location: https://e.com/?p=" . htmlspecialchars_decode(rawurlencode($x)));' => [],
+            'parse_str("a=" . htmlspecialchars($x, ENT_QUOTES), $o); echo (string) $o["a"];' => $html,
+            'mb_parse_str("a=" . htmlspecialchars($x, ENT_QUOTES), $o); echo (string) $o["a"];' => $html,
+            'echo array_map("urldecode", [htmlspecialchars($x, ENT_QUOTES)])[0];' => $html,
+            '$decode = html_entity_decode(...); echo $decode(htmlspecialchars($x, ENT_QUOTES));' => $html,
+            'echo decode(htmlspecialchars($x, ENT_QUOTES));' => $html,
+            'echo decode((string) (int) $x);' => [],
+            'echo decode(secret());' => ['TaintedSystemSecret'],
+            'echo decode("%3C");' => [],
+            'echo stripslashes(htmlspecialchars($x, ENT_QUOTES));' => [],
+            'echo str_rot13(htmlspecialchars($x, ENT_QUOTES));' => [],
+            'echo utf8_decode(htmlspecialchars($x, ENT_QUOTES));' => [],
+            'echo iconv("UTF-8", "ASCII//TRANSLIT", htmlspecialchars($x, ENT_QUOTES));' => $html,
+            'echo iconv("UTF-8", "Windows-1251//IGNORE", htmlspecialchars($x, ENT_QUOTES));' => [],
+            'echo mb_convert_encoding(htmlspecialchars($x, ENT_QUOTES), "UTF-8", "HTML-ENTITIES");' => $html,
+            'echo mb_convert_encoding(htmlspecialchars($x, ENT_QUOTES), "UTF-8", "Windows-1251");' => [],
+            'echo pack("H*", htmlspecialchars($x, ENT_QUOTES));' => $html,
+            'echo pack("a*", htmlspecialchars($x, ENT_QUOTES));' => [],
+            'echo hex2bin(md5($x));' => [],
+            'echo base64_decode(hash("sha256", $x));' => [],
+            'echo htmlspecialchars(urldecode(rawurlencode($x)), ENT_QUOTES);' => [],
+            'header("Location: https://e.com/?p=" . rawurlencode(rawurldecode($x)));' => [],
+        ];
+
+        foreach ([
+            'base64_decode',
+            'convert_uudecode',
+            'gzdecode',
+            'gzinflate',
+            'gzuncompress',
+            'hex2bin',
+            'html_entity_decode',
+            'htmlspecialchars_decode',
+            'idn_to_utf8',
+            'json_decode',
+            'mb_decode_mimeheader',
+            'normalizer_normalize',
+            'quoted_printable_decode',
+            'rawurldecode',
+            'stripcslashes',
+            'urldecode',
+        ] as $decoder) {
+            $cases['echo ' . $decoder . '(htmlspecialchars($x, ENT_QUOTES));'] = $html;
+            $cases['echo ' . $decoder . '((string) (int) $x);'] = [];
+            $cases['echo htmlspecialchars((string) ' . $decoder . '($x), ENT_QUOTES);'] = [];
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            /** @psalm-taint-source system_secret */
+            function secret(): string { return ""; }
+            function decode(string $s): string { return urldecode($s); }
+            $x = (string) $_GET["x"];';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    /**
      * json_encode() escapes every control character, so its output can't split a header, unless it may pretty print.
      */
     public function testJsonEncodeRemovesTheHeaderTaintUnlessItPrettyPrints(): void
