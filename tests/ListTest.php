@@ -400,6 +400,41 @@ final class ListTest extends TestCase
                     [...$a] = [1];',
                 'error_message' => 'Spread operator is not supported in assignments',
             ],
+            'destructuringAMixedVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): void {
+                        [$a] = $m;
+                    }',
+                'error_levels' => ['MixedAssignment'],
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on mixed variable $m',
+            ],
+            'destructuringAPossiblyNonArrayVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param array<int, int>|Countable $b */
+                    function f($b): void {
+                        [$a] = $b;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on non-array variable $b of type Countable',
+            ],
+            'destructuringANonArrayVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param string $s */
+                    function f($s): void {
+                        [$a] = $s;
+                    }',
+                'error_levels' => ['InvalidArrayOffset'],
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on non-array variable $s of type string',
+            ],
+            'destructuringANullVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param null $source */
+                    function f($source): void {
+                        list($a) = $source;
+                    }',
+                'error_levels' => ['InvalidArrayOffset'],
+                'error_message' => 'PossiblyNullArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Cannot access array value on null variable $source',
+            ],
             'foreachDestructuringWithKeyedAndUnkeyedEntries' => [
                 'code' => '<?php
                     foreach ([[1, 2]] as [0 => $a, $b]) {
