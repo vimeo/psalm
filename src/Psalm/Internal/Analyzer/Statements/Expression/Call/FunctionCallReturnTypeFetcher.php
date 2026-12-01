@@ -2900,7 +2900,7 @@ final class FunctionCallReturnTypeFetcher
 
         if (DecodingCalls::isHarmlessEncoder($function_id)) {
             $added_taints |= TaintKind::ENCODED_INPUT;
-            $path_removed_taints |= ~TaintKind::ENCODED_INPUT;
+            $path_removed_taints |= $input_taints | TaintShadows::of($input_taints);
         }
 
         $graph->addNode($function_param_sink);

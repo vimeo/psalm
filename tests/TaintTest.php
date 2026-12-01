@@ -12214,6 +12214,23 @@ final class TaintTest extends TestCase
                     run(decode(encode((string) $_GET["a"])));',
                 'error_message' => 'TaintedShell',
             ],
+            'hexTextOfASecret' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-source user_secret */
+                    function secret(): string { return ""; }
+
+                    echo bin2hex(secret());',
+                'error_message' => 'TaintedUserSecret',
+            ],
+            'hexTextDecodedToANumberInAnotherFunction' => [
+                'code' => '<?php // --taint-analysis
+                    function encode(string $s): string { return bin2hex($s); }
+
+                    function decode(string $s): int { return (int) hex2bin($s); }
+
+                    sleep(decode(encode((string) $_GET["a"])));',
+                'error_message' => 'TaintedSleep',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {

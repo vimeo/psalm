@@ -3979,9 +3979,14 @@ final class TaintFlowResolution
             return $added;
         }
 
-        return ($taints & $input_taints & ~TaintKind::NUMERIC_ONLY) === 0
-            ? $added & ~($input_taints | TaintKind::ENCODED_INPUT)
-            : $added;
+        if (($taints & $input_taints & ~TaintKind::NUMERIC_ONLY) !== 0) {
+            return $added;
+        }
+
+        // a number the walk converted what it decoded to doesn't hold ENCODED_INPUT anymore
+        return $added & ~(($taints & TaintKind::ENCODED_INPUT) !== 0
+            ? $input_taints & ~TaintKind::NUMERIC_ONLY
+            : $input_taints | TaintKind::ENCODED_INPUT);
     }
 
     /**
