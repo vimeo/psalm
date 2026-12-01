@@ -1895,23 +1895,15 @@ final class ArgumentsAnalyzer
         $f = in_array($method_id, self::ARRAY_FILTERLIKE, true);
         if ($f || $method_id === 'array_map') {
             assert(is_string($method_id));
-            if (!$f && count($args) < 2) {
-                IssueBuffer::maybeAdd(
-                    new TooFewArguments(
-                        'Too few arguments for ' . $method_id,
-                        $code_location,
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($f
-                // the array is the first parameter: it is passed by any positional or unpacked argument, or by name
-                && !array_any(
-                    $args,
-                    static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack
-                        || $arg->name === null
-                        || $arg->name->name === 'array',
-                )
+            if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
+                // only array_filter has an optional callback
+                && (count($args) < ($method_id === 'array_filter' ? 1 : 2)
+                    // the array is the first parameter: it is passed by any positional argument, or by name
+                    || ($f && !array_any(
+                        $args,
+                        static fn(PhpParser\Node\Arg $arg): bool => $arg->name === null
+                            || $arg->name->name === 'array',
+                    )))
             ) {
                 IssueBuffer::maybeAdd(
                     new TooFewArguments(

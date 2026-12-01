@@ -1224,6 +1224,80 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
             ],
+            'arrayKeyExistsAfterNegatedIssetOfAnOptionalNullableKeyLeavesNull' => [
+                'code' => '<?php
+                    /** @param array{b?: ?string} $a */
+                    function f(array $a): void {
+                        if (!isset($a["b"]) && array_key_exists("b", $a)) {
+                            /** @psalm-check-type-exact $a = array{b: null} */;
+                            $b = $a["b"];
+                            /** @psalm-check-type-exact $b = null */;
+                        }
+                    }
+
+                    /** @param array{b?: ?string} $a */
+                    function g(array $a): void {
+                        if (array_key_exists("b", $a) && !isset($a["b"])) {
+                            $b = $a["b"];
+                            /** @psalm-check-type-exact $b = null */;
+                        }
+                    }
+
+                    /** @param array{x: array{b?: ?int}} $a */
+                    function j(array $a): void {
+                        if (!isset($a["x"]["b"]) && array_key_exists("b", $a["x"])) {
+                            $b = $a["x"]["b"];
+                            /** @psalm-check-type-exact $b = null */;
+                        }
+                    }
+
+                    /** @param array{b?: ?string} $a */
+                    function i(array $a): void {
+                        if (isset($a["b"]) || !array_key_exists("b", $a)) {
+                            return;
+                        }
+
+                        $b = $a["b"];
+                        /** @psalm-check-type-exact $b = null */;
+                    }
+
+                    /** @param array{b?: ?string} $a */
+                    function k(array $a): void {
+                        if (!isset($a["b"])) {
+                            /** @psalm-check-type-exact $a = array{b?: null} */;
+                        }
+                    }
+
+                    /** @param array{b?: ?string} $a */
+                    function l(array $a): void {
+                        if (!isset($a["b"]) || $a["b"] === "ok") {
+                            if (array_key_exists("b", $a)) {
+                                $x = $a["b"];
+                                /** @psalm-check-type-exact $x = \'ok\'|null */;
+                            }
+                        }
+                    }',
+            ],
+            'issetOfAnOffsetOfAGenericArrayKeepsNoNullInTheOtherBranch' => [
+                'code' => '<?php
+                    /** @param array<string, ?int> $a */
+                    function f(array $a): ?int {
+                        if (isset($a["x"])) {}
+                        return $a["x"];
+                    }',
+            ],
+            'issetOfAnOffsetOfAGenericArrayOfANullableTemplateKeepsNoNullInTheOtherBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ?int
+                     * @param array<string, T> $a
+                     * @return T|null
+                     */
+                    function f(array $a) {
+                        if (isset($a["x"])) {}
+                        return $a["x"];
+                    }',
+            ],
         ];
     }
 
@@ -1319,6 +1393,17 @@ final class ArrayKeyExistsTest extends TestCase
                         echo $options[\'\\\'size\\\'\'];
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'notSetOffsetOfAGenericArrayIsStillNeverSet' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function g(array $a): void {
+                        if (isset($a["k"])) {
+                            exit;
+                        }
+                        if (isset($a["k"])) {}
+                    }',
+                'error_message' => 'ParadoxicalCondition',
             ],
         ];
     }
