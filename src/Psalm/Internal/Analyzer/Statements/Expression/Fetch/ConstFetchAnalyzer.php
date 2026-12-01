@@ -138,7 +138,11 @@ final class ConstFetchAnalyzer
                     : null;
 
                 $deprecated_name = $deprecation_message === null && $const_type
-                    ? self::getDeprecatedName($statements_analyzer, $const_name, $fq_const_name)
+                    ? self::getDeprecatedName(
+                        $statements_analyzer,
+                        $fq_const_name,
+                        !$is_fully_qualified && !str_contains($const_name, '\\'),
+                    )
                     : null;
                 if ($deprecated_name !== null) {
                     $deprecation_message = 'Constant ' . $deprecated_name . ' is deprecated';
@@ -461,18 +465,26 @@ final class ConstFetchAnalyzer
             $fq_const_name = Type::getFQCLNFromString($const_name, $statements_analyzer->getAliases());
         }
 
+        $short_const_name = $const_name;
+
         if ($fq_const_name) {
             $const_name_parts = explode('\\', $fq_const_name);
-            $const_name = array_pop($const_name_parts);
+            $short_const_name = array_pop($const_name_parts);
             $namespace_name = implode('\\', $const_name_parts);
             $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace(
                 $namespace_name,
                 ReflectionProperty::IS_PUBLIC,
             );
 
-            if (isset($namespace_constants[$const_name])) {
-                return $namespace_constants[$const_name];
+            if (isset($namespace_constants[$short_const_name])) {
+                return $namespace_constants[$short_const_name];
             }
+        }
+
+        $const_names = [$fq_const_name];
+
+        if ($is_unqualified && $short_const_name !== $fq_const_name) {
+            $const_names[] = $short_const_name;
         }
 
         if ($context && $context->hasVariable($fq_const_name)) {
@@ -481,8 +493,8 @@ final class ConstFetchAnalyzer
 
         // an unqualified constant of a namespace is the constant of the global namespace where the namespace has none,
         // which is what `defined('X')` was told about
-        if ($context && $is_unqualified && $context->hasVariable($const_name)) {
-            return $context->vars_in_scope[$const_name];
+        if ($context && $is_unqualified && $context->hasVariable($short_const_name)) {
+            return $context->vars_in_scope[$short_const_name];
         }
 
         $codebase = $statements_analyzer->getCodebase();
@@ -494,7 +506,7 @@ final class ConstFetchAnalyzer
         foreach ([$statements_analyzer->getRootFilePath(), $statements_analyzer->getFilePath()] as $file_path) {
             $file_storage = $file_storage_provider->get($file_path);
 
-            foreach ([$const_name, $fq_const_name] as $name) {
+            foreach ($const_names as $name) {
                 if (isset($file_storage->declaring_constants[$name])) {
                     $constant_storage = $file_storage_provider->get($file_storage->declaring_constants[$name]);
 
@@ -510,7 +522,7 @@ final class ConstFetchAnalyzer
             }
         }
 
-        foreach ([$fq_const_name, $const_name] as $name) {
+        foreach ($const_names as $name) {
             $unresolved = $codebase->getUnresolvedGlobalConstant($name);
 
             if ($unresolved !== null) {
@@ -518,8 +530,12 @@ final class ConstFetchAnalyzer
             }
         }
 
-        return self::getGlobalConstType($codebase, $fq_const_name, $const_name)
-            ?? self::getGlobalConstType($codebase, $const_name, $const_name);
+        if ($is_unqualified) {
+            return self::getGlobalConstType($codebase, $fq_const_name, $short_const_name)
+                ?? self::getGlobalConstType($codebase, $short_const_name, $short_const_name);
+        }
+
+        return self::getGlobalConstType($codebase, $fq_const_name, $fq_const_name);
     }
 
     /**
@@ -527,16 +543,24 @@ final class ConstFetchAnalyzer
      */
     private static function getDeprecatedName(
         StatementsAnalyzer $statements_analyzer,
-        string $const_name,
         string $fq_const_name,
+        bool $is_unqualified,
     ): ?string {
         $codebase = $statements_analyzer->getCodebase();
         $file_storage_provider = $codebase->file_storage_provider;
 
+        $const_name_parts = explode('\\', $fq_const_name);
+        $short_const_name = array_pop($const_name_parts);
+        $const_names = [$fq_const_name];
+
+        if ($is_unqualified && $short_const_name !== $fq_const_name) {
+            $const_names[] = $short_const_name;
+        }
+
         foreach ([$statements_analyzer->getRootFilePath(), $statements_analyzer->getFilePath()] as $file_path) {
             $file_storage = $file_storage_provider->get($file_path);
 
-            foreach ([$fq_const_name, $const_name] as $name) {
+            foreach ($const_names as $name) {
                 if (isset($file_storage->declaring_constants[$name])) {
                     $declaring_storage = $file_storage_provider->get($file_storage->declaring_constants[$name]);
 
@@ -545,7 +569,7 @@ final class ConstFetchAnalyzer
             }
         }
 
-        foreach ([$fq_const_name, $const_name] as $name) {
+        foreach ($const_names as $name) {
             if ($codebase->isDeprecatedGlobalConstant($name)) {
                 return $name;
             }
