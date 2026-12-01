@@ -1036,19 +1036,42 @@ final class ClassConstAnalyzer
 
                 $reported_type = false;
 
+                // the same `self::A_*` names the constants of another class in the parent
+                $expanded_type = null;
+                $expanded_parent_type = null;
+                if ($const_storage !== $parent_const_storage
+                    && $const_storage->type !== null
+                    && $parent_type !== null
+                ) {
+                    $expanded_type = self::expandDeclaredType(
+                        $codebase,
+                        $const_storage->type,
+                        $class_storage,
+                        $const_name,
+                    );
+                    $expanded_parent_type = self::expandDeclaredType(
+                        $codebase,
+                        $parent_type,
+                        $parent_classlike_storage,
+                        $const_name,
+                    );
+                }
+
                 // Check covariance
                 if ($const_storage->type !== null
                     && $parent_type !== null
+                    && $expanded_type !== null
+                    && $expanded_parent_type !== null
                     && !UnionTypeComparator::isContainedBy(
                         $codebase,
-                        $const_storage->type,
-                        $parent_type,
+                        $expanded_type,
+                        $expanded_parent_type,
                     )
                 ) {
                     if (UnionTypeComparator::isContainedBy(
                         $codebase,
-                        $parent_type,
-                        $const_storage->type,
+                        $expanded_parent_type,
+                        $expanded_type,
                     )) {
                         // Contravariant
                         IssueBuffer::maybeAdd(
@@ -1390,6 +1413,12 @@ final class ClassConstAnalyzer
         foreach ($class_storage->parent_classes as $parent_class) {
             $parent_class_storage = $codebase->classlikes->getStorageFor($parent_class);
             $parent_const_storage = $parent_class_storage->constants[$const_name] ?? null;
+
+            // a private constant isn't inherited
+            if ($parent_const_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                $parent_const_storage = null;
+            }
+
             if ($parent_class_storage !== null && $parent_const_storage !== null) {
                 if ($const_storage->location !== null && $interface_const_storage !== null) {
                     assert($parent_classlike_storage !== null);

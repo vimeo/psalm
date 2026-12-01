@@ -474,6 +474,23 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The sink of the value under the literal key $key of the array a parameter is given, for its key sinks (see
+     * FunctionLikeParameter::$key_sinks): the parameter's node flows into it through a fetch of that key.
+     *
+     * @psalm-mutation-free
+     */
+    public static function getForArgumentKey(self $param_node, string $key, int $taints): self
+    {
+        return self::make(
+            ($param_node->unspecialized_id ?? $param_node->id) . "['" . $key . "']",
+            $param_node->label . "['" . $key . "']",
+            $param_node->code_location,
+            $param_node->specialization_key,
+            $taints,
+        );
+    }
+
+    /**
      * The node through which the arguments a variadic parameter is given after its first reach the body of the
      * function-like, from $param_node, the node of the parameter. Each of those arguments has the node of its own
      * position (see {@see self::getParameterOffset()}), which the sinks of the parameter are on already: this one
@@ -803,16 +820,42 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * What the virtual calls of a method on a class give the `$this` of the overrides of the classes extending it
-     * that may run instead: shared by all those calls, so it has no location.
+     * What the callables given to the parameter at $param_offset of a function-like are called with from a store
+     * (`@psalm-flow Store::$data[*] -> $callback()`): of the call specialized to its location, else shared by its calls
      *
      * @psalm-pure
      */
-    public static function getForThisDispatch(string $cased_method_id): self
-    {
-        $label = 'dispatch of $this to ' . $cased_method_id;
+    public static function getForCallableParamStoreRead(
+        string $cased_method_id,
+        int $param_offset,
+        ?CodeLocation $specialization_location,
+    ): self {
+        $label = 'store read for the callables of ' . $cased_method_id . '#' . ($param_offset + 1);
 
-        return self::make(strtolower($label), $label, null);
+        return self::make(
+            strtolower($label),
+            $label,
+            null,
+            $specialization_location ? self::getSpecializationKey($specialization_location) : null,
+        );
+    }
+
+    /**
+     * The object a method is called on, as the callables given to its parameters get it
+     * (`@psalm-flow ($this) -> $callback()`): that of the call specialized to its location, else shared by its calls
+     *
+     * @psalm-pure
+     */
+    public static function getForCallReceiver(string $cased_method_id, ?CodeLocation $specialization_location): self
+    {
+        $label = '$this of ' . $cased_method_id;
+
+        return self::make(
+            strtolower($label),
+            $label,
+            null,
+            $specialization_location ? self::getSpecializationKey($specialization_location) : null,
+        );
     }
 
     /**

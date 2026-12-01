@@ -2811,6 +2811,14 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'Cannot create generic object with reserved word',
             ],
+            'hyphenatedNameWithGenericParamsInsideGenericType' => [
+                'code' => '<?php
+                    /** @return list<has-array-key<int>> */
+                    function f(): array {
+                        return [];
+                    }',
+                'error_message' => 'Unrecognized type has-array-key',
+            ],
             'spaceInsideTypeName' => [
                 'code' => '<?php
                     /**
