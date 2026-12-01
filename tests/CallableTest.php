@@ -4599,6 +4599,62 @@ final class CallableTest extends TestCase
 
                     foo("notACallable");',
             ],
+            'arrayAndStringCallablesWithAVariadicParam' => [
+                'code' => '<?php
+                    /** @param callable():string $function */
+                    function withoutArgs(callable $function): string { return $function(); }
+
+                    /**
+                     * @template R
+                     * @param callable(...): R $function
+                     * @return R
+                     */
+                    function withAnyArgs(callable $function) { return $function(); }
+
+                    /** @param callable(int, int...):string $function */
+                    function withOneOrMoreArgs(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function variadic(int ...$_rest): string { return "a"; }
+                        public static function none(): string { return "a"; }
+                        public static function one(int $_a): string { return "a"; }
+                        public function instance(): string { return "a"; }
+                    }
+
+                    function variadic(int ...$_rest): string { return "a"; }
+
+                    withoutArgs([C::class, "variadic"]);
+                    withoutArgs("C::variadic");
+                    withoutArgs("variadic");
+                    $a = withAnyArgs([C::class, "none"]);
+                    $b = withAnyArgs([new C, "instance"]);
+                    $c = withAnyArgs("C::none");
+                    withOneOrMoreArgs([C::class, "one"]);',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'string',
+                    '$c===' => 'string',
+                ],
+            ],
+            'arrayAndStringCallablesWithoutTheOptionalParamsBeforeAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int=, int...):string $function */
+                    function withOptionalThenVariadic(callable $function): string { return $function(); }
+
+                    /** @param callable(int, int=, int...):string $function */
+                    function withRequiredOptionalThenVariadic(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function none(): string { return "a"; }
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    function none(): string { return "a"; }
+
+                    withOptionalThenVariadic([C::class, "none"]);
+                    withOptionalThenVariadic("none");
+                    withRequiredOptionalThenVariadic([C::class, "one"]);',
+            ],
             'callableOptionalOrAdditionalOptional' => [
                 'code' => '<?php
                     /**
@@ -5945,6 +6001,54 @@ final class CallableTest extends TestCase
 
                     foo([Bar::class, "baz", 1231233]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamBeforeTheVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable():string $function */
+                    function withoutArgs(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function oneAndVariadic(int $_a, int ...$_rest): string { return "a"; }
+                    }
+
+                    withoutArgs([C::class, "oneAndVariadic"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayCallableWithoutTheParamBeforeTheVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int, int...):string $function */
+                    function withOneOrMoreArgs(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function none(): string { return "a"; }
+                    }
+
+                    withOneOrMoreArgs([C::class, "none"]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamForAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(...):string $function */
+                    function withAnyArgs(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    withAnyArgs([C::class, "one"]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamForAnOptionalOneBeforeAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int=, int...):string $function */
+                    function withOptionalThenVariadic(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    withOptionalThenVariadic([C::class, "one"]);',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'callableMissingOptional' => [
                 'code' => '<?php

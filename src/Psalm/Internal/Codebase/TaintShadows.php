@@ -6,6 +6,8 @@ namespace Psalm\Internal\Codebase;
 
 use Psalm\Type\TaintKind;
 
+use function preg_match;
+
 /**
  * The place of a value in a string can remove some of its taints: after a literal start fixing the server of a URL
  * (`'https://example.com/' . $value`), the value can't choose that server. That only holds while the start stays
@@ -45,6 +47,41 @@ final class TaintShadows
 
     /** INPUT_URL_PATH and INPUT_REDIRECT are bits 19 and 20, their shadows 29 and 30 */
     private const PATH_SHIFT = 10;
+
+    /**
+     * What text starting with any of $starts gives back put before a value, where $complete tells whether these are all
+     * of the text: a value that a URL start of its own fixed the server for still can't choose it when the text is
+     * - nothing;
+     * - a network scheme and a host, as `https://example.com`: a URL start has a `/` ending that host;
+     * - the start of a relative path, as `cache` or `cache/`: not a stream wrapper (`php://filter/read=`), nor a `/`
+     *   making `/x` the start of `//x`. What was sent to a server can then be a local file.
+     *
+     * @param list<string> $starts
+     * @psalm-pure
+     */
+    public static function restoredBy(array $starts, bool $complete): int
+    {
+        if ($starts === []) {
+            return self::BEFORE_VALUE;
+        }
+
+        $restored_taints = 0;
+
+        foreach ($starts as $start) {
+            if (($complete && $start === '') || preg_match('~^(?:https?|ftps?)://[^/?#\\\\\s]~i', $start) === 1) {
+                continue;
+            }
+
+            $restored_taints |= preg_match(
+                $complete ? '~^[^:/?#\\\\\s][^:]*+$~' : '~^[^:/?#\\\\\s]++[/?#]~',
+                $start,
+            ) === 1
+                ? TaintKind::SHADOW_FILE
+                : self::BEFORE_VALUE;
+        }
+
+        return $restored_taints;
+    }
 
     /**
      * The shadows of the taints of $taints

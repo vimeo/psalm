@@ -188,6 +188,94 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No errors found!', $analysis->getOutput());
     }
 
+    public function testTheScanCacheOfAnotherCliPhpVersionIsNotReused(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndCliPhpVersion_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\ntrait T {\n    public const C = 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $results = [];
+
+            foreach (['8.2', '8.1', '8.2', '8.1'] as $version) {
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress', '--php-version=' . $version],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $results[] = [$analysis->getExitCode(), $analysis->getOutput(), $analysis->getErrorOutput()];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertConstantDeclarationInTraitReported([false, true, false, true], $results);
+    }
+
+    public function testTheScanCacheOfAnotherComposerPhpVersionIsNotReused(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndComposerPhpVersion_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            mkdir($project_dir . '/vendor');
+            file_put_contents($project_dir . '/vendor/autoload.php', "<?php\n");
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\ntrait T {\n    public const C = 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $results = [];
+
+            foreach (['^8.2', '^8.1'] as $constraint) {
+                file_put_contents($project_dir . '/composer.json', '{"require": {"php": "' . $constraint . '"}}');
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress'],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $results[] = [$analysis->getExitCode(), $analysis->getOutput(), $analysis->getErrorOutput()];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertConstantDeclarationInTraitReported([false, true], $results);
+    }
+
+    /**
+     * @param list<bool> $expected
+     * @param list<array{?int, string, string}> $results exit code, stdout and stderr of each run
+     */
+    private function assertConstantDeclarationInTraitReported(array $expected, array $results): void
+    {
+        foreach ($expected as $i => $reported) {
+            [$exit_code, $output, $error_output] = $results[$i];
+            $this->assertSame($reported ? 2 : 0, $exit_code, "run $i: " . $output . $error_output);
+            $this->assertSame(
+                $reported,
+                str_contains($output, 'ConstantDeclarationInTrait'),
+                "run $i: " . $output . $error_output,
+            );
+        }
+    }
+
     /**
      * @param list<string> $args
      */
