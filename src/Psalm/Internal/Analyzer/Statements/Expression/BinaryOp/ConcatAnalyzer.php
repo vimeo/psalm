@@ -82,23 +82,27 @@ final class ConcatAnalyzer
      * a `..` segment of the path either (`url_path` taint).
      *
      * A path from the root (`/` followed by anything but another `/` or a backslash) is resolved against the server of
-     * the base URL it is sent with, or is a local file: what follows it can't choose a server either. Unless
-     * $whole_url, text may be put before $prefix (see TaintShadows): after a `/` or `https:`, a value continuing the
-     * first segment of the path continues a host, which a client is redirected to.
+     * the base URL it is sent with, or is a local file: what follows it can't choose a server either. After a `/` put
+     * before that path, its first segment is a host: a value continuing that segment chooses where a client is
+     * redirected to again, so it keeps the shadow of that (see TaintShadows), which one after the host of a URL or the
+     * first segment doesn't.
      *
      * @psalm-pure
      */
-    public static function getTaintsRemovedAfterUrlOrigin(string $prefix, bool $whole_url = false): int
+    public static function getTaintsRemovedAfterUrlOrigin(string $prefix): int
     {
         if (preg_match('~^/[^/\\\\]~', $prefix) === 1) {
-            $removed_taints = $whole_url || strpbrk(substr($prefix, 1), '/?#') !== false
+            $removed_taints = strpbrk(substr($prefix, 1), '/?#') === false
                 ? TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT
-                : TaintKind::INPUT_SSRF;
+                : TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
             $after_origin = $prefix;
         } elseif (preg_match('~^(?:(https?|ftps?):)?//[^/?#]+([/?#].*)~is', $prefix, $matches) === 1) {
-            $removed_taints = ($matches[1] ?? '') === ''
-                ? TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT
-                : TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::INPUT_FILE;
+            $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
+
+            if (($matches[1] ?? '') !== '') {
+                $removed_taints |= TaintKind::INPUT_FILE;
+            }
+
             // from the `/`, `?` or `#` ending the host
             $after_origin = $matches[2] ?? '';
         } else {
@@ -185,14 +189,14 @@ final class ConcatAnalyzer
      * @param list<string> $prefixes
      * @psalm-pure
      */
-    public static function getTaintsRemovedAfterUrlOrigins(array $prefixes, bool $whole_url = false): int
+    public static function getTaintsRemovedAfterUrlOrigins(array $prefixes): int
     {
         $removed_taints = null;
 
         foreach ($prefixes as $prefix) {
             $removed_taints = $removed_taints === null
-                ? self::getTaintsRemovedAfterUrlOrigin($prefix, $whole_url)
-                : $removed_taints & self::getTaintsRemovedAfterUrlOrigin($prefix, $whole_url);
+                ? self::getTaintsRemovedAfterUrlOrigin($prefix)
+                : $removed_taints & self::getTaintsRemovedAfterUrlOrigin($prefix);
         }
 
         return $removed_taints ?? 0;

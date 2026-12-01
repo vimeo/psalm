@@ -2676,9 +2676,10 @@ final class TaintFlowResolution
      */
     private function getPassedFrom(int $entry, int $taint): int
     {
-        $shadow = TaintShadows::of($taint);
+        $shadows = $this->entry_hidden[$this->entry_bases[$entry]] & TaintShadows::of($taint);
 
-        return ($this->entry_hidden[$this->entry_bases[$entry]] & $shadow) !== 0 ? $shadow : $taint;
+        // the lowest one: a call having another has it too
+        return $shadows === 0 ? $taint : $shadows & -$shadows;
     }
 
     /**
