@@ -46,11 +46,15 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\Scanner;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
+use Psalm\Internal\Codebase\TaintValidations;
+use Psalm\Internal\Codebase\TaintedCall;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -59,6 +63,7 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
@@ -74,11 +79,13 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use ReflectionProperty;
@@ -168,6 +175,13 @@ final class Codebase
      * @var array<string, UnresolvedConstantComponent>
      */
     private static array $unresolved_stubbed_constants = [];
+
+    /**
+     * The global constants of stubs and autoloaded files that are deprecated
+     *
+     * @var array<string, true>
+     */
+    private static array $deprecated_stubbed_constants = [];
 
     /**
      * Whether to register autoloaded information
@@ -360,6 +374,7 @@ final class Codebase
 
         self::$stubbed_constants = [];
         self::$unresolved_stubbed_constants = [];
+        self::$deprecated_stubbed_constants = [];
 
         $reflection = new Reflection($providers->classlike_storage_provider, $this);
 
@@ -732,7 +747,8 @@ final class Codebase
             $excluded_taints |= $taint;
         }
 
-        return TaintKind::ALL & ~$excluded_taints;
+        // a kind left out isn't given back by its shadow either, and the shadow of one that isn't stays with it
+        return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints));
     }
 
     private function reportTaintRegistrationError(string $err, ?CodeLocation $location): ?int
@@ -798,13 +814,18 @@ final class Codebase
     /**
      * Register an alias taint name based on one or more pre-existing taints.
      *
-     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints.
+     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints,
+     *  or taints internal to Psalm (see TaintShadows).
      * @psalm-external-mutation-free
      */
     public function registerTaintAlias(string $taint_type, int $alias): int
     {
         if (isset($this->taint_map[$taint_type])) {
             throw new AssertionError("A taint called $taint_type is already registered!");
+        }
+
+        if ($alias & TaintShadows::ALL) {
+            throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 
         if ($this->taint_count+1 !== (PHP_INT_SIZE * 8)) {
@@ -1041,8 +1062,11 @@ final class Codebase
 
     /**
      * Scans all files their related files
+     *
+     * @param string $step what the round scans, for the performance summary: `scan.project`, `scan.stubs` or
+     *        `scan.extra`
      */
-    public function scanFiles(int $threads = 1): void
+    public function scanFiles(int $threads = 1, string $step = 'scan.extra'): void
     {
         // the classes of the global variables of the config are named nowhere else
         foreach ($this->config->globals as $global_type) {
@@ -1051,6 +1075,8 @@ final class Codebase
             );
         }
 
+        $previous_stage = Perf\Collector::stage('scan.files');
+        Perf\Collector::step($step);
         $has_changes = $this->scanner->scanFiles($this->classlikes, $threads);
 
         // a taint analysis analyzes the bodies of inherited methods again, for the classes inheriting them (see
@@ -1061,6 +1087,8 @@ final class Codebase
             }
         }
 
+        Perf\Collector::stage('scan.populate');
+
         if ($has_changes) {
             // the classes scanned again may make other `new`
             $this->constructor_argument_starts = null;
@@ -1068,6 +1096,8 @@ final class Codebase
             // the files scanned again may declare other constants
             $this->global_constant_types_by_wildcard = [];
         }
+
+        Perf\Collector::stage($previous_stage);
     }
 
     /**
@@ -1167,6 +1197,8 @@ final class Codebase
             throw new UnexpectedValueException('Should not be checking references');
         }
 
+        $symbol = ltrim($symbol, '\\');
+
         if (str_contains($symbol, '::$')) {
             return $this->findReferencesToProperty($symbol);
         }
@@ -1176,7 +1208,8 @@ final class Codebase
                 + $this->findReferencesToClassConstant($symbol);
         }
 
-        return $this->findReferencesToClassLike($symbol);
+        // a name without `::` is a class-like's or a function's
+        return $this->findReferencesToClassLike($symbol) + $this->findReferencesToMethod($symbol);
     }
 
     /**
@@ -1270,6 +1303,24 @@ final class Codebase
     public function addGlobalConstantType(string $const_id, Union $type): void
     {
         self::$stubbed_constants[$const_id] = $type;
+    }
+
+    /**
+     * @internal
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function addDeprecatedGlobalConstant(string $const_id): void
+    {
+        self::$deprecated_stubbed_constants[$const_id] = true;
+    }
+
+    /**
+     * @internal
+     * @psalm-capabilities read-globals
+     */
+    public function isDeprecatedGlobalConstant(string $const_id): bool
+    {
+        return isset(self::$deprecated_stubbed_constants[$const_id]);
     }
 
     /**
@@ -1929,7 +1980,7 @@ final class Codebase
             $symbol = (string) preg_replace('/:.*/', '', $reference->symbol);
             $symbol_parts = explode('-', $symbol);
 
-            if (!isset($symbol_parts[0]) || !isset($symbol_parts[1])) {
+            if (!isset($symbol_parts[1])) {
                 return null;
             }
 
@@ -2771,7 +2822,9 @@ final class Codebase
         $completion_items = [];
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TBool) {
-                $bools = (string) $atomic_type === 'bool' ? ['true', 'false'] : [(string) $atomic_type];
+                $bools = $atomic_type instanceof TTrue || $atomic_type instanceof TFalse
+                    ? [(string) $atomic_type]
+                    : ['true', 'false'];
                 foreach ($bools as $property_name) {
                     $completion_items[] = new CompletionItem(
                         $property_name,
@@ -3070,6 +3123,114 @@ final class Codebase
     }
 
     /**
+     * Wires a call of the function or method $function_id (`function_name`, `Class::method`) into the taint graph as
+     * Psalm wires a PHP call of it, for a plugin analyzing calls PHP code doesn't make (a template calling a PHP
+     * function, a configuration naming a method), and returns the node of what the call returns. To make an
+     * expression's value come from it, use `$type->addParentNodes([$node->id => $node])`.
+     *
+     * Each argument goes into the parameter taking it (the variadic parameter takes those after it): into its body,
+     * into the sinks of its `@psalm-taint-sink`, and into those of a conditional `@psalm-taint-sink (<conditional>)`
+     * that $argument_types resolve. The call returns what the body returns, what its `@psalm-flow` and its
+     * `@psalm-taint-source` give, without what it escapes, including what a conditional
+     * `@psalm-taint-escape (<conditional>)` that $argument_types resolve escapes. A call of a function-like whose calls
+     * Psalm specializes (`@psalm-taint-specialize`) takes and returns only its own. AddCallTaintsInterface and
+     * RemoveCallTaintsInterface handlers decide what each argument, and what the call returns, take and lose.
+     * A method call goes to the method only, not to the methods overriding it: wire a call of each to go to them too.
+     *
+     * Null without taint analysis, while the taints of $source are not tracked (see tracksTaintFlow()), or if
+     * $function_id has no storage. A function is looked up from the file of $call_location, then among all functions.
+     * Pass the PHP code making the call as $source, so that its `@psalm-suppress TaintedInput` applies: a call without
+     * $source (from a template, a configuration file) is in no PHP code, which nothing suppresses.
+     *
+     * @param list<list<DataFlowNode>> $argument_nodes the nodes each argument comes from, by position
+     * @param array<int, Union> $argument_types the types of the arguments, by position: a literal type decides the
+     *                                          conditions on the parameter taking it, an argument without a type none
+     */
+    public function addTaintedCall(
+        string $function_id,
+        array $argument_nodes,
+        array $argument_types,
+        CodeLocation $call_location,
+        ?StatementsSource $source = null,
+    ): ?DataFlowNode {
+        $graph = $source === null ? $this->taint_flow_graph : $this->getTaintFlowGraphOf($source);
+        if ($graph === null) {
+            return null;
+        }
+
+        if (MethodIdentifier::isValidMethodIdReference($function_id)) {
+            $method_id = MethodIdentifier::wrap($function_id);
+            if (!$this->classlike_storage_provider->has($method_id->fq_class_name)) {
+                return null;
+            }
+
+            $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
+            if ($declaring_method_id === null) {
+                return null;
+            }
+
+            $storage = $this->methods->getStorage($declaring_method_id);
+            // the nodes of the parameters the body of the method takes
+            $cased_function_id = FunctionLikeAnalyzer::getCasedBodyMethodId($this, $method_id);
+        } else {
+            $cased_function_id = ltrim($function_id, '\\');
+            $function_id_lc = strtolower($cased_function_id);
+            $storage = $function_id_lc === ''
+                ? null
+                : $this->getFunctionStorageOfTaintedCall($function_id_lc, $call_location);
+            if ($storage === null) {
+                return null;
+            }
+        }
+
+        return TaintedCall::wire(
+            $this,
+            $graph,
+            $cased_function_id,
+            $storage,
+            $argument_nodes,
+            $argument_types,
+            $call_location,
+        );
+    }
+
+    /**
+     * @param non-empty-lowercase-string $function_id
+     */
+    private function getFunctionStorageOfTaintedCall(
+        string $function_id,
+        CodeLocation $call_location,
+    ): ?FunctionLikeStorage {
+        try {
+            return $this->functions->getStorage(
+                null,
+                $function_id,
+                $call_location->file_path,
+                $call_location->file_path,
+            );
+        } catch (InvalidArgumentException | UnexpectedValueException) {
+            // not a function of the file of the call
+        }
+
+        foreach (FileStorageProvider::getAll() as $file_storage) {
+            if (isset($file_storage->functions[$function_id])) {
+                return $file_storage->functions[$function_id];
+            }
+        }
+
+        if (!InternalCallMapHandler::inCallMap($function_id)) {
+            return null;
+        }
+
+        // a builtin without a stub: its call map entry gives its sinks and flows
+        try {
+            return $this->functions->getStorageForSymbolLookup($function_id, $call_location->file_path);
+        } catch (InvalidArgumentException | UnexpectedValueException) {
+            return null;
+        }
+    }
+
+    /**
      * The taint node of the property `Class::$name`: assignments flow into it, fetches read from it. The property
      * doesn't need to be declared.
      *
@@ -3301,6 +3462,38 @@ final class Codebase
     }
 
     /**
+     * The taints a value can't carry once it matches the pattern (anchored at both ends, the characters it allows), as
+     * `preg_match()` tells: 0 if Psalm can't tell
+     *
+     * @psalm-pure
+     */
+    public function getTaintsRemovedByPattern(string $pattern): int
+    {
+        return PatternCharacters::getTaintsRemoved($pattern);
+    }
+
+    /**
+     * Records that $call validates $value against a pattern removing $removed_taints (see getTaintsRemovedByPattern()):
+     * where a condition on its result tells the validation passed, the variable $value is (or casts to a string) can't
+     * carry those taints, as long as it holds the same value. A result of kind `validator` `fails()` when the
+     * validation failed and `passes()` when it passed; one of kind `violations` is a list of the violations, empty when
+     * it passed (`count($violations) > 0`, ...). Call it once the call is analysed (`afterExpressionAnalysis()`).
+     *
+     * @param 'validator'|'violations' $kind
+     */
+    public function addTaintValidation(
+        StatementsSource $source,
+        PhpParser\Node\Expr\CallLike $call,
+        PhpParser\Node\Expr $value,
+        int $removed_taints,
+        string $kind,
+    ): void {
+        if ($source instanceof StatementsAnalyzer) {
+            TaintValidations::record($source, $call, $value, $removed_taints, $kind);
+        }
+    }
+
+    /**
      * Adds paths of type $path_type from $write_node into the keyed store $store (a class and a property,
      * `Store::$data`, which need not exist) under each of the names, as `@psalm-flow ($value) -> Store::$data[$key]`
      * does from what a call stores: each name is exact (true), or only known to start with what is given (false). See
@@ -3461,11 +3654,13 @@ final class Codebase
      * Whether a native class-like stubbed with a newer `@since` than the analysed PHP version is
      * provided by a polyfill the project's composer autoloader can load (e.g. `Stringable` from
      * symfony/polyfill-php80). Such polyfills are usually never scanned, since the stub already
-     * defines the class, so the autoloader is asked directly.
+     * defines the class, so the autoloader is asked directly. The polyfills Psalm itself requires don't count.
      */
     public function isClassLikePolyfilled(string $fq_classlike_name): bool
     {
-        return $this->config->getComposerFilePathForClassLike($fq_classlike_name) !== false;
+        $file_path = $this->config->getComposerFilePathForClassLike($fq_classlike_name);
+
+        return $file_path !== false && !$this->config->isInUnrequiredPackage($file_path);
     }
 
     /**

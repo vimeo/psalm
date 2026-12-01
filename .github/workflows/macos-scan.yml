@@ -9,10 +9,10 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its previous run; pushes to branches always run to the end.
+# A new push to a pull request or a branch cancels its previous run: the newest commit's run tests the older ones too.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -23,7 +23,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
     - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
       with:
-        php-version: '8.5'
+        php-version: '8.6'
         ini-values: zend.assertions=1, assert.exception=1, opcache.enable_cli=1, opcache.jit=off
         tools: composer:v2
         coverage: none

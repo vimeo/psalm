@@ -64,6 +64,9 @@ final class ProjectBootstrap
 
             $config->level = $config_level;
         }
+
+        CliUtils::initCachePhpVersion($options, $config);
+
         return $config;
     }
 
@@ -218,10 +221,6 @@ final class ProjectBootstrap
 
         if (array_key_exists('debug-by-line', $options)) {
             $project_analyzer->debug_lines = true;
-        }
-
-        if (array_key_exists('debug-performance', $options)) {
-            $project_analyzer->debug_performance = true;
         }
 
         if ($find_references_to !== null) {

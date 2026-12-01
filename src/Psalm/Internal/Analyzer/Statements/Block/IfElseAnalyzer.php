@@ -18,7 +18,6 @@ use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseIfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\Scope\IfConditionalScope;
@@ -27,6 +26,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -44,6 +44,7 @@ use function preg_quote;
 use function str_contains;
 use function str_starts_with;
 use function strpbrk;
+use function strtolower;
 use function substr;
 
 /**
@@ -201,8 +202,6 @@ final class IfElseAnalyzer
             $changed_var_ids,
         );
 
-        $references_rebound_before = $context->references_rebound_in_blocks;
-
         // check the if
         if (IfAnalyzer::analyze(
             $statements_analyzer,
@@ -275,8 +274,6 @@ final class IfElseAnalyzer
             return false;
         }
 
-        $context->references_rebound_in_blocks = $references_rebound_before;
-
         $statements_analyzer->node_data->setImplicitElseImpossible($stmt, $if_scope->implicit_else_is_impossible);
 
         if (count($if_scope->if_actions) && !in_array(ScopeAnalyzer::ACTION_NONE, $if_scope->if_actions, true)
@@ -317,6 +314,8 @@ final class IfElseAnalyzer
             );
         }
 
+        $vars_possibly_in_scope_before_if = $context->vars_possibly_in_scope;
+
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$if_scope->new_vars_possibly_in_scope,
@@ -346,8 +345,9 @@ final class IfElseAnalyzer
             foreach ($if_scope->new_vars as $var_id => &$type) {
                 // a variable every branch assigns no longer holds what it held before: only the use of variables
                 // is tracked through the assignments made before then (a branch defining it by narrowing, like
-                // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints)
-                if (isset($context->vars_possibly_in_scope[$var_id])
+                // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
+                // assigns flows through the type it gives the variable
+                if (isset($vars_possibly_in_scope_before_if[$var_id])
                     && $statements_analyzer->data_flow_graph
                     && ($statements_analyzer->data_flow_graph instanceof VariableUseGraph
                         || !isset($if_scope->assigned_var_ids[$var_id]))
@@ -383,13 +383,28 @@ final class IfElseAnalyzer
         if ($if_scope->redefined_vars) {
             foreach ($if_scope->redefined_vars as $var_id => $type) {
                 $previous_type = $context->vars_in_scope[$var_id] ?? null;
+
+                // a variable no branch assigns keeps its type as if it wasn't redefined, with the data flow of the
+                // branches
+                if ($previous_type
+                    && isset($if_scope->data_flow_only_redefined_vars[$var_id])
+                    && !isset($if_scope->possibly_assigned_var_ids[$var_id])
+                    && !isset($if_scope->updated_vars[$var_id])
+                ) {
+                    $context->vars_in_scope[$var_id] = $previous_type->setParentNodes($type->parent_nodes);
+                    continue;
+                }
+
+                // the type a branch left in an offset or a property it bound to something else (assigning the variable
+                // detaches them) is not written through the old binding
+                if ((str_contains($var_id, '[') || str_contains($var_id, '->'))
+                    && self::isReboundInABranch($context, $if_scope->end_contexts, $var_id)
+                ) {
+                    $context->removePossibleReference($var_id);
+                }
+
                 $context->vars_in_scope[$var_id] = $type;
                 $if_scope->updated_vars[$var_id] = true;
-
-                // what was known of an offset or property of a variable a branch assigned is no longer true
-                if ($previous_type && isset($if_scope->reassigned_var_ids[$var_id])) {
-                    $context->removeDescendents($var_id, $previous_type, $type, $statements_analyzer);
-                }
 
                 if ($if_scope->reasonable_clauses) {
                     $if_scope->reasonable_clauses = Context::filterClauses(
@@ -422,7 +437,9 @@ final class IfElseAnalyzer
                             $codebase,
                         );
 
-                        if (!$combined_type->equals($context->vars_in_scope[$var_id], true, false)) {
+                        if (!$combined_type->equals($context->vars_in_scope[$var_id], true, false)
+                            && !self::isOfTheSameClasses($context->vars_in_scope[$var_id], $combined_type)
+                        ) {
                             $context->removeDescendents($var_id, $combined_type, $type, $statements_analyzer);
                         }
 
@@ -438,7 +455,12 @@ final class IfElseAnalyzer
                             && !UnionTypeComparator::isContainedBy($codebase, $type, $updated_type)
                         ) {
                             $updated_type = Type::combineUnionTypes($updated_type, $type, $codebase);
-                            $context->removeDescendents($var_id, $updated_type, $type, $statements_analyzer);
+
+                            if ($var_id !== '$this'
+                                || !self::isOfTheSameClasses($context->vars_in_scope[$var_id], $updated_type)
+                            ) {
+                                $context->removeDescendents($var_id, $updated_type, $type, $statements_analyzer);
+                            }
                         }
 
                         $context->vars_in_scope[$var_id] = $updated_type;
@@ -507,6 +529,35 @@ final class IfElseAnalyzer
     }
 
     /**
+     * Whether the variable, bound by reference in the context, is bound differently at the end of a branch
+     *
+     * @param list<Context> $end_contexts
+     * @psalm-mutation-free
+     */
+    private static function isReboundInABranch(Context $context, array $end_contexts, string $var_id): bool
+    {
+        $referenced_id = $context->references_in_scope[$var_id] ?? null;
+
+        if ($referenced_id === null && !($context->referenced_counts[$var_id] ?? 0)) {
+            return false;
+        }
+
+        foreach ($end_contexts as $end_context) {
+            if (($end_context->references_in_scope[$var_id] ?? null) !== $referenced_id) {
+                return true;
+            }
+
+            foreach ($context->references_in_scope as $reference_id => $id) {
+                if ($id === $var_id && ($end_context->references_in_scope[$reference_id] ?? null) !== $var_id) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a branch that no longer has the variable forgot it since the stamps $parent_remove_vars were taken: it
      * changed something the variable depends on (its variable, a key), or forgot it after a call. A variable it unset
      * is not forgotten, nor one it only narrowed the variable of
@@ -520,7 +571,7 @@ final class IfElseAnalyzer
             if ($stamp !== ($parent_remove_vars[$changed_var_id] ?? null)
                 && ($changed_var_id === $var_id
                     ? isset($branch_context->vars_possibly_in_scope[$var_id])
-                    : preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-]/', $var_id) === 1)
+                    : preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-}]/', $var_id) === 1)
             ) {
                 return true;
             }
@@ -644,18 +695,12 @@ final class IfElseAnalyzer
                 && $post_if_context->vars_in_scope[$var_id]->hasMixed()
                 && !$reconciled_type->hasMixed()
             ) {
-                if (!$post_if_context->collect_initializations
-                    && $statements_analyzer->getFilePath() === $statements_analyzer->getRootFilePath()
-                ) {
+                if ($statements_analyzer->shouldCountMixed($post_if_context)) {
                     $parent_source = $statements_analyzer->getSource();
 
-                    $functionlike_storage = $parent_source instanceof FunctionLikeAnalyzer
-                        ? $parent_source->getFunctionLikeStorage($statements_analyzer)
-                        : null;
-
-                    if (!$functionlike_storage
-                            || (!$parent_source->getSource() instanceof TraitAnalyzer
-                                && !isset($functionlike_storage->param_lookup[substr($var_id, 1)]))
+                    if (!$parent_source instanceof FunctionLikeAnalyzer
+                        || !isset($parent_source->getFunctionLikeStorage($statements_analyzer)
+                            ->param_lookup[substr($var_id, 1)])
                     ) {
                         $codebase = $statements_analyzer->getCodebase();
                         $codebase->analyzer->decrementMixedCount($statements_analyzer->getFilePath());
@@ -673,8 +718,7 @@ final class IfElseAnalyzer
 
     /**
      * A class that doesn't exist is only known to be there in the block run when `class_exists()` (or the like)
-     * is true, and after the if where the condition is false; after an if whose other branches leave, it is
-     * known where the condition is true
+     * is true, and in the elseifs, the else and after the if where the condition is false
      *
      * @throws ScopeAnalysisException
      */
@@ -702,12 +746,8 @@ final class IfElseAnalyzer
             ...GuardedClasses::unknownWhenResult($stmt->cond, false, $codebase),
         ];
 
-        if ($stmt->else) {
-            $if_scope->phantom_classes_of_if_block = [
-                ...$phantom_classes_before_cond,
-                ...GuardedClasses::unknownWhenResult($stmt->cond, true, $codebase),
-            ];
-        }
+        // the elseifs and the else run where the condition is false too
+        $if_conditional_scope->post_if_context->phantom_classes = $context->phantom_classes;
 
         return $if_conditional_scope;
     }
@@ -723,5 +763,32 @@ final class IfElseAnalyzer
         $branch_actions = array_slice($if_scope->final_actions, 1);
 
         return $branch_actions && !in_array(ScopeAnalyzer::ACTION_NONE, $branch_actions, true);
+    }
+
+    /**
+     * Whether a branch only intersected the objects of a variable with interfaces or `callable-object`, which doesn't
+     * change the type of their properties: the variable is of the same classes before and after
+     *
+     * @psalm-pure
+     */
+    private static function isOfTheSameClasses(Union $before, Union $after): bool
+    {
+        $classes = [];
+
+        foreach ($before->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject) {
+                return false;
+            }
+
+            $classes[strtolower($atomic_type->value)] = true;
+        }
+
+        foreach ($after->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject || !isset($classes[strtolower($atomic_type->value)])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

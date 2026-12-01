@@ -45,7 +45,6 @@ use function array_reduce;
 use function count;
 use function in_array;
 use function preg_match;
-use function preg_quote;
 use function spl_object_id;
 use function str_ends_with;
 
@@ -96,6 +95,18 @@ final class IfAnalyzer
             $omit_keys = array_combine($omit_keys, $omit_keys);
             $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($outer_context->clauses));
 
+            // the outer clauses only get in the way when they assert something of the variable the condition doesn't,
+            // except for the cases a switch falls through, whose conditions the case they fall into checks
+            if (!$stmt->getAttribute('switchFallthrough')) {
+                foreach ($reconcilable_if_types as $var_id => $anded_types) {
+                    if (count(array_intersect_key($anded_types, $active_if_types[$var_id] ?? []))
+                        === count($anded_types)
+                    ) {
+                        unset($omit_keys[$var_id]);
+                    }
+                }
+            }
+
             $cond_referenced_var_ids = array_diff_key(
                 $cond_referenced_var_ids,
                 $omit_keys,
@@ -105,6 +116,7 @@ final class IfAnalyzer
         // if the if has an || in the conditional, we cannot easily reason about it
         if ($reconcilable_if_types) {
             $changed_var_ids = [];
+            $types_before = $if_context->vars_in_scope;
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
@@ -140,9 +152,21 @@ final class IfAnalyzer
 
                 foreach ($changed_var_ids as $changed_var_id => $_) {
                     foreach ($if_context->vars_in_scope as $var_id => $_) {
-                        if (preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-]/', $var_id)
+                        if (Reconciler::dependsOnNarrowedVar(
+                            $statements_analyzer->getCodebase(),
+                            $var_id,
+                            $changed_var_id,
+                            $if_context->vars_in_scope,
+                        )
                             && !array_key_exists($var_id, $changed_var_ids)
                             && !array_key_exists($var_id, $cond_referenced_var_ids)
+                            && !Reconciler::narrowingKeepsProperty(
+                                $statements_analyzer->getCodebase(),
+                                $types_before[$changed_var_id] ?? null,
+                                $if_context->vars_in_scope[$changed_var_id] ?? null,
+                                $changed_var_id,
+                                $var_id,
+                            )
                         ) {
                             $if_context->removePossibleReference($var_id);
                         }
@@ -167,7 +191,6 @@ final class IfAnalyzer
         $assigned_var_ids = $if_context->assigned_var_ids;
         $possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
         $if_context->assigned_var_ids = [];
-        $if_context->fully_assigned_var_ids = [];
         $if_context->possibly_assigned_var_ids = [];
 
         if ($statements_analyzer->analyze(
@@ -197,6 +220,10 @@ final class IfAnalyzer
         $if_scope->if_actions = $final_actions;
         $if_scope->final_actions = $final_actions;
 
+        if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
+            $if_scope->phantom_classes_of_blocks[] = $if_context->phantom_classes;
+        }
+
         /** @var array<string, int> */
         $new_assigned_var_ids = $if_context->assigned_var_ids;
         /** @var array<string, bool> */
@@ -208,11 +235,11 @@ final class IfAnalyzer
             $new_possibly_assigned_var_ids,
         );
 
-        $outer_context->references_rebound_in_blocks
+        $if_scope->references_rebound_in_blocks
             += $outer_context->mergeConstraintsOfReferencesReboundIn($if_context, $stmt->stmts, $codebase);
 
         foreach ($if_context->byref_constraints as $var_id => $byref_constraint) {
-            if (isset($outer_context->references_rebound_in_blocks[$var_id])) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
                 continue;
             }
 
@@ -460,7 +487,6 @@ final class IfAnalyzer
     {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
         ) {
             return [
                 ...self::getDefinitelyEvaluatedOredExpressions($stmt->left),
@@ -510,6 +536,12 @@ final class IfAnalyzer
         }
 
         $redefined_vars = $if_context->getRedefinedVars($outer_context->vars_in_scope);
+
+        foreach ($redefined_vars as $var_id => $type) {
+            if ($type->equals($outer_context->vars_in_scope[$var_id], true, false)) {
+                $if_scope->data_flow_only_redefined_vars[$var_id] = true;
+            }
+        }
 
         foreach (array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope) as $new_var => $type) {
             // only variables the branch defines: `$a->b` and `$a['b']` are narrowings of an expression, `isset($a)`
@@ -594,8 +626,11 @@ final class IfAnalyzer
                 && self::isNarrowedMixed($codebase, $type, $outer_context->vars_in_scope[$var_id])
                 && !self::mayAssignAsAWhole($branch_nodes, $var_id, $statements_analyzer)
             ) {
+                // with the data flow of the branch only: where the variable keeps the nodes it had before, another
+                // way past the if keeps them, and when every other branch leaves, a type narrowed away from taints
+                // (see Reconciler) would get them back
                 $possibly_redefined_vars[$var_id] = $outer_context->vars_in_scope[$var_id]
-                    ->addParentNodes($type->parent_nodes);
+                    ->setParentNodes($type->parent_nodes);
             }
         }
 
@@ -606,7 +641,6 @@ final class IfAnalyzer
         }
 
         $if_scope->possibly_assigned_var_ids += $possibly_assigned_var_ids;
-        $if_scope->reassigned_var_ids += $if_context->fully_assigned_var_ids;
 
         if ($if_scope->redefined_vars === null) {
             $if_scope->redefined_vars = $redefined_vars;

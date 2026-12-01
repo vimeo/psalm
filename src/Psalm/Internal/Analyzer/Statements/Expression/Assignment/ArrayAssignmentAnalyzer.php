@@ -12,6 +12,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
@@ -19,27 +20,36 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\PropertyBagTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
+use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
@@ -62,8 +72,10 @@ use function assert;
 use function count;
 use function end;
 use function implode;
+use function is_int;
 use function is_string;
 use function preg_match;
+use function reset;
 use function sort;
 use function spl_object_id;
 use function str_contains;
@@ -158,6 +170,12 @@ final class ArrayAssignmentAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
+
+        // an array that cannot be (in code a condition proved unreachable) is not made by writing to it; a property is
+        // also never where it is not initialized yet (`!isset($this->p)`), which the write initializes
+        $root_is_never = $root_type->isNever()
+            && !$root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
+            && !$root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch;
 
         if ($root_type->hasMixed()) {
             $vars_before_read = $context->vars_in_scope;
@@ -257,20 +275,7 @@ final class ArrayAssignmentAnalyzer
             && ($key_type = $statements_analyzer->node_data->getType($current_dim))
             && !$root_is_string
         ) {
-            $string_literals = $key_type->getLiteralStrings();
-            $int_literals = $key_type->getLiteralInts();
-
-            $all_atomic_types = $key_type->getAtomicTypes();
-
-            if (count($string_literals) + count($int_literals) === count($all_atomic_types)) {
-                foreach ($string_literals as $string_literal) {
-                    $key_values[] = $string_literal;
-                }
-
-                foreach ($int_literals as $int_literal) {
-                    $key_values[] = $int_literal;
-                }
-            }
+            $key_values = self::getLiteralKeyValues($key_type);
         }
 
         if ($key_values) {
@@ -290,7 +295,9 @@ final class ArrayAssignmentAnalyzer
                 $root_type,
                 $offset_already_existed,
                 $parent_var_id,
+                $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch,
             );
+            $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $root_type, $current_type);
         } else {
             $new_child_type = $root_type;
         }
@@ -299,7 +306,10 @@ final class ArrayAssignmentAnalyzer
         $new_child_type->removeType('null');
         $new_child_type = $new_child_type->freeze();
 
-        if (!$root_type->hasObjectType()) {
+        if ($root_is_never) {
+            $root_type = Type::getNever()->setParentNodes($new_child_type->parent_nodes);
+        } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
+            // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
         }
 
@@ -335,6 +345,26 @@ final class ArrayAssignmentAnalyzer
 
                 if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->var, $context) === false) {
                     return false;
+                }
+
+                $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
+
+                if ($object_type !== null) {
+                    // the node of the array after the assignment (see taintArrayAssignment())
+                    $array_node = DataFlowNode::getForAssignment(
+                        $root_var_id ?? 'assignment',
+                        new CodeLocation($statements_analyzer->getSource(), $root_array_expr),
+                    );
+
+                    DynamicPropertyTaints::taintAssignment(
+                        $statements_analyzer,
+                        $root_array_expr,
+                        $root_array_expr->name,
+                        $object_type,
+                        null,
+                        $root_type->addParentNodes([$array_node->id => $array_node]),
+                        $context,
+                    );
                 }
             }
         } elseif ($assigns_root_property
@@ -580,8 +610,10 @@ final class ArrayAssignmentAnalyzer
 
         $key = ExpressionIdentifier::unquoteOffset($offset);
 
-        // PHP takes a decimal integer string key as that integer
-        return preg_match('/^(0|-?[1-9][0-9]*)$/', $key) === 1 ? (int) $key : $key;
+        // PHP takes a decimal integer string key in the int range as that integer
+        $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($key);
+
+        return $int_key === false ? $key : $int_key;
     }
 
     /**
@@ -722,17 +754,45 @@ final class ArrayAssignmentAnalyzer
             return [];
         }
 
-        $key_values = [];
-
-        foreach ($context->vars_in_scope[$offset]->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TLiteralInt && !$atomic_type instanceof TLiteralString) {
-                return [];
-            }
-
-            $key_values[] = $atomic_type;
-        }
+        $key_values = self::getLiteralKeyValues($context->vars_in_scope[$offset]);
 
         return count($key_values) <= self::MAX_KEY_VALUES ? $key_values : [];
+    }
+
+    /**
+     * The literal keys a key type can be: its literals, or the literal a template stands for when its bound is a
+     * single one (`@template T of 'a'`); none when the type can be another key
+     *
+     * @return list<TLiteralInt|TLiteralString>
+     * @psalm-pure
+     */
+    private static function getLiteralKeyValues(Union $key_type): array
+    {
+        $atomic_types = $key_type->getAtomicTypes();
+
+        if (count($atomic_types) === 1 && reset($atomic_types) instanceof TTemplateParam) {
+            $bound_types = self::getAtomicTypesOfBounds($key_type);
+
+            return count($bound_types) === 1
+                && ($bound_types[0] instanceof TLiteralInt || $bound_types[0] instanceof TLiteralString)
+                ? [$bound_types[0]]
+                : [];
+        }
+
+        $string_literals = [];
+        $int_literals = [];
+
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString) {
+                $string_literals[] = $atomic_type;
+            } elseif ($atomic_type instanceof TLiteralInt) {
+                $int_literals[] = $atomic_type;
+            } else {
+                return [];
+            }
+        }
+
+        return [...$string_literals, ...$int_literals];
     }
 
     /**
@@ -800,16 +860,54 @@ final class ArrayAssignmentAnalyzer
             return;
         }
 
+        $is_this = MethodCallPurityAnalyzer::isReceiverThis($property_fetch->var);
+        $mutations = $is_this ? Capabilities::WRITE_THIS_PROPS : Capabilities::WRITE_PROPS;
+
         $statements_analyzer->signalMutation(
-            $statements_analyzer->node_data->isPureCompatible($property_fetch->var)
+            !$is_this && $statements_analyzer->node_data->isPureCompatible($property_fetch->var)
                 ? Capabilities::NONE
-                : Capabilities::WRITE_PROPS,
+                : $mutations,
             $context,
             'property assignment',
             ImpurePropertyAssignment::class,
             $property_fetch,
-            Capabilities::WRITE_PROPS,
+            $mutations,
         );
+    }
+
+    /**
+     * The shape with an item for a key it lists none of, which is one its rest type has: the items it has stay, and a
+     * list stays one when the key is the next one
+     *
+     * @psalm-pure
+     */
+    private static function writeKeyOfTheRestOfAShape(
+        TKeyedArray $type,
+        TLiteralInt|TLiteralString $key_value,
+        Union $value_type,
+    ): TKeyedArray {
+        $properties = $type->properties;
+        $properties[$key_value->value] = $value_type->setPossiblyUndefined(false);
+
+        $class_strings = $type->class_strings ?? [];
+
+        if ($key_value instanceof TLiteralClassString) {
+            $class_strings[$key_value->value] = true;
+        }
+
+        $is_list = $type->is_list
+            && $key_value instanceof TLiteralInt
+            && $key_value->value === count($type->properties);
+
+        $written = TKeyedArray::make(
+            $properties,
+            $class_strings ?: null,
+            $type->fallback_params,
+            $is_list,
+            $type->from_docblock,
+        );
+
+        return $written instanceof TKeyedArray ? $written : $type;
     }
 
     /**
@@ -825,9 +923,17 @@ final class ArrayAssignmentAnalyzer
         $has_matching_string = false;
 
         $changed = false;
+        $had_null = false;
         $types = [];
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
+            if ($type instanceof TNull && $child_stmt_type->hasArray()) {
+                // a null array becomes an array holding only the assigned offset
+                $had_null = true;
+                $changed = true;
+                continue;
+            }
+
             if ($type instanceof TTemplateParam) {
                 $type = $type->replaceAs(self::updateTypeWithKeyValues(
                     $codebase,
@@ -845,7 +951,22 @@ final class ArrayAssignmentAnalyzer
                         $properties[$key_value->value] = $current_type;
                     }
                 }
-                $type = $type->setProperties($properties);
+
+                // a key the shape doesn't list is one of its rest keys: it is written there, the items stay
+                if (!$has_matching_objectlike_property
+                    && $type->fallback_params !== null
+                    && count($key_values) === 1
+                ) {
+                    $type = self::writeKeyOfTheRestOfAShape($type, $key_values[0], $current_type);
+                    $has_matching_objectlike_property = true;
+                } else {
+                    $type = $type->setProperties($properties);
+                }
+            } elseif ($type instanceof TClassStringMap
+                && self::isItemOfClassStringMap($codebase, $type, $key_values, $current_type)
+            ) {
+                // `$map[Foo::class] = new Foo()` is what the class-string-map holds
+                $has_matching_objectlike_property = true;
             } elseif ($type instanceof TString) {
                 foreach ($key_values as $key_value) {
                     if ($key_value instanceof TLiteralInt) {
@@ -871,41 +992,92 @@ final class ArrayAssignmentAnalyzer
             $changed = $changed || $old_type !== $type;
         }
 
-        if ($changed) {
+        if ($changed && $types !== []) {
             $child_stmt_type = $child_stmt_type->getBuilder()->setTypes($types)->freeze();
         }
 
-        if (!$has_matching_objectlike_property && !$has_matching_string) {
-            $properties = [];
-            $classStrings = [];
-            $current_type = $current_type->setPossiblyUndefined(
-                $current_type->possibly_undefined || count($key_values) > 1,
-            );
-            foreach ($key_values as $key_value) {
-                $properties[$key_value->value] = $current_type;
-                if ($key_value instanceof TLiteralClassString) {
-                    $classStrings[$key_value->value] = true;
-                }
+        $adds_offset = !$has_matching_objectlike_property && !$has_matching_string;
+
+        if (!$adds_offset && !$had_null) {
+            return $child_stmt_type;
+        }
+
+        $properties = [];
+        $classStrings = [];
+        $offset_type = $current_type->setPossiblyUndefined(
+            $current_type->possibly_undefined || count($key_values) > 1,
+        );
+        foreach ($key_values as $key_value) {
+            $properties[$key_value->value] = $offset_type;
+            if ($key_value instanceof TLiteralClassString) {
+                $classStrings[$key_value->value] = true;
             }
-            $object_like = TKeyedArray::make(
-                $properties,
-                $classStrings ?: null,
-            );
-
-            $array_assignment_type = new Union([
-                $object_like,
-            ]);
-
-            return Type::combineUnionTypes(
+        }
+        if ($adds_offset) {
+            $child_stmt_type = Type::combineUnionTypes(
                 $child_stmt_type,
-                $array_assignment_type,
+                new Union([
+                    TKeyedArray::make(
+                        $properties,
+                        $classStrings ?: null,
+                    ),
+                ]),
                 $codebase,
                 true,
                 false,
             );
         }
 
+        if ($had_null) {
+            // the other offsets of the array may be missing
+            $child_stmt_type = Type::combineUnionTypes(
+                $child_stmt_type,
+                new Union([
+                    TKeyedArray::make(
+                        $properties,
+                        $classStrings ?: null,
+                        null,
+                        array_keys($properties) === [0],
+                    ),
+                ]),
+                $codebase,
+            );
+        }
+
         return $child_stmt_type;
+    }
+
+    /**
+     * Whether the value is an item the class-string-map holds under each of the literal class-strings
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     */
+    private static function isItemOfClassStringMap(
+        Codebase $codebase,
+        TClassStringMap $map,
+        array $key_values,
+        Union $value_type,
+    ): bool {
+        foreach ($key_values as $key_value) {
+            if (!$key_value instanceof TLiteralClassString) {
+                return false;
+            }
+
+            $item_type = TemplateInferredTypeReplacer::replace(
+                $map->value_param,
+                new TemplateResult(
+                    [],
+                    [$map->param_name => ['class-string-map' => new Union([new TNamedObject($key_value->value)])]],
+                ),
+                $codebase,
+            );
+
+            if (!UnionTypeComparator::isContainedBy($codebase, $value_type, $item_type)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1193,6 +1365,17 @@ final class ArrayAssignmentAnalyzer
                 }
             }
 
+            if ($expr->var instanceof Variable
+                && $expr->var->name === '_SESSION'
+                && ($taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
+            ) {
+                $session_node = GlobalAnalyzer::getSessionNode($taint_flow_graph);
+
+                foreach ($stmt_type->parent_nodes as $parent_node) {
+                    $taint_flow_graph->addPath($parent_node, $session_node, '=');
+                }
+            }
+
             if ($value_graph === null) {
                 return;
             }
@@ -1278,6 +1461,35 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The array with the item written to it next to the others it may have is one shape with them, not a union of
+     * shapes: the array does not say which of its items has which
+     */
+    private static function withoutDisjointShapesOfAWrite(
+        Union $combined_type,
+        Union $array_type,
+        Union $written_type,
+    ): Union {
+        if (self::containsDisjointShapes($array_type) || self::containsDisjointShapes($written_type)) {
+            return $combined_type;
+        }
+
+        (new DisjointShapeCollapser())->traverse($combined_type);
+
+        return $combined_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function containsDisjointShapes(Union $type): bool
+    {
+        $visitor = new ContainsDisjointShapesVisitor();
+        $visitor->traverseArray($type->getAtomicTypes());
+
+        return $visitor->matches();
+    }
+
+    /**
      * Adds the paths of the assignment of $value to array $array at $location under a key that is one of
      * $key_values: one for each, in the taint flow graph, the others than the first through a node of their own (a
      * path between two nodes has one type). The variable use graph only knows the key is one of them: an unkeyed
@@ -1327,9 +1539,11 @@ final class ArrayAssignmentAnalyzer
         Union $root_type,
         bool $offset_already_existed,
         ?string $parent_var_id,
+        bool $is_nested_write,
     ): Union {
         $templated_assignment = false;
 
+        $array_atomic_key_type = null;
         $array_atomic_type_class_string = null;
         $array_atomic_type_array = null;
         $array_atomic_type_list = null;
@@ -1341,7 +1555,7 @@ final class ArrayAssignmentAnalyzer
                     $key_type = Type::getArrayKey();
                 }
 
-                if ($key_type->isSingle()) {
+                if ($key_type->isSingleAtomic()) {
                     $key_type_type = $key_type->getSingleAtomic();
 
                     if (($key_type_type instanceof TIntRange
@@ -1351,9 +1565,9 @@ final class ArrayAssignmentAnalyzer
                     }
 
                     if ($key_type_type instanceof TTemplateParam
-                        && $key_type_type->as->isSingle()
-                        && $root_type->isSingle()
-                        && $value_type->isSingle()
+                        && $key_type_type->as->isSingleAtomic()
+                        && $root_type->isSingleAtomic()
+                        && $value_type->isSingleAtomic()
                     ) {
                         $key_type_as_type = $key_type_type->as->getSingleAtomic();
                         $value_atomic_type = $value_type->getSingleAtomic();
@@ -1443,8 +1657,13 @@ final class ArrayAssignmentAnalyzer
 
         $from_countable_object_like = false;
 
-        $array_atomic_type = null;
-        if (!$current_dim && !$context->inside_loop) {
+        $array_atomic_type = self::writeUnknownKeyOfTheRootShape(
+            $root_type,
+            $array_atomic_key_type,
+            $value_type,
+            $offset_already_existed,
+        );
+        if ($array_atomic_type === null && !$current_dim && !$context->inside_loop) {
             $atomic_root_types = $root_type->getAtomicTypes();
 
             if (isset($atomic_root_types['array'])) {
@@ -1576,12 +1795,13 @@ final class ArrayAssignmentAnalyzer
         if ($templated_assignment) {
             $new_child_type = $root_type;
         } else {
-            $new_child_type = Type::combineUnionTypes(
+            // a written value leaves the values of the other keys as they are, but a nested write is taken to fill
+            // them too, as the nested writes under one key in a loop do
+            $new_child_type = Type::combineArrayWithWrite(
                 $root_type,
                 $array_assignment_type,
                 $codebase,
-                true,
-                true,
+                $is_nested_write,
             );
         }
 
@@ -1623,6 +1843,28 @@ final class ArrayAssignmentAnalyzer
         }
 
         return $new_child_type;
+    }
+
+    /**
+     * The shape an array is after a write under a key whose value isn't known, or an append (no key)
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function writeUnknownKeyOfTheRootShape(
+        Union $root_type,
+        ?Union $key_type,
+        Union $value_type,
+        bool $key_exists,
+    ): ?TKeyedArray {
+        $root_array_type = $root_type->getAtomicTypes()['array'] ?? null;
+
+        if (!$root_array_type instanceof TKeyedArray) {
+            return null;
+        }
+
+        return $key_type !== null
+            ? ArrayFetchAnalyzer::writeUnknownKeyOfAShape($root_array_type, $key_type, $value_type, false, $key_exists)
+            : ArrayFetchAnalyzer::writeUnknownKeyOfAShape($root_array_type, Type::getInt(), $value_type, true);
     }
 
     /**
@@ -1686,10 +1928,10 @@ final class ArrayAssignmentAnalyzer
                 );
 
                 $var_id_additions[] = $var_id_addition;
-                $written_offsets[] = [$var_id_addition, $offset_type !== null];
+                $written_offset = [$var_id_addition, self::getArrayKeysOfOffsetType($child_stmt_dim_type)];
             } else {
                 $var_id_additions[] = '';
-                $written_offsets[] = null;
+                $written_offset = null;
                 $full_var_id = false;
             }
 
@@ -1712,7 +1954,26 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
             }
 
+            // a string's negative offset counts from its end; an ArrayAccess is taken to key its items as an array does
+            if ($written_offset !== null && !self::isArrayOnWrite($array_type)) {
+                $written_offset[1] = self::getStringOffsetsOfKeyType($written_offset[1]);
+            }
+
+            $written_offsets[] = $written_offset;
+
             $is_last = $i === count($child_stmts) - 1;
+
+            // an item that is an object (an ArrayAccess) is written through its offsetSet(), which reads the array
+            // holding it
+            if ($i > 0 && $array_type->hasObjectType() && $statements_analyzer->data_flow_graph) {
+                foreach ($root_type->parent_nodes as $parent_node) {
+                    $statements_analyzer->data_flow_graph->addPath(
+                        $parent_node,
+                        DataFlowNode::getForVariableUse(),
+                        'use-inside-call',
+                    );
+                }
+            }
 
             $child_stmt_dim_type_or_int = $child_stmt_dim_type ?? Type::getInt();
             $child_stmt_type = ArrayFetchAnalyzer::getArrayAccessTypeGivenOffset(
@@ -1747,7 +2008,7 @@ final class ArrayAssignmentAnalyzer
             if ($is_last) {
                 // we need this slight hack as the type we're putting it has to be
                 // different from the type we're getting out
-                if ($array_type->isSingle() && $array_type->hasClassStringMap()) {
+                if ($array_type->isSingleAtomic() && $array_type->hasClassStringMap()) {
                     $assignment_type = $child_stmt_type;
                 }
 
@@ -1789,7 +2050,7 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($root_var_id !== null) {
-            self::removeAliasedOffsets($context, $root_var_id, $written_offsets);
+            self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
@@ -1882,12 +2143,12 @@ final class ArrayAssignmentAnalyzer
                             && ($existing_offsets[spl_object_id($previous_child_stmt)] ?? false),
                     )
                 ) {
-                    $array_assignment_type = Type::getList($current_type);
+                    $array_assignment_type = Type::getNonEmptyList($current_type);
                 } else {
                     $key_type = $statements_analyzer->node_data->getType($current_dim);
 
                     $array_assignment_type = new Union([
-                        new TArray([
+                        new TNonEmptyArray([
                             $key_type && !$key_type->hasMixed()
                                 ? $key_type
                                 : Type::getArrayKey(),
@@ -1896,13 +2157,35 @@ final class ArrayAssignmentAnalyzer
                     ]);
                 }
 
-                $new_child_type = Type::combineUnionTypes(
-                    $child_stmt_type,
-                    $array_assignment_type,
-                    $codebase,
-                    true,
-                    true,
-                );
+                $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
+                $child_shape = $current_dim && !$written_key_type
+                    ? null
+                    : self::writeUnknownKeyOfTheRootShape(
+                        $child_stmt_type,
+                        $written_key_type
+                            ? ($written_key_type->hasMixed()
+                                ? Type::getArrayKey()
+                                : ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
+                                    ArrayFetchAnalyzer::replaceOffsetTypeWithInts($written_key_type),
+                                ))
+                            : null,
+                        $current_type,
+                        false,
+                    );
+
+                $new_child_type = $child_shape
+                    ? $child_stmt_type->setTypes([$child_shape])
+                    // the deepest array holds the written value, as the root of a write that is not nested does
+                    : self::withoutDisjointShapesOfAWrite(
+                        Type::combineArrayWithWrite(
+                            $child_stmt_type,
+                            $array_assignment_type,
+                            $codebase,
+                            $previous_child_stmt !== null,
+                        ),
+                        $child_stmt_type,
+                        $array_assignment_type,
+                    );
             }
             if ($new_child_type->hasNull() || $new_child_type->possibly_undefined) {
                 $new_child_type = $new_child_type->getBuilder();
@@ -2003,15 +2286,22 @@ final class ArrayAssignmentAnalyzer
 
     /**
      * Forgets what is known about the offsets of an array that the write may overwrite. A known offset at some
-     * depth may be overwritten when, at every depth down to it, its key and the written one may be the same:
-     * they are equal, or either isn't a literal. What is under the written offset is overwritten with it. An appended
-     * offset is a new one, so no known offset is under it.
+     * depth may be overwritten when, at every depth down to it, its key and the written one may be the same: they
+     * are equal, or their types may hold the same key. What is under the written offset is overwritten with it. An
+     * appended offset is a new one, so no known offset is under it.
      *
-     * @param list<array{string, bool}|null> $written_offsets each written key with whether it's a literal,
-     *     null for an appended one
+     * @param list<array{string, Union}|null> $written_offsets each written key with the keys it may write to (see
+     *     getArrayKeysOfOffsetType()), with the offsets of a string it may write to when what it is written to may
+     *     not be an array, null for an appended one
      */
-    private static function removeAliasedOffsets(Context $context, string $root_var_id, array $written_offsets): void
-    {
+    private static function removeAliasedOffsets(
+        Codebase $codebase,
+        Context $context,
+        string $root_var_id,
+        array $written_offsets,
+    ): void {
+        $key_types = [];
+
         foreach ($context->vars_in_scope as $var_id => $_) {
             if (!str_starts_with($var_id, $root_var_id . '[')) {
                 continue;
@@ -2026,7 +2316,7 @@ final class ArrayAssignmentAnalyzer
                     continue 2;
                 }
 
-                [$written_key, $written_key_is_literal] = $written_offset;
+                [$written_key, $written_key_type] = $written_offset;
                 $key = self::getKeyAt($var_id, $position);
 
                 if ($key === null) {
@@ -2035,7 +2325,19 @@ final class ArrayAssignmentAnalyzer
                 }
 
                 if ($key !== $written_key) {
-                    if ($written_key_is_literal && preg_match('/^\[(-?\d+|\'.*\')\]$/', $key) === 1) {
+                    if (self::isDifferentLiteralKey($key, $written_key_type)) {
+                        continue 2;
+                    }
+
+                    $key_types[$key] ??= self::getArrayKeysOfOffsetType(
+                        self::getTypeOfOffset($context, substr($key, 1, -1)),
+                    );
+
+                    if (!UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        $written_key_type,
+                        $key_types[$key],
+                    )) {
                         continue 2;
                     }
 
@@ -2050,6 +2352,153 @@ final class ArrayAssignmentAnalyzer
                 $context->removeVarFromConflictingClauses($var_id);
             }
         }
+    }
+
+    /**
+     * Whether the offset of a var id is a literal key that differs from the only key the written offset may be:
+     * those two never alias, which spares comparing their types
+     *
+     * @psalm-pure
+     */
+    private static function isDifferentLiteralKey(string $offset_key, Union $written_key_type): bool
+    {
+        // not isSingle(): that takes several literals of one kind for a single type
+        $written_atomics = $written_key_type->getAtomicTypes();
+
+        if (count($written_atomics) !== 1) {
+            return false;
+        }
+
+        $written_atomic = reset($written_atomics);
+
+        if ($written_atomic instanceof TLiteralInt) {
+            $written_key = $written_atomic->value;
+        } elseif ($written_atomic instanceof TLiteralString) {
+            $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($written_atomic->value);
+            $written_key = $int_key === false ? $written_atomic->value : $int_key;
+        } else {
+            return false;
+        }
+
+        $literal_key = self::getLiteralKeyOfOffset(substr($offset_key, 1, -1));
+
+        return $literal_key !== null && $literal_key !== $written_key;
+    }
+
+    /**
+     * The type of the offset of a var id (`'k'`, `0`, `$k`), array-key when it isn't known
+     */
+    private static function getTypeOfOffset(Context $context, string $offset): Union
+    {
+        $key = self::getLiteralKeyOfOffset($offset);
+
+        if ($key !== null) {
+            return is_int($key) ? Type::getInt(false, $key) : Type::getString($key);
+        }
+
+        return $context->vars_in_scope[$offset] ?? Type::getArrayKey();
+    }
+
+    /**
+     * The keys an offset of this type writes to, an int for a string that may be a decimal integer, any key for an
+     * offset that isn't a scalar
+     */
+    private static function getArrayKeysOfOffsetType(Union $offset_type): Union
+    {
+        $atomic_types = self::getAtomicTypesOfBounds($offset_type);
+
+        foreach ($atomic_types as $atomic_type) {
+            if (!$atomic_type instanceof TInt
+                && !$atomic_type instanceof TString
+                && !$atomic_type instanceof TBool
+                && !$atomic_type instanceof TFloat
+                && !$atomic_type instanceof TNull
+            ) {
+                return Type::getArrayKey();
+            }
+        }
+
+        $key_type = ArrayFetchAnalyzer::castOffsetTypeOfAWrite(
+            ArrayFetchAnalyzer::replaceOffsetTypeWithInts(new Union($atomic_types)),
+        );
+
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TString && !$atomic_type instanceof TLiteralString) {
+                return Type::combineUnionTypes($key_type, Type::getInt());
+            }
+        }
+
+        return $key_type;
+    }
+
+    /**
+     * The atomic types of a type with each template param replaced by those of its bound
+     *
+     * @return non-empty-list<Atomic>
+     * @psalm-pure
+     */
+    private static function getAtomicTypesOfBounds(Union $type): array
+    {
+        $atomic_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $atomic_types = [...$atomic_types, ...self::getAtomicTypesOfBounds($atomic_type->as)];
+            } else {
+                $atomic_types[] = $atomic_type;
+            }
+        }
+
+        return $atomic_types;
+    }
+
+    /**
+     * Whether a write to an offset of the type writes to an array: the type is one, or null or false that the write
+     * makes one
+     *
+     * @psalm-pure
+     */
+    private static function isArrayOnWrite(Union $type): bool
+    {
+        foreach (self::getAtomicTypesOfBounds($type) as $atomic_type) {
+            if (!$atomic_type instanceof TArray
+                && !$atomic_type instanceof TKeyedArray
+                && !$atomic_type instanceof TClassStringMap
+                && !$atomic_type instanceof TNull
+                && !$atomic_type instanceof TFalse
+                && !$atomic_type instanceof TNever
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The offsets of a string the key may write to: a negative int offset counts from its end, so it may be any
+     * non-negative one, and a non-negative one any negative one
+     *
+     * @psalm-pure
+     */
+    private static function getStringOffsetsOfKeyType(Union $key_type): Union
+    {
+        $atomic_types = $key_type->getAtomicTypes();
+
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralInt) {
+                $offsets = $atomic_type->value < 0 ? new TIntRange(0, null) : new TIntRange(null, -1);
+            } elseif ($atomic_type instanceof TInt) {
+                $offsets = new TInt();
+            } else {
+                continue;
+            }
+
+            // not combined: the range would take in the literal, and the offsets between them
+            $atomic_types[$offsets->getKey()] = $offsets;
+        }
+
+        return new Union($atomic_types);
     }
 
     /**
@@ -2147,20 +2596,7 @@ final class ArrayAssignmentAnalyzer
             $key_type = $statements_analyzer->node_data->getType($dim);
 
             if ($key_type) {
-                $string_literals = $key_type->getLiteralStrings();
-                $int_literals = $key_type->getLiteralInts();
-
-                $all_atomic_types = $key_type->getAtomicTypes();
-
-                if (count($string_literals) + count($int_literals) === count($all_atomic_types)) {
-                    foreach ($string_literals as $string_literal) {
-                        $key_values[] = $string_literal;
-                    }
-
-                    foreach ($int_literals as $int_literal) {
-                        $key_values[] = $int_literal;
-                    }
-                }
+                $key_values = self::getLiteralKeyValues($key_type);
             }
         }
 
@@ -2235,7 +2671,7 @@ final class ArrayAssignmentAnalyzer
             if ($object_id) {
                 $var_id_addition = '[' . $object_id . '->' . $child_stmt->dim->name->name . ']';
             } else {
-                $var_id_addition = '[' . $child_stmt_dim_type . ']';
+                $var_id_addition = '[' . $child_stmt_dim_type->getId(false) . ']';
             }
 
             return [null, $var_id_addition, true];
@@ -2254,7 +2690,7 @@ final class ArrayAssignmentAnalyzer
             return [null, $var_id_addition, true];
         }
 
-        $var_id_addition = '[' . $child_stmt_dim_type . ']';
+        $var_id_addition = '[' . $child_stmt_dim_type->getId(false) . ']';
 
         return [null, $var_id_addition, false];
     }

@@ -8,6 +8,7 @@ use Amp\Serialization\NativeSerializer;
 use Amp\Serialization\Serializer;
 use Closure;
 use Composer\Autoload\ClassLoader;
+use Composer\InstalledVersions;
 use Composer\Semver\Constraint\Constraint;
 use Composer\Semver\VersionParser;
 use DOMAttr;
@@ -41,8 +42,9 @@ use Psalm\Internal\Fork\IgbinarySerializer;
 use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
-use Psalm\Internal\Provider\AddRemoveTaints\JsonEncodeTainter;
+use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\ZstdSerializer;
 use Psalm\Issue\ArgumentIssue;
@@ -65,6 +67,7 @@ use Psalm\Type\TaintKind;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use ReflectionClass;
+use ReflectionFunction;
 use RuntimeException;
 use SimpleXMLElement;
 use SplFileInfo;
@@ -75,12 +78,15 @@ use stdClass;
 
 use function array_any;
 use function array_column;
+use function array_filter;
+use function array_is_list;
 use function array_key_exists;
 use function array_keys;
 use function array_merge;
 use function array_pad;
 use function array_pop;
 use function array_shift;
+use function array_values;
 use function assert;
 use function basename;
 use function chdir;
@@ -111,6 +117,7 @@ use function is_a;
 use function is_array;
 use function is_dir;
 use function is_file;
+use function is_readable;
 use function is_resource;
 use function is_string;
 use function is_writable;
@@ -136,6 +143,7 @@ use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
+use function strcasecmp;
 use function strlen;
 use function strpos;
 use function strrpos;
@@ -156,6 +164,8 @@ use const LIBXML_NONET;
 use const LIBXML_NOWARNING;
 use const LOCK_EX;
 use const PHP_EOL;
+use const PHP_MAJOR_VERSION;
+use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
@@ -199,7 +209,6 @@ final class Config
     private const FIRST_PARTY_PLUGINS = [
         'phpunit/phpunit' => 'Psalm\PhpUnitPlugin\Plugin',
         'mockery/mockery' => 'Psalm\MockeryPlugin\Plugin',
-        'symfony/framework-bundle' => 'Psalm\SymfonyPsalmPlugin\Plugin',
         'laravel/framework' => 'Psalm\LaravelPlugin\Plugin',
         'orchestra/testbench' => 'Psalm\LaravelPlugin\Plugin',
         'doctrine/orm' => 'Weirdan\DoctrinePsalmPlugin\Plugin',
@@ -304,6 +313,12 @@ final class Config
     public string $base_dir;
 
     public ?string $source_filename = null;
+
+    /**
+     * The `major.minor` PHP version the analysis assumes, null for the PHP version Psalm runs on. Part of the cache
+     * hash, because what a scan reports depends on the PHP version.
+     */
+    public ?string $analysis_php_version = null;
 
     /**
      * The PHP version to assume as declared in the config file
@@ -556,6 +571,19 @@ final class Config
     /** @var array<callable-string, bool> */
     private array $predefined_functions = [];
 
+    /**
+     * The packages the project depends on, read from its composer.json and vendor/composer/installed.json when null
+     *
+     * @var array<lowercase-string, true>|null
+     */
+    private ?array $project_packages = null;
+
+    /** @var array<string, true>|null */
+    private ?array $unrequired_package_paths = null;
+
+    /** @var array<string, bool> */
+    private array $in_unrequired_package = [];
+
     /** @var list<ClassLoader> $autoloaders */
     private array $autoloaders = [];
 
@@ -619,6 +647,46 @@ final class Config
     public ?int $scan_threads = null;
 
     /**
+     * The extensions the project declares, by their Composer name without `ext-` (`mbstring`, `zend-opcache`): those
+     * composer.json requires (also for development) or suggests, those its installed packages provide or replace
+     * (polyfills), and those `<enableExtensions>` lists. Null without a composer.json, which turns off
+     * MissingExtensionRequirement.
+     *
+     * @var array<string, true>|null
+     */
+    public ?array $declared_extensions = null;
+
+    /**
+     * The lowest PHP version the `php` requirement of composer.json allows, as an id (`70300`), or null when it doesn't
+     * constrain it. An extension only needs no declaration if every PHP version from this one on builds it in.
+     */
+    public ?int $lowest_composer_php_version_id = null;
+
+    /**
+     * The extensions `<enableExtensions>` lists, by their Composer name, which every package declares.
+     *
+     * @var array<string, true>
+     */
+    private array $enabled_extensions = [];
+
+    /**
+     * The packages installed in the project (in its installed.json or composer.lock), by lowercase name: the
+     * packages they require and the extensions they provide or replace.
+     *
+     * @var array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     */
+    private array $installed_composer_packages = [];
+
+    /**
+     * The packages of a monorepo, by the directories of their composer.json below the root of the project (see
+     * getComposerPackageOf()): their declared extensions and the lowest PHP version they allow. Null for a directory
+     * in no package, or in one Psalm can't read, whose files take those of the project.
+     *
+     * @var array<string, array{extensions: array<string, true>, lowest_php_version_id: ?int}|null>
+     */
+    private array $composer_packages = [];
+
+    /**
      * A list of php extensions supported by Psalm.
      * Where key - extension name (without ext- prefix), value - whether to load extension’s stub.
      * Values:
@@ -649,6 +717,7 @@ final class Config
         "mysqli" => null,
         "openssl" => null,
         "pdo" => null,
+        "pgsql" => null,
         "protobuf" => null,
         "random" => null,
         "rdkafka" => null,
@@ -811,6 +880,10 @@ final class Config
      */
     public static function loadFromXMLFile(string $file_path, string $current_dir): Config
     {
+        if (!is_file($file_path) || !is_readable($file_path)) {
+            throw new ConfigException('Cannot read the config file ' . $file_path);
+        }
+
         $file_contents = file_get_contents($file_path);
 
         $base_dir = dirname($file_path);
@@ -844,7 +917,11 @@ final class Config
      */
     public function computeHash(): string
     {
-        return hash('xxh3', $this->hash . ':' . $this->level);
+        return hash(
+            'xxh3',
+            $this->hash . ':' . $this->level . ':'
+                . ($this->analysis_php_version ?? PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION),
+        );
     }
 
     /**
@@ -1124,9 +1201,154 @@ final class Config
     }
 
     /**
+     * The extensions a composer.json declares: those it requires (also for development), suggests, provides or
+     * replaces, and those installed packages provide or replace (the polyfills). For the project, those of any
+     * installed package; for a package of a monorepo, those of the packages it requires, directly or through the
+     * packages they require.
+     *
+     * @param array<array-key, mixed> $composer_json
+     * @param array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     *     $installed_packages
+     * @return array<string, true>
+     * @psalm-pure
+     */
+    private static function getDeclaredExtensions(
+        array $composer_json,
+        array $installed_packages,
+        bool $is_project,
+    ): array {
+        $extensions = [];
+        $required = [];
+        foreach (['require', 'require-dev', 'suggest', 'provide', 'replace'] as $key) {
+            if (!isset($composer_json[$key]) || !is_array($composer_json[$key])) {
+                continue;
+            }
+
+            foreach (array_keys($composer_json[$key]) as $name) {
+                $name = strtolower((string) $name);
+                if (str_starts_with($name, 'ext-')) {
+                    $extensions[substr($name, 4)] = true;
+                } elseif ($key === 'require' || $key === 'require-dev') {
+                    $required[] = $name;
+                }
+            }
+        }
+
+        $reached = [];
+        if ($is_project) {
+            $reached = $installed_packages;
+        } else {
+            while ($required !== []) {
+                $name = array_pop($required);
+                if (isset($reached[$name]) || !isset($installed_packages[$name])) {
+                    continue;
+                }
+
+                $reached[$name] = $installed_packages[$name];
+                $required = [...$required, ...$installed_packages[$name]['require']];
+            }
+        }
+
+        foreach ($reached as $package) {
+            $extensions += $package['extensions'];
+        }
+
+        return $extensions;
+    }
+
+    /**
+     * The packages installed in a project, from its installed.json, or else its composer.lock, by lowercase name,
+     * and by the names of the packages they provide or replace: the packages they require and the extensions they
+     * provide or replace.
+     *
+     * @return array<lowercase-string, array{require: list<lowercase-string>, extensions: array<string, true>}>
+     */
+    private static function readComposerPackages(string $base_dir, string $vendor_dir): array
+    {
+        $installed_path = $vendor_dir . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'installed.json';
+        foreach ([$installed_path, Composer::getLockFilePath($base_dir)] as $path) {
+            if (!is_file($path)) {
+                continue;
+            }
+
+            $installed = json_decode((string) file_get_contents($path), true);
+            if (!is_array($installed)) {
+                continue;
+            }
+
+            $packages = [];
+            if (isset($installed['packages']) && is_array($installed['packages'])) {
+                $packages = $installed['packages'];
+                if (isset($installed['packages-dev']) && is_array($installed['packages-dev'])) {
+                    $packages = [...$packages, ...$installed['packages-dev']];
+                }
+            } elseif (array_is_list($installed)) {
+                // the installed.json of Composer 1
+                $packages = $installed;
+            }
+
+            $by_name = [];
+            $by_alias = [];
+            foreach (array_filter($packages, is_array(...)) as $package) {
+                if (!isset($package['name']) || !is_string($package['name'])) {
+                    continue;
+                }
+
+                $require = [];
+                if (isset($package['require']) && is_array($package['require'])) {
+                    foreach (array_keys($package['require']) as $name) {
+                        $require[] = strtolower((string) $name);
+                    }
+                }
+
+                $extensions = [];
+                $aliases = [];
+                foreach (['provide', 'replace'] as $key) {
+                    if (!isset($package[$key]) || !is_array($package[$key])) {
+                        continue;
+                    }
+
+                    foreach (array_keys($package[$key]) as $name) {
+                        $name = strtolower((string) $name);
+                        if (str_starts_with($name, 'ext-')) {
+                            $extensions[substr($name, 4)] = true;
+                        } else {
+                            $aliases[] = $name;
+                        }
+                    }
+                }
+
+                $entry = ['require' => $require, 'extensions' => $extensions];
+                $by_name[strtolower($package['name'])] = $entry;
+                foreach ($aliases as $alias) {
+                    $by_alias[$alias] ??= $entry;
+                }
+            }
+
+            return $by_name + $by_alias;
+        }
+
+        return [];
+    }
+
+    /**
+     * The vendor-dir of a composer.json in $base_dir, or vendor
+     *
+     * @param array<array-key, mixed>|null $composer_json
+     */
+    private static function getVendorDir(?array $composer_json, string $base_dir): string
+    {
+        $vendor_dir = isset($composer_json['config']['vendor-dir'])
+            && is_string($composer_json['config']['vendor-dir'])
+                ? $composer_json['config']['vendor-dir']
+                : 'vendor';
+
+        return Path::makeAbsolute($vendor_dir, $base_dir);
+    }
+
+    /**
      * @param non-empty-string $file_contents
      * @psalm-suppress MixedAssignment
-     * @psalm-suppress MixedPropertyFetch
      * @throws ConfigException
      */
     private static function fromXmlAndPaths(
@@ -1247,12 +1469,29 @@ final class Config
             }
         }
 
+        if ($composer_json !== null) {
+            $config->installed_composer_packages = self::readComposerPackages(
+                $config->base_dir,
+                $config->getProjectVendorDir(),
+            );
+            $config->declared_extensions = self::getDeclaredExtensions(
+                $composer_json,
+                $config->installed_composer_packages,
+                true,
+            );
+            $config->lowest_composer_php_version_id = self::getLowestPhpVersionId($composer_json);
+        }
+
         if (isset($config_xml->enableExtensions) && isset($config_xml->enableExtensions->extension)) {
             foreach ($config_xml->enableExtensions->extension as $extension) {
                 assert(isset($extension["name"]));
                 $extensionName = (string) $extension["name"];
                 assert(array_key_exists($extensionName, $config->php_extensions));
                 $config->php_extensions[$extensionName] = true;
+                $config->enabled_extensions[strtolower($extensionName)] = true;
+                if ($config->declared_extensions !== null) {
+                    $config->declared_extensions[strtolower($extensionName)] = true;
+                }
             }
         }
 
@@ -1542,14 +1781,12 @@ final class Config
         }
 
         if (isset($config_xml->mockClasses) && isset($config_xml->mockClasses->class)) {
-            /** @var SimpleXMLElement $mock_class */
             foreach ($config_xml->mockClasses->class as $mock_class) {
                 $config->mock_classes[] = strtolower((string)$mock_class['name']);
             }
         }
 
         if (isset($config_xml->universalObjectCrates) && isset($config_xml->universalObjectCrates->class)) {
-            /** @var SimpleXMLElement $universal_object_crate */
             foreach ($config_xml->universalObjectCrates->class as $universal_object_crate) {
                 $classString = (string) $universal_object_crate['name'];
                 $config->addUniversalObjectCrate($classString);
@@ -1580,21 +1817,18 @@ final class Config
         }
 
         if (isset($config_xml->unsuppressibleIssues) && isset($config_xml->unsuppressibleIssues->issue)) {
-            /** @var SimpleXMLElement $unsuppressible_issue */
             foreach ($config_xml->unsuppressibleIssues->issue as $unsuppressible_issue) {
                 $config->addUnsuppressibleIssue((string) $unsuppressible_issue['name']);
             }
         }
 
         if (isset($config_xml->forbiddenFunctions) && isset($config_xml->forbiddenFunctions->function)) {
-            /** @var SimpleXMLElement $forbidden_function */
             foreach ($config_xml->forbiddenFunctions->function as $forbidden_function) {
                 $config->forbidden_functions[strtolower((string) $forbidden_function['name'])] = true;
             }
         }
 
         if (isset($config_xml->forbiddenConstants) && isset($config_xml->forbiddenConstants->constant)) {
-            /** @var SimpleXMLElement $forbidden_function */
             foreach ($config_xml->forbiddenConstants->constant as $forbidden_function) {
                 $config->forbidden_constants[(string) $forbidden_function['name']] = true;
             }
@@ -1681,7 +1915,7 @@ final class Config
 
             foreach (['require', 'require-dev'] as $section) {
                 foreach ($composer_json[$section] ?? [] as $package => $_) {
-                    $plugin_class_name = self::FIRST_PARTY_PLUGINS[strtolower((string) $package)] ?? null;
+                    $plugin_class_name = self::getFirstPartyPluginClass(strtolower((string) $package));
                     if ($plugin_class_name !== null) {
                         $library_plugin_classes[] = $plugin_class_name;
                     }
@@ -1726,7 +1960,6 @@ final class Config
         }
 
         if (isset($config_xml->globals) && isset($config_xml->globals->var)) {
-            /** @var SimpleXMLElement $var */
             foreach ($config_xml->globals->var as $var) {
                 $config->globals['$' . (string) $var['name']] = (string) $var['type'];
             }
@@ -1742,6 +1975,21 @@ final class Config
         }
 
         return $config;
+    }
+
+    /**
+     * The first-party plugin of a library composer.json requires (see loadLibraryPlugins): that of any Symfony
+     * package but the polyfills, which libraries require without using Symfony
+     *
+     * @psalm-pure
+     */
+    private static function getFirstPartyPluginClass(string $package): ?string
+    {
+        if (str_starts_with($package, 'symfony/') && !str_starts_with($package, 'symfony/polyfill-')) {
+            return 'Psalm\SymfonyPsalmPlugin\Plugin';
+        }
+
+        return self::FIRST_PARTY_PLUGINS[$package] ?? null;
     }
 
     /**
@@ -1926,6 +2174,74 @@ final class Config
         return $this->plugin_classes;
     }
 
+    /**
+     * The names the startup output shows for the enabled plugins:
+     * - `psalm/phpunit` for a class a Composer package declares (see stripPluginAffixes());
+     * - `MyPlugin` for any other class, `Acme\Foo\Plugin` when its short name is `Plugin`;
+     * - `plugins/a.php` for a file, relative to the base dir when inside it, as given otherwise.
+     *
+     * @internal
+     * @return list<string>
+     */
+    public function getPluginNames(): array
+    {
+        $package_by_class = [];
+        if ($this->plugin_classes !== []) {
+            $installed_paths = [];
+            foreach ([self::getPsalmInstalledJsonPath(), $this->getProjectInstalledJsonPath()] as $installed_path) {
+                $installed_paths[self::resolvePath($installed_path)] = $installed_path;
+            }
+
+            // the packages of the project win over the ones of Psalm's own installation
+            foreach ($installed_paths as $installed_path) {
+                foreach (self::readInstalledPackages($installed_path) as $package) {
+                    if ($package['plugin_class'] !== null) {
+                        $package_by_class[strtolower(ltrim($package['plugin_class'], '\\'))] = $package['name'];
+                    }
+                }
+            }
+        }
+
+        // a plugin is one class or one file, whatever it is called: the first spelling is shown
+        $names = [];
+        foreach ($this->plugin_classes as $plugin_entry) {
+            $class = ltrim($plugin_entry['class'], '\\');
+            $key = 'class:' . strtolower($class);
+            $package = $package_by_class[strtolower($class)] ?? null;
+            if ($package !== null) {
+                $names[$key] ??= self::stripPluginAffixes($package);
+                continue;
+            }
+
+            $last_separator = strrpos($class, '\\');
+            $short_name = $last_separator === false ? $class : substr($class, $last_separator + 1);
+            $names[$key] ??= strcasecmp($short_name, 'Plugin') === 0 ? $class : $short_name;
+        }
+
+        foreach ($this->plugin_paths as $path) {
+            $names['file:' . self::resolvePath($path)] ??= Path::isAbsolute($path)
+                ? $this->shortenFileName($path)
+                : $path;
+        }
+
+        return array_values($names);
+    }
+
+    /**
+     * The package name without the plugin/psalm affixes of its name, repeated ones included
+     * (`weirdan/doctrine-psalm-plugin` is `weirdan/doctrine`); the full name when nothing but an affix would remain
+     * (`foo/psalm-plugin`)
+     *
+     * @psalm-pure
+     */
+    private static function stripPluginAffixes(string $package_name): string
+    {
+        [$vendor, $name] = explode('/', $package_name, 2) + [1 => ''];
+        $name = (string) preg_replace('/^(?:(?:plugin|psalm)-)+|(?:-(?:plugin|psalm))+$/', '', $name);
+
+        return $name === '' || $name === 'plugin' || $name === 'psalm' ? $package_name : $vendor . '/' . $name;
+    }
+
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void
     {
         $projectAnalyzer->progress->debug('Process plugin adjustments...' . PHP_EOL);
@@ -2033,7 +2349,12 @@ final class Config
             }
 
             try {
+                $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
                 $plugin($socket, $plugin_config);
+
+                if ($perf_start !== 0) {
+                    Perf\Collector::pluginInit($plugin_class_name, $perf_start);
+                }
             } catch (Throwable $t) {
                 throw new ConfigException(
                     'Failed to invoke plugin ' . $plugin_class_name,
@@ -2071,18 +2392,27 @@ final class Config
 
         foreach ($this->plugin_paths as $path) {
             try {
+                $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
                 $plugin = new FileBasedPluginAdapter($path, $this, $codebase);
                 $plugin($socket);
+
+                if ($perf_start !== 0) {
+                    $declared = array_values(ClassLikeAnalyzer::getClassesForFile(
+                        $codebase,
+                        str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path),
+                    ));
+                    Perf\Collector::pluginInit($declared[0] ?? $path, $perf_start);
+                }
             } catch (Throwable $e) {
                 throw new ConfigException('Failed to load plugin ' . $path, 0, $e);
             }
         }
 
         new HtmlFunctionTainter();
-        new JsonEncodeTainter();
+        new JsonFunctionTainter();
 
         $socket->registerHooksFromClass(HtmlFunctionTainter::class);
-        $socket->registerHooksFromClass(JsonEncodeTainter::class);
+        $socket->registerHooksFromClass(JsonFunctionTainter::class);
     }
 
     private function loadPlugin(ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
@@ -2451,18 +2781,14 @@ final class Config
             }
         }
 
-        if (!$this->report_info && $reporting_level === self::REPORT_INFO) {
-            $reporting_level = self::REPORT_SUPPRESS;
-        }
-
         $parent_issue_type = self::getParentIssueType($issue_type);
 
         if ($parent_issue_type && $reporting_level === self::REPORT_ERROR) {
-            $parent_reporting_level = $this->getReportingLevelForFile($parent_issue_type, $e->getFilePath());
+            $reporting_level = $this->getReportingLevelForFile($parent_issue_type, $e->getFilePath());
+        }
 
-            if ($parent_reporting_level !== $reporting_level) {
-                return $parent_reporting_level;
-            }
+        if (!$this->report_info && $reporting_level === self::REPORT_INFO) {
+            $reporting_level = self::REPORT_SUPPRESS;
         }
 
         return $reporting_level;
@@ -2663,7 +2989,6 @@ final class Config
                 // so we should also check reporting levels for the symbol in global scope
                 $root_function_id = (string) preg_replace('/.*\\\/', '', $function_id);
                 if ($root_function_id !== $function_id) {
-                    /** @psalm-suppress PossiblyUndefinedStringArrayOffset https://github.com/vimeo/psalm/issues/7656 */
                     $level = $this->issue_handlers[$issue_type]->getReportingLevelForFunction($root_function_id);
                 }
             }
@@ -2830,6 +3155,10 @@ final class Config
             $core_generic_files[] = $versioned_classes_path;
         }
 
+        if (PHP_VERSION_ID < 8_05_00 && $codebase->analysis_php_version_id >= 8_01_00) {
+            $core_generic_files[] = dirname(__DIR__, 2) . '/stubs/PhpVersionedEnums.phpstub';
+        }
+
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
 
         if (!$stub_files) {
@@ -2854,7 +3183,7 @@ final class Config
 
         $codebase->register_stub_files = true;
 
-        $codebase->scanFiles();
+        $codebase->scanFiles(1, 'scan.stubs');
 
         $codebase->register_stub_files = false;
 
@@ -2898,7 +3227,7 @@ final class Config
         }
 
         if ($library_stubs !== []) {
-            $codebase->scanFiles();
+            $codebase->scanFiles(1, 'scan.stubs');
         }
 
         $codebase->register_stub_files = true;
@@ -2933,6 +3262,8 @@ final class Config
 
         if ($codebase->analysis_php_version_id >= 8_01_00) {
             $this->internal_stubs[] = $stubsDir . 'Php81.phpstub';
+            // the enums of later versions, which are reported as undefined before their `@since` version
+            $this->internal_stubs[] = $stubsDir . 'PhpVersionedEnums.phpstub';
         }
 
         if ($codebase->analysis_php_version_id >= 8_02_00) {
@@ -2941,8 +3272,16 @@ final class Config
             $this->php_extensions['random'] = true; // random is a part of the PHP core starting from PHP 8.2
         }
 
+        if ($codebase->analysis_php_version_id >= 8_03_00) {
+            $this->internal_stubs[] = $stubsDir . 'Php83.phpstub';
+        }
+
         if ($codebase->analysis_php_version_id >= 8_04_00) {
             $this->internal_stubs[] = $stubsDir . 'Php84.phpstub';
+        }
+
+        if ($codebase->analysis_php_version_id >= 8_05_00) {
+            $this->internal_stubs[] = $stubsDir . 'Php85.phpstub';
         }
 
         if ($codebase->analysis_php_version_id >= 8_06_00) {
@@ -3000,7 +3339,7 @@ final class Config
 
         $progress->debug('Registering stub files' . "\n");
 
-        $codebase->scanFiles();
+        $codebase->scanFiles(1, 'scan.stubs');
 
         $progress->debug('Finished registering stub files' . "\n");
 
@@ -3209,11 +3548,290 @@ final class Config
     {
         $defined_functions = get_defined_functions();
         foreach ($defined_functions['user'] as $function_name) {
+            $file_name = (new ReflectionFunction($function_name))->getFileName();
+            if ($file_name !== false && $this->isInUnrequiredPackage($file_name)) {
+                continue;
+            }
+
             $this->predefined_functions[$function_name] = true;
         }
         foreach ($defined_functions['internal'] as $function_name) {
             $this->predefined_functions[$function_name] = true;
         }
+    }
+
+    /**
+     * The install paths of the Composer packages, in Psalm's process or in the project's vendor directory, that the
+     * project doesn't depend on, like the polyfills Psalm itself requires: their functions don't exist when the
+     * project runs.
+     *
+     * @return array<string, true> canonical paths
+     */
+    private function getUnrequiredPackagePaths(): array
+    {
+        if ($this->unrequired_package_paths !== null) {
+            return $this->unrequired_package_paths;
+        }
+
+        $install_paths = [];
+        foreach (InstalledVersions::getAllRawData() as $installed) {
+            foreach ($installed['versions'] as $name => $package) {
+                if (isset($package['install_path']) && $name !== $installed['root']['name']) {
+                    $install_paths[] = [$name, $package['install_path']];
+                }
+            }
+        }
+
+        $composer_dir = $this->getProjectVendorDir() . DIRECTORY_SEPARATOR . 'composer';
+        foreach (self::readInstalledPackages($this->getProjectInstalledJsonPath()) as $package) {
+            if ($package['install_path'] !== null) {
+                $install_paths[] = [$package['name'], Path::makeAbsolute($package['install_path'], $composer_dir)];
+            }
+        }
+
+        $project_packages = $this->project_packages ??= $this->readProjectPackageNames();
+        $paths = [];
+        foreach ($install_paths as [$name, $path]) {
+            if (!isset($project_packages[strtolower($name)])) {
+                $paths[Path::canonicalize($path)] = true;
+            }
+        }
+
+        return $this->unrequired_package_paths = $paths;
+    }
+
+    /**
+     * Replaces the packages read from the project's composer.json, for the functions collected from now on
+     *
+     * @internal
+     * @param array<lowercase-string, true> $project_packages
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function setProjectPackages(array $project_packages): void
+    {
+        $this->project_packages = $project_packages;
+        $this->unrequired_package_paths = null;
+        $this->in_unrequired_package = [];
+    }
+
+    /**
+     * @internal
+     */
+    public function isInUnrequiredPackage(string $file_path): bool
+    {
+        if (isset($this->in_unrequired_package[$file_path])) {
+            return $this->in_unrequired_package[$file_path];
+        }
+
+        // called for every function defined in Psalm's process and every Config: look up the file's directories
+        // instead of comparing it with every package path
+        $package_paths = $this->getUnrequiredPackagePaths();
+        $in_package = false;
+        for ($path = Path::canonicalize($file_path); $path !== ''; $path = $parent) {
+            if (isset($package_paths[$path])) {
+                $in_package = true;
+                break;
+            }
+
+            $parent = Path::getDirectory($path);
+            if ($parent === $path) {
+                break;
+            }
+        }
+
+        return $this->in_unrequired_package[$file_path] = $in_package;
+    }
+
+    /**
+     * The packages the project's composer.json requires, directly or through other packages but not through Psalm
+     *
+     * @return array<lowercase-string, true>
+     */
+    private function readProjectPackageNames(): array
+    {
+        $composer_json = $this->readProjectComposerJson();
+        if ($composer_json === null) {
+            return [];
+        }
+
+        $requires_by_name = [];
+        foreach (self::readInstalledPackages($this->getProjectInstalledJsonPath()) as $package) {
+            foreach ([$package['name'], ...$package['replace']] as $name) {
+                $requires_by_name[strtolower((string) $name)] = [$package['name'], $package['require']];
+            }
+        }
+
+        $queue = [];
+        if (isset($composer_json['require']) && is_array($composer_json['require'])) {
+            $queue = array_keys($composer_json['require']);
+        }
+        if (isset($composer_json['require-dev']) && is_array($composer_json['require-dev'])) {
+            $queue = [...$queue, ...array_keys($composer_json['require-dev'])];
+        }
+
+        $project_packages = [];
+        while (($name = array_pop($queue)) !== null) {
+            $name = strtolower((string) $name);
+            if ($name === 'vimeo/psalm' || $name === 'psalm/phar' || !isset($requires_by_name[$name])) {
+                continue;
+            }
+
+            [$package_name, $requires] = $requires_by_name[$name];
+            $package_name = strtolower($package_name);
+            if (!isset($project_packages[$package_name])) {
+                $project_packages[$package_name] = true;
+                $queue = [...$queue, ...$requires];
+            }
+        }
+
+        return $project_packages;
+    }
+
+    private function readProjectComposerJson(): ?array
+    {
+        $composer_json_path = Composer::getJsonFilePath($this->base_dir);
+        $composer_json = is_file($composer_json_path)
+            ? json_decode((string) file_get_contents($composer_json_path), true)
+            : null;
+        if (!is_array($composer_json)) {
+            return null;
+        }
+
+        return $composer_json;
+    }
+
+    /**
+     * The directory Composer installs the project's packages in: COMPOSER_VENDOR_DIR, or the vendor-dir of its
+     * composer.json, or vendor
+     */
+    private function getProjectVendorDir(): string
+    {
+        $vendor_dir = CliUtils::chosenByOperator(getenv('COMPOSER_VENDOR_DIR'));
+
+        return is_string($vendor_dir) && $vendor_dir !== ''
+            ? Path::makeAbsolute($vendor_dir, $this->base_dir)
+            : self::getVendorDir($this->readProjectComposerJson(), $this->base_dir);
+    }
+
+    /**
+     * The Composer packages of the project and of Psalm's own installation, the project's first, with absolute
+     * install paths
+     *
+     * @internal
+     * @return list<array{
+     *     name: string,
+     *     version: ?string,
+     *     install_path: string,
+     *     issues: ?string,
+     *     source: ?string,
+     *     plugin_class: ?string
+     * }>
+     */
+    public function getInstalledPackages(): array
+    {
+        $packages = [];
+        foreach ([$this->getProjectInstalledJsonPath(), self::getPsalmInstalledJsonPath()] as $installed_path) {
+            foreach (self::readInstalledPackages($installed_path) as $package) {
+                $key = strtolower($package['name']);
+                if ($package['install_path'] !== null && !isset($packages[$key])) {
+                    $packages[$key] = [
+                        'name' => $package['name'],
+                        'version' => $package['version'],
+                        'install_path' => Path::makeAbsolute($package['install_path'], dirname($installed_path)),
+                        'issues' => $package['issues'],
+                        'source' => $package['source'],
+                        'plugin_class' => $package['plugin_class'],
+                    ];
+                }
+            }
+        }
+
+        return array_values($packages);
+    }
+
+    /**
+     * The packages of an installed.json
+     *
+     * @return list<array{
+     *     name: string,
+     *     install_path: ?string,
+     *     require: list<array-key>,
+     *     replace: list<array-key>,
+     *     plugin_class: ?string,
+     *     version: ?string,
+     *     issues: ?string,
+     *     source: ?string
+     * }>
+     */
+    private static function readInstalledPackages(string $installed_path): array
+    {
+        $installed = is_file($installed_path) ? json_decode((string) file_get_contents($installed_path), true) : null;
+        if (!is_array($installed) || !isset($installed['packages']) || !is_array($installed['packages'])) {
+            return [];
+        }
+
+        $packages = [];
+        foreach (array_filter($installed['packages'], is_array(...)) as $package) {
+            if (isset($package['name']) && is_string($package['name'])) {
+                $packages[] = [
+                    'name' => $package['name'],
+                    'install_path' => isset($package['install-path']) && is_string($package['install-path'])
+                        ? $package['install-path']
+                        : null,
+                    'require' => isset($package['require']) && is_array($package['require'])
+                        ? array_keys($package['require'])
+                        : [],
+                    'replace' => isset($package['replace']) && is_array($package['replace'])
+                        ? array_keys($package['replace'])
+                        : [],
+                    'plugin_class' => isset($package['extra']['psalm']['pluginClass'])
+                        && is_array($package['extra'])
+                        && is_array($package['extra']['psalm'])
+                        && is_string($package['extra']['psalm']['pluginClass'])
+                            ? $package['extra']['psalm']['pluginClass']
+                            : null,
+                    'version' => isset($package['version']) && is_string($package['version'])
+                        ? $package['version']
+                        : null,
+                    'issues' => isset($package['support']['issues'])
+                        && is_array($package['support'])
+                        && is_string($package['support']['issues'])
+                            ? $package['support']['issues']
+                            : null,
+                    'source' => isset($package['source']['url'])
+                        && is_array($package['source'])
+                        && is_string($package['source']['url'])
+                            ? $package['source']['url']
+                            : null,
+                ];
+            }
+        }
+
+        return $packages;
+    }
+
+    private static function resolvePath(string $path): string
+    {
+        $real_path = realpath($path);
+
+        return $real_path === false ? Path::canonicalize($path) : $real_path;
+    }
+
+    private function getProjectInstalledJsonPath(): string
+    {
+        return $this->getProjectVendorDir() . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'installed.json';
+    }
+
+    /**
+     * The installed.json of Psalm's own installation: it lists the first-party plugins Psalm requires, which a
+     * project outside Psalm's vendor directory (a phar, a global install) does not have
+     *
+     * @psalm-pure
+     */
+    private static function getPsalmInstalledJsonPath(): string
+    {
+        return dirname((string) (new ReflectionClass(InstalledVersions::class))->getFileName())
+            . DIRECTORY_SEPARATOR . 'installed.json';
     }
 
     /**
@@ -3234,9 +3852,8 @@ final class Config
             throw new LogicException("IncludeCollector should be set at this point");
         }
 
-        $vendor_autoload_files_path
-            = $this->base_dir . DIRECTORY_SEPARATOR . 'vendor'
-                . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'autoload_files.php';
+        $vendor_autoload_files_path = $this->getProjectVendorDir()
+            . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'autoload_files.php';
 
         if (file_exists($vendor_autoload_files_path)) {
             $this->include_collector->runAndCollect(
@@ -3263,7 +3880,10 @@ final class Config
 
         $this->collectPredefinedConstants();
 
-        $autoload_included_files = $this->include_collector->getFilteredIncludedFiles();
+        $autoload_included_files = array_filter(
+            $this->include_collector->getFilteredIncludedFiles(),
+            fn(string $file_path): bool => !$this->isInUnrequiredPackage($file_path),
+        );
 
         if ($autoload_included_files) {
             $codebase->register_autoload_files = true;
@@ -3493,6 +4113,16 @@ final class Config
         $this->preloaded_stub_files[$stub_file] = $stub_file;
     }
 
+    /**
+     * The stub files whose classes are loaded before the project is scanned (`preloadClasses="true"`)
+     *
+     * @return array<string, string>
+     */
+    public function getPreloadedStubFiles(): array
+    {
+        return $this->preloaded_stub_files;
+    }
+
     public function getPhpVersion(): ?string
     {
         return $this->getPhpVersionFromConfig() ?? $this->getPHPVersionFromComposerJson();
@@ -3512,8 +4142,160 @@ final class Config
     }
 
     /**
+     * The lowest PHP version the `php` requirement of a composer.json allows, as an id (`70300`)
+     *
+     * @param array<array-key, mixed> $composer_json
+     */
+    private static function getLowestPhpVersionId(array $composer_json): ?int
+    {
+        $lowest_php_version = self::getLowestPhpVersion($composer_json);
+        if ($lowest_php_version === null) {
+            return null;
+        }
+
+        return (int) substr($lowest_php_version, 0, 1) * 10_000 + (int) substr($lowest_php_version, 2) * 100;
+    }
+
+    /**
+     * The lowest PHP version (`8.2`) the `php` requirement of a composer.json allows, or else the PHP version its
+     * `config.platform` installs the dependencies for
+     *
+     * @param array<array-key, mixed> $composer_json
      * @psalm-suppress MixedAssignment
      * @psalm-suppress MixedArrayAccess
+     */
+    private static function getLowestPhpVersion(array $composer_json): ?string
+    {
+        // php-64bit is the platform package of a 64-bit php: it constrains the version just as well
+        $php_version = $composer_json['require']['php']
+            ?? $composer_json['require']['php-64bit']
+            ?? $composer_json['config']['platform']['php']
+            ?? $composer_json['config']['platform']['php-64bit']
+            ?? null;
+
+        if (is_string($php_version)) {
+            $version_parser = new VersionParser();
+
+            $constraint = $version_parser->parseConstraints($php_version);
+            $php_versions = [
+                '5.4',
+                '5.5',
+                '5.6',
+                '7.0',
+                '7.1',
+                '7.2',
+                '7.3',
+                '7.4',
+                '8.0',
+                '8.1',
+                '8.2',
+                '8.3',
+                '8.4',
+                '8.5',
+                '8.6',
+            ];
+
+            foreach ($php_versions as $candidate) {
+                if ($constraint->matches(new Constraint('<=', "$candidate.0.0-dev"))
+                    || $constraint->matches(new Constraint('<=', "$candidate.999"))
+                ) {
+                    return $candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The extensions declared for a file (see $declared_extensions): those of the package of a monorepo it belongs
+     * to, if any (see getComposerPackageOf()), else those of the project. Null without a composer.json.
+     *
+     * @internal
+     * @return array<string, true>|null
+     */
+    public function getDeclaredExtensionsOf(string $file_path): ?array
+    {
+        if ($this->declared_extensions === null) {
+            return null;
+        }
+
+        return $this->getComposerPackageOf($file_path)['extensions'] ?? $this->declared_extensions;
+    }
+
+    /**
+     * The lowest PHP version the `php` requirement allows for a file (see $lowest_composer_php_version_id): that of
+     * the package of a monorepo it belongs to, if it constrains it, else that of the project.
+     *
+     * @internal
+     */
+    public function getLowestComposerPhpVersionIdOf(string $file_path): ?int
+    {
+        return $this->getComposerPackageOf($file_path)['lowest_php_version_id']
+            ?? $this->lowest_composer_php_version_id;
+    }
+
+    /**
+     * The package of a monorepo a file belongs to: the nearest composer.json above it, below the root of the project
+     * and outside its vendor directory. Null for a file in no such package, or in one whose composer.json can't be
+     * read.
+     *
+     * @return array{extensions: array<string, true>, lowest_php_version_id: ?int}|null
+     */
+    private function getComposerPackageOf(string $file_path): ?array
+    {
+        // on Windows, paths may separate their directories with / too
+        $root = str_replace('/', DIRECTORY_SEPARATOR, rtrim($this->base_dir, '/\\'));
+        $directory = str_replace('/', DIRECTORY_SEPARATOR, dirname($file_path));
+        if (!str_starts_with($directory, $root . DIRECTORY_SEPARATOR)) {
+            return null;
+        }
+
+        if (array_key_exists($directory, $this->composer_packages)) {
+            return $this->composer_packages[$directory];
+        }
+
+        $vendor_dir = str_replace('/', DIRECTORY_SEPARATOR, $this->getProjectVendorDir());
+        if ($directory === $vendor_dir || str_starts_with($directory, $vendor_dir . DIRECTORY_SEPARATOR)) {
+            return $this->composer_packages[$directory] = null;
+        }
+
+        $composer_json_path = $directory . DIRECTORY_SEPARATOR . 'composer.json';
+        if (!is_file($composer_json_path)) {
+            $parent = dirname($directory);
+
+            return $this->composer_packages[$directory] = $parent === $root
+                ? null
+                : $this->getComposerPackageOf($parent . DIRECTORY_SEPARATOR . 'composer.json');
+        }
+
+        $composer_json = json_decode((string) file_get_contents($composer_json_path), true);
+        if (!is_array($composer_json)) {
+            return $this->composer_packages[$directory] = null;
+        }
+
+        // a package may have its own dependencies installed
+        $installed_packages = self::readComposerPackages(
+            $directory,
+            self::getVendorDir($composer_json, $directory),
+        ) + $this->installed_composer_packages;
+
+        try {
+            $lowest_php_version_id = self::getLowestPhpVersionId($composer_json);
+        } catch (UnexpectedValueException) {
+            // not a version constraint
+            $lowest_php_version_id = null;
+        }
+
+        return $this->composer_packages[$directory] = [
+            'extensions' => self::getDeclaredExtensions($composer_json, $installed_packages, false)
+                + $this->enabled_extensions,
+            'lowest_php_version_id' => $lowest_php_version_id,
+        ];
+    }
+
+    /**
+     * @psalm-suppress MixedAssignment
      */
     public function getPHPVersionFromComposerJson(): ?string
     {
@@ -3528,42 +4310,11 @@ final class Config
                 $composer_json = null;
             }
 
-            if (!$composer_json) {
+            if (!is_array($composer_json)) {
                 throw new UnexpectedValueException('Invalid composer.json at ' . $composer_json_path);
             }
-            // php-64bit is the platform package of a 64-bit php: it constrains the version just as well
-            $php_version = $composer_json['require']['php'] ?? $composer_json['require']['php-64bit'] ?? null;
 
-            if (is_string($php_version)) {
-                $version_parser = new VersionParser();
-
-                $constraint = $version_parser->parseConstraints($php_version);
-                $php_versions = [
-                    '5.4',
-                    '5.5',
-                    '5.6',
-                    '7.0',
-                    '7.1',
-                    '7.2',
-                    '7.3',
-                    '7.4',
-                    '8.0',
-                    '8.1',
-                    '8.2',
-                    '8.3',
-                    '8.4',
-                    '8.5',
-                    '8.6',
-                ];
-
-                foreach ($php_versions as $candidate) {
-                    if ($constraint->matches(new Constraint('<=', "$candidate.0.0-dev"))
-                        || $constraint->matches(new Constraint('<=', "$candidate.999"))
-                    ) {
-                        return $candidate;
-                    }
-                }
-            }
+            return self::getLowestPhpVersion($composer_json);
         }
 
         return null;
