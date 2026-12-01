@@ -204,22 +204,16 @@ final class ForeachAnalyzer
                 $stmt->valueVar,
             );
         } elseif ($stmt->valueVar instanceof PhpParser\Node\Expr\List_) {
+            $safe_var_ids += AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar);
+
             $list_stack = [$stmt->valueVar];
 
             while ($list = array_pop($list_stack)) {
                 foreach ($list->items as $list_item) {
-                    if (!$list_item) {
-                        continue;
-                    }
+                    $list_item_key = $list_item?->key;
+                    $list_item_value = $list_item?->value;
 
-                    $list_item_key = $list_item->key;
-                    $list_item_value = $list_item->value;
-
-                    if ($list_item_value instanceof PhpParser\Node\Expr\Variable
-                        && is_string($list_item_value->name)
-                    ) {
-                        $safe_var_ids['$' . $list_item_value->name] = true;
-                    } elseif ($list_item_value instanceof PhpParser\Node\Expr\List_) {
+                    if ($list_item_value instanceof PhpParser\Node\Expr\List_) {
                         $list_stack[] = $list_item_value;
                     }
 

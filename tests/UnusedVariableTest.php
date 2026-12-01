@@ -4634,6 +4634,16 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
             ],
+            'unnecessaryVarOnOtherVariableOfDestructuringAssignment' => [
+                'code' => '<?php
+                    /** @param array{a: int} $arr */
+                    function f(array $arr, string $b): void {
+                        /** @var string $b */
+                        [\'a\' => $a] = $arr;
+                        echo $a . $b;
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
             'arrowFunctionUnusedVariable' => [
                 'code' => '<?php
                     function f(callable $c): void {
