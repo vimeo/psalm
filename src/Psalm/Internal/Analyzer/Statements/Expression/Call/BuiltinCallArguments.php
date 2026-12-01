@@ -16,17 +16,12 @@ use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
-use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
-use function array_all;
 use function array_any;
-use function array_intersect_key;
-use function array_keys;
 use function count;
+use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
@@ -120,7 +115,7 @@ final class BuiltinCallArguments
             // the arguments before it may write the variable it unpacks
             if ($arg->unpack
                 && !$arg->value instanceof PhpParser\Node\Expr\Array_
-                && self::mayWriteWhatOthersRead($statements_analyzer, $args, $context, $arg)
+                && self::dependOnTheirOrder($statements_analyzer, $args)
             ) {
                 return null;
             }
@@ -140,7 +135,7 @@ final class BuiltinCallArguments
 
         if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_00_00
             // the arguments are analysed, and evaluated, in their order
-            || self::mayWriteWhatOthersRead($statements_analyzer, $unpacked_args, $context)
+            || self::dependOnTheirOrder($statements_analyzer, $unpacked_args)
         ) {
             return null;
         }
@@ -212,63 +207,116 @@ final class BuiltinCallArguments
     }
 
     /**
-     * Whether an argument may write a variable or a property another one reads ($reader, or any of them): what each
-     * reads depends on the arguments evaluated before it
+     * Whether the value of an argument may depend on those evaluated before it: the arguments may run code that writes
+     * what another reads, unless only one of them does and the others read nothing
      *
      * @param array<int, PhpParser\Node\Arg> $args
      */
-    private static function mayWriteWhatOthersRead(
-        StatementsAnalyzer $statements_analyzer,
-        array $args,
-        Context $context,
-        ?PhpParser\Node\Arg $reader = null,
-    ): bool {
-        $finder = new NodeFinder();
+    private static function dependOnTheirOrder(StatementsAnalyzer $statements_analyzer, array $args): bool
+    {
+        $writing_arg = null;
 
-        foreach ($args as $writer) {
-            $calls = [];
-
-            foreach (self::getEvaluatedNodes($writer->value) as $node) {
-                if ($node instanceof PhpParser\Node\Expr\Assign
-                    || $node instanceof PhpParser\Node\Expr\AssignRef
-                    || $node instanceof PhpParser\Node\Expr\AssignOp
-                    || $node instanceof PhpParser\Node\Expr\PreInc
-                    || $node instanceof PhpParser\Node\Expr\PreDec
-                    || $node instanceof PhpParser\Node\Expr\PostInc
-                    || $node instanceof PhpParser\Node\Expr\PostDec
-                    || $node instanceof PhpParser\Node\Expr\Include_
-                    || $node instanceof PhpParser\Node\Expr\Eval_
-                    || $node instanceof PhpParser\Node\Expr\Yield_
-                    || $node instanceof PhpParser\Node\Expr\YieldFrom
-                ) {
+        foreach ($args as $arg) {
+            if (self::mayWrite($statements_analyzer, $arg->value)) {
+                if ($writing_arg !== null) {
                     return true;
                 }
 
-                if ($node instanceof PhpParser\Node\Expr\CallLike) {
-                    $calls[] = $node;
-                }
+                $writing_arg = $arg;
             }
+        }
 
-            if ($calls === []) {
-                continue;
-            }
+        return $writing_arg !== null && array_any(
+            $args,
+            static fn(PhpParser\Node\Arg $arg): bool => $arg !== $writing_arg && self::readsState($arg->value),
+        );
+    }
 
-            foreach ($reader === null ? $args : [$reader] as $read) {
-                // a call may write properties, and the variables given to it by reference
-                if ($read !== $writer
-                    && ($finder->findFirst(
-                        [$read->value],
-                        static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\PropertyFetch
-                            || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch,
-                    ) !== null
-                        || self::mayWriteVariablesOf($statements_analyzer, $calls, $read, $context))
-                ) {
-                    return true;
-                }
+    /**
+     * Whether evaluating an expression may write variables or properties, or run code of the project, which may
+     */
+    private static function mayWrite(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
+    {
+        foreach (self::getEvaluatedNodes($expr) as $node) {
+            if ($node instanceof PhpParser\Node\Expr\Assign
+                || $node instanceof PhpParser\Node\Expr\AssignRef
+                || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
+                || $node instanceof PhpParser\Node\Expr\Include_
+                || $node instanceof PhpParser\Node\Expr\Eval_
+                || $node instanceof PhpParser\Node\Expr\Yield_
+                || $node instanceof PhpParser\Node\Expr\YieldFrom
+                || ($node instanceof PhpParser\Node\Expr\CallLike
+                    && !$node->isFirstClassCallable()
+                    && !self::onlyReads($statements_analyzer, $node))
+            ) {
+                return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether a call is of a builtin function that writes no variable and calls no callable
+     */
+    private static function onlyReads(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\CallLike $call,
+    ): bool {
+        $function_id = $call instanceof PhpParser\Node\Expr\FuncCall && $call->name instanceof PhpParser\Node\Name
+            ? self::getFunctionId($statements_analyzer, $call->name)
+            : null;
+
+        if ($function_id === null || $function_id === 'extract' || $function_id === 'parse_str') {
+            return false;
+        }
+
+        foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
+            foreach ($callable->params ?? [] as $param) {
+                if ($param->by_ref || $param->type === null || $param->type->hasCallableType()) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether evaluating an expression reads a variable or a property, of a closure those it captures by value
+     */
+    private static function readsState(PhpParser\Node $node): bool
+    {
+        if ($node instanceof PhpParser\Node\Expr\Closure) {
+            return array_any($node->uses, static fn(PhpParser\Node\ClosureUse $use): bool => !$use->byRef);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\ArrowFunction) {
+            $param_names = [];
+
+            foreach ($node->params as $param) {
+                if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
+                    $param_names[] = $param->var->name;
+                }
+            }
+
+            // an arrow function captures the variables of its body that aren't its parameters
+            return (new NodeFinder())->findFirst(
+                [$node->expr],
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
+                    && !in_array($node->name, $param_names, true),
+            ) !== null;
+        }
+
+        return $node instanceof PhpParser\Node\Expr\Variable
+            || $node instanceof PhpParser\Node\Expr\PropertyFetch
+            || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            || array_any(self::getSubNodes($node), self::readsState(...));
     }
 
     /**
@@ -311,145 +359,6 @@ final class BuiltinCallArguments
         }
 
         return $nodes;
-    }
-
-    /**
-     * Whether the calls may write a variable the argument reads: one given to them, or any if they may run a closure,
-     * which may take it by reference
-     *
-     * @param list<PhpParser\Node\Expr\CallLike> $calls
-     */
-    private static function mayWriteVariablesOf(
-        StatementsAnalyzer $statements_analyzer,
-        array $calls,
-        PhpParser\Node\Arg $read,
-        Context $context,
-    ): bool {
-        $read_names = self::getReadNames($read->value);
-
-        if ($read_names === []) {
-            return false;
-        }
-
-        $may_be_shared = array_any(
-            array_keys($read_names),
-            static fn(int|string $name): bool => isset($context->references_in_scope['$' . $name])
-                || ($context->referenced_counts['$' . $name] ?? 0) > 0
-                || isset($context->references_to_external_scope['$' . $name]),
-        );
-
-        foreach ($calls as $call) {
-            if ($call->isFirstClassCallable()) {
-                continue;
-            }
-
-            $function_id = $call instanceof PhpParser\Node\Expr\FuncCall && $call->name instanceof PhpParser\Node\Name
-                ? self::getFunctionId($statements_analyzer, $call->name)
-                : null;
-
-            // what runs code of the project may write global variables and references, and these any variable
-            if ($function_id === 'extract'
-                || $function_id === 'parse_str'
-                || $may_be_shared
-                || ($function_id === null && $context->is_global)
-                || ($call instanceof PhpParser\Node\Expr\FuncCall && !$call->name instanceof PhpParser\Node\Name)
-            ) {
-                return true;
-            }
-
-            $given = [];
-
-            foreach ($call->getArgs() as $arg) {
-                $given[] = $arg->value;
-            }
-
-            if ($call instanceof PhpParser\Node\Expr\MethodCall
-                || $call instanceof PhpParser\Node\Expr\NullsafeMethodCall
-            ) {
-                $given[] = $call->var;
-            }
-
-            foreach ($given as $expr) {
-                $given_names = self::getReadNames($expr);
-
-                if (isset($read_names['']) || isset($given_names[''])
-                    || !self::holdsNoClosure($expr, $context)
-                    || array_intersect_key($given_names, $read_names) !== []
-                ) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The names of the variables an expression reads when it is evaluated, of those of a closure what it captures: ''
-     * for one whose name isn't known
-     *
-     * @return array<string, true>
-     */
-    private static function getReadNames(PhpParser\Node $node): array
-    {
-        if ($node instanceof PhpParser\Node\Expr\Variable) {
-            return is_string($node->name) ? [$node->name => true] : ['' => true];
-        }
-
-        $names = [];
-
-        if ($node instanceof PhpParser\Node\Expr\Closure) {
-            foreach ($node->uses as $use) {
-                $names += self::getReadNames($use->var);
-            }
-
-            return $names;
-        }
-
-        foreach (self::getSubNodes($node) as $sub_node) {
-            $names += self::getReadNames($sub_node);
-        }
-
-        if ($node instanceof PhpParser\Node\Expr\ArrowFunction) {
-            foreach ($node->params as $param) {
-                if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
-                    unset($names[$param->var->name]);
-                }
-            }
-        }
-
-        return $names;
-    }
-
-    /**
-     * Whether the value of an expression is known to hold no closure, nor an object running one
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function holdsNoClosure(PhpParser\Node\Expr $expr, Context $context): bool
-    {
-        if ($expr instanceof PhpParser\Node\Expr\Variable) {
-            $type = is_string($expr->name) ? $context->vars_in_scope['$' . $expr->name] ?? null : null;
-
-            return $type !== null && !$type->hasMixed() && array_all(
-                $type->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => $atomic instanceof Scalar || $atomic instanceof TNull,
-            );
-        }
-
-        if ($expr instanceof PhpParser\Node\Expr\Array_) {
-            return array_all(
-                $expr->items,
-                static fn(PhpParser\Node\ArrayItem $item): bool => self::holdsNoClosure($item->value, $context),
-            );
-        }
-
-        return $expr instanceof PhpParser\Node\Scalar
-            || $expr instanceof PhpParser\Node\Expr\ClassConstFetch
-            || $expr instanceof PhpParser\Node\Expr\ConstFetch
-            || $expr instanceof PhpParser\Node\Expr\Cast\Int_
-            || $expr instanceof PhpParser\Node\Expr\Cast\String_
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Concat;
     }
 
     /**

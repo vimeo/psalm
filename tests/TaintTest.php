@@ -12603,6 +12603,31 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'namedArgumentReadAfterAReferenceToAnItemIsWritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out string $out */
+                    function fill(?string &$out): string {
+                        $out = (string) $_GET["a"];
+                        return "a";
+                    }
+
+                    function f(): void {
+                        $texts = ["x", "y"];
+                        $alias = &$texts[0];
+                        echo str_replace(search: fill($alias), replace: "b", subject: $texts[0]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayGivenAKeyAsANamedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(string $key): array { return [(string) $_GET[$key]]; }
+
+                    function f(string $key): void {
+                        echo implode("", array_map(array: strings($key), callback: fn(string $s): string => $s));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {
