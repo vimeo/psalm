@@ -1191,6 +1191,19 @@ final class UnusedCodeTest extends TestCase
 
                     echo Events::POST_SET_DATA;',
             ],
+            'privateConstructorWithOnlyACommentThatForbidsInstantiation' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const A = "a";
+
+                        private function __construct()
+                        {
+                            // static class, prevents instantiation
+                        }
+                    }
+
+                    echo Events::A;',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromAParentScopeIsUsed' => [
                 'code' => '<?php
                     class Row {

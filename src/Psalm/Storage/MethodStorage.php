@@ -33,7 +33,7 @@ final class MethodStorage extends FunctionLikeStorage
     public bool $abstract = false;
 
     /**
-     * Whether the method is declared with a body that has no statement
+     * Whether the method is declared with a body that has no statement (comments aside)
      */
     public bool $has_empty_body = false;
 
