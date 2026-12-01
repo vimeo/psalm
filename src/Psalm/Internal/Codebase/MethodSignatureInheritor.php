@@ -118,8 +118,11 @@ final class MethodSignatureInheritor
     /**
      * @param lowercase-string $method_name
      */
-    private function inheritSignature(ClassLikeStorage $class_storage, string $method_name, MethodStorage $storage): void
-    {
+    private function inheritSignature(
+        ClassLikeStorage $class_storage,
+        string $method_name,
+        MethodStorage $storage,
+    ): void {
         if ($storage->own_signature !== null
             || (InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
                 && (!$class_storage->stubbed || !$storage->stubbed))
@@ -335,7 +338,9 @@ final class MethodSignatureInheritor
         // an ancestor of another method documenting the parameter is overridden by that one's docblock
         foreach ($documenting_params as $fq_class_name => $_) {
             foreach ($documenting_params as $other_fq_class_name => $_) {
-                if ($other_fq_class_name !== $fq_class_name && $this->isAncestorOf($fq_class_name, $other_fq_class_name)) {
+                if ($other_fq_class_name !== $fq_class_name
+                    && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
+                ) {
                     unset($documenting_params[$fq_class_name]);
                     break;
                 }
