@@ -863,6 +863,48 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * The callables $callables holds, called at $location with what is in $value_node: what they return
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function taintCallablesGiven(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        string $id,
+        Union $callables,
+        DataFlowNode $value_node,
+        CodeLocation $location,
+    ): array {
+        // a function with a parameter for the callable and one for the value, of this call alone
+        $storage = new FunctionStorage();
+        $storage->setParams([
+            new FunctionLikeParameter('callback', false, new Union([new TCallable()])),
+            new FunctionLikeParameter('value', false),
+        ]);
+        $storage->callable_param_argument_sources = [0 => [1 => '=']];
+        $id = strtolower($id) . ' ' . $location->getHash();
+
+        $argument_node = DataFlowNode::getForMethodArgument($id, 1, $storage);
+        $graph->addNode($argument_node);
+        $graph->addPath($value_node, $argument_node, 'arg');
+
+        self::taintCallablePassedToParam(
+            $statements_analyzer,
+            $graph,
+            $id,
+            0,
+            $storage,
+            null,
+            $callables,
+            $location,
+        );
+
+        $return_node = DataFlowNode::getForCallableParamReturn($id, 0, $storage);
+
+        return [$return_node->id => $return_node];
+    }
+
+    /**
      * @param non-empty-lowercase-string $callable_id
      */
     private static function taintCallableIdPassedToParam(
@@ -1456,7 +1498,7 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
-     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php.
+     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints.
      */
     private static function taintInternalSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1465,6 +1507,8 @@ final class FunctionCallReturnTypeFetcher
         Union &$stmt_type,
         Context $context,
     ): void {
+        $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
+
         $taints = InternalTaintSourceMap::getTaints(
             $function_id,
             'return',
