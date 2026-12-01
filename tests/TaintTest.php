@@ -3111,6 +3111,26 @@ final class TaintTest extends TestCase
                     echo joined(...new ArrayIterator(["safe"]));
                     echo joinedIterable(["safe"]);',
             ],
+            'funcGetArgsGivesEachArgumentAtItsPosition' => [
+                'code' => '<?php // --taint-analysis
+                    function second(string $a, string $b): string { return (string) func_get_args()[1]; }
+
+                    function secondArg(string $a, string $b): string { return (string) func_get_arg(1); }
+
+                    function overwritten(string $a): string {
+                        $a = "safe";
+                        return (string) func_get_args()[0];
+                    }
+
+                    function first(): string { return (string) func_get_args()[0]; }
+
+                    $tainted = (string) $_GET["a"];
+                    echo second($tainted, "safe");
+                    echo secondArg($tainted, "safe");
+                    echo overwritten($tainted);
+                    strlen(first($tainted));
+                    echo first("safe");',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -10114,6 +10134,118 @@ final class TaintTest extends TestCase
 
                     shell_exec(...strings());',
                 'error_message' => 'TaintedShell',
+            ],
+            'funcGetArgsGivesAnArgumentWithoutAParameter' => [
+                'code' => '<?php // --taint-analysis
+                    function first(): string { return (string) func_get_args()[0]; }
+
+                    echo first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsGivesTheParameters' => [
+                'code' => '<?php // --taint-analysis
+                    function first(string $a): string { return (string) func_get_args()[0]; }
+
+                    echo first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgGivesAParameter' => [
+                'code' => '<?php // --taint-analysis
+                    function first(string $a): string { return (string) func_get_arg(0); }
+
+                    echo first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgGivesAnArgumentAfterTheParameters' => [
+                'code' => '<?php // --taint-analysis
+                    function second(string $a): string { return (string) func_get_arg(1); }
+
+                    echo second("safe", (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgAtAnyPositionGivesTheArguments' => [
+                'code' => '<?php // --taint-analysis
+                    function at(int $position): string { return (string) func_get_arg($position); }
+
+                    echo at(1, (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsGivesTheArgumentsOfAVariadicParameter' => [
+                'code' => '<?php // --taint-analysis
+                    function first(string ...$a): string { return (string) func_get_args()[0]; }
+
+                    echo first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsGivesTheUnpackedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    function first(): string { return (string) func_get_args()[0]; }
+
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    echo first(...strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsForwardedByUnpacking' => [
+                'code' => '<?php // --taint-analysis
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    function forward(): string { return joined(...func_get_args()); }
+
+                    echo forward((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsIntoASink' => [
+                'code' => '<?php // --taint-analysis
+                    function run(): void { shell_exec((string) func_get_args()[0]); }
+
+                    run((string) $_GET["a"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'funcGetArgsOfAConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    final class Holder {
+                        public string $value;
+
+                        public function __construct() { $this->value = (string) func_get_args()[0]; }
+                    }
+
+                    echo (new Holder((string) $_GET["a"]))->value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsOfAnInheritedMethod' => [
+                'code' => '<?php // --taint-analysis
+                    class Base {
+                        public function first(): string { return (string) func_get_args()[0]; }
+                    }
+
+                    final class Child extends Base {}
+
+                    echo (new Child())->first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsOfAStaticMethod' => [
+                'code' => '<?php // --taint-analysis
+                    final class Args {
+                        public static function first(): string { return (string) func_get_args()[0]; }
+                    }
+
+                    echo Args::first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsOfAClosure' => [
+                'code' => '<?php // --taint-analysis
+                    $first = function (string $a): string { return (string) func_get_args()[0]; };
+                    echo $first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsOfACallUserFunc' => [
+                'code' => '<?php // --taint-analysis
+                    function first(): string { return (string) func_get_args()[0]; }
+
+                    echo (string) call_user_func("first", (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
