@@ -211,10 +211,8 @@ final class ConditionalTest extends TestCase
                     }',
                 'assertions' => [
                     '$scalar===' => 'callable-string|int|null',
-                    '$other===' => 'callable[impure]|null',
+                    '$other===' => 'callable-array{0: class-string|object, 1: non-empty-string}|callable-object|null',
                 ],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'isScalarOfATemplateBoundedByACallableIsPossible' => [
                 'code' => '<?php
@@ -231,12 +229,6 @@ final class ConditionalTest extends TestCase
                     function negated(callable $c): void {
                         if (!is_scalar($c)) {
                             echo "not a string";
-                        }
-                    }
-
-                    function plain(callable $c): void {
-                        if (is_scalar($c)) {
-                            echo "a callable-string";
                         }
                     }',
             ],
@@ -8166,6 +8158,17 @@ final class ConditionalTest extends TestCase
                     function f(Closure $c): void {
                         if (is_scalar($c)) {
                             echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'isStringOfACallableThatIsNotAScalarIsNeverTrue' => [
+                'code' => '<?php
+                    function f(callable $c): void {
+                        if (!is_scalar($c)) {
+                            if (is_string($c)) {
+                                echo "never";
+                            }
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
