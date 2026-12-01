@@ -75,6 +75,38 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedVariable'],
             ],
+            'variableSomeCasesDefineKeepsTheTypesOfEveryCase' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                            case 2:
+                                $s = 1;
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variableDefinedByALastCaseWithoutBreakKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                            case 2:
+                                $s = 1;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                        if (isset($s) && $s === 1) {}
+                    }',
+            ],
             'groupedCaseIsComparedWhereTheCaseBeforeItDidNotMatch' => [
                 'code' => '<?php
                     final class O {
