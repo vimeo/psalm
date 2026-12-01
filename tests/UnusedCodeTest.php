@@ -1179,6 +1179,50 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'resultOfARecursiveCallUsedOutsideOfTheReturnValue' => [
+                'code' => '<?php
+                    final class Factorials {
+                        /** @var array<int, int> */
+                        private array $cache = [];
+
+                        private static int $calls = 0;
+
+                        public function run(): void {
+                            $this->fill(3);
+                            $this->show(3);
+                            self::count(3);
+                            echo count($this->cache), self::$calls;
+                        }
+
+                        private function fill(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            $this->cache[$id] = $id * $this->fill($id - 1);
+
+                            return $this->cache[$id];
+                        }
+
+                        private function show(int $id): int {
+                            if ($id > 1) {
+                                echo $this->show($id - 1);
+                            }
+
+                            return $id;
+                        }
+
+                        private static function count(int $id): int {
+                            if ($id > 1 && self::count($id - 1) > 0) {
+                                self::$calls++;
+                            }
+
+                            return $id;
+                        }
+                    }
+
+                    (new Factorials)->run();',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromAParentScopeIsUsed' => [
                 'code' => '<?php
                     class Row {
@@ -4205,6 +4249,42 @@ final class UnusedCodeTest extends TestCase
                     }
                     takesA(new B);',
                 'error_message' => 'PossiblyUnusedMethod',
+            ],
+            'resultOfARecursiveCallUsedOnlyForTheReturnValue' => [
+                'code' => '<?php
+                    final class Factorials {
+                        public function run(): void {
+                            $this->factorial(3);
+                        }
+
+                        private function factorial(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            return $id * $this->factorial($id - 1);
+                        }
+                    }
+
+                    (new Factorials)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'methodThatOnlyUsesItsOwnResultIsUnused' => [
+                'code' => '<?php
+                    final class Factorials {
+                        public function run(): void {}
+
+                        private function show(int $id): int {
+                            if ($id > 1) {
+                                echo $this->show($id - 1);
+                            }
+
+                            return $id;
+                        }
+                    }
+
+                    (new Factorials)->run();',
+                'error_message' => 'UnusedMethod',
             ],
             'unusedRecursivelyUsedMethodIndirect' => [
                 'code' => '<?php
