@@ -290,6 +290,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public array $param_nodes = [];
 
     /**
+     * The id the taint nodes of the parameters of the body have (see DataFlowNode::getForMethodArgument())
+     */
+    public ?string $body_taint_id = null;
+
+    /**
      * @param TFunction $function
      * @psalm-mutation-free
      */
@@ -2301,6 +2306,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $check_stmts = true;
         $codebase = $statements_analyzer->getCodebase();
         $project_analyzer = $statements_analyzer->getProjectAnalyzer();
+
+        $this->body_taint_id = $cased_method_id
+            ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
 
         foreach ($params as $offset => $function_param) {
             $function_param_id = '$' . $function_param->name;

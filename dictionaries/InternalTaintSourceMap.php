@@ -20,6 +20,7 @@ return [
     'request_parse_body' => ['return'],
     // the terminal, as with STDIN
     'readline' => ['return'],
+    'readline_info' => ['return'],
     // sockets
     'socket_read' => ['return'],
     'socket_recv' => ['data'],

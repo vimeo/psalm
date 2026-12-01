@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
@@ -1745,6 +1746,21 @@ final class ArgumentsAnalyzer
             $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
         }
 
+        if ($function_storage && !$in_call_map && $statements_analyzer->taint_flow_graph) {
+            $body_id = FuncGetArgsTaints::getBodyId($statements_analyzer, $method_id, $function_storage);
+
+            if ($body_id !== null) {
+                FuncGetArgsTaints::taintArguments(
+                    $statements_analyzer,
+                    $body_id,
+                    $function_storage,
+                    $args,
+                    $specialize_taint ? $code_location : null,
+                    $method_id instanceof MethodIdentifier ? $method_id : null,
+                );
+            }
+        }
+
         // the out type of these by-ref params reads templates that later params bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
             if (self::handlePossiblyMatchingByRefParam(
@@ -1809,7 +1825,9 @@ final class ArgumentsAnalyzer
                         $function_param->sinks,
                     );
 
-                    if ($sinks || $function_param->value_sinks) {
+                    // the sinks of the values of an array parameter are on each call's own argument (see
+                    // ArgumentAnalyzer::addArgumentArraySinks())
+                    if ($sinks) {
                         if (!$function_storage) {
                             // Mirror the value-node keying in ArgumentAnalyzer::processTaintedness:
                             // when the caller has no storage, resolve it from the cased method id so
@@ -1864,16 +1882,7 @@ final class ArgumentsAnalyzer
                             );
                         }
 
-                        if ($sinks) {
-                            $statements_analyzer->taint_flow_graph->addSink($sink);
-                        }
-
-                        if ($function_param->value_sinks) {
-                            $statements_analyzer->taint_flow_graph->addArgumentValuesSink(
-                                $sink,
-                                $function_param->value_sinks,
-                            );
-                        }
+                        $statements_analyzer->taint_flow_graph->addSink($sink);
                     }
                 }
             }
@@ -2392,7 +2401,8 @@ final class ArgumentsAnalyzer
 
         $analysed_inputs = [];
         foreach ($inputs as $input_key => $input_value) {
-            [$input_name, $path_type] = is_int($input_key) ? [$input_value, null] : [$input_key, $input_value];
+            [$input_name, $path_type] = is_int($input_key) ? [$input_value, 'arg'] : [$input_key, $input_value];
+            $path_type = DecodingCalls::getDeclaredPathType($function_id, $path_type);
             // `callback(&)`: what the callables given to the parameter leave in their by-reference parameters
             $suffix = str_ends_with($input_name, '(&)') ? '(&)' : '';
             $input_name = InternalCallMapHandler::getAnalysedParamName(
@@ -2401,7 +2411,7 @@ final class ArgumentsAnalyzer
                 $function_params,
             );
             if ($input_name !== null) {
-                $analysed_inputs[$input_name . $suffix] = $path_type;
+                $analysed_inputs[$input_name . $suffix] = $path_type === 'arg' ? null : $path_type;
             }
         }
 
