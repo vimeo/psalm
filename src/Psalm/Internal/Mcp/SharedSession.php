@@ -4,31 +4,30 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Mcp;
 
-use Revolt\EventLoop;
+use Amp\ByteStream\ReadableResourceStream;
+use Amp\ByteStream\WritableResourceStream;
+use Amp\Ipc\IpcServer;
+use Amp\Ipc\IpcServerException;
+use Amp\Ipc\Sync\ChannelException;
+use Amp\Ipc\Sync\ChannelledSocket;
+use Amp\Ipc\Sync\SerializationException;
 
-use function array_pop;
-use function chmod;
-use function explode;
-use function fclose;
-use function feof;
-use function file_exists;
-use function fread;
+use function Amp\async;
 use function function_exists;
-use function fwrite;
 use function hash;
 use function is_dir;
+use function is_string;
 use function lstat;
 use function mkdir;
 use function posix_geteuid;
 use function realpath;
-use function stream_set_blocking;
-use function stream_socket_accept;
 use function stream_socket_client;
-use function stream_socket_server;
 use function strlen;
 use function substr;
 use function sys_get_temp_dir;
-use function unlink;
+
+use const STREAM_CLIENT_ASYNC_CONNECT;
+use const STREAM_CLIENT_CONNECT;
 
 /**
  * The codebase of a running language server, which psalm-mcp asks instead of loading the project a second time. It is
@@ -38,16 +37,11 @@ use function unlink;
  */
 final class SharedSession
 {
-    /** The time to read a connection that sends no line, in seconds */
-    private const CONNECT_TIMEOUT = 1;
-
     /**
      * @psalm-mutation-free
      */
-    private function __construct(
-        private readonly string $watcher,
-        private readonly string $path,
-    ) {
+    private function __construct(private readonly IpcServer $server)
+    {
     }
 
     /**
@@ -84,72 +78,74 @@ final class SharedSession
      */
     public static function listen(string $path, Worker $worker): ?self
     {
-        if (file_exists($path)) {
-            $running = @stream_socket_client('unix://' . $path, $_, $_, self::CONNECT_TIMEOUT);
+        // the server replaces the socket, which can be one of a process that was killed
+        $running = self::connect($path);
 
-            if ($running !== false) {
-                fclose($running);
-                return null;
-            }
-
-            // of a process that was killed
-            @unlink($path);
-        }
-
-        $server = @stream_socket_server('unix://' . $path);
-
-        if ($server === false) {
+        if ($running !== null) {
+            $running->disconnect();
             return null;
         }
 
-        chmod($path, 0600);
-        stream_set_blocking($server, false);
+        try {
+            // only a Unix socket: any user of the machine can connect to a TCP port
+            $server = new IpcServer($path, IpcServer::TYPE_UNIX);
+        } catch (IpcServerException) {
+            return null;
+        }
 
-        $watcher = EventLoop::onReadable($server, static function (string $_, mixed $server) use ($worker): void {
-            $client = @stream_socket_accept($server, 0);
+        $server->unreference();
 
-            if ($client !== false) {
-                self::serve($client, $worker);
+        async(static function () use ($server, $worker): void {
+            while ($client = $server->accept()) {
+                async(self::serve(...), $client, $worker)->ignore();
             }
-        });
+        })->ignore();
 
-        return new self($watcher, $path);
+        return new self($server);
     }
 
     public function close(): void
     {
-        EventLoop::cancel($this->watcher);
-        @unlink($this->path);
+        $this->server->close();
     }
 
     /**
-     * @param resource $client
+     * A connection to the language server that listens at the path, null if none does
      */
-    private static function serve(mixed $client, Worker $worker): void
+    public static function connect(string $path): ?ChannelledSocket
     {
-        stream_set_blocking($client, false);
-        $buffer = '';
+        // not the connect() of danog/ipc, which blocks while many clients wait
+        $client = @stream_socket_client(
+            'unix://' . $path,
+            $_,
+            $_,
+            0,
+            STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT,
+        );
 
-        EventLoop::onReadable($client, static function (string $id, mixed $client) use ($worker, &$buffer): void {
-            $chunk = (string) fread($client, 65_536);
+        return $client === false
+            ? null
+            : new ChannelledSocket(new ReadableResourceStream($client), new WritableResourceStream($client));
+    }
 
-            if ($chunk === '' && feof($client)) {
-                EventLoop::cancel($id);
-                fclose($client);
-                return;
-            }
+    /**
+     * In a fiber of its own: a client that doesn't read its answers suspends only that
+     */
+    private static function serve(ChannelledSocket $client, Worker $worker): void
+    {
+        try {
+            do {
+                /** @var mixed $call */
+                $call = $client->receive();
 
-            $buffer .= $chunk;
-
-            $lines = explode("\n", $buffer);
-            $buffer = array_pop($lines);
-
-            foreach ($lines as $line) {
-                // the client reads nothing else than its answer, so the whole of it can be written at once
-                stream_set_blocking($client, true);
-                @fwrite($client, $worker->handle($line));
-                stream_set_blocking($client, false);
-            }
-        });
+                if (is_string($call)) {
+                    $client->send($worker->handle($call));
+                }
+            } while (is_string($call));
+        } catch (ChannelException | SerializationException) {
+            // the client is gone, or sent something else than a call
+        } finally {
+            $client->disconnect();
+        }
     }
 }

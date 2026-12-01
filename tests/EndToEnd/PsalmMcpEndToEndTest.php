@@ -7,6 +7,8 @@ namespace Psalm\Tests\EndToEnd;
 use FilesystemIterator;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Internal\Mcp\SharedSession;
+use Psalm\Internal\VersionUtils;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
@@ -15,6 +17,8 @@ use Symfony\Component\Process\Process;
 
 use function basename;
 use function count;
+use function define;
+use function defined;
 use function dirname;
 use function exec;
 use function extension_loaded;
@@ -28,6 +32,7 @@ use function fread;
 use function fwrite;
 use function getenv;
 use function getmypid;
+use function is_file;
 use function is_resource;
 use function json_decode;
 use function json_encode;
@@ -48,6 +53,7 @@ use function stream_set_blocking;
 use function strlen;
 use function strrpos;
 use function substr;
+use function sys_get_temp_dir;
 use function time;
 use function touch;
 use function trim;
@@ -476,6 +482,65 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
     }
 
+    public function testAClientThatDoesNotReadDoesNotBlockTheLanguageServer(): void
+    {
+        if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Needs posix');
+        }
+
+        $code = "<?php\nnamespace Acme\\SampleProject;\n";
+        for ($i = 0; $i < 300; $i++) {
+            $code .= "undefined_function_with_a_long_name_$i('a long argument, so that the snippet is long');\n";
+        }
+        file_put_contents(self::$tmpDir . '/src/Long.php', $code);
+        $this->initPsalm();
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = str_replace("return 'bar';", 'return 12345;', (string) file_get_contents($file));
+        [$language_server, $pipes] = $this->startLanguageServer($file, $contents);
+
+        try {
+            if (!defined('PSALM_VERSION')) {
+                define('PSALM_VERSION', VersionUtils::getPsalmVersion());
+            }
+            $path = SharedSession::getPath(self::$tmpDir . '/psalm.xml');
+            $this->assertNotNull($path);
+            $client = SharedSession::connect($path);
+            $this->assertNotNull($client);
+
+            $report_path = sys_get_temp_dir() . '/psalm-mcp-0123456789abcdef/check-1.json';
+            // more than the socket holds
+            for ($i = 0; $i < 20; $i++) {
+                $client->send(json_encode([
+                    'name' => 'psalm_check',
+                    'arguments' => ['paths' => ['src/Long.php']],
+                    'report_path' => $report_path,
+                ], JSON_THROW_ON_ERROR));
+            }
+            $this->waitFor(static fn(): bool => is_file($report_path), 60);
+            $this->assertFileExists($report_path);
+
+            $this->sendToLanguageServer($pipes[0], ['id' => 2, 'method' => 'textDocument/hover', 'params' => [
+                'textDocument' => ['uri' => 'file://' . (string) realpath($file)],
+                'position' => ['line' => 4, 'character' => 10],
+            ]]);
+            $output = '';
+            $this->waitFor(static function () use ($pipes, &$output): bool {
+                $output .= (string) fread($pipes[1], 65_536);
+                return str_contains($output, '"id":2');
+            }, 30);
+            $this->assertStringContainsString('"id":2', $output);
+
+            $client->disconnect();
+            unlink($report_path);
+            rmdir(dirname($report_path));
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
     public function testTheCodebaseOfALanguageServerIsNotUsedWithOtherOptions(): void
     {
         if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
@@ -498,6 +563,16 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             fclose($pipes[1]);
             proc_close($language_server);
         }
+    }
+
+    /**
+     * @param resource $input
+     * @param array<string, mixed> $message
+     */
+    private function sendToLanguageServer(mixed $input, array $message): void
+    {
+        $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
+        fwrite($input, 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
     }
 
     /**
@@ -563,8 +638,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         ];
 
         foreach ($messages as $message) {
-            $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
-            fwrite($pipes[0], 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+            $this->sendToLanguageServer($pipes[0], $message);
         }
 
         // a message doesn't end with a line break

@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Mcp;
 
+use Amp\ByteStream\BufferException;
+use Amp\ByteStream\BufferedReader;
+use Amp\ByteStream\StreamException;
 use Psalm\Internal\CliUtils;
+use Revolt\EventLoop;
+use Revolt\EventLoop\Driver\StreamSelectDriver;
 use Throwable;
 
-use function fgets;
-use function fwrite;
+use function Amp\ByteStream\getStdin;
+use function Amp\ByteStream\getStdout;
 use function is_array;
 use function is_string;
 use function json_decode;
@@ -16,8 +21,6 @@ use function json_encode;
 
 use const JSON_INVALID_UTF8_SUBSTITUTE;
 use const JSON_THROW_ON_ERROR;
-use const STDIN;
-use const STDOUT;
 
 /**
  * The process that keeps the codebase in memory for WorkerTools: it answers the tool calls on stdin, one per line
@@ -41,27 +44,35 @@ final class Worker
 
     public function run(): void
     {
-        while (($line = fgets(STDIN)) !== false) {
-            fwrite(STDOUT, $this->handle($line));
+        // the analysis forks workers, which drivers with a native handle can't do (see Pool)
+        if (EventLoop::getDriver()->getHandle() !== null) {
+            EventLoop::setDriver(new StreamSelectDriver());
+        }
 
-            if ($this->is_outdated) {
-                return;
+        $reader = new BufferedReader(getStdin());
+        $output = getStdout();
+
+        try {
+            while (!$this->is_outdated) {
+                $output->write("\n" . self::ANSWER . $this->handle($reader->readUntil("\n")) . "\n");
             }
+        } catch (StreamException | BufferException) {
+            // psalm-mcp is gone
         }
     }
 
     /**
-     * The answer to the line of a call, with its line breaks
+     * The JSON answer to the JSON of a call
      */
-    public function handle(string $line): string
+    public function handle(string $call): string
     {
-        [$status, $text] = $this->answer($line);
+        [$status, $text] = $this->answer($call);
         $this->is_outdated = $status === self::OUTDATED;
 
-        return "\n" . self::ANSWER . json_encode(
+        return json_encode(
             ['status' => $status, 'text' => $text],
             JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
-        ) . "\n";
+        );
     }
 
     /**

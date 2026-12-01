@@ -6,16 +6,18 @@ namespace Psalm\Internal\Mcp;
 
 use Amp\ByteStream\BufferException;
 use Amp\ByteStream\BufferedReader;
-use Amp\ByteStream\ReadableResourceStream;
 use Amp\ByteStream\StreamException;
-use Amp\ByteStream\WritableResourceStream;
 use Amp\Cancellation;
 use Amp\CancelledException;
+use Amp\CompositeCancellation;
 use Amp\Future;
+use Amp\Ipc\Sync\ChannelException;
+use Amp\Ipc\Sync\SerializationException;
 use Amp\Process\Process;
 use Amp\Process\ProcessException;
 use Amp\Sync\LocalMutex;
 use Amp\Sync\Mutex;
+use Amp\TimeoutCancellation;
 use Closure;
 use JsonException;
 use Override;
@@ -34,7 +36,6 @@ use function json_encode;
 use function random_bytes;
 use function rmdir;
 use function str_starts_with;
-use function stream_socket_client;
 use function strlen;
 use function substr;
 use function sys_get_temp_dir;
@@ -56,6 +57,9 @@ final class WorkerTools implements Tools
     private const MAX_STARTS = 3;
 
     private const MAX_STDERR = 8_000;
+
+    /** How long to wait for the language server, in seconds */
+    private const SHARED_TIMEOUT = 30;
 
     private ?Process $worker = null;
 
@@ -119,7 +123,8 @@ final class WorkerTools implements Tools
         return self::exclusive(
             $this->worker_mutex,
             $cancellation,
-            fn(): string => $this->callShared($name, $arguments) ?? $this->callWorker($name, $arguments),
+            fn(): string => $this->callShared($name, $arguments, $cancellation)
+                ?? $this->callWorker($name, $arguments),
         );
     }
 
@@ -129,27 +134,34 @@ final class WorkerTools implements Tools
      * @param 'psalm_check'|'psalm_inspect'|'psalm_references' $name
      * @param array<array-key, mixed> $arguments
      */
-    private function callShared(string $name, array $arguments): ?string
+    private function callShared(string $name, array $arguments, Cancellation $cancellation): ?string
     {
         // references need the analysis of the whole project, which would block the language server for long
         if ($this->shared_path === null || $name === 'psalm_references') {
             return null;
         }
 
-        $client = @stream_socket_client('unix://' . $this->shared_path, $_, $_, 1);
+        $client = SharedSession::connect($this->shared_path);
 
-        if ($client === false) {
+        if ($client === null) {
             return null;
         }
 
-        $input = new WritableResourceStream($client);
-        $output = new ReadableResourceStream($client);
-
         try {
-            $answer = $this->askOn($input, new BufferedReader($output), $this->getRequest($name, $arguments));
+            $client->send($this->getRequest($name, $arguments));
+            // receive() can't be cancelled
+            $answer = self::parseAnswer(async($client->receive(...))->ignore()->await(
+                new CompositeCancellation($cancellation, new TimeoutCancellation(self::SHARED_TIMEOUT)),
+            ));
+        } catch (ChannelException | SerializationException) {
+            return null;
+        } catch (CancelledException) {
+            $cancellation->throwIfRequested();
+
+            // the language server doesn't answer
+            return null;
         } finally {
-            $input->close();
-            $output->close();
+            $client->disconnect();
         }
 
         if ($answer === null || $answer[0] === Worker::OUTDATED) {
@@ -167,7 +179,7 @@ final class WorkerTools implements Tools
         return json_encode(
             ['name' => $name, 'arguments' => $arguments, 'report_path' => $this->getReportPath()],
             JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
-        ) . "\n";
+        );
     }
 
     #[Override]
@@ -302,24 +314,33 @@ final class WorkerTools implements Tools
             return null;
         }
 
-        return $this->askOn($this->worker->getStdin(), $this->worker_output, $request);
+        try {
+            $this->worker->getStdin()->write($request . "\n");
+
+            do {
+                $line = $this->worker_output->readUntil("\n");
+            } while (!str_starts_with($line, Worker::ANSWER));
+        } catch (StreamException | BufferException) {
+            return null;
+        }
+
+        return self::parseAnswer(substr($line, strlen(Worker::ANSWER)));
     }
 
     /**
      * @return array{string, string}|null
+     * @psalm-pure
      */
-    private function askOn(WritableResourceStream $input, BufferedReader $output, string $request): ?array
+    private static function parseAnswer(mixed $json): ?array
     {
+        if (!is_string($json)) {
+            return null;
+        }
+
         try {
-            $input->write($request);
-
-            do {
-                $line = $output->readUntil("\n");
-            } while (!str_starts_with($line, Worker::ANSWER));
-
             /** @var mixed $answer */
-            $answer = json_decode(substr($line, strlen(Worker::ANSWER)), true, 512, JSON_THROW_ON_ERROR);
-        } catch (StreamException | BufferException | JsonException) {
+            $answer = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
             return null;
         }
 
