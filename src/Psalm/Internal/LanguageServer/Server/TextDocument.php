@@ -197,6 +197,8 @@ final class TextDocument
             return null;
         }
 
+        $this->server->analyzePendingFile($file_path);
+
         try {
             $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
         } catch (UnanalyzedFileException $e) {
@@ -251,6 +253,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
@@ -310,6 +314,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $completion_data = $this->codebase->getCompletionDataAtPosition($file_path, $position);
@@ -376,6 +382,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $argument_location = $this->codebase->getFunctionArgumentAtPosition($file_path, $position);

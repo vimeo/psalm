@@ -7,7 +7,6 @@ namespace Psalm\Internal\Provider\AddRemoveTaints;
 use Override;
 use PhpParser;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Type\IntMask;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Type\TaintKind;
@@ -24,47 +23,6 @@ use const ENT_QUOTES;
  */
 final class HtmlFunctionTainter implements RemoveTaintsInterface
 {
-    /**
-     * html_entity_decode() and htmlspecialchars_decode() give back the html taint, and the has_quotes one unless no
-     * flags they may have decode a quote: ENT_COMPAT decodes &quot;, ENT_QUOTES &#039; too.
-     */
-    public static function getGivenBackTaints(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $item,
-    ): int {
-        if ($item->isFirstClassCallable()
-            || !$item->name instanceof PhpParser\Node\Name
-            || count($item->name->getParts()) !== 1
-            || count($item->getArgs()) === 0
-        ) {
-            return 0;
-        }
-
-        $function_id = strtolower($item->name->getFirst());
-
-        if (($function_id !== 'html_entity_decode' && $function_id !== 'htmlspecialchars_decode')
-            || !ConstantFlags::isBuiltin($statements_analyzer, $item->name, $function_id)
-        ) {
-            return 0;
-        }
-
-        $flags_arg = self::getFlagsArg($item);
-
-        // without flags, both quotes are decoded from PHP 8.1 on, and " before
-        if ($flags_arg === null) {
-            return TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES;
-        }
-
-        $flags = $statements_analyzer->node_data->getType($flags_arg);
-        $possible_bits = $flags !== null ? IntMask::getPossibleBits($flags) : null;
-
-        if ($possible_bits !== null && ($possible_bits & ENT_QUOTES) === 0) {
-            return TaintKind::INPUT_HTML;
-        }
-
-        return TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES;
-    }
-
     /**
      * htmlspecialchars() and htmlentities() escape <, > and & whatever the flags, and both quotes when the flags are
      * a constant expression with ENT_QUOTES (see ConstantFlags), or without flags from PHP 8.1 on.
@@ -116,40 +74,28 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
     }
 
     /**
-     * What a call PHP code doesn't make (see Codebase::addTaintedCall()) of one of the functions gives back and
-     * removes, with the number and the types of its arguments, as for a PHP call
+     * What a call PHP code doesn't make (see Codebase::addTaintedCall()) of one of the functions removes, with the
+     * number and the types of its arguments, as for a PHP call
      *
      * @param array<int, Union> $argument_types
-     * @return array{int, int}
      * @psalm-pure
      */
-    public static function getWiredCallTaints(
+    public static function getWiredCallRemovedTaints(
         int $analysis_php_version_id,
         string $function_id,
         int $argument_count,
         array $argument_types,
-    ): array {
-        $has_flags = $argument_count > 1;
-        [$certain_bits, $possible_bits] = ConstantFlags::getTypeBits($argument_types[1] ?? null);
-
-        if ($function_id === 'html_entity_decode' || $function_id === 'htmlspecialchars_decode') {
-            return [
-                $has_flags && ($possible_bits & ENT_QUOTES) === 0
-                    ? TaintKind::INPUT_HTML
-                    : TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES,
-                0,
-            ];
+    ): int {
+        if ($function_id !== 'htmlentities' && $function_id !== 'htmlspecialchars') {
+            return 0;
         }
 
-        if ($function_id === 'htmlentities' || $function_id === 'htmlspecialchars') {
-            $escapes_quotes = $has_flags
-                ? ($certain_bits & ENT_QUOTES) === ENT_QUOTES
-                : $analysis_php_version_id >= 8_01_00;
+        [$certain_bits] = ConstantFlags::getTypeBits($argument_types[1] ?? null);
+        $escapes_quotes = $argument_count > 1
+            ? ($certain_bits & ENT_QUOTES) === ENT_QUOTES
+            : $analysis_php_version_id >= 8_01_00;
 
-            return [0, $escapes_quotes ? TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES : TaintKind::INPUT_HTML];
-        }
-
-        return [0, 0];
+        return $escapes_quotes ? TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES : TaintKind::INPUT_HTML;
     }
 
     /**

@@ -51,6 +51,7 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Revolt\EventLoop;
+use Revolt\EventLoop\Driver\StreamSelectDriver;
 use Throwable;
 
 use function array_column;
@@ -226,6 +227,8 @@ final class LanguageServer extends Dispatcher
 
     /**
      * Start the Server
+     *
+     * @param int<1, max> $scan_threads
      */
     public static function run(
         Config $config,
@@ -233,7 +236,13 @@ final class LanguageServer extends Dispatcher
         string $base_dir,
         PathMapper $path_mapper,
         bool $inMemory = false,
+        int $scan_threads = 1,
     ): void {
+        // the worker pool can't fork while the event loop runs on a driver with a native handle (see Pool)
+        if ($scan_threads > 1 && EventLoop::getDriver()->getHandle() !== null) {
+            EventLoop::setDriver(new StreamSelectDriver());
+        }
+
         $progress = new Progress();
 
         if ($inMemory) {
@@ -278,7 +287,7 @@ final class LanguageServer extends Dispatcher
             null,
             [],
             1,
-            1,
+            $scan_threads,
             $progress,
             $codebase,
         );
@@ -505,36 +514,11 @@ final class LanguageServer extends Dispatcher
              */
             $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':',"[", "(", ",", " "];
         }
-                /**
-                 * The server provides document symbol support.
-                 * Support "Find all symbols"
-                 */
-                $serverCapabilities->documentSymbolProvider = false;
-                /**
-                 * The server provides workspace symbol support.
-                 * Support "Find all symbols in workspace"
-                 */
-                $serverCapabilities->workspaceSymbolProvider = false;
-                /**
-                 * The server provides goto definition support.
-                 * Support "Go to definition"
-                 */
-                $serverCapabilities->definitionProvider = true;
-                /**
-                 * The server provides find references support.
-                 * Support "Find all references"
-                 */
-                $serverCapabilities->referencesProvider = false;
-                /**
-                 * The server provides hover support.
-                 * Support "Hover"
-                 */
-                $serverCapabilities->hoverProvider = true;
-                /**
-                 * The server does not support documentHighlight-ing
-                 * Ref: https://github.com/vimeo/psalm/issues/10397
-                 */
-                $serverCapabilities->documentHighlightProvider = false;
+        /**
+         * The server does not support documentHighlight-ing
+         * Ref: https://github.com/vimeo/psalm/issues/10397
+         */
+        $serverCapabilities->documentHighlightProvider = false;
 
         /**
          * Whether code action supports the `data` property which is
@@ -659,6 +643,20 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * Analyzes a file that waits for a debounced analysis right away, so that a request about it reads the analysis of
+     * its current contents. The other pending files keep their deadlines.
+     */
+    public function analyzePendingFile(string $file_path): void
+    {
+        if (!isset($this->pendingAnalysis[$file_path])) {
+            return;
+        }
+
+        $this->pendingAnalysis[$file_path]['deadline'] = 0.0;
+        $this->analyzePendingFiles();
+    }
+
+    /**
      * Adds the files to the pending analysis, due after the debounce of this event. Analysis blocks the event loop, so
      * the events that arrive meanwhile only update the pending files, and each file is analyzed once, at its latest
      * version. Each event only moves the deadline of its own files.
@@ -755,6 +753,7 @@ final class LanguageServer extends Dispatcher
             );
 
             $this->logDebug("Reloading Files");
+            // one thread: forking takes longer than analysing the few files that are open
             $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
             $this->emitVersionedIssues($files, $versions);
@@ -912,12 +911,6 @@ final class LanguageServer extends Dispatcher
     {
         $this->clientStatus('closing');
         $this->logInfo("Shutting down...");
-        $codebase = $this->project_analyzer->getCodebase();
-        $scanned_files = $codebase->scanner->getScannedFiles();
-        $codebase->file_reference_provider->updateReferenceCache(
-            $codebase,
-            $scanned_files,
-        );
         $this->clientStatus('closed');
     }
 

@@ -19,6 +19,7 @@ use PhpParser\Node\Expr\UnaryPlus;
 use PhpParser\Node\Scalar\Int_;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
@@ -1110,7 +1111,10 @@ final class AssertionFinder
             $if_types[Context::PHP_SYMBOL_GUARD_VAR_ID] = [[$native_symbol_guard]];
         }
 
-        foreach (self::getCheckedExtensions($args, $function_id) as $checked_extension) {
+        $config = $codebase !== null ? $codebase->config : Config::getInstance();
+        $lowest_php_version_id = $config->getLowestComposerPhpVersionIdOf($source->getFilePath());
+        $checked_extensions = self::getCheckedExtensions($args, $function_id, $lowest_php_version_id);
+        foreach ($checked_extensions as $checked_extension) {
             $if_types[Context::getExtensionVarId($checked_extension)] = [[new IsType(new TTrue())]];
         }
 
@@ -1127,6 +1131,7 @@ final class AssertionFinder
     private static function getCheckedExtensions(
         array $args,
         ?string $function_id,
+        ?int $lowest_php_version_id,
     ): array {
         $first_arg = $args[0] ?? null;
         if ($first_arg === null) {
@@ -1139,14 +1144,20 @@ final class AssertionFinder
 
         if ($function_id === 'function_exists') {
             return $first_arg->value instanceof PhpParser\Node\Scalar\String_
-                ? array_keys(InternalCallMapHandler::getExtensions($first_arg->value->value, false))
+                ? array_keys(InternalCallMapHandler::getExtensions(
+                    $first_arg->value->value,
+                    false,
+                    $lowest_php_version_id,
+                ))
                 : [];
         }
 
         if (in_array($function_id, ['class_exists', 'interface_exists', 'enum_exists'], true)) {
             $class = self::getLiteralClassName($first_arg->value);
 
-            return $class !== null ? array_keys(InternalCallMapHandler::getExtensions($class, true)) : [];
+            return $class !== null
+                ? array_keys(InternalCallMapHandler::getExtensions($class, true, $lowest_php_version_id))
+                : [];
         }
 
         // `defined('Class::CONST')` holds only where the class and its constant exist
@@ -1154,7 +1165,11 @@ final class AssertionFinder
             $class = strstr($first_arg->value->value, '::', true);
 
             return $class !== false && $class !== ''
-                ? array_keys(InternalCallMapHandler::getExtensions(ltrim($class, '\\'), true))
+                ? array_keys(InternalCallMapHandler::getExtensions(
+                    ltrim($class, '\\'),
+                    true,
+                    $lowest_php_version_id,
+                ))
                 : [];
         }
 
@@ -2714,7 +2729,12 @@ final class AssertionFinder
         $if_types = [];
         $strict = self::isStrictComparison($conditional);
 
-        [$base_conditional] = self::getOperands($conditional, $null_position);
+        [$base_conditional, $null_operand] = self::getOperands($conditional, $null_position);
+
+        $null_type = (new TNull())->setFromTypeVariable(
+            $source instanceof StatementsAnalyzer
+                && $source->node_data->getType($null_operand)?->isFromTypeVariable() === true,
+        );
 
         $var_name = ExpressionIdentifier::getExtendedVarId(
             $base_conditional,
@@ -2731,7 +2751,7 @@ final class AssertionFinder
             }
 
             $if_types[$var_name] = [[self::withPolarity(
-                $strict ? new IsType(new TNull()) : new IsLooselyEqual(new TNull()),
+                $strict ? new IsType($null_type) : new IsLooselyEqual($null_type),
                 $negated,
             )]];
         } elseif ($strict
@@ -4109,8 +4129,10 @@ final class AssertionFinder
      * @return list<Assertion>
      * @psalm-pure
      */
-    private static function getIntKeyAssertions(int $key, Union $looked_up_type): array
+    private static function getIntKeyAssertions(TLiteralInt|TLiteralString $key, Union $looked_up_type): array
     {
+        $int_key = (new TLiteralInt((int) $key->value))->setFromTypeVariable($key->from_type_variable);
+
         foreach ($looked_up_type->getAtomicTypes() as $atomic_type) {
             $atomic_types = $atomic_type instanceof TTemplateParam
                 ? $atomic_type->as->getAtomicTypes()
@@ -4118,7 +4140,7 @@ final class AssertionFinder
 
             foreach ($atomic_types as $bound_atomic_type) {
                 if (!$bound_atomic_type instanceof TInt && !$bound_atomic_type instanceof TString) {
-                    return [new IsLooselyEqual(new TLiteralInt($key))];
+                    return [new IsLooselyEqual($int_key)];
                 }
             }
         }
@@ -4126,11 +4148,13 @@ final class AssertionFinder
         $assertions = [];
 
         if (!$looked_up_type->isString(true)) {
-            $assertions[] = new IsIdentical(new TLiteralInt($key));
+            $assertions[] = new IsIdentical($int_key);
         }
 
         if (!$looked_up_type->isInt(true)) {
-            $assertions[] = new IsIdentical(TLiteralString::make((string) $key));
+            $assertions[] = new IsIdentical(
+                TLiteralString::make((string) $key->value)->setFromTypeVariable($key->from_type_variable),
+            );
         }
 
         return $assertions;
@@ -4245,7 +4269,7 @@ final class AssertionFinder
                             } else {
                                 array_push(
                                     $literal_assertions,
-                                    ...self::getIntKeyAssertions($string_to_int, $first_var_type),
+                                    ...self::getIntKeyAssertions($array_literal_type, $first_var_type),
                                 );
                             }
                         }
@@ -4253,7 +4277,7 @@ final class AssertionFinder
                         foreach ($key_type->getLiteralInts() as $array_literal_type) {
                             array_push(
                                 $literal_assertions,
-                                ...self::getIntKeyAssertions($array_literal_type->value, $first_var_type),
+                                ...self::getIntKeyAssertions($array_literal_type, $first_var_type),
                             );
                         }
                     } else {
