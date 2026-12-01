@@ -54,6 +54,7 @@ use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use ReflectionProperty;
 use UnexpectedValueException;
@@ -85,6 +86,7 @@ use function mkdir;
 use function number_format;
 use function preg_match;
 use function rename;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -610,7 +612,9 @@ final class ProjectAnalyzer
                 && $destination_pos === (strlen($destination) - 1)
             ) {
                 foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
-                    if (str_starts_with($source, substr($class_storage->name, 0, $source_pos))) {
+                    if (str_starts_with($source, substr($class_storage->name, 0, $source_pos))
+                        && $this->isProjectClass($class_storage)
+                    ) {
                         $this->to_refactor[$class_storage->name]
                             = substr($destination, 0, -1) . substr($class_storage->name, $source_pos);
                     }
@@ -631,6 +635,14 @@ final class ProjectAnalyzer
                 throw new RefactorException(
                     'Source class ' . $source_parts[0] . ' doesn’t exist',
                 );
+            }
+
+            $this->requireProjectClass($source_parts[0]);
+
+            if (str_contains($destination, '::')
+                && $this->codebase->classlike_storage_provider->has($destination_parts[0])
+            ) {
+                $this->requireProjectClass($destination_parts[0]);
             }
 
             if (count($source_parts) === 1 && count($destination_parts) === 1) {
@@ -671,6 +683,12 @@ final class ProjectAnalyzer
             );
 
             if ($this->codebase->methodExists($source_method_id)) {
+                $declaring_method_id = $this->codebase->methods->getDeclaringMethodId($source_method_id);
+
+                if ($declaring_method_id !== null) {
+                    self::requireDeclaringClass($source, $source_parts[0], $declaring_method_id->fq_class_name);
+                }
+
                 if ($this->codebase->methodExists(
                     new MethodIdentifier(
                         $destination_parts[0],
@@ -709,16 +727,6 @@ final class ProjectAnalyzer
 
                     $this->codebase->methods_to_move[$source_lc]= $destination;
                 } else {
-                    $declaring_method_id = $this->codebase->methods->getDeclaringMethodId($source_method_id);
-
-                    if ($declaring_method_id !== null
-                        && strtolower((string) $declaring_method_id) !== strtolower((string) $source_method_id)
-                    ) {
-                        throw new RefactorException(
-                            $source . ' is declared in ' . $declaring_method_id->fq_class_name . ': rename it there',
-                        );
-                    }
-
                     foreach ($this->getMethodsToRenameWith($source_method_id, $destination_parts[1]) as $method_id) {
                         $method_id_lc = strtolower((string) $method_id);
                         $this->codebase->methods_to_rename[$method_id_lc] = $destination_parts[1];
@@ -742,6 +750,12 @@ final class ProjectAnalyzer
                     throw new RefactorException(
                         'Property ' . $source . ' does not exist',
                     );
+                }
+
+                $declaring_class = $this->codebase->properties->getDeclaringClassForProperty($source, true);
+
+                if ($declaring_class !== null) {
+                    self::requireDeclaringClass($source, $source_parts[0], $declaring_class);
                 }
 
                 if ($this->codebase->propertyExists($destination, true)) {
@@ -782,6 +796,25 @@ final class ProjectAnalyzer
             );
 
             if (isset($source_class_constants[$source_parts[1]])) {
+                $source_storage = $this->codebase->classlike_storage_provider->get($source_parts[0]);
+
+                foreach ([
+                    ...$source_storage->parent_classes,
+                    ...$source_storage->parent_interfaces,
+                    ...$source_storage->class_implements,
+                    ...$source_storage->used_traits,
+                ] as $parent_class) {
+                    $parent_storage = $this->codebase->classlike_storage_provider->get($parent_class);
+
+                    // a class shares the constants it inherits
+                    if (isset($parent_storage->constants[$source_parts[1]])
+                        && $parent_storage->constants[$source_parts[1]]
+                            === ($source_storage->constants[$source_parts[1]] ?? null)
+                    ) {
+                        self::requireDeclaringClass($source, $source_parts[0], $parent_storage->name);
+                    }
+                }
+
                 if (strtolower($destination_parts[1]) === 'class') {
                     throw new RefactorException(
                         'A class constant must not be called class, it is reserved for class name fetching',
@@ -822,6 +855,39 @@ final class ProjectAnalyzer
             throw new RefactorException(
                 'Psalm cannot locate ' . $source,
             );
+        }
+    }
+
+    /** @psalm-capabilities read-props */
+    private function isProjectClass(ClassLikeStorage $class_storage): bool
+    {
+        return $class_storage->location !== null
+            && $this->config->isInProjectDirs($class_storage->location->file_path);
+    }
+
+    /**
+     * A refactoring changes the files of the project only
+     *
+     * @throws RefactorException
+     * @psalm-capabilities read-props
+     */
+    private function requireProjectClass(string $fq_class_name): void
+    {
+        $class_storage = $this->codebase->classlike_storage_provider->get($fq_class_name);
+
+        if (!$this->isProjectClass($class_storage)) {
+            throw new RefactorException('Class ' . $class_storage->name . ' is not in the project files');
+        }
+    }
+
+    /**
+     * @throws RefactorException
+     * @psalm-pure
+     */
+    private static function requireDeclaringClass(string $source, string $fq_class_name, string $declaring_class): void
+    {
+        if (strtolower($fq_class_name) !== strtolower($declaring_class)) {
+            throw new RefactorException($source . ' is declared in ' . $declaring_class . ': refactor it there');
         }
     }
 
@@ -867,9 +933,7 @@ final class ProjectAnalyzer
 
                 $class_storage = $this->codebase->classlike_storage_provider->get($related_class);
 
-                if ($class_storage->location === null
-                    || !$this->config->isInProjectDirs($class_storage->location->file_path)
-                ) {
+                if (!$this->isProjectClass($class_storage)) {
                     throw new RefactorException(
                         'Cannot rename ' . (string) $method_id . ': ' . $class_storage->name . '::' . $method_name
                             . ', which is not in the project files, has to be renamed with it',

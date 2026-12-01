@@ -106,22 +106,45 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * @return iterable<string, array{string, string}>
+     * @return iterable<string, array{string, array<string, string>, string}>
      * @psalm-pure
      */
-    public static function providerRefusedRenames(): iterable
+    public static function providerRefusedRefactorings(): iterable
     {
+        $count_to_total = ['Ns\A::count' => 'Ns\A::total'];
+
         yield 'implements a method outside the project' => [
             'class A implements \Countable {
                 public function foo(): int { return $this->count(); }
                 public function count(): int { return 0; }
             }',
+            $count_to_total,
             'Cannot rename Ns\A::count: Countable::count, which is not in the project files, has to be renamed with it',
         ];
-        yield 'is inherited' => [
+        yield 'an inherited method' => [
             'class Base { public function count(): int { return 0; } }
             class A extends Base {}',
-            'Ns\A::count is declared in Ns\Base: rename it there',
+            $count_to_total,
+            'Ns\A::count is declared in Ns\Base: refactor it there',
+        ];
+        yield 'an inherited static method to another class' => [
+            'class Base { public static function count(): int { return 0; } }
+            class A extends Base {}
+            class B {}',
+            ['Ns\A::count' => 'Ns\B::count'],
+            'Ns\A::count is declared in Ns\Base: refactor it there',
+        ];
+        yield 'an inherited property' => [
+            'class Base { public int $count = 0; }
+            class A extends Base {}',
+            ['Ns\A::$count' => 'Ns\A::$total'],
+            'Ns\A::$count is declared in Ns\Base: refactor it there',
+        ];
+        yield 'an inherited constant' => [
+            'interface I { const COUNT = 0; }
+            class A implements I {}',
+            ['Ns\A::COUNT' => 'Ns\A::TOTAL'],
+            'Ns\A::COUNT is declared in Ns\I: refactor it there',
         ];
         yield 'an override has the new name' => [
             'class A { public function count(): int { return 0; } }
@@ -129,12 +152,39 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
                 public function count(): int { return 1; }
                 public function total(): int { return 2; }
             }',
+            $count_to_total,
             'Destination method Ns\B::total already exists',
+        ];
+        yield 'a class outside the project' => [
+            'echo \count(new \ArrayObject());',
+            ['ArrayObject' => 'Ns\Items'],
+            'Class ArrayObject is not in the project files',
+        ];
+        yield 'a method of a class outside the project' => [
+            'class A {}
+            echo \DateTime::createFromFormat("Y", "2026");',
+            ['DateTime::createFromFormat' => 'Ns\A::createFromFormat'],
+            'Class DateTime is not in the project files',
+        ];
+        yield 'a constant of a class outside the project' => [
+            'class A {}
+            echo \DateTime::ATOM;',
+            ['DateTime::ATOM' => 'Ns\A::ATOM'],
+            'Class DateTime is not in the project files',
+        ];
+        yield 'a method into a class outside the project' => [
+            'class A { public static function count(): int { return 0; } }
+            echo \count(new \ArrayObject());',
+            ['Ns\A::count' => 'ArrayObject::total'],
+            'Class ArrayObject is not in the project files',
         ];
     }
 
-    #[DataProvider('providerRefusedRenames')]
-    public function testRenameIsRefused(string $code, string $message): void
+    /**
+     * @param array<string, string> $refactorings
+     */
+    #[DataProvider('providerRefusedRefactorings')]
+    public function testRefactoringIsRefused(string $code, array $refactorings, string $message): void
     {
         $this->project_analyzer = new ProjectAnalyzer(
             new TestConfig(),
@@ -146,7 +196,7 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
 
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php namespace Ns; ' . $code);
-        $this->project_analyzer->refactorCodeAfterCompletion(['Ns\A::count' => 'Ns\A::total']);
+        $this->project_analyzer->refactorCodeAfterCompletion($refactorings);
 
         $this->expectException(RefactorException::class);
         $this->expectExceptionMessage($message);

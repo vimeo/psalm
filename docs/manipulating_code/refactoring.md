@@ -10,6 +10,8 @@ Psalm has a refactoring tool you can access with either `vendor/bin/psalm-refact
 vendor/bin/psalm-refactor --rename "Ns1\Foo::bar" --to "Ns1\Foo::baz" --dry-run
 ```
 
+Only the files of the project change: a class of a dependency can't be moved or renamed.
+
 ## Moving all classes from one namespace to another
 
 ```
