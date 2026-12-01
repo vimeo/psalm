@@ -3111,8 +3111,10 @@ final class AssignmentAnalyzer
                             $value_type,
                         );
 
-                        // the item of a null the value may be is null too, in the array it is assigned to as well
-                        if ($assign_value_type->isNullable()) {
+                        // like below: null in the item's array too, not only in the item's id
+                        if ($assign_value_type->isNullable()
+                            || ($context->error_suppressing && ($offset || $can_be_empty))
+                        ) {
                             $value_type = $value_type->getBuilder()->addType(new TNull)->freeze();
                         }
 
@@ -3258,7 +3260,8 @@ final class AssignmentAnalyzer
                     }
                 }
 
-                // the item of a null the value may be is null too, in the array it is assigned to as well
+                // PHP assigns null to every target of a destructured null; adding it before the assignment also
+                // updates the array holding an offset target
                 if ($new_assign_type !== null
                     && ($has_null || ($context->error_suppressing && ($offset || $can_be_empty)))
                 ) {

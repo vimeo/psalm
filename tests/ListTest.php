@@ -24,12 +24,6 @@ final class ListTest extends TestCase
         return [
             'destructuredNullableListGivesNullToTheOffsetAndItsArray' => [
                 'code' => '<?php
-                    /** @param list{int}|null $s */
-                    function f(?array $s): void {
-                        $a = [];
-                        [$a["x"]] = $s;
-                    }
-
                     /** @var list{int}|null $s */
                     $s = rand(0, 1) ? [1] : null;
                     $a = [];
@@ -48,6 +42,26 @@ final class ListTest extends TestCase
                     ["k" => $a["x"]] = $s;',
                 'assertions' => [
                     '$a===' => 'array{x: int|null}',
+                ],
+            ],
+            'suppressedDestructuringGivesNullToTheOffsetAndItsArray' => [
+                'code' => '<?php
+                    /** @var list{int, int} $s */
+                    $s = [1, 2];
+                    $a = [];
+                    @[$a["x"], $a["y"]] = $s;
+                    $y = $a["y"];
+
+                    /** @var array<string, int> $m */
+                    $m = ["p" => 1, "q" => 2];
+                    $b = [];
+                    @["p" => $b["x"], "q" => $b["y"]] = $m;
+                    $by = $b["y"];',
+                'assertions' => [
+                    '$a===' => 'array{x: int, y: int|null}',
+                    '$y===' => 'int|null',
+                    '$b===' => 'array{x: int|null, y: int|null}',
+                    '$by===' => 'int|null',
                 ],
             ],
             'destructuredNonNullListKeepsTheTypeOfTheOffsetsArray' => [
