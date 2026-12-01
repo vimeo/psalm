@@ -22,6 +22,50 @@ final class ListTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'keyedDestructuringIntoAnOffsetUpdatesTheArray' => [
+                'code' => '<?php
+                    $users = [];
+                    [
+                        "user" => $users[],
+                        "name" => $name,
+                    ] = ["user" => "test@user.com", "name" => "Test User"];
+
+                    $named = [];
+                    ["user" => $named["u"]] = ["user" => "a"];
+
+                    /** @param list<array{id: int}> $rows */
+                    function ids(array $rows): array {
+                        $ids = [];
+                        foreach ($rows as ["id" => $ids[]]) {}
+
+                        return $ids;
+                    }',
+                'assertions' => [
+                    '$users===' => 'list{\'test@user.com\'}',
+                    '$named===' => 'array{u: \'a\'}',
+                ],
+            ],
+            'keyedDestructuringIntoAnOffsetWithAnIncrementedKeyEvaluatesTheKeyOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = [];
+                    ["k" => $a[$i++]] = ["k" => 5];',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$a===' => 'array{0: 5}',
+                ],
+            ],
+            'keyedDestructuringByReferenceIntoAnOffsetUpdatesTheArray' => [
+                'code' => '<?php
+                    /** @var array<array-key, mixed> $source */
+                    $source = [];
+                    $a = ["x" => 0];
+                    ["k" => &$a["x"]] = $source;',
+                'assertions' => [
+                    '$a===' => 'array{x: mixed}',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'destructuringWithTrailingEmptyEntries' => [
                 'code' => '<?php
                     ["a" => $a, ] = ["a" => 1];
@@ -272,6 +316,31 @@ final class ListTest extends TestCase
                     'PossiblyInvalidArrayAccess',
                 ],
             ],
+            'unsealedShapeWithOneArgumentIsTheValueType' => [
+                'code' => '<?php
+                    /** @var array{a: int, ...<string>} $a */
+                    $a = ["a" => 1];',
+                'assertions' => [
+                    '$a===' => 'array{a: int, ...<array-key, string>}',
+                ],
+            ],
+            'shapesWithoutFieldsCanBeOpen' => [
+                'code' => '<?php
+                    /** @var array{...} $a */
+                    $a = [];
+                    /** @var list{...} $b */
+                    $b = [];
+                    /** @var array{...<int, string>} $c */
+                    $c = [];
+                    /** @var list{...<string>} $d */
+                    $d = [];',
+                'assertions' => [
+                    '$a===' => 'array<array-key, mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'array<int, string>',
+                    '$d===' => 'list<string>',
+                ],
+            ],
         ];
     }
 
@@ -282,6 +351,17 @@ final class ListTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'keyedDestructuringIntoAPropertyChecksItsType' => [
+                'code' => '<?php
+                    final class O {
+                        public int $p = 0;
+                    }
+
+                    function f(O $o): void {
+                        ["k" => $o->p] = ["k" => "str"];
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
             'destructuringWithKeyedAndUnkeyedEntries' => [
                 'code' => '<?php
                     /** @param array<int, float> $source */
@@ -319,6 +399,41 @@ final class ListTest extends TestCase
                 'code' => '<?php
                     [...$a] = [1];',
                 'error_message' => 'Spread operator is not supported in assignments',
+            ],
+            'destructuringAMixedVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): void {
+                        [$a] = $m;
+                    }',
+                'error_levels' => ['MixedAssignment'],
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on mixed variable $m',
+            ],
+            'destructuringAPossiblyNonArrayVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param array<int, int>|Countable $b */
+                    function f($b): void {
+                        [$a] = $b;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on non-array variable $b of type Countable',
+            ],
+            'destructuringANonArrayVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param string $s */
+                    function f($s): void {
+                        [$a] = $s;
+                    }',
+                'error_levels' => ['InvalidArrayOffset'],
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on non-array variable $s of type string',
+            ],
+            'destructuringANullVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param null $source */
+                    function f($source): void {
+                        list($a) = $source;
+                    }',
+                'error_levels' => ['InvalidArrayOffset'],
+                'error_message' => 'PossiblyNullArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Cannot access array value on null variable $source',
             ],
             'foreachDestructuringWithKeyedAndUnkeyedEntries' => [
                 'code' => '<?php

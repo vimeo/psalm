@@ -9,6 +9,7 @@ use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -80,19 +81,31 @@ final class TypeCombination
 
     public bool $objectlike_sealed = true;
 
+    /**
+     * The keyed arrays that were combined, or null when they cannot be kept apart.
+     *
+     * @var list<TKeyedArray>|null
+     */
+    public ?array $objectlike_shapes = [];
+
     public ?Union $objectlike_key_type = null;
 
     public ?Union $objectlike_value_type = null;
 
     /**
-     * Whether every keyed array is unsealed, with the same fallback key type.
+     * Whether every unsealed keyed array has the same fallback key type.
      */
     public bool $objectlike_same_fallback_key = true;
 
     /**
-     * Keys that a keyed array does not declare.
+     * Whether a sealed keyed array was combined.
+     */
+    public bool $objectlike_some_sealed = false;
+
+    /**
+     * Keys that a keyed array does not declare, mapped to whether every keyed array lacking the key is unsealed.
      *
-     * @var array<string|int, true>
+     * @var array<string|int, bool>
      */
     public array $objectlike_missing_keys = [];
 
@@ -118,6 +131,14 @@ final class TypeCombination
 
     /** @var array<string, TNamedObject|TObject>|null */
     public ?array $class_string_types = [];
+
+    /**
+     * [is_interface, is_enum] shared by every class-string merged into the same `class_string_types` key.
+     * Holds only non-plain kinds; an absent key means a plain class-string.
+     *
+     * @var array<string, array{bool, bool}>
+     */
+    public array $class_string_kinds = [];
 
     /**
      * @var array<string, TNamedObject|TTemplateParam|TIterable|TObject>

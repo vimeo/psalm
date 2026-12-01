@@ -8,7 +8,7 @@ Input such as `$_GET['id']`, `$_POST['email']` or `$_COOKIE['token']` is a **sou
 not reach unescaped, such as `<div id="section_<?= $id ?>">` or
 `$pdo->exec("select * from users where name='" . $name . "'")`.
 
-Taint analysis runs by default alongside type checking.
+Taint analysis runs by default alongside type checking. `--no-taint-analysis` skips it for one run.
 
 **On this page:**
 
@@ -171,6 +171,7 @@ A value can only carry taints that its type is capable of holding:
 | `int`, `float` | `sleep` only — never HTML, SQL, paths, etc. |
 | `bool`, `null`, `literal-string` | None |
 | `string` | All user-input taints except `nosql` (until decoded into an array/object by `json_decode()`, `unserialize()`, `parse_str()`, ...) |
+| `MongoDB\BSON\ObjectId`, `UTCDateTime` and the other BSON values | All but `nosql` ([`Regex`, `Javascript`, `Document` and `PackedArray` keep it](../running_psalm/issues/TaintedNosql.md)) |
 | `array<K, V>` | Whatever its keys `K` and values `V` can carry (`list<int>` carries no HTML; `array<string, int>` can carry anything in its keys) |
 | Union (`A\|B`) | Whatever any member type can carry |
 
@@ -777,12 +778,13 @@ Psalm treats the following built-in inputs as taint sources:
 | Category | Built-in sources |
 |---|---|
 | **Request superglobals** | `$_GET`, `$_POST`, `$_COOKIE`, `$_REQUEST` |
+| **Request functions** | `filter_input()` and `filter_input_array()`, except for what the filter removes (`FILTER_VALIDATE_INT`, ...); `getallheaders()`, `apache_request_headers()` and `request_parse_body()` |
 | **Environment** | `getenv()` and `$_ENV` (chosen by whoever starts the process) |
 | **Client-controlled `$_SERVER` entries** | Request headers (`HTTP_*`), URI fields (`REQUEST_URI`, `QUERY_STRING`, `PATH_INFO`, `PHP_SELF`, `argv`, ...), `REQUEST_METHOD`, `CONTENT_TYPE`, HTTP auth credentials, redirected equivalents (`REDIRECT_*`), and any read using a non-literal key (`$_SERVER[$key]`) |
 | **Uploaded files** | Each file's `name`, `type`, and `full_path` in `$_FILES` |
 | **PSR-7 HTTP messages** | Return values of `Psr\Http\Message\ServerRequestInterface`, `ResponseInterface`, `UriInterface`, `StreamInterface`, `UploadedFileInterface`, and implementations (covering framework requests and HTTP client responses such as Guzzle) |
 | **Symfony HTTP client responses** | `getContent()`, `toArray()`, `getHeaders()` and `getInfo()` of `Symfony\Contracts\HttpClient\ResponseInterface`, and the content of the chunks `HttpClientInterface::stream()` yields |
-| **Input streams** | `STDIN`; `fopen()`, `file_get_contents()`, and `file()` on literal `php://input` or `php://stdin`; and stream readers (`fgets()`, `fread()`, `stream_get_contents()`, ...) reading those handles |
+| **Input streams** | `STDIN`; `readline()`; `fopen()`, `file_get_contents()`, and `file()` on literal `php://input` or `php://stdin`; and stream readers (`fgets()`, `fread()`, `stream_get_contents()`, ...) reading those handles |
 | **Server responses** | `fopen()`, `file_get_contents()`, and `file()` on a URL starting with a literal `http://`, `https://`, `ftp://` or `ftps://` (as `file_get_contents('https://api.example.com/items/' . $id)`), and stream readers reading those handles |
 | **Databases** | What the program stored in a database, where it reads it back (see [Databases](taint_flow.md#databases)) |
 | **Network I/O** | `socket_read()`, `stream_socket_recvfrom()`, `curl_exec()`, `curl_multi_getcontent()`; by-reference data from `socket_recv()`, `socket_recvfrom()`, `socket_recvmsg()`; and streams opened with `fsockopen()`, `pfsockopen()`, `stream_socket_client()`, `stream_socket_accept()`, `socket_export_stream()` |

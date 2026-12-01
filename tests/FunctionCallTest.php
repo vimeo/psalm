@@ -24,6 +24,28 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'strtolowerAndStrtoupperOfLiterals' => [
+                'code' => '<?php
+                    $lower = strtolower("Hello");
+                    $upper = strtoupper(rand(0, 1) ? "get" : "Post");
+                    $accented = strtolower("ÄRGER");',
+                'assertions' => [
+                    '$lower===' => "'hello'",
+                    '$upper===' => "'GET'|'POST'",
+                    '$accented===' => "'Ärger'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'strtolowerOfANonAsciiLiteralBeforePhp82' => [
+                'code' => '<?php
+                    $accented = strtolower("ÄRGER");',
+                'assertions' => [
+                    '$accented===' => 'non-empty-lowercase-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'negatedArrayIsListKeepsAnArrayThatMayBeAList' => [
                 'code' => '<?php
                     /** @param array<int, int> $a */
@@ -224,7 +246,7 @@ final class FunctionCallTest extends TestCase
                     $json = encode([1]);
                     $upper = up("x");',
                 'assertions' => [
-                    '$upper===' => 'non-falsy-string',
+                    '$upper===' => "'X'",
                 ],
             ],
             'fullyQualifiedCallOfAFunctionWhoseNameAnotherIsImportedAs' => [
@@ -1915,6 +1937,22 @@ final class FunctionCallTest extends TestCase
                     extract($a);
                     takesInt($foo);',
             ],
+            'possiblyUndefinedVariableAfterExtractCheckedWithIsset' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    /** @param array<string, mixed> $vars */
+                    function f(array $vars): void {
+                        extract($vars);
+                        if (rand(0, 1)) {
+                            $a = 1;
+                        }
+                        if (isset($a)) {
+                            takesInt($a);
+                        }
+                        takesInt($a ?? 0);
+                    }',
+            ],
             'extractSkipExtr' => [
                 'code' => '<?php
                     $a = 1;
@@ -2672,6 +2710,22 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'float|string',
                     '$d' => 'string',
                 ],
+            ],
+            'filterWithUnpackedArguments' => [
+                'code' => '<?php
+                    $input = filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT]);
+                    $input_filter = filter_input(INPUT_GET, "a", ...[FILTER_VALIDATE_INT]);
+                    $var = filter_var(...["1", FILTER_VALIDATE_INT]);
+                    $var_filter = filter_var("1", ...[FILTER_VALIDATE_INT]);
+                    $reached = 1;',
+                'assertions' => [
+                    '$input===' => 'false|mixed|null',
+                    '$input_filter===' => 'false|mixed|null',
+                    '$var===' => 'mixed',
+                    '$var_filter===' => 'mixed',
+                    '$reached===' => '1',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'filterInput' => [
                 'code' => '<?php
@@ -4232,6 +4286,55 @@ final class FunctionCallTest extends TestCase
                     '$a===' => 'float(10.36)',
                 ],
             ],
+            'roundOfAUnionOfFloatLiterals' => [
+                'code' => '<?php
+                    $a = round(rand(0, 1) ? 1.5 : 2.5);
+                ',
+                'assertions' => [
+                    '$a===' => 'float',
+                ],
+            ],
+            'roundIsALiteralOnlyWhenThePrecisionAndModeAreKnown' => [
+                'code' => '<?php
+                    function getInt(): int {
+                        return 2;
+                    }
+
+                    $a = round(1.234, getInt());
+                    $b = round(1.234, rand(0, 1) ? 1 : 2);
+                    $c = round(1.25, 1, PHP_ROUND_HALF_DOWN);
+                    $d = round(1.25, 1);
+                ',
+                'assertions' => [
+                    '$a===' => 'float',
+                    '$b===' => 'float',
+                    '$c===' => 'float(1.2)',
+                    '$d===' => 'float(1.3)',
+                ],
+            ],
+            'randWithAUnionOfIntLiteralsAsMinimum' => [
+                'code' => '<?php
+                    $a = rand(rand(0, 1) ? 5 : 1, 10);
+                ',
+                'assertions' => [
+                    '$a===' => 'int<min, 10>',
+                ],
+            ],
+            'dirnameIsALiteralOnlyWhenTheLevelIsKnown' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getLevel(): int {
+                        return 2;
+                    }
+
+                    $a = dirname("/a/b/c/d", rand(0, 1) ? 1 : 3);
+                    $b = dirname("/a/b/c/d", getLevel());
+                ',
+                'assertions' => [
+                    '$a===' => 'non-falsy-string',
+                    '$b===' => 'non-falsy-string',
+                ],
+            ],
             'allowConstructorAfterEnumExists' => [
                 'code' => '<?php
                     function foo(string $s) : void {
@@ -4377,6 +4480,67 @@ final class FunctionCallTest extends TestCase
                          throw new \Exception("foo");
                     }
                 ',
+            ],
+            'noNeverReturnErrorNativeTypeBeforePhp81' => [
+                'code' => '<?php
+                    function foo(): string {
+                        exit;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'noNeverReturnErrorNativeTypeOverridableMethod' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(): string {
+                            exit;
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'noNeverReturnErrorTraitMethodUsedByFinalClass' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @return string
+                         */
+                        public function foo() {
+                            exit;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    class B {
+                        use T;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'noNeverReturnErrorNativeTraitMethodUsedByFinalClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): string {
+                            exit;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'noInvalidReturnTypeVoidNeverExplicit' => [
                 'code' => '<?php
@@ -4830,6 +4994,142 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['ImplicitToStringCast'],
             ],
+            'arrayWalkWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $values */
+                    function named(array $values): void {
+                        array_walk(callback: static function (string $v): void { echo $v; }, array: $values);
+                        array_walk_recursive(callback: static function (string $v): void { echo $v; }, array: $values);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classAliasWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+                    class_alias(alias: 'FooAlias', class: Foo::class);
+                    function useAlias(): FooAlias {
+                        return new FooAlias();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classExistsWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    if (class_exists(autoload: false, class: MaybeThere::class)) {
+                        new MaybeThere();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'defineWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    define(value: 1, constant_name: 'MY_CONST');
+                    function useConst(): int {
+                        return MY_CONST;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodExistsWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {}
+                    function f(A $a): void {
+                        if (method_exists(method: 'foo', object_or_class: $a)) {
+                            $a->foo();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isANarrowsWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+                    function asFoo(object $o): Foo {
+                        if (is_a(class: Foo::class, object_or_class: $o)) {
+                            return $o;
+                        }
+                        throw new RuntimeException('not a Foo');
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'extractWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function answer(): int {
+                        $vars = ['answer' => 42];
+                        extract(flags: EXTR_OVERWRITE, array: $vars);
+                        return $answer;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayKeyExistsWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int> $a
+                     * @return array{x: int, ...<string, int>}
+                     */
+                    function g(array $a): array {
+                        if (array_key_exists(array: $a, key: 'x')) {
+                            return $a;
+                        }
+                        return ['x' => 0];
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'customAssertionWithNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return non-empty-string */
+                    function f(string $s): string {
+                        if (str_contains(needle: 'a', haystack: $s)) {
+                            return $s;
+                        }
+                        return 'x';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isAWithNamedArgumentsAllowingStrings' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+                    function isFoo(string $name): bool {
+                        return is_a(allow_string: true, class: Foo::class, object_or_class: $name);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -4840,6 +5140,41 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'possiblyFalseArgumentMessageNamesTheFalseValue' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    /** @return string|false */
+                    function maybeString() {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    takesString(maybeString());',
+                'error_message' => 'PossiblyFalseArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - '
+                    . 'Argument 1 of takesString cannot be false, possibly false value provided',
+            ],
+            'falseArgumentMessageNamesTheFalseValue' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    takesString(false);',
+                'error_message' => 'Argument 1 of takesString cannot be false, false value provided to parameter '
+                    . 'with type string',
+            ],
+            'possiblyUndefinedVariableAfterExtractIsMixed' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    /** @param array<string, mixed> $vars */
+                    function f(array $vars): void {
+                        extract($vars);
+                        if (rand(0, 1)) {
+                            $a = 1;
+                        }
+                        takesInt($a);
+                    }',
+                'error_message' => 'MixedArgument',
+            ],
             'negatedArrayIsListOfAList' => [
                 'code' => '<?php
                     function f(): void {
@@ -4849,6 +5184,66 @@ final class FunctionCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'is always list<mixed>, so its negation can never be true',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfADocblockListOverANativeArrayContradictsTheDocblock' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function guardList(array $items): void {
+                        if (!array_is_list($items)) {
+                            throw new InvalidArgumentException("Expected a list.");
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Docblock-defined type list<string> for $items is always list',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfANullableDocblockListOverANativeArrayContradictsTheDocblock' => [
+                'code' => '<?php
+                    /** @param list<string>|null $items */
+                    function nullableList(?array $items): void {
+                        if ($items === null) {
+                            return;
+                        }
+                        if (!array_is_list($items)) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayIsListOfADocblockListInAUnionOverANativeArrayContradictsTheDocblock' => [
+                'code' => '<?php
+                    /** @param list<string>|string $items */
+                    function unionNative(array|string $items): void {
+                        if (is_string($items)) {
+                            return;
+                        }
+                        if (!array_is_list($items)) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayIsListOfADocblockListOverANativeArrayIsRedundantGivenTheDocblock' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function guardList(array $items): void {
+                        if (array_is_list($items)) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedIsArrayOfADocblockListOverANativeArrayContradictsTheSignature' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function guardArray(array $items): void {
+                        if (!is_array($items)) {
+                            throw new InvalidArgumentException("Expected an array.");
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -4895,6 +5290,15 @@ final class FunctionCallTest extends TestCase
                     function f(string $k): void {
                         $l = strtolower($k);
                         if ($l === \'c\') {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'strtoupperOfDocblockLiteralsKeepsFromDocblock' => [
+                'code' => '<?php
+                    /** @param \'a\'|\'b\' $k */
+                    function f(string $k): void {
+                        $u = strtoupper($k);
+                        if ($u === \'C\') {}
                     }',
                 'error_message' => 'DocblockTypeContradiction',
             ],
@@ -6045,6 +6449,56 @@ final class FunctionCallTest extends TestCase
                     $a();',
                 'error_message' => 'PossiblyInvalidFunctionCall',
             ],
+            'assignmentOfVoidOrNeverReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        if (rand(0, 1)) {
+                            exit;
+                        }
+                    }
+
+                    $a = foo();',
+                'error_message' => 'AssignmentToVoid',
+            ],
+            'assignmentOfVoidOrNeverTernary' => [
+                'code' => '<?php
+                    function foo(): void {}
+
+                    /**
+                     * @return never
+                     */
+                    function bar() {
+                        exit;
+                    }
+
+                    $a = rand(0, 1) ? foo() : bar();',
+                'error_message' => 'AssignmentToVoid',
+            ],
+            'voidOrNeverParam' => [
+                'code' => '<?php
+                    /**
+                     * @param void|never $i
+                     */
+                    function foo($i): void {}',
+                'error_message' => 'ParadoxicalCondition',
+            ],
+            'assignmentOfConditionalVoidOrNeverReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return ($ok is true ? void : never)
+                     */
+                    function check(bool $ok) {
+                        if (!$ok) {
+                            exit(1);
+                        }
+                    }
+
+                    $a = check((bool) rand(0, 1));',
+                'error_message' => 'AssignmentToVoid',
+            ],
             'varExportAssignmentToVoid' => [
                 'code' => '<?php
                     $a = var_export(["a"]);',
@@ -6486,7 +6940,7 @@ final class FunctionCallTest extends TestCase
                     function f(array $arr): void {
                         assert(array_is_list($arr));
                     }',
-                'error_message' => 'RedundantCondition',
+                'error_message' => 'RedundantConditionGivenDocblockType',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -6608,6 +7062,50 @@ final class FunctionCallTest extends TestCase
 
                     foo();',
                 'error_message' => 'InvalidReturnType',
+            ],
+            'shouldReturnNeverNotNativeString' => [
+                'code' => '<?php
+                    function finalFunc(): string {
+                        exit;
+                    }',
+                'error_message' => 'InvalidReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'shouldReturnNeverNotNativeStringFinalMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public function foo(): string {
+                            exit;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'shouldReturnNeverNotNativeStringClosure' => [
+                'code' => '<?php
+                    $f = function (): string {
+                        exit;
+                    };',
+                'error_message' => 'InvalidReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'shouldReturnNeverNotNativeStringPrivateTraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        private function foo(): string {
+                            exit;
+                        }
+                    }
+
+                    class A {
+                        use T;
+                    }',
+                'error_message' => 'InvalidReturnType',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'DontAcceptArrayWithShapesNotContained' => [
                 'code' => '<?php
@@ -6909,6 +7407,18 @@ final class FunctionCallTest extends TestCase
                 ',
                 'error_message' => 'RedundantFunctionCall',
                 'error_levels' => ['DeprecatedFunction'],
+            ],
+            'is_a_withNamedArgumentsInAnotherOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+                    function isFoo(string $name): bool {
+                        return is_a(allow_string: false, class: Foo::class, object_or_class: $name);
+                    }
+                    PHP,
+                'error_message' => 'RedundantFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:12 - Call to is_a always return false',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'is_a_withAUnionOfStringsAndNoThirdArg' => [
                 'code' => '<?php
