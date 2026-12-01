@@ -195,59 +195,15 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return Type::getArray();
         }
 
-        $array_arg_atomic_type = null;
-        $array_arg_type = null;
-
-        if ($array_arg_union_type = $statements_source->node_data->getType($array_arg->value)) {
-            // a template stands for its bound, which may overlap an atomic of the union (`array<string, int>|T`)
-            $expanded_arg_type = null;
-
-            foreach ($array_arg_union_type->getAtomicTypes() as $arg_atomic_type) {
-                $arg_type_part = $arg_atomic_type instanceof TTemplateParam
-                    ? $arg_atomic_type->as
-                    : new Union([$arg_atomic_type]);
-
-                $expanded_arg_type = $expanded_arg_type === null
-                    ? $arg_type_part
-                    : Type::combineUnionTypes($expanded_arg_type, $arg_type_part, $statements_source->getCodebase());
-            }
-
-            $arg_types = $expanded_arg_type->getAtomicTypes();
-
-            if (isset($arg_types['array'])) {
-                $array_arg_atomic_type = $arg_types['array'];
-
-                $array_arg_type = ArrayType::infer($array_arg_atomic_type);
-            }
-        }
-
-        $call_arg_count = count($call_args);
-        $unpacks_arrays = array_any(
-            array_slice($call_args, 1),
-            static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack,
+        [$array_arg_atomic_type, $array_arg_type, $call_arg_count, $generic_key_type] = self::getArrayArgType(
+            $statements_source,
+            $array_arg,
+            $call_args,
         );
-
-        if ($unpacks_arrays) {
-            // the arrays are the elements of the unpacked one; there may be only one, whose keys are kept
-            if ($array_arg->unpack || !($array_arg_type->is_list ?? false)) {
-                $array_arg_atomic_type = null;
-            }
-            if ($array_arg->unpack) {
-                $element_types = $array_arg_type?->value->getAtomicTypes() ?? [];
-                $array_arg_type = count($element_types) === 1 ? ArrayType::infer(reset($element_types)) : null;
-            }
-            $call_arg_count = $array_arg_type?->is_list ? 3 : 2;
-        }
-
-        $generic_key_type = $call_arg_count === 2 ? $array_arg_type->key ?? Type::getArrayKey() : Type::getInt();
-        if ($unpacks_arrays) {
-            $generic_key_type = Type::combineUnionTypes($generic_key_type, Type::getInt());
-        }
         $mapping_return_type = null;
         $element_nodes = [];
 
         if ($function_call_arg && $function_call_type) {
-
             // an invokable object maps through its __invoke, unless the arguments are yet to bind its return type
             if ($function_call_type->isSingleAtomic()
                 && ($callback = $function_call_type->getSingleAtomic()) instanceof TNamedObject
@@ -364,6 +320,76 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 self::getElementNodes($statements_source, $event, Type::getMixed()->addParentNodes($element_nodes)),
             )
             ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
+    }
+
+    /**
+     * The type of the first array the call is given, the number of arguments that tells whether array_map() keeps its
+     * keys (2, the callback and one array), and the type of the keys of the array it returns
+     *
+     * @param list<PhpParser\Node\Arg> $call_args
+     * @return array{Atomic|null, ArrayType|null, int, Union}
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getArrayArgType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $array_arg,
+        array $call_args,
+    ): array {
+        $array_arg_atomic_type = null;
+        $array_arg_type = null;
+        $arg_types = [];
+
+        if ($array_arg_union_type = $statements_analyzer->node_data->getType($array_arg->value)) {
+            // a template stands for its bound, which may overlap an atomic of the union (`array<string, int>|T`)
+            $expanded_arg_type = null;
+
+            foreach ($array_arg_union_type->getAtomicTypes() as $arg_atomic_type) {
+                $arg_type_part = $arg_atomic_type instanceof TTemplateParam
+                    ? $arg_atomic_type->as
+                    : new Union([$arg_atomic_type]);
+
+                $expanded_arg_type = $expanded_arg_type === null
+                    ? $arg_type_part
+                    : Type::combineUnionTypes($expanded_arg_type, $arg_type_part, $statements_analyzer->getCodebase());
+            }
+
+            $arg_types = $expanded_arg_type->getAtomicTypes();
+
+            if (isset($arg_types['array'])) {
+                $array_arg_atomic_type = $arg_types['array'];
+
+                $array_arg_type = ArrayType::infer($array_arg_atomic_type);
+            }
+        }
+
+        $call_arg_count = count($call_args);
+
+        if (!array_any(array_slice($call_args, 1), static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return [
+                $array_arg_atomic_type,
+                $array_arg_type,
+                $call_arg_count,
+                $call_arg_count === 2 ? $array_arg_type->key ?? Type::getArrayKey() : Type::getInt(),
+            ];
+        }
+
+        // the arrays are the elements of the unpacked one; there may be only one, whose keys are kept
+        if ($array_arg->unpack) {
+            $element_types = count($arg_types) === 1 ? $array_arg_type?->value->getAtomicTypes() ?? [] : [];
+            $array_arg_type = count($element_types) === 1 ? ArrayType::infer(reset($element_types)) : null;
+            $array_arg_atomic_type = null;
+        }
+
+        if ($array_arg_type?->is_list) {
+            return [$array_arg_atomic_type, $array_arg_type, 3, Type::getInt()];
+        }
+
+        return [
+            null,
+            $array_arg_type,
+            2,
+            Type::combineUnionTypes($array_arg_type->key ?? Type::getArrayKey(), Type::getInt()),
+        ];
     }
 
     /**
@@ -534,43 +560,61 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         FunctionReturnTypeProviderEvent $event,
         ?Union $key_type,
     ): array {
-        $call_args = $event->getCallArgs();
-        $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
-        $array_type = count($call_args) === 2
-            ? $statements_analyzer->node_data->getType($call_args[1]->value)
-            : null;
+        $array_args = array_slice($event->getCallArgs(), 1);
+        // the arguments that may give the only array: an unpacked one may hold none or one
+        $required_args = array_filter($array_args, static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack);
+        if (count($required_args) === 1) {
+            $array_args = $required_args;
+        } elseif ($required_args !== []) {
+            return [];
+        }
 
-        if ($graph === null || $array_type === null || $array_type->parent_nodes === []) {
+        $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
+        if ($graph === null) {
             return [];
         }
 
         $location = new CodeLocation($statements_analyzer, $event->getStmt());
         $fetched_keys_node = DataFlowNode::getForAssignment('array_map keys', $location);
-        $graph->addNode($fetched_keys_node);
-        $keys_node = DataFlowNode::getForAssignment('array_map elements by key', $location);
-        $graph->addNode($keys_node);
+        $array_node = DataFlowNode::getForAssignment('array_map unpacked array', $location);
+        $has_keys = false;
 
-        if ($call_args[1]->unpack) {
-            // the arrays are the elements of the unpacked one, whose keys name parameters
-            $array_node = DataFlowNode::getForAssignment('array_map unpacked array', $location);
-            $graph->addNode($array_node);
-
-            foreach ($array_type->parent_nodes as $parent_node) {
-                $graph->addPath($parent_node, $array_node, 'arrayvalue-fetch');
+        foreach ($array_args as $array_arg) {
+            $array_type = $statements_analyzer->node_data->getType($array_arg->value);
+            if ($array_type === null || $array_type->parent_nodes === []) {
+                continue;
             }
 
-            $array_nodes = [$array_node];
-            $removed_taints = 0;
-        } else {
-            $array_nodes = $array_type->parent_nodes;
+            $has_keys = true;
+            $graph->addNode($fetched_keys_node);
+
+            if ($array_arg->unpack) {
+                // the arrays are the elements of the unpacked one, whose keys name parameters
+                $graph->addNode($array_node);
+
+                foreach ($array_type->parent_nodes as $parent_node) {
+                    $graph->addPath($parent_node, $array_node, 'arrayvalue-fetch');
+                }
+
+                $graph->addPath($array_node, $fetched_keys_node, 'arraykey-fetch');
+
+                continue;
+            }
+
             // what the keys cannot hold, given their type
             $removed_taints = $key_type?->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()) ?? 0;
+
+            foreach ($array_type->parent_nodes as $parent_node) {
+                $graph->addPath($parent_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
+            }
         }
 
-        foreach ($array_nodes as $array_node) {
-            $graph->addPath($array_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
+        if (!$has_keys) {
+            return [];
         }
 
+        $keys_node = DataFlowNode::getForAssignment('array_map elements by key', $location);
+        $graph->addNode($keys_node);
         $graph->addPath($fetched_keys_node, $keys_node, 'arraykey-assignment');
 
         return [$keys_node->id => $keys_node];

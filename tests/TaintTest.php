@@ -3530,6 +3530,21 @@ final class TaintTest extends TestCase
                         echo $key;
                     }',
             ],
+            'arrayMapOfSeveralArraysDropsTheirKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<array<string, string>> */
+                    function arrays(): array { return [[(string) $_GET["a"] => "x"]]; }
+
+                    /** @return array<string, string> */
+                    function map(): array { return [(string) $_GET["a"] => "x"]; }
+
+                    foreach (array_map(fn(string ...$s): string => "y", map(), ["a"]) as $key => $_) {
+                        echo $key;
+                    }
+                    foreach (array_map(fn(string ...$s): string => "y", map(), ["a"], ...arrays()) as $key => $_) {
+                        echo $key;
+                    }',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -11687,6 +11702,29 @@ final class TaintTest extends TestCase
                     function arrays(): array { return [[(string) $_GET["a"] => "x"]]; }
 
                     foreach (array_map(fn(string $s): string => "y", ...arrays()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfAnArrayAndUnpackedArraysKeepsTheTaintsOfItsKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<array<string, string>> */
+                    function arrays(): array { return [[(string) $_GET["a"] => "x"]]; }
+
+                    /** @return array<string, string> */
+                    function map(): array { return [(string) $_GET["a"] => "x"]; }
+
+                    foreach (array_map(fn(string ...$s): string => "y", map(), ...arrays()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfAnUnpackedIterableKeepsTheTaintsOfKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return ArrayIterator<int, array<string, string>>|list<list<string>> */
+                    function either() { return new ArrayIterator([[(string) $_GET["a"] => "x"]]); }
+
+                    foreach (array_map(fn(string ...$s): string => "y", ...either()) as $key => $_) {
                         echo $key;
                     }',
                 'error_message' => 'TaintedHtml',
