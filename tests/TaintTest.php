@@ -2551,6 +2551,24 @@ final class TaintTest extends TestCase
                 shell_exec((string) $files["a"]["name"]); // TaintedShell',
             'terminal' => '<?php
                 shell_exec((string) readline("> ")); // TaintedShell',
+            'closuresOfMethods' => '<?php
+                /** @psalm-taint-specialize */
+                final class Holder {
+                    public function __construct(private string $value) {}
+                    public function get(): string { return $this->value; }
+                    public function __invoke(): string { return $this->value; }
+                }
+                $get = Closure::fromCallable([new Holder((string) $_GET["a"]), "get"]); // TaintedCallable
+                shell_exec($get()); // TaintedShell
+                $invoke = Closure::fromCallable(new Holder((string) $_GET["a"])); // TaintedCallable
+                shell_exec($invoke()); // TaintedShell
+                $safe = Closure::fromCallable([new Holder("a"), "get"]);
+                shell_exec($safe());',
+            'closuresOfSinks' => '<?php
+                /** @return list<string> */
+                function strings(): array { return $_GET["a"]; }
+                $copy = copy(...);
+                $copy(...strings()); // TaintedFile, TaintedFile, TaintedSSRF',
             'terminalCallback' => '<?php
                 function onLine(?string $line): void {
                     shell_exec((string) $line); // TaintedShell
@@ -3132,6 +3150,17 @@ final class TaintTest extends TestCase
                     echo joined(...strings());
                     echo joined(...new ArrayIterator(["safe"]));
                     echo joinedIterable(["safe"]);',
+            ],
+            'closureFromCallableReturnsTheTaintsOfItsOwnCall' => [
+                'code' => '<?php // --taint-analysis
+                    function same(string $s): string { return $s; }
+
+                    $f = Closure::fromCallable("same");
+                    strlen($f((string) $_GET["a"]));
+                    echo $f("safe");
+                    $g = Closure::fromCallable("escapeshellarg");
+                    $h = Closure::fromCallable("intval");
+                    echo $h((string) $_GET["a"]);',
             ],
             'funcGetArgsGivesEachArgumentAtItsPosition' => [
                 'code' => '<?php // --taint-analysis
@@ -10254,6 +10283,111 @@ final class TaintTest extends TestCase
 
                     shell_exec(...strings());',
                 'error_message' => 'TaintedShell',
+            ],
+            'closureFromCallableOfANamedFunctionReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    function same(string $s): string { return $s; }
+
+                    $f = Closure::fromCallable("same");
+                    echo $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureFromCallableOfABuiltinReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    $f = Closure::fromCallable("strtolower");
+                    echo $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureFromCallableOfAMethodReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    final class Same {
+                        public function get(string $s): string { return $s; }
+
+                        public static function of(string $s): string { return $s; }
+
+                        public function __invoke(string $s): string { return $s; }
+                    }
+
+                    $f = Closure::fromCallable([new Same(), "get"]);
+                    echo $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureFromCallableOfAStaticMethodReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    final class Same {
+                        public function get(string $s): string { return $s; }
+
+                        public static function of(string $s): string { return $s; }
+
+                        public function __invoke(string $s): string { return $s; }
+                    }
+
+                    $f = Closure::fromCallable(["Same", "of"]);
+                    echo $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureFromCallableOfAMethodStringReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    final class Same {
+                        public function get(string $s): string { return $s; }
+
+                        public static function of(string $s): string { return $s; }
+
+                        public function __invoke(string $s): string { return $s; }
+                    }
+
+                    $f = Closure::fromCallable("Same::of");
+                    echo $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureFromCallableOfAnInvokableObjectReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    final class Same {
+                        public function get(string $s): string { return $s; }
+
+                        public static function of(string $s): string { return $s; }
+
+                        public function __invoke(string $s): string { return $s; }
+                    }
+
+                    $f = Closure::fromCallable(new Same());
+                    echo $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureFromCallableOfAClosureReturnsItsTaints' => [
+                'code' => '<?php // --taint-analysis
+                    $f = Closure::fromCallable(fn(string $s): string => $s);
+                    echo $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureFromCallableOfABuiltinSource' => [
+                'code' => '<?php // --taint-analysis
+                    $f = Closure::fromCallable("readline");
+                    echo (string) $f();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureFromCallableOfABuiltinSink' => [
+                'code' => '<?php // --taint-analysis
+                    $f = Closure::fromCallable("shell_exec");
+                    $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'firstClassCallableOfABuiltinSink' => [
+                'code' => '<?php // --taint-analysis
+                    $f = shell_exec(...);
+                    $f((string) $_GET["a"]);',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'closureFromCallableOfAClosureWritingByReference' => [
+                'code' => '<?php // --taint-analysis
+                    $value = "a";
+                    $f = Closure::fromCallable(function () use (&$value): void {
+                        $value = (string) $_GET["a"];
+                    });
+                    $f();
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
             ],
             'funcGetArgsGivesAnArgumentWithoutAParameter' => [
                 'code' => '<?php // --taint-analysis

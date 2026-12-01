@@ -556,6 +556,8 @@ final class FunctionCallReturnTypeFetcher
         // function's argument sinks. Re-create those connections generically here.
         $target = self::getCallableTarget($statements_analyzer, $callable_id);
 
+        self::taintBuiltinCallableSinks($statements_analyzer, $graph, $stmt, $callable_id, $target[0] ?? null);
+
         if ($target === null) {
             // a closure: what its body returns (which a return type it declares doesn't hold), from what its
             // parameters are given
@@ -688,6 +690,43 @@ final class FunctionCallReturnTypeFetcher
         );
 
         $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
+    }
+
+    /**
+     * The sinks of the parameters of a builtin no stub declares (see dictionaries/InternalTaintSinkMap.php): the others
+     * are those of the parameters of its storage (see taintCallableParams())
+     */
+    private static function taintBuiltinCallableSinks(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $callable_id,
+        ?FunctionLikeStorage $storage,
+    ): void {
+        if (!InternalCallMapHandler::inCallMap($callable_id)) {
+            return;
+        }
+
+        $params = InternalCallMapHandler::getCallablesFromCallMap($callable_id)[0]->params ?? [];
+
+        foreach ($params as $i => $param) {
+            if ($param->sinks === 0 || ($storage->params[$i] ?? null)?->location !== null) {
+                continue;
+            }
+
+            foreach (self::callableArgIndices($params, $stmt->getArgs(), $i) as $arg_index) {
+                $arg = $stmt->getArgs()[$arg_index]->value;
+                $sink_node = DataFlowNode::getForAssignment(
+                    'call to ' . $callable_id . '#' . ($i + 1),
+                    new CodeLocation($statements_analyzer->getSource(), $arg),
+                )->setTaints($param->sinks);
+                $graph->addSink($sink_node);
+
+                foreach ($statements_analyzer->node_data->getType($arg)->parent_nodes ?? [] as $parent_node) {
+                    $graph->addPath($parent_node, $sink_node, 'arg');
+                }
+            }
+        }
     }
 
     /**
