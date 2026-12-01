@@ -2557,6 +2557,160 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * What a constructed object was given is not all it can hold: a function it is passed to may add anything
+     */
+    #[DataProvider('providerTracksUnusedVariables')]
+    public function testTaintsAddedToAConstructedObject(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $literal = '$f = new Coll(["a" => "b"]); fill($f); $x = $f->get("k"); ';
+        $empty = '$f = new Coll([]); fill($f); $x = $f->get("k"); ';
+        $int = '$f = new Coll(["a" => 1]); fill($f); $x = $f->get("k"); ';
+        $array = '$f = new Coll(["a" => ["b" => "c"]]); fillArray($f); $x = $f->get("k"); ';
+
+        $tainted = [];
+
+        foreach ([
+            'echo $x;',
+            '$y = $x ?? "q"; echo $y;',
+            '$y = $x ?: "q"; echo $y;',
+            '$y = rand(0, 1) ? "q" : $x; echo (string) $y;',
+            'echo "a" . (string) $x;',
+            '$y = "a {$x}"; echo $y;',
+            '$y = trim((string) $x); echo $y;',
+            '$y = strtolower((string) $x); echo $y;',
+            '$y = implode(",", [$x]); echo $y;',
+            '$y = ["q" => $x]; echo (string) $y["q"];',
+            'foreach ([(string) $x => 1] as $k => $_) { echo $k; }',
+            'foreach (array_map(function ($v) { return "q" . $v; }, [$x]) as $v) { echo $v; }',
+            '[$y] = [$x]; echo (string) $y;',
+            'echo (string) same($x);',
+            '$c = function () use ($x) { return $x; }; echo (string) $c();',
+            'foreach ((function () use ($x) { yield $x; })() as $v) { echo (string) $v; }',
+            '$b = new Box($x); $y = $b->get(); echo (string) $y;',
+            'if ($x === null) { return; } $y = $x; echo (string) $y;',
+            'if ($x !== "b") { $y = $x; echo (string) $y; }',
+            'if ($x === "b") { $y = "q"; } else { $y = $x; } echo (string) $y;',
+            'if (is_string($x)) { echo $x; }',
+            'if (!is_int($x)) { $y = $x; echo (string) $y; }',
+            '$y = "q"; foreach ([1, 2] as $_) { echo (string) $y; $y = $x; }',
+            '$y = null; $i = 0; while ($i++ < 2) { $y = $x; } echo (string) $y;',
+            '$t = (string) $_GET["t"]; if ($t === $x) { $z = $t; echo $z; }',
+        ] as $use) {
+            $tainted[] = $literal . $use;
+            $tainted[] = $empty . $use;
+            $tainted[] = $int . $use;
+        }
+
+        $tainted[] = $array . 'echo $x["b"] ?? "q";';
+        $tainted[] = $array . 'foreach ($x ?? [] as $k => $_) { echo $k; }';
+
+        foreach ([
+            '$f = new Coll(["o" => new Box("b")]); fillBox($f); $x = $f->get("o"); if ($x) { echo $x->get(); }',
+            '$f = made(); fill($f); $x = $f->get("k"); echo (string) $x;',
+            'echo (string) filled();',
+            '$f = new Coll(["a" => "b"]); fill($f); foreach ($f->all() as $x) { $y = $x; echo $y; }',
+            '$f = new Coll([]); fill($f); foreach ($f->all() as $x) { $y = $x; echo (string) $y; }',
+            '$f = new Coll([]); fill($f); $x = $f->all(); $x["z"] = "q"; foreach ($x as $v) { echo $v; }',
+            '$f = new Coll(["a" => "b"]); $g = clone $f; fill($g); $x = $g->get("k"); echo (string) $x;',
+            '$f = new Coll(["a" => "b"]); fillObject($f); $x = $f->get("k"); echo (string) $x;',
+            '$f = new Coll(["a" => "b"]); array_map("fill", [$f]); $x = $f->get("k"); echo (string) $x;',
+        ] as $code) {
+            $tainted[] = $code;
+        }
+
+        $safe = [
+            $literal . '$y = (int) $x; echo $y;',
+            $literal . '$y = (bool) $x; echo $y;',
+            $literal . '$y = strlen((string) $x); echo $y;',
+            $literal . 'if ($x === "b") { $y = $x; echo $y; }',
+            $literal . 'if (in_array($x, ["b", "c"], true)) { $y = $x; echo $y; }',
+            $int . 'if (is_int($x)) { $y = $x; echo $y; }',
+            $int . 'if (!is_int($x)) { return; } $y = "n" . $x; echo $y;',
+            $int . '$y = (int) $x * 2; echo $y;',
+            '$f = new Numbers(1); $f->set((int) $_GET["x"]); $x = $f->get(); echo $x;',
+            'number(new Coll(["a" => 1]));',
+        ];
+
+        $functions = [];
+
+        foreach ([...$tainted, ...$safe] as $i => $code) {
+            $functions[] = 'function f' . $i . '(): void { ' . $code . ' }';
+        }
+
+        $lines = $this->getTaintedHtmlLines('<?php ' . implode("\n", $functions) . '
+            /** @template T */
+            final class Coll {
+                /** @var array<string, T> */
+                private array $items;
+                /** @param array<string, T> $items */
+                public function __construct(array $items) { $this->items = $items; }
+                /** @param T $item */
+                public function add(string $key, $item): void { $this->items[$key] = $item; }
+                /** @return T|null */
+                public function get(string $key) { return $this->items[$key] ?? null; }
+                /** @return array<string, T> */
+                public function all(): array { return $this->items; }
+            }
+
+            /** @template T */
+            final class Box {
+                /** @var T */
+                private $value;
+                /** @param T $value */
+                public function __construct($value) { $this->value = $value; }
+                /** @param T $value */
+                public function set($value): void { $this->value = $value; }
+                /** @return T */
+                public function get() { return $this->value; }
+            }
+
+            /** @template T of int */
+            final class Numbers {
+                /** @var T */
+                private $value;
+                /** @param T $value */
+                public function __construct($value) { $this->value = $value; }
+                /** @param T $value */
+                public function set($value): void { $this->value = $value; }
+                /** @return T */
+                public function get() { return $this->value; }
+            }
+
+            function fill(Coll $c): void { $c->add("k", (string) $_GET["x"]); }
+            function fillObject(object $c): void { if ($c instanceof Coll) { $c->add("k", (string) $_GET["x"]); } }
+            function fillArray(Coll $c): void { $c->add("k", ["b" => (string) $_GET["x"], (string) $_GET["x"] => 1]); }
+            function fillBox(Coll $c): void { $b = $c->get("o"); if ($b instanceof Box) { $b->set($_GET["x"]); } }
+            function made() { return new Coll(["a" => "b"]); }
+            function filled() { $f = new Coll(["a" => "b"]); fill($f); return $f->get("k"); }
+            /** @param Coll<int> $c */
+            function number(Coll $c): void { $y = $c->get("k"); echo (string) $y; }
+            /**
+             * @template U
+             * @param U $u
+             * @return U
+             */
+            function same($u) { return $u; }');
+
+        self::assertSame(
+            $tainted,
+            array_map(static fn(int $line): string => [...$tainted, ...$safe][$line - 1] ?? 'line ' . $line, $lines),
+        );
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerTracksUnusedVariables(): array
+    {
+        return ['taint only' => [false], 'tracking unused variables' => [true]];
+    }
+
+    /**
      * Cases resolving without PHP errors, which provider cases don't report
      *
      * @param list<string> $expected_issues
