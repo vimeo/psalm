@@ -3060,6 +3060,62 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'unpackedVariableGivesEachParameterTheElementUnderItsKey' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    function second(string $a, string $b): string {
+                        return $b;
+                    }
+
+                    $named = ["a" => (string) $_GET["a"], "b" => "safe"];
+                    echo second(...$named);
+
+                    $positional = [(string) $_GET["a"], "safe"];
+                    echo second(...$positional);',
+            ],
+            'unpackedElementsAreTakenByTheirParametersOnly' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{string, string} */
+                    function pair(): array { return [(string) $_GET["a"], "safe"]; }
+
+                    /** @return array{a: string, b: string} */
+                    function named(): array { return ["a" => (string) $_GET["a"], "b" => "safe"]; }
+
+                    /** @psalm-taint-specialize */
+                    function first(string $a, string $b): string { return $a; }
+
+                    /** @psalm-taint-specialize */
+                    function second(string $a, string $b): string { return $b; }
+
+                    echo second(...pair());
+                    echo second(...named());
+                    echo first("safe", ...pair());
+                    $pair = pair();
+                    echo second(...$pair);
+                    echo second(...$pair);
+                    $positional = [(string) $_GET["a"], "safe"];
+                    echo second(...$positional);
+                    echo second(...$positional);',
+            ],
+            'unpackedSafeIterablesAreNotTainted' => [
+                'code' => '<?php // --taint-analysis
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    /** @return Generator<int, string> */
+                    function strings(): Generator { yield "safe"; }
+
+                    /** @param iterable<string> $strings */
+                    function joinedIterable(iterable $strings): string { return joined(...$strings); }
+
+                    echo joined(...strings());
+                    echo joined(...new ArrayIterator(["safe"]));
+                    echo joinedIterable(["safe"]);',
+            ],
+            'unpackedArrayOfSafeListsIsNotTainted' => [
+                'code' => '<?php
+                    $lists = [["a"], ["b"]];
+                    echo implode("", array_merge(...$lists));',
+            ],
             'noTaintOfStrvalAndImplodeOfObjectsWhoseToStringEscapesTheirProperty' => [
                 'code' => '<?php // --taint-analysis
                     final class Tag {
@@ -7506,7 +7562,7 @@ final class TaintTest extends TestCase
                     }',
             ],
             'taintPropertyPassingObjectWithDifferentValue' => [
-                'code' => '<?phps
+                'code' => '<?php
                     /** @psalm-immutable */
                     class User {
                         public string $id;
@@ -9845,6 +9901,278 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'unpackedListOfTaintedListsTaintsWhatTheCallReturns' => [
+                'code' => '<?php
+                    /**
+                     * @return list<list<string>>
+                     * @psalm-taint-source input
+                     */
+                    function lists(): array {
+                        return [];
+                    }
+
+                    echo implode("", array_merge(...lists()));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedVariableIsStillTaintedInALaterCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    $strings = strings();
+                    strlen(joined(...$strings));
+                    echo joined(...$strings);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedVariableOfKnownShapeIsStillTaintedInALaterCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{string, string} */
+                    function pair(): array { return [(string) $_GET["a"], "safe"]; }
+
+                    /** @psalm-taint-specialize */
+                    function first(string $a, string $b): string { return $a; }
+
+                    /** @psalm-taint-specialize */
+                    function second(string $a, string $b): string { return $b; }
+
+                    $pair = pair();
+                    strlen(second(...$pair));
+                    echo first(...$pair);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedElementOfKnownShapeIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{string, string} */
+                    function pair(): array { return [(string) $_GET["a"], "safe"]; }
+
+                    /** @psalm-taint-specialize */
+                    function first(string $a, string $b): string { return $a; }
+
+                    /** @psalm-taint-specialize */
+                    function second(string $a, string $b): string { return $b; }
+
+                    echo first(...pair());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedElementOfANamedParameterIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{a: string, b: string} */
+                    function named(): array { return ["a" => "safe", "b" => (string) $_GET["a"]]; }
+
+                    /** @psalm-taint-specialize */
+                    function first(string $a, string $b): string { return $a; }
+
+                    /** @psalm-taint-specialize */
+                    function second(string $a, string $b): string { return $b; }
+
+                    echo second(...named());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedListAfterAnArgumentIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    /** @psalm-taint-specialize */
+                    function first(string $a, string $b): string { return $a; }
+
+                    /** @psalm-taint-specialize */
+                    function second(string $a, string $b): string { return $b; }
+
+                    echo second("safe", ...strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedListWithAKnownElementIsTaintedInAVariadicParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    $strings = strings();
+                    $strings[0] = trim("safe");
+                    echo joined(...$strings);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedListOfATemplateIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    /**
+                     * @template T as list<string>
+                     * @param T $strings
+                     */
+                    function joinedOf(array $strings): string { return joined(...$strings); }
+
+                    echo joinedOf(strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedIterableIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    /** @param iterable<string> $strings */
+                    function joinedIterable(iterable $strings): string { return joined(...$strings); }
+
+                    echo joinedIterable(strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedArrayIteratorIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    echo joined(...new ArrayIterator([(string) $_GET["a"]]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedIteratorAggregateIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    /** @implements IteratorAggregate<int, string> */
+                    final class Strings implements IteratorAggregate {
+                        public function __construct(private string $string) {}
+
+                        /** @return Generator<int, string> */
+                        public function getIterator(): Generator { yield $this->string; }
+                    }
+
+                    echo joined(...new Strings((string) $_GET["a"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedArrayOrIteratorIsTainted' => [
+                'code' => '<?php // --taint-analysis
+                    function joined(string ...$parts): string { return implode("", $parts); }
+
+                    /** @return Generator<int, string> */
+                    function strings(): Generator { yield (string) $_GET["a"]; }
+
+                    /** @param list<string>|Generator<int, string> $strings */
+                    function joinedOf(array|Generator $strings): string { return joined(...$strings); }
+
+                    echo joinedOf(strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedListTaintsABuiltin' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    echo sprintf("%s", ...strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedListTaintsAConstructor' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    final class Named {
+                        public function __construct(public string $name) {}
+                    }
+
+                    echo (new Named(...strings()))->name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedListTaintsAClosure' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    $first = fn(string ...$strings): string => $strings[0];
+                    echo $first(...strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedListTaintsAnOverride' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{string, string} */
+                    function pair(): array { return [(string) $_GET["a"], "safe"]; }
+
+                    abstract class Shower {
+                        abstract public function show(string ...$strings): void;
+                    }
+
+                    final class EchoShower extends Shower {
+                        public function show(string ...$strings): void { echo $strings[0]; }
+                    }
+
+                    function show(Shower $shower): void { $shower->show(...pair()); }
+
+                    show(new EchoShower());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedElementIsASink' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return $_GET["a"]; }
+
+                    shell_exec(...strings());',
+                'error_message' => 'TaintedShell',
+            ],
+            'unpackedTaintedListTaintsAVariadicParameter' => [
+                'code' => '<?php
+                    function joined(string ...$parts): string {
+                        return implode("", $parts);
+                    }
+
+                    /** @var list<string> */
+                    $parts = $_GET["parts"];
+                    echo joined(...$parts);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedTaintedShapeTaintsTheParameters' => [
+                'code' => '<?php
+                    /**
+                     * @return array{a: string, b: string}
+                     * @psalm-taint-source input
+                     */
+                    function shape(): array {
+                        return ["a" => "", "b" => ""];
+                    }
+
+                    function show(string $a, string $b): void {
+                        echo $b;
+                    }
+
+                    show(...shape());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedTaintedTraversableTaintsTheParameters' => [
+                'code' => '<?php
+                    /**
+                     * @return Traversable<int, list<string>>
+                     * @psalm-taint-source input
+                     */
+                    function lists(): Traversable {
+                        return new ArrayIterator([]);
+                    }
+
+                    /** @var list<string> $merged */
+                    $merged = array_merge(...lists());
+                    echo implode("", $merged);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unpackedGeneratorTaintsTheParameters' => [
+                'code' => '<?php
+                    /** @return Generator<int, string> */
+                    function strings(): Generator {
+                        yield (string) $_GET["a"];
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function second(string $a, string $b): string {
+                        return $b;
+                    }
+
+                    echo second("safe", ...strings());',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedSsrfCutOutOfAUrlAfterAnEscapeOfAllTaintsButSsrf' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-escape ~ssrf */
