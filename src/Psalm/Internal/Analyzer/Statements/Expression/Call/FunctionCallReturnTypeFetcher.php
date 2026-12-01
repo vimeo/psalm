@@ -1189,6 +1189,14 @@ final class FunctionCallReturnTypeFetcher
             }
         }
 
+        FuncGetArgsTaints::taintArguments(
+            $statements_analyzer,
+            $callable_id,
+            $storage,
+            $args,
+            $specialization_location,
+        );
+
         // the callables passed, which the body may call (see taintCallableParamCall())
         foreach ($storage->params as $i => $_) {
             foreach (self::callableArgIndices($storage->params, $args, $i) as $arg_index) {
@@ -1576,6 +1584,13 @@ final class FunctionCallReturnTypeFetcher
         Context $context,
     ): void {
         $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
+        $stmt_type = FuncGetArgsTaints::taintResult(
+            $statements_analyzer,
+            $stmt,
+            $function_id,
+            $context,
+            $stmt_type,
+        );
 
         self::taintTerminalCallback($statements_analyzer, $stmt, $function_id, $context);
 
