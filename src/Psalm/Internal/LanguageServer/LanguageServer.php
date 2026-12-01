@@ -592,14 +592,6 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
-     * Queue Closed File Analysis
-     */
-    public function queueClosedFileAnalysis(string $file_path, string $uri): void
-    {
-        $this->doVersionedAnalysis([$file_path => $uri]);
-    }
-
-    /**
      * Queue Saved File Analysis
      */
     public function queueSaveFileAnalysis(string $file_path, string $uri): void

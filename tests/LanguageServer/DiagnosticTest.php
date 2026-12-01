@@ -10,6 +10,7 @@ use Amp\DeferredFuture;
 use Amp\TimeoutCancellation;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\DiagnosticSeverity;
+use LanguageServerProtocol\FileChangeType;
 use LanguageServerProtocol\MessageType;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -524,6 +525,48 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClosedFileChanges(): iterable
+    {
+        $with_method = "\nclass A { public function m(): void {} }";
+        yield 'removed method' => [$with_method, "\nclass A {}", ['UndefinedMethod']];
+        yield 'added method' => ["\nclass A {}", $with_method, []];
+    }
+
+    /**
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerClosedFileChanges')]
+    public function testAChangeOfAClosedFileReanalyzesTheOpenFiles(
+        string $buffer,
+        string $disk,
+        array $expected_issue_types,
+    ): void {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, $buffer),
+            $this->didOpen('b.php', 1, "\nclass B extends A { public function f(): void { \$this->m(); } }"),
+            $this->didClose('a.php'),
+            $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED),
+        ], 5, null, $times, issue_types: $issue_types, disk: ['a.php' => $disk]);
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
+    }
+
+    public function testADeletedFileReanalyzesTheOpenFiles(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+            $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
+        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"]);
+
+        $this->assertSame([['b.php', 1], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
+    }
+
+    /**
      * @return iterable<string, array{string, array{line: int, character: int}, string}>
      * @psalm-pure
      */
@@ -606,6 +649,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @param-out list<float> $times the hrtime() of each publication, in seconds
      * @param-out array<int, mixed> $responses the result of each request, by id
      * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
+     * @param array<string, string> $disk the code that follows `echo 0;` in each file on disk
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -615,13 +659,14 @@ final class DiagnosticTest extends AsyncTestCase
         ?array &$times = null,
         ?array &$responses = null,
         ?array &$issue_types = null,
+        array $disk = [],
     ): array {
         $times = [];
         $responses = [];
         $issue_types = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
-            $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;");
+            $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;" . ($disk[$file_name] ?? ''));
         }
 
         if ($clientConfiguration === null) {
@@ -763,6 +808,18 @@ final class DiagnosticTest extends AsyncTestCase
                 'textDocument' => ['uri' => self::fileUri($file_name)],
                 'text' => "<?php\necho $version;$text",
             ],
+        ];
+    }
+
+    /**
+     * @param FileChangeType::* $type
+     * @return array<string, mixed>
+     */
+    private function didChangeWatchedFile(string $file_name, int $type): array
+    {
+        return [
+            'method' => 'workspace/didChangeWatchedFiles',
+            'params' => ['changes' => [['uri' => self::fileUri($file_name), 'type' => $type]]],
         ];
     }
 
