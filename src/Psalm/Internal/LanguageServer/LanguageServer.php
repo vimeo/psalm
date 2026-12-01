@@ -467,7 +467,7 @@ final class LanguageServer extends Dispatcher
          * The server provides document symbol support.
          * Support "Find all symbols"
          */
-        $serverCapabilities->documentSymbolProvider = false;
+        $serverCapabilities->documentSymbolProvider = true;
         /**
          * The server provides workspace symbol support.
          * Support "Find all symbols in workspace"

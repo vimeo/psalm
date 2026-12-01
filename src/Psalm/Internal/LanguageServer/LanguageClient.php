@@ -180,6 +180,10 @@ final class LanguageClient
             $this->clientConfiguration->provideSignatureHelp = (bool) $array['provideSignatureHelp'];
         }
 
+        if (isset($array['provideDocumentSymbols'])) {
+            $this->clientConfiguration->provideDocumentSymbols = (bool) $array['provideDocumentSymbols'];
+        }
+
         if (isset($array['provideCodeActions'])) {
             $this->clientConfiguration->provideCodeActions = (bool) $array['provideCodeActions'];
         }
