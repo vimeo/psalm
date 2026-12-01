@@ -31,8 +31,10 @@ use function array_key_exists;
 use function array_slice;
 use function assert;
 use function count;
+use function ctype_digit;
 use function define;
 use function dirname;
+use function explode;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
@@ -790,7 +792,10 @@ final class CliUtils
                     $config = Config::getConfigForPath($current_dir, $current_dir);
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
-                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])) {
+                        // compact is also the default format under an AI agent, which needs the hint as much
+                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])
+                            || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
+                        ) {
                             fwrite(
                                 STDERR,
                                 'Could not locate a config XML file in path ' . $current_dir
@@ -914,22 +919,25 @@ final class CliUtils
         }
     }
 
+    /**
+     * Sets the PHP version that the cache hash is computed with: call it before the cache providers are built
+     */
+    public static function initCachePhpVersion(array $options, Config $config): void
+    {
+        $version = self::getPhpVersion($options, $config)[0] ?? null;
+
+        if ($version !== null) {
+            $parts = explode('.', $version);
+
+            if (isset($parts[1]) && ctype_digit($parts[0]) && ctype_digit($parts[1])) {
+                $config->analysis_php_version = (int) $parts[0] . '.' . (int) $parts[1];
+            }
+        }
+    }
+
     public static function initPhpVersion(array $options, Config $config, ProjectAnalyzer $project_analyzer): void
     {
-        $source = null;
-
-        if (isset($options['php-version'])) {
-            if (!is_string($options['php-version'])) {
-                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
-                exit(1);
-            }
-            $version = $options['php-version'];
-            $source = 'cli';
-        } elseif ($version = $config->getPhpVersionFromConfig()) {
-            $source = 'config';
-        } elseif ($version = $config->getPHPVersionFromComposerJson()) {
-            $source = 'composer';
-        }
+        [$version, $source] = self::getPhpVersion($options, $config) ?? [null, null];
 
         if ($version !== null && $source !== null) {
             try {
@@ -945,6 +953,33 @@ final class CliUtils
     }
 
     /**
+     * The PHP version of the `--php-version` option, else of the config file, else of composer.json
+     *
+     * @return array{string, 'cli'|'config'|'composer'}|null
+     */
+    private static function getPhpVersion(array $options, Config $config): ?array
+    {
+        if (isset($options['php-version'])) {
+            if (!is_string($options['php-version'])) {
+                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
+                exit(1);
+            }
+
+            return [$options['php-version'], 'cli'];
+        }
+
+        if ($version = $config->getPhpVersionFromConfig()) {
+            return [$version, 'config'];
+        }
+
+        if ($version = $config->getPHPVersionFromComposerJson()) {
+            return [$version, 'composer'];
+        }
+
+        return null;
+    }
+
+    /**
      * The progress of the commands that alter code: psalter and psalm-refactor
      */
     public static function getAlterProgress(array $options, bool $in_ci): Progress
@@ -953,9 +988,7 @@ final class CliUtils
             return new DebugProgress();
         }
 
-        // CI takes precedence over AI detection: persistent CI logs still want
-        // per-phase breadcrumbs for humans reviewing the build.
-        if (isset($options['no-progress']) || (!$in_ci && self::runningUnderAiAgent())) {
+        if (self::progressIsSuppressed($options)) {
             return new VoidProgress();
         }
 
@@ -966,6 +999,21 @@ final class CliUtils
         }
 
         return new DefaultProgress();
+    }
+
+    /**
+     * Whether the progress indicator is replaced by silence: `--no-progress`, or an AI agent
+     * driving the shell unless `--long-progress` asks for the breadcrumbs.
+     *
+     * An agent marker wins over CI: some harnesses (Cursor, others) set `CI` for the commands
+     * an agent runs, and an agent has no use for a log of phase transitions.
+     *
+     * @param array<array-key, mixed> $options parsed command line options
+     */
+    public static function progressIsSuppressed(array $options): bool
+    {
+        return isset($options['no-progress'])
+            || (!isset($options['long-progress']) && self::runningUnderAiAgent());
     }
 
     public static function runningInCI(): bool
@@ -992,6 +1040,8 @@ final class CliUtils
      * variable on its own is too generic to trust (it collides with shell
      * rc files and unrelated tooling), so we only match it when paired
      * with a known agent name.
+     *
+     * @psalm-capabilities read-globals|io
      */
     public static function runningUnderAiAgent(): bool
     {
@@ -1038,6 +1088,9 @@ final class CliUtils
         return false;
     }
 
+    /**
+     * @psalm-capabilities read-globals
+     */
     private static function envVarLooksTruthy(string $name): bool
     {
         $value = getenv($name);

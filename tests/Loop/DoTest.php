@@ -30,6 +30,20 @@ final class DoTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableAssignedBeforeEveryBreakOfADoWhileInsideALoopIsDefinedAfterIt' => [
+                'code' => '<?php
+                    function pick(): void {
+                        foreach ([1, 2] as $_) {
+                            do {
+                                $picked = rand(0, 5);
+                                if ($picked > 2) {
+                                    break;
+                                }
+                            } while (rand(0, 1));
+                            /** @psalm-check-type-exact $picked = int<0, 5> */;
+                        }
+                    }',
+            ],
             'doWhileConditionOnAnOffsetOfAMixedVariableDoesNotHoldAfterTheLoop' => [
                 'code' => '<?php
                     function f(mixed $m): void {
@@ -91,7 +105,7 @@ final class DoTest extends TestCase
                         do {
                             echo "a";
                         } while (($r += rand(1, 3)) < 100);
-                        /** @psalm-check-type-exact $i = int<1, max> */;
+                        /** @psalm-check-type-exact $i = int<100, 102> */;
                     }
                     PHP,
             ],
@@ -1281,6 +1295,39 @@ final class DoTest extends TestCase
             } while (rand(0, 1));
         }
         PHP;
+
+    public function testAVariableDefinedOnlyAtABreakKeepsItsType(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $i): void {
+                    do {
+                        if ($i === 5) {
+                            $found = "a";
+                            break;
+                        }
+                        $i--;
+                    } while ($i > 0);
+                    /** @psalm-check-type-exact $found? = "a" */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     public function testDoWhileFirstIterationIssuesAreDefinite(): void
     {

@@ -111,6 +111,76 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'inheritedConstructorPassesItsTemplatedParamToAMethodOfThis' => [
+                'code' => '<?php
+                    /** @template TOptions as array<string, mixed> */
+                    abstract class Provider {
+                        protected stdClass $client;
+
+                        /** @param TOptions $options */
+                        public function __construct(array $options, stdClass $client) {
+                            $this->client = $client;
+                            $this->setOptions($options);
+                        }
+
+                        /** @param TOptions $options */
+                        public function setOptions(array $options): void {}
+                    }
+
+                    /** @extends Provider<array{timeout?: int}> */
+                    final class HttpProvider extends Provider {
+                        private int $retries = 1;
+
+                        public function getRetries(): int {
+                            return $this->retries;
+                        }
+                    }',
+            ],
+            'nonTemplatedParentMethodsImplementAnInterfaceOfTheChild' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    /**
+                     * @template T of Entity
+                     */
+                    interface EntityDao {
+                        /**
+                         * @return T|null
+                         */
+                        public function selectById(int $yId);
+
+                        /**
+                         * @param T $yObj
+                         * @return T
+                         */
+                        public function insert($yObj);
+                    }
+
+                    final class Car implements Entity {}
+
+                    class GeneratedCarDao {
+                        /**
+                         * @return Car
+                         */
+                        public function selectById(int $yId) {
+                            return new Car();
+                        }
+
+                        /**
+                         * @param Car $yObj
+                         * @return Car
+                         */
+                        public function insert($yObj) {
+                            return $yObj;
+                        }
+                    }
+
+                    /**
+                     * @implements EntityDao<Car>
+                     */
+                    final class CarDao extends GeneratedCarDao implements EntityDao {
+                    }',
+            ],
             'traitMethodImplementingATemplatedInterfaceMethodTakesTheBoundType' => [
                 'code' => '<?php
                     /** @template T */
@@ -618,6 +688,8 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => [
                     '$items===' => 'list<int>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'inheritedDocblockReturnTypeResolvesThroughSubclassTemplates' => [
                 'code' => '<?php
@@ -655,6 +727,8 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => [
                     '$list===' => 'list<string>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'inheritedDocblockReturnTypeResolvesSwappedTemplates' => [
                 'code' => '<?php
@@ -695,6 +769,8 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => [
                     '$pair===' => 'list{int, string}',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'newResolvesATemplateNotGivenToTheParentToItsBound' => [
                 'code' => '<?php
@@ -715,6 +791,9 @@ final class ClassTemplateExtendsTest extends TestCase
                     function make(): Table {
                         return new Table([1]);
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'interface' => [
                 'code' => '<?php
@@ -6419,6 +6498,95 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'untypedOverrideBindsTheConditionalOfTheParentByTheDefaultOfAParamNotPassed' => [
+                'code' => '<?php
+                    interface AccessResult {}
+
+                    interface Accessible {
+                        /**
+                         * @param string $operation
+                         * @param bool $return_as_object
+                         * @return ($return_as_object is true ? AccessResult : bool)
+                         */
+                        public function access($operation, $return_as_object = false);
+                    }
+
+                    abstract class EntityBase implements Accessible {
+                        /**
+                         * {@inheritdoc}
+                         */
+                        #[Override]
+                        public function access($operation, $return_as_object = false) {
+                            return $return_as_object ? new class implements AccessResult {} : true;
+                        }
+                    }
+
+                    final class Menu extends EntityBase {}
+
+                    function check(Menu $menu, bool $as_object): void {
+                        $default = $menu->access("edit");
+                        $object = $menu->access("edit", true);
+                        $either = $menu->access("edit", $as_object);
+                        /** @psalm-check-type-exact $default = bool */
+                        /** @psalm-check-type-exact $object = AccessResult */
+                        /** @psalm-check-type-exact $either = AccessResult|bool */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'untypedOverrideBindsTheTemplateDefaultOfItsDocumentingMethod' => [
+                'code' => '<?php
+                    class P {
+                        /**
+                         * @template T = string
+                         * @param list<T> $a
+                         * @return T
+                         */
+                        public function f(array $a = []) {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class C extends P {
+                        #[Override]
+                        public function f(array $a = []) {
+                            throw new Exception();
+                        }
+                    }
+
+                    $x = (new C())->f();
+                    /** @psalm-check-type-exact $x = string */
+                    $y = (new C())->f([5]);
+                    /** @psalm-check-type-exact $y = 5 */',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'untypedOverrideBindsTheTemplateOfAByReferenceParamOfTheParent' => [
+                'code' => '<?php
+                    interface Accessor {
+                        /**
+                         * @template T of object|mixed[]
+                         * @param T $objectOrArray
+                         */
+                        public function setValue(object|array &$objectOrArray, string $path, mixed $value): void;
+                    }
+
+                    final class PropertyAccessor implements Accessor {
+                        #[Override]
+                        public function setValue(object|array &$objectOrArray, string $path, mixed $value): void {}
+                    }
+
+                    /** @param array<string, mixed> $data */
+                    function write(array $data, PropertyAccessor $accessor): void {
+                        $accessor->setValue($data, "x", 1);
+                        /** @psalm-check-type-exact $data = array<string, mixed> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'untypedOverrideBindsTheMethodTemplateOfTheParentParamDocblock' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -8534,6 +8702,8 @@ final class ClassTemplateExtendsTest extends TestCase
                         takesBox($composed->value);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:34 - Argument 1 of takesBox expects Box<object>, but Box<stdClass> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'nonGenericChildBindsItsGenericParentToTheTypeItExtendsOnItsCallables' => [
                 'code' => '<?php

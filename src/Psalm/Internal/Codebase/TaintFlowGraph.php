@@ -63,6 +63,7 @@ use function ksort;
 use function min;
 use function pack;
 use function spl_object_id;
+use function str_starts_with;
 use function strcmp;
 use function strlen;
 use function strpos;
@@ -518,6 +519,8 @@ final class TaintFlowGraph extends DataFlowGraph
         string $path_type,
         int $added_taints = 0,
         int $removed_taints = 0,
+        int $position_removed_taints = 0,
+        int $restored_taints = 0,
     ): void {
         if ($removed_taints === TaintKind::ALL
             || $to->id === DataFlowNode::getForVariableUse()->id
@@ -526,7 +529,15 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        parent::addPath($from, $to, $path_type, $added_taints, $removed_taints);
+        parent::addPath(
+            $from,
+            $to,
+            $path_type,
+            $added_taints,
+            $removed_taints,
+            $position_removed_taints,
+            $restored_taints,
+        );
     }
 
     /**
@@ -536,7 +547,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * a path again to replace it, e.g. with the taints a call escapes: see addPath().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
-     * either adds. Two paths of different types aren't: they handle open assignments differently (see
+     * either adds or gives back. Two paths of different types aren't: they handle open assignments differently (see
      * shouldIgnoreFetch()). The one of the first type stays, and the other goes through a node of its own.
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -557,6 +568,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 min($existing->length, $path->length),
                 ($existing->added_taints & ~$existing->removed_taints) | ($path->added_taints & ~$path->removed_taints),
                 $existing->removed_taints & $path->removed_taints,
+                $existing->restored_taints | $path->restored_taints,
             );
 
             return;
@@ -962,7 +974,13 @@ final class TaintFlowGraph extends DataFlowGraph
                 if ($path_index === null) {
                     $path_index = count($path_indexes);
                     $path_indexes[spl_object_id($path)] = $path_index;
-                    $paths[] = [$path->type, $path->length, $path->added_taints, $path->removed_taints];
+                    $paths[] = [
+                        $path->type,
+                        $path->length,
+                        $path->added_taints,
+                        $path->removed_taints,
+                        $path->restored_taints,
+                    ];
                 }
 
                 $ints[] = $path_index;
@@ -1030,7 +1048,7 @@ final class TaintFlowGraph extends DataFlowGraph
      *     sources: array{string, list<string|DataFlowNode|null>},
      *     sinks: array{string, list<string|DataFlowNode|null>},
      *     edges: string,
-     *     paths: list<array{string, int, int, int}>,
+     *     paths: list<array{string, int, int, int, int}>,
      *     strings: list<string>,
      *     file_paths: list<string>,
      *     file_names: list<string>,
@@ -1055,8 +1073,8 @@ final class TaintFlowGraph extends DataFlowGraph
         unset($nodes);
 
         $paths = [];
-        foreach ($data['paths'] as [$type, $length, $added_taints, $removed_taints]) {
-            $paths[] = $this->getPath($type, $length, $added_taints, $removed_taints);
+        foreach ($data['paths'] as [$type, $length, $added_taints, $removed_taints, $restored_taints]) {
+            $paths[] = $this->getPath($type, $length, $added_taints, $removed_taints, $restored_taints);
         }
 
         $forward_edges = [];
@@ -1378,6 +1396,8 @@ final class TaintFlowGraph extends DataFlowGraph
         // the graphs of the forked workers are merged in any order: keep the edges added the same
         ksort($this->generator_sends);
 
+        $reaching = $this->getNodesReachingGeneratorSentNodes($reverse);
+
         foreach ($this->generator_sends as $send_id => $generator_ids) {
             ksort($generator_ids);
 
@@ -1390,6 +1410,10 @@ final class TaintFlowGraph extends DataFlowGraph
             $searched = [];
 
             foreach ($generator_ids as $generator_id => $_) {
+                if (!isset($reaching[$generator_id])) {
+                    continue;
+                }
+
                 $queue[] = [$generator_id, []];
                 $visited[$generator_id . "\0"] = true;
             }
@@ -1421,6 +1445,11 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
 
                 foreach ($reverse[$id] ?? [] as $from_id => $_) {
+                    // a specialization linked during the walk isn't in $reaching
+                    if (!isset($reaching[$from_id]) && !isset($reaching[self::splitSpecializedId($from_id)[0]])) {
+                        continue;
+                    }
+
                     $from_calls = $calls;
 
                     if ($specialization_key !== null && $from_id === $unspecialized_id) {
@@ -1431,17 +1460,17 @@ final class TaintFlowGraph extends DataFlowGraph
                             // too deep (recursion): any call matches
                             $from_calls = [];
                         }
-                    } else {
-                        [$from_unspecialized_id, $from_specialization_key] = self::splitSpecializedId($from_id);
+                    } elseif ($specialization_key === null
+                        && str_starts_with($from_id, $id . self::SPECIALIZATION_SEPARATOR)
+                    ) {
+                        // out of a body through the arguments of a call: the one entered, if any
+                        $from_specialization_key = substr($from_id, strlen($id . self::SPECIALIZATION_SEPARATOR));
 
-                        if ($from_unspecialized_id === $id) {
-                            // out of a body through the arguments of a call: the one entered, if any
-                            if ($from_calls && end($from_calls) !== $from_specialization_key) {
-                                continue;
-                            }
-
-                            array_pop($from_calls);
+                        if ($from_calls && end($from_calls) !== $from_specialization_key) {
+                            continue;
                         }
+
+                        array_pop($from_calls);
                     }
 
                     $state_key = $from_id . "\0" . implode("\0", $from_calls);
@@ -1464,6 +1493,56 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+    }
+
+    /**
+     * The nodes linkGeneratorSends() can reach a generator sent node from, walking $reverse: the ones reached from
+     * the sent nodes the other way. Its walk from any other node finds nothing, so it skips them.
+     *
+     * The links it adds during the walk go from the node sent to a generator into the node of what the generator
+     * receives, or into a specialization of it, so a node that reaches what a generator receives may reach a sent
+     * node later: those count from the start.
+     *
+     * @param array<string, array<string, true>> $reverse see getReverseEdges()
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    private function getNodesReachingGeneratorSentNodes(array $reverse): array
+    {
+        $reaching = [];
+        $queue = [];
+
+        foreach ($this->generator_sent_nodes as $id => $received_node) {
+            foreach ([$id, $received_node->id] as $start_id) {
+                if (!isset($reaching[$start_id])) {
+                    $reaching[$start_id] = true;
+                    $queue[] = $start_id;
+                }
+            }
+        }
+
+        while ($queue) {
+            $id = array_pop($queue);
+            $targets = $this->forward_edges[$id] ?? [];
+
+            // the specialization links go both ways in $reverse
+            foreach ($reverse[$id] ?? [] as $linked_id => $_) {
+                if (str_starts_with($linked_id, $id . self::SPECIALIZATION_SEPARATOR)
+                    || str_starts_with($id, $linked_id . self::SPECIALIZATION_SEPARATOR)
+                ) {
+                    $targets[$linked_id] = true;
+                }
+            }
+
+            foreach ($targets as $to_id => $_) {
+                if (!isset($reaching[$to_id])) {
+                    $reaching[$to_id] = true;
+                    $queue[] = $to_id;
+                }
+            }
+        }
+
+        return $reaching;
     }
 
     /**
