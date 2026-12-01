@@ -122,6 +122,9 @@ final class HandedObjectAnalyzer
                 || self::passesHarmlessCallables($statements_analyzer, $storage, $args));
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function callableLeavesArguments(Union $callable_type): bool
     {
         return self::areHarmlessCallables($callable_type)
@@ -133,7 +136,7 @@ final class HandedObjectAnalyzer
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function areHarmlessCallables(Union $type): bool
     {
@@ -148,6 +151,7 @@ final class HandedObjectAnalyzer
      * Whether each argument that a purity template may be inferred from is a callable whose purity is known
      *
      * @param list<Arg> $args
+     * @psalm-capabilities read-props
      */
     private static function passesHarmlessCallables(
         StatementsAnalyzer $statements_analyzer,
@@ -196,7 +200,7 @@ final class HandedObjectAnalyzer
     /**
      * Only scalars and arrays of them: not even a closure or an iterator, which may hold an object
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function holdsNoObject(Union $type): bool
     {
@@ -246,9 +250,6 @@ final class HandedObjectAnalyzer
         return (new NodeFinder())->findFirst($stmts, self::capturesVariables(...)) !== null;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     private static function capturesVariables(Node $node): bool
     {
         if ($node instanceof Closure) {

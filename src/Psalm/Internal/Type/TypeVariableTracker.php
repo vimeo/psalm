@@ -367,7 +367,11 @@ final class TypeVariableTracker
 
             self::reconcileLowerBoundsWithUpperBounds(
                 $codebase,
-                [...$bounds->lower_bounds, ...$nested_lower_bounds[$name] ?? []],
+                // what an object handed over may hold is no value given to it
+                array_values(array_filter(
+                    [...$bounds->lower_bounds, ...$nested_lower_bounds[$name] ?? []],
+                    static fn(TemplateBound $bound): bool => !$bound->from_handed_object,
+                )),
                 [...$bounds->upper_bounds, ...$nested_upper_bounds[$name] ?? []],
                 $fallback_location,
                 $suppressed_issues,
