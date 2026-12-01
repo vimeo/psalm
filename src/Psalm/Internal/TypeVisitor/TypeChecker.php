@@ -306,8 +306,10 @@ final class TypeChecker extends TypeVisitor
 
     private function markChecked(Atomic|Union|MutableUnion $type): void
     {
-        // each analysis of a file records the references of its types, and the types outlive it in server mode
-        if ($this->source->getCodebase()->collect_locations) {
+        // in server mode, the types outlive the analysis of the file, and each analysis records their references
+        $codebase = $this->source->getCodebase();
+
+        if ($codebase->server_mode && $codebase->collect_locations) {
             return;
         }
 
