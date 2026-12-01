@@ -3298,7 +3298,7 @@ final class Config
             if ($enabled === null && $codebase->language_server) {
                 $enabled = true;
             } elseif ($enabled === null) {
-                $referenced_extensions ??= self::getReferencedExtensions();
+                $referenced_extensions ??= self::getReferencedExtensions($codebase);
                 $enabled = isset($referenced_extensions[$ext]);
             }
             if ($enabled) {
@@ -3392,15 +3392,26 @@ final class Config
 
     /**
      * The extensions whose stubs declare a class-like, function or constant the scanned files reference: also the
-     * parents, interfaces and traits of their class-likes
+     * parents, interfaces and traits of their class-likes. What the bodies of a dependency reference only matters in
+     * its traits, whose methods are analysed in the classes using them.
      *
      * @return array<string, true>
      */
-    private static function getReferencedExtensions(): array
+    private static function getReferencedExtensions(Codebase $codebase): array
     {
         $extensions = [];
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            $extensions += $file_storage->referenced_extensions;
+            if ($file_storage->referenced_extensions !== []
+                && ($codebase->analyzer->isOwnCodeFile($file_storage->file_path)
+                    || array_any(
+                        $file_storage->classlikes_in_file,
+                        static fn(string $fq_classlike_name): bool =>
+                            $codebase->classlike_storage_provider->has($fq_classlike_name)
+                            && $codebase->classlike_storage_provider->get($fq_classlike_name)->is_trait,
+                    ))
+            ) {
+                $extensions += $file_storage->referenced_extensions;
+            }
 
             foreach ([
                 $file_storage->referenced_classlikes,

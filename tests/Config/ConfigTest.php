@@ -2797,6 +2797,41 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     }
 
     /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerStubsOfTheExtensionsADependencyUses(): array
+    {
+        return [
+            'body' => ['final class Dependency { const CLASSES = ["Redis"]; }', false],
+            'body of a trait' => [
+                'trait Dependency { public function connect(): void { $class = "Redis"; new $class(); } }',
+                true,
+            ],
+            'signature' => ['final class Dependency { public function get(): Redis { return new Redis(); } }', true],
+        ];
+    }
+
+    /**
+     * The bodies of a dependency aren't analysed, but those of its traits are in the classes using them
+     */
+    #[DataProvider('providerStubsOfTheExtensionsADependencyUses')]
+    public function testStubsOfTheExtensionsADependencyUses(string $code, bool $loaded): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+        $config = $this->project_analyzer->getConfig();
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $file_path = implode(DIRECTORY_SEPARATOR, [(string) getcwd(), 'vendor', 'acme', 'dependency.php']);
+        $this->addFile($file_path, '<?php ' . $code);
+        $codebase->scanner->addFilesToDeepScan([$file_path => $file_path]);
+        $codebase->scanFiles();
+        $config->visitStubFiles($codebase);
+
+        $this->assertSame($loaded, in_array(self::getExtensionStubPath('redis'), $config->internal_stubs, true));
+    }
+
+    /**
      * The language server visits the stubs once, before the code it sees changing uses an extension
      */
     public function testLanguageServerLoadsTheStubOfEveryExtension(): void
