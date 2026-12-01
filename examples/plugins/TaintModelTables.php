@@ -14,6 +14,7 @@ use Psalm\Plugin\EventHandler\Event\AfterFunctionLikeAnalysisEvent;
 use Psalm\Storage\MethodStorage;
 
 use function count;
+use function reset;
 use function substr;
 
 /**
@@ -41,14 +42,12 @@ final class TaintModelTables implements AfterFunctionLikeAnalysisInterface
         }
 
         $statements = $method->stmts ?? [];
-        if (count($statements) !== 1
-            || !$statements[0] instanceof Return_
-            || !$statements[0]->expr instanceof String_
-        ) {
+        $statement = count($statements) === 1 ? reset($statements) : null;
+        if (!$statement instanceof Return_ || !$statement->expr instanceof String_) {
             return null;
         }
 
-        $table = $statements[0]->expr->value;
+        $table = $statement->expr->value;
         $model = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
         foreach ($model->pseudo_property_get_types as $property => $_) {
             $field = substr($property, 1);
