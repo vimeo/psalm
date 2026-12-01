@@ -86,7 +86,7 @@ final class CheckReportTest extends TestCase
     public function testNoIssueOfTheTypes(): void
     {
         $this->assertSame(
-            "0 issues of type InvalidReturnType\n",
+            "0 issues of type InvalidReturnType\nAll the issues, with their taint traces: " . self::PATH,
             CheckReport::create('short', '[]', ['InvalidReturnType'], self::PATH),
         );
     }

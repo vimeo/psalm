@@ -317,7 +317,8 @@ final class Session
         CheckReport::createDirectory($report_path);
         file_put_contents($report_path, $json);
 
-        return CheckReport::create($output, $json, $types, $report_path) . "\n\n" . $summary . self::PATHS_NOTE;
+        return CheckReport::create($output, $json, $types, $report_path) . "\n\n"
+            . ($types === [] ? '' : 'Of all types: ') . $summary . self::PATHS_NOTE;
     }
 
     /**

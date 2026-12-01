@@ -366,6 +366,9 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $output = $this->callTool('psalm_check', $arguments + ['types' => ['InvalidReturnType']]);
             $this->assertStringContainsString('1 issue of type InvalidReturnType', $output);
             $this->assertStringNotContainsString('UndefinedFunction', $output);
+            if ($arguments !== []) {
+                $this->assertStringContainsString('Of all types: 302 issues found in 2 files.', $output);
+            }
         }
 
         if (is_resource($this->stdin)) {

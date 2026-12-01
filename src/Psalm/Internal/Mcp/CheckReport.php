@@ -78,8 +78,10 @@ final class CheckReport
         $total = count($issues);
         $header = self::countIssues($total) . ($types === [] ? '' : ' of type ' . implode(', ', $types)) . "\n";
 
+        $footer = 'All the issues, with their taint traces: ' . $report_path;
+
         if ($total === 0) {
-            return $header;
+            return $header . $footer;
         }
 
         $by_type = [];
@@ -106,7 +108,7 @@ final class CheckReport
             ? 'Showing ' . $shown_count . ' of ' . $total . ': ' . self::countIssues($total - $shown_count)
                 . ' NOT shown. Call psalm_check with `types` or narrower `paths` to see others.' . "\n"
             : '')
-            . 'All the issues, with their taint traces: ' . $report_path;
+            . $footer;
     }
 
     /**
