@@ -629,7 +629,7 @@ final class TypeParser
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getGenericParamClass(
+    public static function getGenericParamClass(
         string $param_name,
         Union &$as,
         string $defining_class,

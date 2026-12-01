@@ -45,6 +45,8 @@ use Psalm\Internal\Lz4Serializer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
+use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\ZstdSerializer;
 use Psalm\Issue\ArgumentIssue;
@@ -698,12 +700,10 @@ final class Config
     private array $composer_packages = [];
 
     /**
-     * A list of php extensions supported by Psalm.
-     * Where key - extension name (without ext- prefix), value - whether to load extension’s stub.
-     * Values:
-     *  - true: ext enabled explicitly or bundled with PHP (should load stubs)
-     *  - false: ext disabled explicitly (should not load stubs)
-     *  - null: state is unknown (e.g. config not processed yet) or ext neither explicitly enabled or disabled.
+     * The extensions Psalm has a stub for in stubs/extensions, by name (without `ext-`). Values:
+     *  - true: composer.json requires the extension, or `<enableExtensions>` lists it: its stub is loaded
+     *  - false: its stub isn't loaded, for a test of a class the callmap describes
+     *  - null: neither: its stub is loaded if the scanned code uses one of its symbols, or by the language server
      *
      * @psalm-readonly-allow-private-mutation
      * @var array<string, bool|null>
@@ -822,6 +822,13 @@ final class Config
 
     /** @var list<string> */
     public array $config_warnings = [];
+
+    /**
+     * The extension of each loaded stub of stubs/extensions, by the path the scanner gives it
+     *
+     * @var array<string, string>
+     */
+    private array $extension_stub_paths = [];
 
     /**
      * @internal
@@ -1187,7 +1194,7 @@ final class Config
         $deprecated_attributes = [];
 
         /** @var list<string> */
-        $deprecated_elements = [];
+        $deprecated_elements = ['disableExtensions'];
 
         $psalm_element_item = $dom_document->getElementsByTagName('psalm')->item(0);
         assert($psalm_element_item !== null);
@@ -1503,15 +1510,6 @@ final class Config
                 if ($config->declared_extensions !== null) {
                     $config->declared_extensions[strtolower($extensionName)] = true;
                 }
-            }
-        }
-
-        if (isset($config_xml->disableExtensions) && isset($config_xml->disableExtensions->extension)) {
-            foreach ($config_xml->disableExtensions->extension as $extension) {
-                assert(isset($extension["name"]));
-                $extensionName = (string) $extension["name"];
-                assert(array_key_exists($extensionName, $config->php_extensions));
-                $config->php_extensions[$extensionName] = false;
             }
         }
 
@@ -3300,14 +3298,25 @@ final class Config
             $this->internal_stubs[] = $stubsDir . 'Php86Functions.phpstub';
         }
 
+        // also the stubs of the extensions composer.json doesn't require, if the scanned code uses one of their
+        // symbols: MissingExtensionRequirement reports that use. The language server visits the stubs once, before
+        // the code it later sees changing, so it loads all of them.
         $ext_stubs_dir = $dir_lvl_2 . DIRECTORY_SEPARATOR . "stubs" . DIRECTORY_SEPARATOR . "extensions";
+        $referenced_extensions = null;
+        $extension_stubs = [];
         foreach ($this->php_extensions as $ext => $enabled) {
+            $stub_path = $ext_stubs_dir . DIRECTORY_SEPARATOR . "$ext.phpstub";
+            if ($enabled === null && $codebase->language_server) {
+                $enabled = true;
+            } elseif ($enabled === null) {
+                $referenced_extensions ??= self::getReferencedExtensions($codebase);
+                $enabled = isset($referenced_extensions[$ext]);
+            }
             if ($enabled) {
-                $this->internal_stubs[] = $ext_stubs_dir . DIRECTORY_SEPARATOR . "$ext.phpstub";
+                $extension_stubs[$stub_path] = $ext;
             }
         }
-
-        $this->internal_stubs = [...$this->internal_stubs, ...$library_stubs];
+        $this->internal_stubs = [...$this->internal_stubs, ...array_keys($extension_stubs), ...$library_stubs];
 
         foreach ($this->internal_stubs as $stub_path) {
             if (!file_exists($stub_path)) {
@@ -3335,14 +3344,18 @@ final class Config
         }
 
         $user_stub_paths = [];
-        foreach ($stub_files as $file_path) {
-            $is_user_stub = isset($this->stub_files[$file_path]);
-            $file_path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $file_path);
+        $this->extension_stub_paths = [];
+        foreach ($stub_files as $original_path) {
+            $is_user_stub = isset($this->stub_files[$original_path]);
+            $file_path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $original_path);
             // fix mangled phar paths on Windows
             if (str_starts_with($file_path, 'phar:\\\\')) {
                 $file_path = 'phar://' . substr($file_path, 7);
             }
             $codebase->scanner->addStubFileToDeepScan($file_path);
+            if (isset($extension_stubs[$original_path])) {
+                $this->extension_stub_paths[$file_path] = $extension_stubs[$original_path];
+            }
             if ($is_user_stub) {
                 $user_stub_paths[] = $file_path;
             }
@@ -3386,6 +3399,45 @@ final class Config
                 yield $extras[$package]['psalm']['pluginClass'];
             }
         }
+    }
+
+    /**
+     * The extensions whose stubs declare a class-like, function or constant the scanned files reference: also the
+     * parents, interfaces and traits of their class-likes. What the bodies of a dependency reference only matters in
+     * its traits, whose methods are analysed in the classes using them.
+     *
+     * @return array<string, true>
+     */
+    private static function getReferencedExtensions(Codebase $codebase): array
+    {
+        $extensions = [];
+        foreach (FileStorageProvider::getAll() as $file_storage) {
+            if ($file_storage->referenced_extensions !== []
+                && ($codebase->analyzer->isOwnCodeFile($file_storage->file_path)
+                    || array_any(
+                        $file_storage->classlikes_in_file,
+                        static fn(string $fq_classlike_name): bool =>
+                            $codebase->classlike_storage_provider->has($fq_classlike_name)
+                            && $codebase->classlike_storage_provider->get($fq_classlike_name)->is_trait,
+                    ))
+            ) {
+                $extensions += $file_storage->referenced_extensions;
+            }
+
+            foreach ([
+                $file_storage->referenced_classlikes,
+                $file_storage->required_classes,
+                $file_storage->required_interfaces,
+            ] as $classlikes) {
+                foreach ($classlikes as $classlike_lc => $_) {
+                    foreach (ExtensionStubSymbols::getExtensions($classlike_lc) as $extension) {
+                        $extensions[$extension] = true;
+                    }
+                }
+            }
+        }
+
+        return $extensions;
     }
 
     /**
@@ -4114,6 +4166,17 @@ final class Config
     public function getStubFiles(): array
     {
         return $this->stub_files;
+    }
+
+    /**
+     * The extension whose stub of stubs/extensions is at $file_path
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getExtensionOfStub(string $file_path): ?string
+    {
+        return $this->extension_stub_paths[$file_path] ?? null;
     }
 
     /**
