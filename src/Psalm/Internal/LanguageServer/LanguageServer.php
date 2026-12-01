@@ -901,12 +901,6 @@ final class LanguageServer extends Dispatcher
     {
         $this->clientStatus('closing');
         $this->logInfo("Shutting down...");
-        $codebase = $this->project_analyzer->getCodebase();
-        $scanned_files = $codebase->scanner->getScannedFiles();
-        $codebase->file_reference_provider->updateReferenceCache(
-            $codebase,
-            $scanned_files,
-        );
         $this->clientStatus('closed');
     }
 

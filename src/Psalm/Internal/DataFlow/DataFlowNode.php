@@ -19,6 +19,8 @@ use function max;
 use function str_starts_with;
 use function strlen;
 use function strpos;
+use function strrpos;
+use function strspn;
 use function strtolower;
 use function substr;
 use function substr_compare;
@@ -354,6 +356,22 @@ final class DataFlowNode implements Stringable
             $specialization_key,
             $param?->sinks ?? 0,
         );
+    }
+
+    /**
+     * The id of the function-like the node of id $id (see getForMethodArgument()) is an argument of, with the suffix
+     * of a body analyzed for an inheriting class, null if it is another node
+     *
+     * @psalm-pure
+     */
+    public static function getFunctionLikeOfArgument(string $id): ?string
+    {
+        $pos = strrpos($id, '#');
+        $offset_length = $pos === false ? 0 : strspn($id, '0123456789', $pos + 1);
+
+        return $pos === false || $offset_length === 0
+            ? null
+            : substr($id, 0, $pos) . substr($id, $pos + 1 + $offset_length);
     }
 
     /**
