@@ -48,7 +48,9 @@ use function trim;
  *   property): a call returns that property, or its element under the key given to a parameter, or any of them.
  *
  * Writing the arrow as `-(path-type)->` gives the kind of the path its taints take (`arg` otherwise), except for the
- * flows by key and those of elements, whose paths are those of the keys. A key of a store
+ * flows by key and those of elements, whose paths are those of the keys. It may be steps taken one after another, and
+ * alternatives of those: `-(arrayvalue-fetch+arraykey-assignment|arraykey-fetch+arrayvalue-assignment)->` makes keys of
+ * the values of an array and values of its keys (see TaintFlowGraph::addPath()). A key of a store
  * is a parameter (`$key`), `*` for any key, or `$keys[*]` for each key in a list; a store may be nested
  * (`Store::$data[$ns][$key]`), but only its first key tells its values apart.
  *
@@ -71,7 +73,7 @@ final class TaintFlowAnnotation
 
     private const PROPERTY_REGEX = '/^\$this->(?:\*|\$(\w+)|(\{key\})|([A-Za-z_]\w*)(?:\[(?:(\*)|\$(\w+))\])?)$/';
 
-    private const PATH_TYPE_REGEX = '/-\(([a-z\-]+)\)->/';
+    private const PATH_TYPE_REGEX = '/-\(([a-z\-+|]+)\)->/';
 
     /**
      * @param self::RETURN|self::STORE_WRITE|self::STORE_READ|self::PROXY|self::PROPERTY_WRITE|self::PROPERTY_READ|

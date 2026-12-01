@@ -40,6 +40,7 @@ use function array_diff;
 use function array_fill;
 use function array_filter;
 use function array_flip;
+use function array_intersect_key;
 use function array_map;
 use function array_values;
 use function basename;
@@ -59,6 +60,7 @@ use function sort;
 use function str_repeat;
 use function str_starts_with;
 use function strpos;
+use function substr_count;
 use function trim;
 
 use const DIRECTORY_SEPARATOR;
@@ -2294,6 +2296,108 @@ final class TaintTest extends TestCase
         ));
 
         self::assertSame(array_fill(0, $call_sites, 'TaintedShell'), $taint_issue_types);
+    }
+
+    public function testKeysWrittenToArrays(): void
+    {
+        $reported = [
+            '$o = []; $o[$x] = "1"; foreach ($o as $k => $_) { echo $k; }',
+            '$o = []; $o["a+b"] = $x; echo $o["a+b"];',
+            '$o = []; $o[$x] = $x; foreach ($o as $k => $_) { echo $k; }',
+            '$o = []; $o["a"][$x] = "1"; echo implode(array_keys($o["a"]));',
+            '$o = []; $o[$x]["a"] = "1"; echo array_key_first($o);',
+            '$o = []; $o[$x][] = "1"; echo json_encode($o);',
+            '$o = []; $o[$x] ??= "1"; foreach ($o as $k => $_) { echo $k; }',
+            '$o = []; [$o[$x], $o["b"]] = ["1", "2"]; foreach ($o as $k => $_) { echo $k; }',
+            '$o = []; foreach (["a"] as $o[$x] => $_) {} foreach ($o as $k => $_) { echo $k; }',
+            '$o = []; $r = &$o[$x]; $r = "1"; foreach ($o as $k => $_) { echo $k; }',
+            '$o = []; $write = function () use (&$o, $x): void { $o[$x] = "1"; }; $write(); foreach ($o as $k => $_) { echo $k; }',
+            'Holder::$static[$x] = "1"; foreach (Holder::$static as $k => $_) { echo $k; }',
+            '$holder = new Holder(); $holder->add($x); foreach ($holder->keyed as $k => $_) { echo $k; }',
+            '$o = []; foreach ([$x] as $v) { $o[$v] = true; } foreach ($o as $k => $_) { echo $k; }',
+            '$o = []; foreach (["a" => $x] as $k => $v) { $o[$v] = $k; } foreach ($o as $k => $_) { echo $k; }',
+            '$a = []; $a[$x] = "1"; $o = copied($a); foreach ($o as $k => $_) { echo $k; }',
+            '$rows = [["c" => $x, "n" => "1"]]; $o = []; foreach ($rows as $row) { $o[$row["c"]][] = $row["n"]; } foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_flip([$x => "a"]); foreach ($o as $v) { echo $v; }',
+            '$o = array_flip(["a" => $x]); foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_fill_keys(["a" => $x], "1"); foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_fill_keys(["a"], ["b" => $x]); echo $o["a"]["b"];',
+            '$o = array_combine([$x], ["1"]); foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_combine(["a"], ["b" => $x]); echo $o["a"];',
+            '$o = array_count_values([$x]); foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_change_key_case(["A" => $x]); echo $o["a"];',
+            '$o = array_chunk([$x => "1"], 1, true)[0]; foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_chunk(["a" => $x], 1)[0]; echo $o[0];',
+        ];
+
+        $not_reported = [
+            '$o = []; $o[(int) $x] = "1"; foreach ($o as $k => $_) { echo $k; }',
+            '$o = []; $o["a+b"] = $x; $o["b"] = "1"; echo $o["b"];',
+            '$o = []; $o[md5($x)] = "1"; foreach ($o as $k => $_) { echo $k; }',
+            '$o = ["a" => "1"]; $o[$x] = "1"; foreach ($o as $v) { echo $v; }',
+            '$o = []; $o[$x] = "1"; echo $o[$x], implode("", $o);',
+            '$o = ["b" => ["c" => "1"]]; $o["a"][$x] = "1"; echo implode(array_keys($o)), implode(array_keys($o["b"]));',
+            '$o = []; $o[$x]["a"] = "1"; foreach ($o as $i) { foreach ($i as $k => $v) { echo $k, $v; } }',
+            '$o = copied(["a" => $x]); foreach ($o as $k => $_) { echo $k; }',
+            '$o = copied([$x => "1"]); foreach ($o as $v) { echo $v; }',
+            '$rows = [["c" => "a", "n" => $x]]; $o = []; foreach ($rows as $row) { $o[$row["c"]][] = $row["n"]; } foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_flip([$x => "a"]); foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_flip(["a" => $x]); foreach ($o as $v) { echo $v; }',
+            '$o = array_fill_keys([$x], "1"); foreach ($o as $v) { echo $v; }',
+            '$o = array_fill_keys(["a"], $x); foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_combine([$x], ["1"]); foreach ($o as $v) { echo $v; }',
+            '$o = array_combine(["a"], [$x]); foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_count_values([$x]); foreach ($o as $v) { echo $v; }',
+            '$o = array_count_values([$x => "a"]); foreach ($o as $k => $_) { echo $k; }',
+            '$o = array_change_key_case(["A" => $x]); foreach ($o as $k => $_) { echo $k; }',
+        ];
+
+        $code = '<?php
+            final class Holder {
+                /** @var array<string, string> */
+                public static array $static = [];
+
+                /** @var array<string, string> */
+                public array $keyed = [];
+
+                public function add(string $key): void { $this->keyed[$key] = "1"; }
+            }
+
+            /** @psalm-taint-specialize */
+            function copied(array $a): array {
+                $o = [];
+                foreach ($a as $k => $v) {
+                    $o[$k] = trim((string) $v);
+                }
+                return $o;
+            }' . "\n";
+        $first_line = substr_count($code, "\n") + 1;
+
+        foreach ([...$reported, ...$not_reported] as $i => $statements) {
+            $code .= "function f{$i}(string \$x): void { {$statements} } f{$i}((string) \$_GET['x']);\n";
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $lines[$issue->line_from - $first_line] = true;
+            }
+        }
+
+        ksort($lines);
+
+        self::assertSame(
+            $reported,
+            array_values(array_intersect_key([...$reported, ...$not_reported], $lines)),
+        );
     }
 
     /**
