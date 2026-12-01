@@ -2618,6 +2618,45 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'mismatchOfNativeParamTypesIsReportedWithTheTypesAsDeclared' => [
+                'code' => '<?php
+                    abstract class X {
+                        public function run(array|string $a): void {}
+                    }
+
+                    final class Y extends X {
+                        public function run(array $a): void {}
+                    }',
+                'error_message' => "Argument 1 of Y::run has wrong type 'array', expecting 'array|string' as defined by X::run",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mismatchOfNativeReturnTypesIsReportedWithTheTypesAsDeclared' => [
+                'code' => '<?php
+                    abstract class X {
+                        public function run(): array { return []; }
+                    }
+
+                    final class Y extends X {
+                        public function run(): iterable { return []; }
+                    }',
+                'error_message' => "Method Y::run with return type 'iterable' is different to return type 'array' of inherited method X::run",
+            ],
+            'mismatchOfNativeClassParamTypesIsReportedWithTheTypesAsDeclared' => [
+                'code' => '<?php
+                    namespace N;
+
+                    final class Foo {}
+
+                    abstract class X {
+                        public function run(?Foo $a, iterable $b): void {}
+                    }
+
+                    final class Y extends X {
+                        public function run(Foo $a, iterable $b): void {}
+                    }',
+                'error_message' => "Argument 1 of N\\Y::run has wrong type '\\N\\Foo', expecting '?\\N\\Foo' as defined by N\\X::run",
+            ],
             'overrideWithAConditionalReturnOnAParameterTakesTheInheritedTypeOnly' => [
                 'code' => '<?php
                     interface LocatorInterface {

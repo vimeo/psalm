@@ -1083,8 +1083,8 @@ final class MethodComparator
             $message = 'Argument ' . ($i + 1) . ' of '
                 . $cased_implementer_method_id
                 . ' has wrong type \''
-                . $implementer_param_signature_type . '\', expecting \''
-                . $guide_param_signature_type . '\' as defined by '
+                . self::getNativeTypeId($codebase, $implementer_param_signature_type) . '\', expecting \''
+                . self::getNativeTypeId($codebase, $guide_param_signature_type) . '\' as defined by '
                 . $cased_guide_method_id;
             $location = $implementer_method_storage->params[$i]->location
                 && $config->isInProjectDirs($implementer_method_storage->params[$i]->location->file_path)
@@ -1413,8 +1413,9 @@ final class MethodComparator
                         'Method ' . $cased_implementer_method_id . ' with return type \''
                             . ($implementer_signature_return_type === null
                                 ? 'mixed'
-                                : (string) $implementer_signature_return_type)
-                            . '\' is different to return type \'' . $guide_signature_return_type
+                                : self::getNativeTypeId($codebase, $implementer_signature_return_type))
+                            . '\' is different to return type \''
+                            . self::getNativeTypeId($codebase, $guide_signature_return_type)
                             . '\' of inherited method ' . $cased_guide_method_id,
                         $code_location,
                     ),
@@ -1426,8 +1427,9 @@ final class MethodComparator
                         'Method ' . $cased_implementer_method_id . ' with return type \''
                             . ($implementer_signature_return_type === null
                                 ? 'mixed'
-                                : (string) $implementer_signature_return_type)
-                            . '\' is different to return type \'' . $guide_signature_return_type
+                                : self::getNativeTypeId($codebase, $implementer_signature_return_type))
+                            . '\' is different to return type \''
+                            . self::getNativeTypeId($codebase, $guide_signature_return_type)
                             . '\' of inherited method ' . $cased_guide_method_id,
                         $code_location,
                     ),
@@ -1708,6 +1710,20 @@ final class MethodComparator
                 );
             }
         }
+    }
+
+    /**
+     * A type of a signature as it is declared (`array|string`), or else its id
+     *
+     * @psalm-mutation-free
+     */
+    private static function getNativeTypeId(Codebase $codebase, ?Union $type): string
+    {
+        if ($type === null) {
+            return '';
+        }
+
+        return $type->toPhpString(null, [], null, $codebase->analysis_php_version_id) ?? $type->getId();
     }
 
     /**
