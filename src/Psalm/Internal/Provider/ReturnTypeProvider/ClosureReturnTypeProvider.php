@@ -55,6 +55,12 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
                 && ($input_type = $type_provider->getType($call_args[0]->value))
             ) {
                 foreach ($input_type->getAtomicTypes() as $atomic_type) {
+                    if ($atomic_type instanceof TClosure) {
+                        $closure_types[] = $atomic_type;
+
+                        continue;
+                    }
+
                     $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
                         $codebase,
                         $atomic_type,
@@ -69,6 +75,7 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
                             $candidate_callable->params,
                             $candidate_callable->return_type,
                             $candidate_callable->purity,
+                            callable_id: $candidate_callable->callable_id,
                         );
                     } else {
                         return Type::getClosure();
