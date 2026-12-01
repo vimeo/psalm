@@ -561,7 +561,16 @@ final class ClassLikeNodeScanner
                 foreach ($docblock_info->templates as $i => $template_map) {
                     $template_name = $template_map[0];
 
+                    $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
+
+                    if ($template_map[3] === TemplateVariance::Contravariant) {
+                        $storage->template_contravariants[$i] = true;
+                    }
+
                     if ($template_map[1] !== null && $template_map[2] !== null) {
+                        // an invalid bound is reported, and the template stays declared
+                        $storage->template_types[$template_name] = [$fq_classlike_name => Type::getMixed()];
+
                         if (trim($template_map[2])) {
                             $type_string = $template_map[2];
                             try {
@@ -625,12 +634,6 @@ final class ClassLikeNodeScanner
                         }
                     } else {
                         $storage->template_types[$template_name][$fq_classlike_name] = Type::getMixed();
-                    }
-
-                    $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
-
-                    if ($template_map[3] === TemplateVariance::Contravariant) {
-                        $storage->template_contravariants[$i] = true;
                     }
                 }
 

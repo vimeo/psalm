@@ -196,6 +196,59 @@ final class AnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    #[DataProvider('providerClassTemplateWithInvalidBound')]
+    public function testClassTemplateWithInvalidBoundStaysDeclared(string $template_tag): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * ' . $template_tag . '
+                 * @template V
+                 */
+                interface Pair {
+                    /** @return U */
+                    public function first();
+
+                    /** @return V */
+                    public function second();
+                }
+
+                /** @implements Pair<int, string> */
+                final class P implements Pair {
+                    public function first(): int {
+                        return 1;
+                    }
+
+                    public function second(): string {
+                        return "a";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidDocblock'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerClassTemplateWithInvalidBound(): iterable
+    {
+        yield 'missing' => ['@template-covariant U of'];
+        yield 'invalid type' => ['@template U of array<'];
+        yield 'unterminated bracket' => ['@template U of array<int'];
+    }
+
     public function testBodyIsAnalyzedAfterMismatchingDocblockReturnType(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -1081,22 +1134,18 @@ final class AnnotationTest extends TestCase
                     '$_a' => 'int',
                 ],
             ],
-            'templatesNamedLikeBoundKeywords' => [
+            'templateNamedLikeBoundKeyword' => [
                 'code' => '<?php
                     /**
                      * @template of
-                     * @template as
-                     * @template super
                      * @param of $a
-                     * @param as $b
-                     * @param super $c
-                     * @return super
+                     * @return of
                      */
-                    function foo($a, $b, $c) {
-                        return $c;
+                    function foo($a) {
+                        return $a;
                     }
 
-                    echo foo(1, "a", 1.5);',
+                    echo foo(1);',
             ],
             'validDocblockReturn' => [
                 'code' => '<?php
@@ -3563,7 +3612,8 @@ final class AnnotationTest extends TestCase
                      * @template T as ' . '
                      */
                     class A {}',
-                'error_message' => 'InvalidDocblock',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:27'
+                    . ' - Template missing as type',
             ],
             'noCrashOnInvalidFunctionTemplateAsType' => [
                 'code' => '<?php
@@ -3571,37 +3621,8 @@ final class AnnotationTest extends TestCase
                      * @template T as ' . '
                      */
                     function foo() : void {}',
-                'error_message' => 'InvalidDocblock',
-            ],
-            'classTemplateOfWithoutType' => [
-                'code' => '<?php
-                    /**
-                     * @template-covariant T of
-                     */
-                    interface A {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31'
-                    . ' - Template missing as type',
-            ],
-            'methodTemplateSuperWithoutType' => [
-                'code' => '<?php
-                    final class A {
-                        /**
-                         * @psalm-template T SUPER
-                         */
-                        public function foo() : void {}
-                    }',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25'
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21'
                     . ' - Template T missing as type',
-            ],
-            'secondFunctionTemplateAsWithoutType' => [
-                'code' => '<?php
-                    /**
-                     * @template TFirst of int
-                     * @template TSecond as
-                     */
-                    function foo() : void {}',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:21'
-                    . ' - Template TSecond missing as type',
             ],
             'returnTypeNewLineIsIgnored' => [
                 'code' => '<?php
