@@ -57,6 +57,43 @@ final class AssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedVariable', 'UnusedProperty'],
             ],
+            'variableTheOtherBranchOfATernaryMayDefineIsNotNarrowedToOneBranch' => [
+                'code' => '<?php
+                    function orInElse(bool $c): void {
+                        $c ? ($t = 1) : (rand(0, 1) || ($t = "s"));
+                        if (isset($t) && $t === "s") {}
+                    }
+
+                    function condOr(): void {
+                        (($x = rand(0, 1)) || ($y = rand(0, 1))) ? 1 : 2;
+                        if (isset($y) && $y === 1) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variablePossiblyDefinedBeforeATernaryKeepsItsType' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $controls */
+                    $controls = $GLOBALS["c"];
+
+                    if (isset($_GET["base"])) {
+                        foreach ($controls as $control) {
+                            if ($_GET["base"] === $control["id_base"]) {
+                                break;
+                            }
+                        }
+                    }
+
+                    if (isset($controls["x"]) && !isset($control)) {
+                        $control = $controls["x"];
+                    }
+
+                    echo isset($control["id_base"]) ? (string) $control["id_base"] : "";
+
+                    if (isset($control) && is_string($control)) {}',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
             'nestedAssignment' => [
                 'code' => '<?php
                     $a = $b = $c = 5;',
