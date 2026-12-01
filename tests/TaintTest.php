@@ -9552,11 +9552,6 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
-            'hexadecimalEncodingIsEscaped' => [
-                'code' => '<?php
-                    echo bin2hex((string) $_GET["x"]);
-                    readfile("/tmp/" . bin2hex((string) $_GET["x"]));',
-            ],
             'escapedTextWithReplacementsThatDecodeNothing' => [
                 'code' => '<?php
                     $x = htmlspecialchars((string) $_GET["x"], ENT_QUOTES);
@@ -11201,11 +11196,6 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
-            'hexadecimalEncodingDecodedBack' => [
-                'code' => '<?php
-                    echo hex2bin(bin2hex((string) $_GET["x"]));',
-                'error_message' => 'TaintedHtml',
-            ],
             'entitiesReplacedByTheirCharacters' => [
                 'code' => '<?php
                     echo str_replace(["&lt;", "&gt;"], ["<", ">"], htmlspecialchars((string) $_GET["x"]));',

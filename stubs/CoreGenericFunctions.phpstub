@@ -1888,21 +1888,6 @@ function base64_encode(string $string) : string {}
 /**
  * @psalm-pure
  *
- * @psalm-flow ($string) -> return
- * @psalm-taint-escape html
- * @psalm-taint-escape has_quotes
- * @psalm-taint-escape html_attribute
- * @psalm-taint-escape url_scheme
- * @psalm-taint-escape url_component
- * @psalm-taint-escape url_path
- * @psalm-taint-escape sql
- * @psalm-taint-escape ldap
- * @psalm-taint-escape header
- * @psalm-taint-escape cookie
- * @psalm-taint-escape unserialize
- * @psalm-taint-escape xpath
- * @psalm-taint-escape include
- * @psalm-taint-escape file
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)
