@@ -4281,7 +4281,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $unpacked = array_map(null, ...$pair);
                     $single = array_map(null, $map);',
                 'assertions' => [
-                    '$unpacked===' => 'array<array-key, mixed>',
+                    '$unpacked===' => 'list<list{int|null, null|string}>',
                     '$single===' => 'array<string, int>',
                 ],
                 'ignored_issues' => [],
@@ -5167,7 +5167,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $others = [['x' => 1]];
                     $r = array_intersect_key($a, ...$others);
 
-                    /** @psalm-check-type-exact $r = array<string, int> */
+                    /** @psalm-check-type-exact $r = array<'x', int> */
                     PHP,
                 'assertions' => [],
             ],
@@ -6657,7 +6657,7 @@ final class ArrayFunctionCallTest extends TestCase
             ],
             'arrayFirstOfUnpackedArgumentStaysMixed' => [
                 'code' => '<?php
-                    /** @param list{list<int>} $lists */
+                    /** @param non-empty-list<list<int>> $lists */
                     function f(array $lists): int {
                         return array_first(...$lists) ?? 0;
                     }',

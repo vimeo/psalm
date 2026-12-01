@@ -705,6 +705,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_call_info->function_storage) {
             $function_storage = $function_call_info->function_storage;
+            // the conditions holding the call look these assertions up by the call written in them
+            $written_stmt = $stmt->name === $real_stmt->name ? $real_stmt : $stmt;
 
             if ($function_storage->assertions && $function_name instanceof PhpParser\Node\Name) {
                 self::applyAssertionsToContext(
@@ -732,14 +734,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($function_storage->if_true_assertions) {
                 $statements_analyzer->node_data->setIfTrueAssertions(
-                    $stmt,
+                    $written_stmt,
                     array_map(
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
                             $function_storage->if_true_assertions,
                             $function_storage,
-                            $stmt->getArgs(),
+                            $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
                         ),
@@ -749,14 +751,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($function_storage->if_false_assertions) {
                 $statements_analyzer->node_data->setIfFalseAssertions(
-                    $stmt,
+                    $written_stmt,
                     array_map(
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
                             $function_storage->if_false_assertions,
                             $function_storage,
-                            $stmt->getArgs(),
+                            $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
                         ),

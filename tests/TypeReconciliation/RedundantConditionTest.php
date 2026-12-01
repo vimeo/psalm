@@ -2148,7 +2148,7 @@ final class RedundantConditionTest extends TestCase
                     /** @param mixed $value */
                     function f($value): void {
                         if (is_array(...[$value])) {}
-                        if (is_string(...["x"])) {}
+                        if (is_string(...[$value])) {}
                     }',
             ],
             'arraysOfDisjointKeysCanBothBeEmpty' => [

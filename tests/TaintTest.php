@@ -3074,7 +3074,7 @@ final class TaintTest extends TestCase
                 function filtered(int $filter): void {
                     shell_exec((string) filter_input(INPUT_GET, "a", $filter)); // TaintedShell
                 }
-                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT])); // TaintedShell
+                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT]));
                 $options = ["options" => ["default" => (string) $_GET["b"]]];
                 shell_exec((string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_NUMBER_INT, $options)); // TaintedShell
                 filter_input(INPUT_GET, "a");

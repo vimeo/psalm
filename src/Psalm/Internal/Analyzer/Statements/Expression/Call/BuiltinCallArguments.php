@@ -98,7 +98,8 @@ final class BuiltinCallArguments
             }
         }
 
-        return InternalCallMapHandler::inCallMap($function_id) ? $function_id : null;
+        // clone() has a syntax of its own
+        return $function_id !== 'clone' && InternalCallMapHandler::inCallMap($function_id) ? $function_id : null;
     }
 
     /**
