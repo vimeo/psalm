@@ -20,10 +20,12 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -41,6 +43,7 @@ use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
@@ -59,9 +62,11 @@ use function count;
 use function explode;
 use function implode;
 use function is_string;
+use function ltrim;
 use function max;
 use function reset;
 use function str_contains;
+use function strtolower;
 use function substr;
 
 /**
@@ -217,6 +222,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         $generic_key_type = null;
         $mapping_return_type = null;
+        $element_nodes = [];
 
         if ($function_call_arg && $function_call_type) {
             if (count($call_args) === 2) {
@@ -308,6 +314,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                         }
                     }
                 }
+            } else {
+                $element_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
             }
         }
 
@@ -321,7 +329,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 ->addParentNodes(self::getKeyNodes($statements_source, $event));
         }
 
-        return count($call_args) === 2 && !($array_arg_type->is_list ?? false)
+        $mapped_array_type = count($call_args) === 2 && !($array_arg_type->is_list ?? false)
             ? new Union([
                 new TArray([
                     $array_arg_type->key ?? Type::getArrayKey(),
@@ -329,6 +337,16 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 ]),
             ])
             : Type::getList();
+
+        if ($element_nodes === []) {
+            return $mapped_array_type;
+        }
+
+        return $mapped_array_type
+            ->addParentNodes(
+                self::getElementNodes($statements_source, $event, Type::getMixed()->addParentNodes($element_nodes)),
+            )
+            ->addParentNodes(self::getKeyNodes($statements_source, $event));
     }
 
     /**
@@ -416,8 +434,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     }
 
     /**
-     * What the named functions and methods that closures of them (`f(...)`) call return, given the elements of the
-     * arrays: a closure written in the call takes them in its own analysis
+     * What the functions and methods that closures of them (`f(...)`) and names in variables call return, given the
+     * elements of the arrays: a closure or a name written in the call takes them in its own analysis
      *
      * @return array<string, DataFlowNode>
      */
@@ -437,8 +455,40 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return [];
         }
 
+        $return_nodes = [];
+        $callables = [];
+        foreach ($callable_type->getAtomicTypes() as $atomic_type) {
+            $builtin_id = match (true) {
+                $atomic_type instanceof TClosure => $atomic_type->callable_id,
+                $atomic_type instanceof TLiteralString => strtolower(ltrim($atomic_type->value, '\\')),
+                default => null,
+            };
+
+            if ($builtin_id === null || !InternalCallMapHandler::inCallMap($builtin_id)) {
+                $callables[] = $atomic_type;
+
+                continue;
+            }
+
+            // the issues of the call are those of the closure and of its type
+            IssueBuffer::startRecording();
+            $return_nodes += self::getReturnTypeFromMappingIds(
+                $statements_analyzer,
+                [$builtin_id],
+                clone $event->getContext(),
+                $call_args[0],
+                array_slice($call_args, 1),
+            )->parent_nodes;
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+        }
+
+        if ($callables === []) {
+            return $return_nodes;
+        }
+
         $location = new CodeLocation($statements_analyzer, $event->getStmt());
-        $elements_node = DataFlowNode::getForAssignment('array_map elements', $location);
+        $elements_node = DataFlowNode::getForAssignment('array_map arguments', $location);
         $graph->addNode($elements_node);
 
         foreach (array_slice($call_args, 1) as $call_arg) {
@@ -447,11 +497,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
         }
 
-        return FunctionCallReturnTypeFetcher::taintCallablesGiven(
+        return $return_nodes + FunctionCallReturnTypeFetcher::taintCallablesGiven(
             $statements_analyzer,
             $graph,
             'array_map',
-            $callable_type,
+            new Union($callables),
             $elements_node,
             $location,
         );
@@ -468,7 +518,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     ): array {
         $call_args = $event->getCallArgs();
         $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
-        $array_type = count($call_args) === 2 && isset($call_args[1])
+        $array_type = count($call_args) === 2
             ? $statements_analyzer->node_data->getType($call_args[1]->value)
             : null;
 

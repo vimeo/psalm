@@ -3225,6 +3225,17 @@ final class TaintTest extends TestCase
                     strlen(first($tainted));
                     echo first("safe");',
             ],
+            'arrayMapOfAFirstClassCallableOfABuiltinEscapes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    echo implode("", array_map(intval(...), strings()));
+                    shell_exec(implode("", array_map(escapeshellarg(...), strings())));
+                    $name = "escapeshellarg";
+                    shell_exec(implode("", array_map($name, strings())));',
+                'php_version' => '8.1',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -10556,6 +10567,44 @@ final class TaintTest extends TestCase
                     }
 
                     echo first(new Child());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfAFirstClassCallableOfABuiltinReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    echo implode("", array_map(trim(...), strings()));',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfASinkBuiltin' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    array_map(system(...), strings());',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfANameInAVariableReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $name = "same";
+                    echo implode("", array_map($name, strings()));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfABuiltinNameInAVariableReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    $name = "trim";
+                    echo implode("", array_map($name, strings()));',
                 'error_message' => 'TaintedHtml',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
