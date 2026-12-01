@@ -7202,6 +7202,58 @@ final class ClassTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'classStringOfAnotherClassPassedToTheTemplateClassStringOfThis' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+
+                        /** @param class-string<Foo> $foo */
+                        public function a(string $foo): void {
+                            $this->setClass($foo);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:45'
+                    . ' - Argument 1 of Factory::setClass expects class-string<T:Factory as object>, but parent type class-string<Foo> provided',
+            ],
+            'anyClassStringPassedToTheTemplateClassStringOfThis' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+
+                        /** @param class-string $any */
+                        public function b(string $any): void {
+                            $this->setClass($any);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45'
+                    . ' - Argument 1 of Factory::setClass expects class-string<T:Factory as object>, but parent type class-string provided',
+            ],
+            'classStringOfAnotherClassPassedToAReceiverBoundToTheCallersTemplate' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @template T of object */
+                    final class Factory {
+                        /** @param class-string<T> $class */
+                        public function setClass(string $class): void {}
+
+                        /**
+                         * @param Factory<T> $other
+                         * @param class-string<Foo> $foo
+                         */
+                        public function c(Factory $other, string $foo): void {
+                            $other->setClass($foo);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:46'
+                    . ' - Argument 1 of Factory::setClass expects class-string<T:Factory as object>, but parent type class-string<Foo> provided',
+            ],
             'classStringOutsideTheBoundAsTheDefaultOfATemplateClassString' => [
                 'code' => '<?php
                     class Animal {}
