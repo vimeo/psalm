@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
@@ -2407,7 +2408,8 @@ final class ArgumentsAnalyzer
 
         $analysed_inputs = [];
         foreach ($inputs as $input_key => $input_value) {
-            [$input_name, $path_type] = is_int($input_key) ? [$input_value, null] : [$input_key, $input_value];
+            [$input_name, $path_type] = is_int($input_key) ? [$input_value, 'arg'] : [$input_key, $input_value];
+            $path_type = DecodingCalls::getDeclaredPathType($function_id, $path_type);
             // `callback(&)`: what the callables given to the parameter leave in their by-reference parameters
             $suffix = str_ends_with($input_name, '(&)') ? '(&)' : '';
             $input_name = InternalCallMapHandler::getAnalysedParamName(
@@ -2416,7 +2418,7 @@ final class ArgumentsAnalyzer
                 $function_params,
             );
             if ($input_name !== null) {
-                $analysed_inputs[$input_name . $suffix] = $path_type;
+                $analysed_inputs[$input_name . $suffix] = $path_type === 'arg' ? null : $path_type;
             }
         }
 

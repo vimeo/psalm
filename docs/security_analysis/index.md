@@ -376,7 +376,7 @@ function sanitizeHTML(string $html): string {
 What `json_encode()`, `htmlspecialchars()` and `htmlentities()` escape depends on their flags. Psalm reads them from
 constant expressions only, never from a type: int literals, builtin constants, constants and class constants declared
 once with such an expression, variables only ever assigned such expressions (also read by a closure or an arrow
-function), and `|`, `&` and ternaries of them. The decoders give back what the escapes removed:
+function), and `|`, `&` and ternaries of them:
 
 ```php
 <?php
@@ -394,11 +394,9 @@ function show(int $flags, int $three): void
     echo json_encode($_GET['a'], $hex); // TaintedTextWithQuotes, but no TaintedHtml
     echo json_encode($_GET['a'], $flags | JSON_HEX_TAG | JSON_HEX_AMP); // TaintedTextWithQuotes
     echo json_encode($_GET['a'], $three); // TaintedHtml
-    echo json_decode(json_encode($_GET['a'], Json::FLAGS)); // TaintedHtml
     echo htmlspecialchars($_GET['a'], ENT_QUOTES); // no issue
     echo htmlspecialchars($_GET['a'], ENT_NOQUOTES); // TaintedTextWithQuotes
     echo htmlspecialchars(...[$_GET['a'], ENT_QUOTES]); // TaintedTextWithQuotes
-    echo html_entity_decode(htmlspecialchars($_GET['a'], ENT_QUOTES)); // TaintedHtml
     header('X-Data: ' . json_encode($_GET['a'])); // no issue
     header('X-Data: ' . json_encode($_GET['a'], JSON_PRETTY_PRINT)); // TaintedHeader
 }
@@ -411,6 +409,26 @@ Psalm reads a class constant only from a project class declared once, unconditio
 scanned `class_alias()` call has an alias Psalm can't tell. It reads `static::` only on a natively final class or
 constant, and a constant only if a `const` statement or a `define()` call outside of a condition or a function
 declares it once.
+
+#### Decoding
+
+The text given to a decoder can hold any character encoded, as `%3C`, which the escapes of the text don't see. So what
+the builtin decoders (`urldecode()`, `base64_decode()`, `html_entity_decode()`, `json_decode()`, `parse_str()`,
+`stripslashes()`, `iconv()`…) return has the taints the escapes removed back. Escape after decoding:
+
+```php
+<?php
+
+echo urldecode(htmlspecialchars($_GET['a'])); // TaintedHtml: %3Cscript%3E
+exec('ls ' . html_entity_decode(escapeshellarg($_GET['a']))); // TaintedShell: &#39;
+echo json_decode(json_encode($_GET['a'], JSON_HEX_TAG | JSON_HEX_AMP)); // TaintedHtml
+echo htmlspecialchars(urldecode($_GET['a'])); // no issue
+echo urldecode((string) (int) $_GET['a']); // no issue: a number has nothing to decode
+echo iconv('Windows-1251', 'UTF-8', htmlspecialchars($_GET['a'])); // no issue: it keeps the ASCII characters
+```
+
+What `iconv()` and `mb_convert_encoding()` (the encodings), `pack()` (the format) and the decoders of HTML entities (the
+flags) decode depends on their arguments: without literal ones, it is assumed to be anything.
 
 ## Reports through shared code
 

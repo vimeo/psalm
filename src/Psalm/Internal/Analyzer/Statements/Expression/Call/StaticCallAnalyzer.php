@@ -809,7 +809,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             $return_type_candidate = $return_type_candidate->addParentNodes([$assignment_node->id => $assignment_node]);
         } else {
-            $return_type_candidate = $return_type_candidate->setParentNodes([$method_source->id => $method_source]);
+            // the closure holds the object of the method it calls (see ClosureReturnTypeProvider)
+            if ((string) $method_id !== 'Closure::fromcallable') {
+                $return_type_candidate = $return_type_candidate->setParentNodes([]);
+            }
+
+            $return_type_candidate = $return_type_candidate->addParentNodes([$method_source->id => $method_source]);
         }
 
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
