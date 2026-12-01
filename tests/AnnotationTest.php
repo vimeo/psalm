@@ -249,6 +249,45 @@ final class AnnotationTest extends TestCase
         yield 'unterminated bracket' => ['@template U of array<int'];
     }
 
+    public function testClassPurityTemplateWithInvalidBoundStaysDeclared(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @psalm-purity-template P <= array<
+                 * @template T
+                 */
+                interface Runner {
+                    /**
+                     * @param T $t
+                     * @return T
+                     * @psalm-purity-from-template P
+                     */
+                    public function run($t);
+                }
+
+                /** @implements Runner[pure]<int> */
+                final class R implements Runner {
+                    /** @psalm-pure */
+                    public function run($t): int {
+                        return $t;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidDocblock'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testBodyIsAnalyzedAfterMismatchingDocblockReturnType(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
