@@ -54,21 +54,29 @@ final class MethodSignatureInheritor
         $class_storage->inheriting_trait_methods = [];
 
         foreach ($class_storage->methods as $storage) {
-            $own_signature = $storage->own_signature;
-
-            if ($own_signature === null) {
-                continue;
-            }
-
-            $storage->setParams($own_signature->params);
-            $storage->template_types = $own_signature->template_types;
-            $storage->template_defaults = $own_signature->template_defaults;
-            $storage->assertions = $own_signature->assertions;
-            $storage->if_true_assertions = $own_signature->if_true_assertions;
-            $storage->if_false_assertions = $own_signature->if_false_assertions;
-            $storage->inherited_return_types = [];
-            $storage->own_signature = null;
+            self::resetMethod($storage);
         }
+    }
+
+    /**
+     * Gives back to a method its own signature, as before a stub declares it again
+     */
+    public static function resetMethod(MethodStorage $storage): void
+    {
+        $own_signature = $storage->own_signature;
+
+        if ($own_signature === null) {
+            return;
+        }
+
+        $storage->setParams($own_signature->params);
+        $storage->template_types = $own_signature->template_types;
+        $storage->template_defaults = $own_signature->template_defaults;
+        $storage->assertions = $own_signature->assertions;
+        $storage->if_true_assertions = $own_signature->if_true_assertions;
+        $storage->if_false_assertions = $own_signature->if_false_assertions;
+        $storage->inherited_return_types = [];
+        $storage->own_signature = null;
     }
 
     public function inherit(ClassLikeStorage $class_storage): void
