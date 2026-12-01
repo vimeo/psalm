@@ -870,6 +870,39 @@ final class ReferenceConstraintTest extends TestCase
                         echo $x;
                     }',
             ],
+            'staticVariableThatIsNeverWrittenHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function make(): stdClass {
+                        return new stdClass;
+                    }
+
+                    function memoized(): stdClass {
+                        static $value = make();
+
+                        return $value;
+                    }
+
+                    function readInAnArrowFunction(): int {
+                        static $base = 5;
+                        $add = fn(int $i): int => $i + $base;
+
+                        return $add(1);
+                    }
+
+                    final class Lazy {
+                        /** @param Closure(): string $callable */
+                        public function __construct(private Closure $callable) {}
+
+                        public function get(): string {
+                            static $value = ($this->callable)();
+
+                            return $value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticVariableKeepsItsConstraint' => [
                 'code' => '<?php
                     function counter(): int {
@@ -955,6 +988,91 @@ final class ReferenceConstraintTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticVariableThatIsAssignedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        $value = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsIncrementedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        $value++;
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsGivenToACallIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        settype($value, "string");
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsCapturedByReferenceIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        $f = function () use (&$value): void { $value = "a"; }; $f();
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsBoundToAReferenceIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        $other = &$value; $other = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'foreachByReferenceOverAPropertyChecksItsItemType' => [
                 'code' => '<?php
                     final class A {
