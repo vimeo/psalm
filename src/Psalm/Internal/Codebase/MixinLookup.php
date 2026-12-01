@@ -257,8 +257,16 @@ final class MixinLookup
                 $codebase,
             );
         } else {
+            $mixin_template_result = new TemplateResult([], $template_params ?? []);
+            ClassTemplateParamCollector::markStarBindings(
+                $mixin_template_result,
+                $codebase,
+                $storage,
+                $receiver,
+                $template_params,
+            );
             $bound_mixin = new Union([$mixin->replaceTemplateTypesWithArgTypes(
-                new TemplateResult([], $template_params ?? []),
+                $mixin_template_result,
                 $codebase,
             )]);
         }
@@ -274,7 +282,7 @@ final class MixinLookup
             $storage->final,
         );
 
-        $bound_mixin = $bound_mixin->isSingle() ? $bound_mixin->getSingleAtomic() : null;
+        $bound_mixin = $bound_mixin->isSingleAtomic() ? $bound_mixin->getSingleAtomic() : null;
 
         return $bound_mixin instanceof TNamedObject ? $bound_mixin : null;
     }

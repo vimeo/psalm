@@ -23,20 +23,23 @@ use Psalm\Exception\UnresolvableConstantException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeCollector;
+use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\PhpVisitor\NodeCounterVisitor;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -47,8 +50,11 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
+use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
+use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidDocblockParamName;
 use Psalm\Issue\InvalidOverride;
 use Psalm\Issue\InvalidParamDefault;
@@ -80,6 +86,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -100,17 +107,20 @@ use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_search;
+use function array_slice;
 use function array_values;
 use function count;
 use function end;
+use function explode;
+use function hash;
+use function implode;
 use function in_array;
 use function is_string;
 use function krsort;
 use function mb_strpos;
-use function md5;
-use function microtime;
 use function preg_match;
 use function reset;
+use function sort;
 use function str_ends_with;
 use function str_starts_with;
 use function strpos;
@@ -310,6 +320,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): ?bool {
         $storage = $this->storage;
 
+        // the code runs under the strict_types of its own file, which for a trait is not the file of the class
+        $context->strict_types = DeclareAnalyzer::declaresStrictTypes($this->codebase, $this->getFilePath());
+
         $function_stmts = $this->function->getStmts() ?: [];
 
         if ($this->function instanceof ArrowFunction
@@ -353,6 +366,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         foreach ($storage->docblock_issues as $docblock_issue) {
             IssueBuffer::maybeAdd($docblock_issue);
         }
+
+        $this->checkOverloadsAgainstSignature($storage);
 
         TemplateDefaults::checkBounds(
             $this,
@@ -399,11 +414,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         $statements_analyzer = new StatementsAnalyzer($this, $type_provider, true);
 
-        // A method can be analyzed again to collect the properties it initializes or mutates, in the context of a
+        // A method can be analyzed again to collect the properties it initializes, in the context of a
         // class calling or inheriting it (see CallAnalyzer::collectSpecialInformation()): its parameters stay those of
         // every call, so linking its nodes to those of that class there would make any call to it, on any object,
         // reach the properties of that class. Its regular analysis adds its taint paths.
-        if ($context->collect_initializations || $context->collect_mutations) {
+        if ($context->collect_initializations) {
             $statements_analyzer->taint_flow_graph = null;
             $statements_analyzer->data_flow_graph = $statements_analyzer->variable_use_graph;
         }
@@ -557,6 +572,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
+        $this->checkDeprecatedSignature();
+
         $check_stmts = $this->processParams(
             $statements_analyzer,
             $storage,
@@ -592,6 +609,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $tmp_var_id = '$__tmp_byref_closure_if__' . (int) $this->function->getAttribute('startFilePos');
 
             $ref_context->vars_in_scope[$tmp_var_id] = Type::getBool();
+
+            $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
 
             $var = new VirtualVariable(
                 substr($tmp_var_id, 1),
@@ -637,6 +656,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 IssueBuffer::stopRecording();
             }
 
+            // the analysis of the body below records the bounds of these passes again, with the types they found
+            $statements_analyzer->type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
+
             foreach ($byref_uses as $var_id => $_) {
                 $byref_vars[$var_id] = self::combineByRefPathTypes(
                     $ref_context->vars_in_scope[$var_id] ?? null,
@@ -672,16 +694,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->getFilePath(),
                 $start,
                 $end,
-                (string) $storage->signature_return_type,
+                $storage->signature_return_type->getId(false),
             );
         }
 
-        if ($storage instanceof MethodStorage && $storage->location && !$storage->allow_named_arg_calls) {
+        if ($storage instanceof MethodStorage && $storage->location && !$storage->allowsNamedArguments()) {
             foreach ($overridden_method_ids as $overridden_method_id) {
                 $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
-                if ($overridden_storage->allow_named_arg_calls) {
+                // a method without parameters can't be passed named arguments
+                if ($overridden_storage->params && $overridden_storage->allowsNamedArguments()) {
                     IssueBuffer::maybeAdd(new MethodSignatureMismatch(
-                        'Method ' . (string) $method_id . ' should accept named arguments '
+                        'Method ' . (string) $method_id . ' should accept named arguments'
                             . ' as ' . (string) $overridden_method_id . ' does',
                         $storage->location,
                     ));
@@ -725,9 +748,33 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        // a signature that fails the check skips the body, but what the body initialises or mutates still counts:
+        // what an assertion narrows a value to is handed out, as a return type is (a negated one hands nothing out)
+        if ($storage->location !== null) {
+            $asserted_types = [];
+            $possibilities_list = [
+                ...$storage->assertions,
+                ...$storage->if_true_assertions,
+                ...$storage->if_false_assertions,
+            ];
+
+            foreach ($possibilities_list as $possibilities) {
+                foreach ($possibilities->rule as $assertion) {
+                    if (!$assertion->isNegation() && ($asserted_type = $assertion->getAtomicType()) !== null) {
+                        $asserted_types[] = $asserted_type;
+                    }
+                }
+            }
+
+            if ($asserted_types
+                && !$this->checkOutputTypeTemplates(new Union($asserted_types), $storage->location, $storage, $context)
+            ) {
+                $check_stmts = false;
+            }
+        }
+
+        // a signature that fails the check skips the body, but what the body initialises still counts:
         // its regular analysis reports the signature
-        if (!$check_stmts && !$context->collect_initializations && !$context->collect_mutations) {
+        if (!$check_stmts && !$context->collect_initializations) {
             // the body is not analysed, so its uses of the params are unknown
             if ($storage instanceof MethodStorage
                 && $this instanceof MethodAnalyzer
@@ -739,7 +786,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($context->collect_initializations || $context->collect_mutations) {
+        if ($context->collect_initializations) {
             $statements_analyzer->addSuppressedIssues([
                 'DocblockTypeContradiction',
                 'InvalidReturnStatement',
@@ -748,15 +795,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 'TypeDoesNotContainNull',
                 'TypeDoesNotContainType',
                 'LoopInvalidation',
+                'UndefinedInterfaceMethod',
+                'UndefinedMethod',
+                'PossiblyUndefinedMethod',
             ]);
-
-            if ($context->collect_initializations) {
-                $statements_analyzer->addSuppressedIssues([
-                    'UndefinedInterfaceMethod',
-                    'UndefinedMethod',
-                    'PossiblyUndefinedMethod',
-                ]);
-            }
         } elseif ($cased_method_id && strpos($cased_method_id, '__destruct')) {
             $statements_analyzer->addSuppressedIssues([
                 'InvalidPropertyAssignmentValue',
@@ -764,7 +806,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             ]);
         }
 
-        $time = microtime(true);
+        $perf_start = Perf\Collector::$enabled ? Perf\Collector::functionStart() : null;
 
         $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
@@ -818,7 +860,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if (!$this->function instanceof VirtualNode
             && !$context->collect_initializations
-            && !$context->collect_mutations
         ) {
             if ($storage instanceof MethodStorage
                 && $storage->has_mutations_annotation
@@ -947,21 +988,18 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        if (!$context->collect_initializations
-            && !$context->collect_mutations
-            && $project_analyzer->debug_performance
-            && $cased_method_id
-        ) {
-            $traverser = new PhpParser\NodeTraverser;
-
-            $node_counter = new NodeCounterVisitor();
-            $traverser->addVisitor($node_counter);
-            $traverser->traverse($function_stmts);
-
-            if ($node_counter->count > 5) {
-                $time_taken = microtime(true) - $time;
-                $codebase->analyzer->addFunctionTiming($cased_method_id, $time_taken / $node_counter->count);
-            }
+        if ($perf_start !== null) {
+            // the id of a method of an anonymous class names the file, and so does the path of the record
+            Perf\Collector::functionEnd(
+                $this->getFilePath(),
+                $this->getFileName(),
+                $this->function->getLine(),
+                $appearing_class_storage?->anonymous === true
+                    ? '{anonymous-class}::' . ($storage->cased_name ?? '')
+                    : $cased_method_id ?? '{closure}',
+                $context->collect_initializations,
+                $perf_start,
+            );
         }
 
         $final_actions = ScopeAnalyzer::getControlActions(
@@ -1010,10 +1048,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if ($this->function instanceof Closure
             || $this->function instanceof ArrowFunction
         ) {
+            $closure_declared_return_type = ClassAnalyzer::localizeClosureReturnType(
+                $codebase,
+                $storage->return_type,
+                $context,
+            );
+
             $this->verifyReturnType(
                 $function_stmts,
                 $statements_analyzer,
-                $storage->return_type,
+                $closure_declared_return_type,
                 $this->source->getFQCLN(),
                 $storage->return_type_location,
                 $context->has_returned,
@@ -1039,6 +1083,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $context->has_returned,
                 );
             }
+
+            $closure_return_types = ReturnTypeAnalyzer::addImplicitVoidReturn(
+                $closure_return_types,
+                $closure_yield_types !== [],
+                $function_stmts,
+                $type_provider,
+                $context->has_returned,
+            );
 
             $closure_return_type = $closure_return_types
                 ? Type::combineUnionTypeArray(
@@ -1075,6 +1127,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         ))
                 ) {
                     $new_closure_return_type = $closure_return_type;
+                } elseif ($storage->return_type
+                    && !$storage->return_type_location
+                    && $closure_return_type->isNullable()
+                    && !UnionTypeComparator::isContainedBy($codebase, Type::getNull(), $storage->return_type)
+                ) {
+                    // a return type taken from the callable the closure is returned as lets it return null like a
+                    // declared one, but the callable does not: keep what the closure returns, to be checked there
+                    $new_closure_return_type = $closure_return_type;
                 }
 
                 // the closure's purity: what its body does, plus the purity templates of the
@@ -1101,6 +1161,22 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     ),
                 );
 
+                // what a call of the closure leaves in the variables it writes through the references: what they hold
+                // where it returns
+                $byref_use_types = [];
+
+                if ($this instanceof ClosureAnalyzer) {
+                    foreach ($this->captured_by_ref_writes as $var_id => $_) {
+                        if (isset($byref_vars[$var_id])) {
+                            $byref_use_types[substr($var_id, 1)] = self::combineByRefPathTypes(
+                                $context->has_returned ? null : $context->vars_in_scope[$var_id] ?? null,
+                                $this->captured_by_ref_types_at_return[$var_id] ?? [],
+                                $codebase,
+                            );
+                        }
+                    }
+                }
+
                 // a closure is a fresh object: its enclosing scope may call it freely
                 $statements_analyzer->node_data->setType(
                     $this->function,
@@ -1113,6 +1189,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->extra_types,
                             $closure_atomic->from_docblock,
                             $closure_atomic->callable_id,
+                            $closure_atomic->byref_use_scopes,
+                            $byref_use_types,
                         ),
                     ], ['reference_free' => true]),
                 );
@@ -1121,7 +1199,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($codebase->collect_references
             && !$context->collect_initializations
-            && !$context->collect_mutations
             && $codebase->find_unused_variables
         ) {
             $this->checkParamReferences(
@@ -1131,6 +1208,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $context,
             );
         }
+
+        $reported_throw_groups = [];
 
         foreach ($storage->throws as $expected_exception => $_) {
             if (($expected_exception === 'self'
@@ -1158,10 +1237,45 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $input_type = new Union([new TNamedObject($expected_exception)]);
                     $container_type = new Union([new TNamedObject('Exception'), new TNamedObject('Throwable')]);
 
-                    if (!UnionTypeComparator::isContainedBy($codebase, $input_type, $container_type)) {
+                    // each intersection type (`A&B`) the class is part of has to be a throwable
+                    $thrown_types = [$expected_exception => $input_type];
+
+                    foreach ($storage->throw_intersections[$expected_exception] ?? [] as $intersected_exceptions) {
+                        $intersected_types = [];
+
+                        foreach ($intersected_exceptions as $intersected_exception) {
+                            $intersected_type = new TNamedObject($intersected_exception);
+                            $intersected_types[$intersected_type->getKey()] = $intersected_type;
+                        }
+
+                        $thrown_types[implode('&', [$expected_exception, ...$intersected_exceptions])] = new Union([
+                            new TNamedObject($expected_exception, false, false, $intersected_types),
+                        ]);
+                    }
+
+                    if (isset($storage->throw_intersections[$expected_exception])) {
+                        unset($thrown_types[$expected_exception]);
+                    }
+
+                    foreach ($thrown_types as $thrown_name => $thrown_type) {
+                        if (UnionTypeComparator::isContainedBy($codebase, $thrown_type, $container_type)) {
+                            continue;
+                        }
+
+                        // a group is reported once, not for each of its classes
+                        $group_members = explode('&', $thrown_name);
+                        sort($group_members);
+                        $group_key = implode('&', $group_members);
+
+                        if (isset($reported_throw_groups[$group_key])) {
+                            continue;
+                        }
+
+                        $reported_throw_groups[$group_key] = true;
+
                         IssueBuffer::maybeAdd(
                             new InvalidThrow(
-                                'Class supplied for @throws ' . $expected_exception
+                                'Class supplied for @throws ' . $thrown_name
                                     . ' does not implement Throwable',
                                 $storage->throw_locations[$expected_exception],
                                 $expected_exception,
@@ -1183,7 +1297,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        $missingThrowsDocblockErrors = [];
+        $fix_missing_throws = $codebase->alter_code
+            && isset($project_analyzer->getIssuesToFix()['MissingThrowsDocblock']);
+        $missing_throws_docblock_errors = [];
         foreach ($statements_analyzer->getUncaughtThrows($context) as $possibly_thrown_exception => $codelocations) {
             $is_expected = false;
 
@@ -1203,30 +1319,43 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if (!$is_expected) {
-                $missing_docblock_exception = new TNamedObject($possibly_thrown_exception);
-                $missingThrowsDocblockErrors[] = $missing_docblock_exception->toNamespacedString(
-                    $this->source->getNamespace(),
-                    $this->source->getAliasedClassesFlipped(),
-                    $this->source->getFQCLN(),
-                    true,
-                );
-
+                $add_to_docblock = false;
                 foreach ($codelocations as $codelocation) {
                     // issues are suppressed in ThrowAnalyzer, CallAnalyzer, etc.
+                    $issue = new MissingThrowsDocblock(
+                        $possibly_thrown_exception . ' is thrown but not caught - please either catch'
+                        . ' or add a @throws annotation',
+                        $codelocation,
+                        $possibly_thrown_exception,
+                    );
+
                     IssueBuffer::maybeAdd(
-                        new MissingThrowsDocblock(
-                            $possibly_thrown_exception . ' is thrown but not caught - please either catch'
-                                . ' or add a @throws annotation',
-                            $codelocation,
-                            $possibly_thrown_exception,
-                        ),
+                        $issue,
+                        $this->getSuppressedIssues(),
+                        true,
+                    );
+
+                    if ($fix_missing_throws
+                        && !$add_to_docblock
+                        && !IssueBuffer::isSuppressed($issue, $this->getSuppressedIssues())
+                    ) {
+                        $add_to_docblock = true;
+                    }
+                }
+
+                if ($add_to_docblock) {
+                    $missing_docblock_exception = new TNamedObject($possibly_thrown_exception);
+                    $missing_throws_docblock_errors[] = $missing_docblock_exception->toNamespacedString(
+                        $this->source->getNamespace(),
+                        $this->source->getAliasedClassesFlipped(),
+                        $this->source->getFQCLN(),
+                        true,
                     );
                 }
             }
         }
 
-        if ($codebase->alter_code
-            && isset($project_analyzer->getIssuesToFix()['MissingThrowsDocblock'])
+        if ($missing_throws_docblock_errors !== []
             && !$this->function instanceof VirtualNode
         ) {
             $manipulator = FunctionDocblockManipulator::getForFunction(
@@ -1234,7 +1363,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->source->getFilePath(),
                 $this->function,
             );
-            $manipulator->addThrowsDocblock($missingThrowsDocblockErrors);
+            $manipulator->addThrowsDocblock($missing_throws_docblock_errors);
         }
 
         if ($codebase->taint_flow_graph
@@ -1327,7 +1456,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $this instanceof MethodAnalyzer
                 && !$context->collect_initializations
             ) {
-                $new_hash = md5($real_method_id . '::' . $context->getScopeSummary());
+                $new_hash = hash('xxh3', $real_method_id . '::' . $context->getScopeSummary());
 
                 if ($new_hash === $hash) {
                     self::$no_effects_hashes[$hash] = true;
@@ -1512,7 +1641,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         unset(
             $context->bound_globals[$var_id],
             $context->byref_constraints[$var_id],
-            $context->references_rebound_in_blocks[$var_id],
         );
 
         if (isset($context->by_ref_param_out_nodes[$var_id])) {
@@ -1654,6 +1782,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * A template without a bound may be given null as a parameter's default value (#2431), although null is not
+     * contained by it elsewhere: the caller may pick a type without null
+     *
+     * @psalm-pure
+     */
+    private static function hasTemplateWithoutBound(Union $param_type): bool
+    {
+        foreach ($param_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam && $atomic_type->as->isMixed()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param list<FunctionLikeParameter> $params
      * @param list<Param> $param_stmts
      */
@@ -1764,7 +1909,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 new VirtualPropertyFetch(
                     new VirtualVariable('this', $attributes),
                     new VirtualIdentifier($name, $attributes),
-                    $attributes,
+                    ['promoted_parameter' => true] + $attributes,
                 ),
                 $name,
                 new VirtualVariable($name, $var->getAttributes()),
@@ -1772,6 +1917,372 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $context,
             );
         }
+    }
+
+    /**
+     * An `@psalm-overload` is a way to call the function, so what it declares has to be what the function accepts
+     * and returns: each parameter is the real one at its position (arguments reach that one at run time, by position
+     * and by name), its type fits that one and every other a variadic covers, and its return type fits the declared one
+     */
+    private function checkOverloadsAgainstSignature(FunctionLikeStorage $storage): void
+    {
+        $codebase = $this->codebase;
+        $location = new CodeLocation($this, $this->function, null, true);
+        $function_name = $storage->cased_name ?? $this->getId();
+
+        $last_real_param = $storage->params === [] ? null : $storage->params[count($storage->params) - 1];
+        $real_variadic = $last_real_param !== null && $last_real_param->is_variadic ? $last_real_param : null;
+
+        foreach ($storage->overloads as $overload) {
+            foreach ($overload->params as $position => $param) {
+                $real_param = $storage->params[$position] ?? $real_variadic;
+
+                if ($real_param === null) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidDocblock(
+                            'Parameter $' . $param->name . ' of an @psalm-overload of ' . $function_name
+                                . ' is not a parameter of its signature',
+                            $location,
+                        ),
+                        $this->getSuppressedIssues(),
+                    );
+
+                    continue;
+                }
+
+                if (!$param->is_variadic && !$real_param->is_variadic && $param->name !== $real_param->name) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidDocblock(
+                            'Parameter $' . $param->name . ' of an @psalm-overload of ' . $function_name
+                                . ' is at the position of $' . $real_param->name . ' in its signature',
+                            $location,
+                        ),
+                        $this->getSuppressedIssues(),
+                    );
+
+                    continue;
+                }
+
+                $covered_params = $param->is_variadic
+                    ? (array_slice($storage->params, $position) ?: [$real_param])
+                    : [$real_param];
+
+                if ($param->is_optional || $param->is_variadic) {
+                    foreach ($covered_params as $covered_param) {
+                        if (!$covered_param->is_optional && !$covered_param->is_variadic) {
+                            IssueBuffer::maybeAdd(
+                                new InvalidDocblock(
+                                    'Parameter $' . $param->name . ' of an @psalm-overload of ' . $function_name
+                                        . ' is optional, but $' . $covered_param->name
+                                        . ' is required in its signature',
+                                    $location,
+                                ),
+                                $this->getSuppressedIssues(),
+                            );
+
+                            break;
+                        }
+                    }
+                }
+
+                foreach ($covered_params as $covered_param) {
+                    if (self::isOverloadTypeOutsideOfTheSignature($codebase, $param->type, $covered_param->type)) {
+                        IssueBuffer::maybeAdd(
+                            new InvalidDocblock(
+                                'The type ' . $param->type?->getId() . ' of parameter $' . $param->name
+                                    . ' of an @psalm-overload of ' . $function_name
+                                    . ' is not accepted by its signature, which declares '
+                                    . $covered_param->type?->getId(),
+                                $location,
+                            ),
+                            $this->getSuppressedIssues(),
+                        );
+
+                        break;
+                    }
+                }
+            }
+
+            $last_overload_param = $overload->params === [] ? null : $overload->params[count($overload->params) - 1];
+
+            if ($last_overload_param === null || !$last_overload_param->is_variadic) {
+                foreach (array_slice($storage->params, count($overload->params)) as $omitted_param) {
+                    if (!$omitted_param->is_optional && !$omitted_param->is_variadic) {
+                        IssueBuffer::maybeAdd(
+                            new InvalidDocblock(
+                                'An @psalm-overload of ' . $function_name . ' leaves out $' . $omitted_param->name
+                                    . ', which is required in its signature',
+                                $location,
+                            ),
+                            $this->getSuppressedIssues(),
+                        );
+
+                        break;
+                    }
+                }
+            }
+
+            if (self::isOverloadTypeOutsideOfTheSignature($codebase, $overload->return_type, $storage->return_type)) {
+                IssueBuffer::maybeAdd(
+                    new InvalidDocblock(
+                        'The return type ' . $overload->return_type?->getId() . ' of an @psalm-overload of '
+                            . $function_name . ' is not contained by the declared one, '
+                            . $storage->return_type?->getId(),
+                        $location,
+                    ),
+                    $this->getSuppressedIssues(),
+                );
+            }
+        }
+    }
+
+    /**
+     * `self` and `static` stand for the class a call is made on, so what an overload says of them is not compared
+     *
+     * @psalm-pure
+     */
+    private static function isSelfOrStatic(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && ($atomic_type->is_static || in_array(strtolower($atomic_type->value), ['self', 'static'], true))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the type an overload declares is not contained by the one of the signature: only decided for types
+     * without templates, which the overload may bind differently
+     */
+    private static function isOverloadTypeOutsideOfTheSignature(
+        Codebase $codebase,
+        ?Union $overload_type,
+        ?Union $signature_type,
+    ): bool {
+        return $overload_type !== null
+            && $signature_type !== null
+            && !self::isSelfOrStatic($overload_type)
+            && !self::isSelfOrStatic($signature_type)
+            && !$overload_type->hasTemplate()
+            && !$signature_type->hasTemplate()
+            && $overload_type->getTemplateTypes() === []
+            && $signature_type->getTemplateTypes() === []
+            && !UnionTypeComparator::isContainedBy($codebase, $overload_type, $signature_type);
+    }
+
+    /**
+     * Checks a type a method hands out other than as its return type (`@param-out`, a by-ref parameter, what an
+     * assertion narrows to) for the contravariant templates of its class. Covariant ones were never checked there.
+     *
+     * @return bool whether the type has no errors, as for check()
+     * @psalm-capabilities read-props
+     */
+    private function checkOutputTypeTemplates(
+        Union $type,
+        CodeLocation $location,
+        FunctionLikeStorage $storage,
+        Context $context,
+    ): bool {
+        if (!$storage instanceof MethodStorage
+            || $storage->defining_fqcln === null
+            || !$this->function instanceof ClassMethod
+            || strtolower($this->function->name->name) === '__construct'
+            || $this->codebase->classlike_storage_provider->get($storage->defining_fqcln)->template_contravariants
+                === null
+        ) {
+            return true;
+        }
+
+        return (new TypeChecker(
+            $this,
+            $location,
+            $storage->suppressed_issues,
+            [],
+            false,
+            false,
+            TemplateVariance::Covariant,
+            $context,
+            true,
+        ))->check($type);
+    }
+
+    /**
+     * A trait method is analyzed as a method of the class using the trait, where the templates of the trait
+     * are the types given to `@use`: an argument of such a template type fits the parameter of a call the
+     * concrete type fits.
+     */
+    public static function bindTraitTemplatesToUse(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        Union $type,
+    ): Union {
+        if (!$storage instanceof MethodStorage
+            || $storage->defining_fqcln === null
+            || $storage->cased_name === null
+            || $context->self === null
+            || strtolower($storage->defining_fqcln) === strtolower($context->self)
+        ) {
+            return $type;
+        }
+
+        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
+            return $type;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $declaring_storage,
+            $codebase->classlike_storage_provider->get($context->self),
+            strtolower($storage->cased_name),
+        );
+
+        if ($class_template_params === null) {
+            return $type;
+        }
+
+        // a template narrowed by a check (`T as string` after `is_string($x)`) is not the type it is bound to
+        $bound_atomic_types = [];
+        $narrowed_atomic_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam
+                && isset($declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class])
+                && !$atomic_type->as->equals(
+                    $declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class],
+                )
+            ) {
+                $narrowed_atomic_types[] = $atomic_type;
+            } else {
+                $bound_atomic_types[] = $atomic_type;
+            }
+        }
+
+        if ($bound_atomic_types === []) {
+            return $type;
+        }
+
+        $bound_type = TemplateStandinTypeReplacer::replace(
+            $narrowed_atomic_types === [] ? $type : $type->getBuilder()->setTypes($bound_atomic_types)->freeze(),
+            new TemplateResult($class_template_params, []),
+            $codebase,
+            null,
+            null,
+            null,
+            $context->self,
+        );
+
+        return $narrowed_atomic_types === []
+            ? $bound_type
+            : Type::combineUnionTypes($bound_type, new Union($narrowed_atomic_types), $codebase);
+    }
+
+    /**
+     * Reports the parameters and the by-reference void returns PHP deprecates, whatever PHP version is analysed
+     */
+    private function checkDeprecatedSignature(): void
+    {
+        $function = $this->function;
+
+        if ($function->byRef
+            && $function->returnType instanceof PhpParser\Node\Identifier
+            && $function->returnType->toLowerString() === 'void'
+        ) {
+            $this->reportDeprecatedSyntax(
+                PhpDeprecations::getDeprecatedSinceMessage(
+                    'Returning by reference from a void function',
+                    8_01_00,
+                    null,
+                ),
+                $function->returnType,
+            );
+        }
+
+        $last_required_param = null;
+
+        foreach ($function->params as $param) {
+            if ($param->default === null && !$param->variadic) {
+                $last_required_param = $param;
+            }
+        }
+
+        $before_required = $last_required_param !== null;
+
+        foreach ($function->params as $param) {
+            if ($param === $last_required_param) {
+                $before_required = false;
+            }
+
+            if ($param->default === null || !$param->var instanceof PhpParser\Node\Expr\Variable) {
+                continue;
+            }
+
+            $name = '$' . (is_string($param->var->name) ? $param->var->name : '');
+            $null_default = $param->default instanceof PhpParser\Node\Expr\ConstFetch
+                && $param->default->name->toLowerString() === 'null';
+
+            // a promoted parameter can't be implicitly nullable at all
+            if ($null_default && $param->type !== null && $param->flags === 0 && !self::typeAllowsNull($param->type)) {
+                $this->reportDeprecatedSyntax(
+                    PhpDeprecations::getDeprecatedSinceMessage(
+                        'Making the type of ' . $name . ' nullable with its null default',
+                        8_04_00,
+                        null,
+                    ) . ', declare the type nullable',
+                    $param->type,
+                );
+            }
+
+            if ($before_required
+                && $last_required_param !== null
+                && $last_required_param->var instanceof PhpParser\Node\Expr\Variable
+            ) {
+                $this->reportDeprecatedSyntax(
+                    PhpDeprecations::getDeprecatedSinceMessage(
+                        'Declaring the optional parameter ' . $name . ' before the required parameter $'
+                            . (is_string($last_required_param->var->name) ? $last_required_param->var->name : ''),
+                        // PHP 8.0 to 8.3 accepted a typed parameter whose default is null
+                        $null_default && $param->type !== null ? 8_04_00 : 8_00_00,
+                        null,
+                    ) . ', remove its default',
+                    $param,
+                );
+            }
+        }
+    }
+
+    private static function typeAllowsNull(
+        PhpParser\Node\ComplexType|PhpParser\Node\Identifier|PhpParser\Node\Name $type,
+    ): bool {
+        if ($type instanceof PhpParser\Node\NullableType) {
+            return true;
+        }
+
+        $types = $type instanceof PhpParser\Node\UnionType ? $type->types : [$type];
+
+        foreach ($types as $atomic_type) {
+            if ($atomic_type instanceof PhpParser\Node\Identifier
+                && in_array($atomic_type->toLowerString(), ['null', 'mixed'], true)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function reportDeprecatedSyntax(string $message, PhpParser\Node $node): void
+    {
+        IssueBuffer::maybeAdd(
+            new DeprecatedSyntax($message, new CodeLocation($this, $node)),
+            $this->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -1803,6 +2314,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)
                     ->properties[$function_param->name]->inherited_type ?? false);
 
+            // a docblock type inherited from an overridden method keeps the native types the override adds, which
+            // are checked where the override declares them
+            $inherits_docblock_type = $function_param->has_docblock_type
+                && isset($storage->params[$offset])
+                && !$storage->params[$offset]->has_docblock_type;
+
             if ($signature_type && $signature_type_location && $signature_type->hasObjectType()) {
                 $referenced_type = $signature_type;
                 if ($referenced_type->isNullable()) {
@@ -1815,7 +2332,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getFilePath(),
                     $start,
                     $end,
-                    (string) $referenced_type,
+                    $referenced_type->getId(false),
                 );
             }
 
@@ -1854,13 +2371,29 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         null,
                     );
 
+                    $removed_taints = $function_param->signature_type?->getTaintsToRemove($codebase->getInputTaints())
+                        ?? 0;
+
                     $statements_analyzer->data_flow_graph->addPath(
                         $type_source,
                         $param_assignment,
                         'param',
                         0,
-                        $function_param->signature_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0,
+                        $removed_taints,
                     );
+
+                    // the arguments after the first, see ArgumentAnalyzer::addVariadicArgumentPath()
+                    if ($function_param->is_variadic) {
+                        $variadic_source = DataFlowNode::getForVariadicArguments($type_source);
+
+                        $statements_analyzer->data_flow_graph->addPath(
+                            $variadic_source,
+                            $param_assignment,
+                            'param',
+                            0,
+                            $removed_taints,
+                        );
+                    }
                 }
 
                 if ($storage->variadic) {
@@ -1883,16 +2416,25 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     );
                 }
 
+                // `static` is what `$this` is, with the templates of the class, and the class itself in a final one
+                $this_type = $context->vars_in_scope['$this'] ?? null;
+                $this_object = $this_type !== null && $this_type->isSingleAtomic()
+                    ? $this_type->getSingleAtomic()
+                    : null;
+
                 try {
                     $param_type = TypeExpander::expandUnion(
                         $codebase,
                         $param_type,
                         $context->self,
-                        $context->self,
+                        $this_object instanceof TNamedObject ? $this_object : $context->self,
                         $this->getParentFQCLN(),
                         true,
                         $param_type->hasConditional(),
-                        false,
+                        ($this_object instanceof TNamedObject && !$this_object->is_static)
+                            || ($context->self !== null
+                                && $codebase->classlike_storage_provider->has($context->self)
+                                && $codebase->classlike_storage_provider->get($context->self)->final),
                         true,
                         false,
                         true,
@@ -1910,36 +2452,104 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
 
+                // a method of an ancestor whose properties are collected for a subclass (an inherited constructor)
+                // has `$this` of the subclass: its params have the templates of the class as the subclass binds them,
+                // as for the calls on `$this` in its body
+                if ($context->collect_initializations
+                    && $this_object instanceof TNamedObject
+                    && $context->self !== null
+                    && strtolower($this_object->value) !== strtolower($context->self)
+                    && $codebase->classlike_storage_provider->has($context->self)
+                    && $codebase->classlike_storage_provider->has($this_object->value)
+                ) {
+                    $found_generic_params = ClassTemplateParamCollector::collect(
+                        $codebase,
+                        $codebase->classlike_storage_provider->get($context->self),
+                        $codebase->classlike_storage_provider->get($this_object->value),
+                        null,
+                        $this_object,
+                        true,
+                    );
+
+                    if ($found_generic_params !== null && $found_generic_params !== []) {
+                        $param_type = TemplateInferredTypeReplacer::replace(
+                            $param_type,
+                            new TemplateResult([], $found_generic_params),
+                            $codebase,
+                        );
+                    }
+                }
+
+                $checked_type = $param_type;
+
+                if ($inherits_docblock_type && $signature_type) {
+                    $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
+                    $checked_type = $checked_types ? new Union($checked_types) : null;
+                }
+
                 if ($function_param->type_location && !$inherited_type) {
-                    if ($param_type->check(
-                        $this,
-                        $function_param->type_location,
-                        $storage->suppressed_issues,
-                        [],
-                        false,
-                        false,
-                        $this->function instanceof ClassMethod
-                            && strtolower($this->function->name->name) !== '__construct',
-                        $context,
-                    ) === false) {
+                    $own_param = $storage->params[$offset] ?? null;
+
+                    // a type the parameter takes from the overridden method is checked there, for its templates
+                    if ($checked_type
+                        && !$checked_type->checked
+                        && !(new TypeChecker(
+                            $this,
+                            $function_param->type_location,
+                            $storage->suppressed_issues,
+                            [],
+                            false,
+                            false,
+                            $this->function instanceof ClassMethod
+                                && strtolower($this->function->name->name) !== '__construct'
+                                && $function_param === $own_param
+                                    ? TemplateVariance::Contravariant
+                                    : null,
+                            $context,
+                            false,
+                            $function_param !== $own_param,
+                        ))->check($checked_type)
+                    ) {
+                        $check_stmts = false;
+                    }
+
+                    // the method's own `@param-out` is checked here even if the type it takes is the overridden
+                    // method's, which checks only what it declares
+                    $output_type = $function_param->out_type
+                        ?? ($function_param->by_ref && $function_param === $own_param ? $param_type : null);
+
+                    if ($output_type !== null
+                        && $own_param !== null
+                        && !$this->checkOutputTypeTemplates(
+                            $output_type,
+                            $function_param === $own_param
+                                ? $function_param->type_location
+                                : $own_param->location ?? $function_param->type_location,
+                            $storage,
+                            $context,
+                        )
+                    ) {
                         $check_stmts = false;
                     }
                 }
 
                 $param_type = $param_type->addParentNodes($parent_nodes);
+
+                $param_type = TypeParser::narrowIntersectedTemplates($param_type, $codebase);
             } else {
                 $param_type = new Union([new TMixed()], [
                     'by_ref' => $function_param->by_ref,
                     'parent_nodes' => $parent_nodes,
                 ]);
+                $checked_type = $param_type;
             }
 
             $var_type = $param_type;
 
             if ($function_param->is_variadic) {
-                if ($storage->allow_named_arg_calls) {
+                if ($storage->allowsNamedArguments()) {
                     $var_type = new Union([
-                        new TArray([Type::getArrayKey(), $param_type]),
+                        new TArray([self::getVariadicKeyType($storage), $param_type]),
                     ], [
                         'by_ref' => $function_param->by_ref,
                         'parent_nodes' => $parent_nodes,
@@ -2032,6 +2642,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 if ($default_type
                     && !$default_type->hasMixed()
+                    && !($default_type->isNull() && self::hasTemplateWithoutBound($param_type))
                     && !UnionTypeComparator::isContainedBy(
                         $codebase,
                         $default_type,
@@ -2071,7 +2682,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if ($has_template_types && !$inherited_type) {
-                if ($param_type->check(
+                if ($checked_type?->check(
                     $this->source,
                     $function_param->type_location,
                     $this->suppressed_issues,
@@ -2101,7 +2712,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     );
                 }
 
-                if ($param_type->check(
+                if ($checked_type?->check(
                     $this->source,
                     $function_param->type_location,
                     $this->suppressed_issues,
@@ -2113,6 +2724,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if (($inherited_type
+                    || $inherits_docblock_type
                     || ($function_param->type_location !== $function_param->signature_type_location
                         && $function_param->type?->getId() !== $function_param->signature_type?->getId()))
                 && $function_param->signature_type_location
@@ -2157,6 +2769,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         return $check_stmts;
+    }
+
+    /**
+     * A variadic parameter gets arguments passed by position only when the parameters before it are passed by
+     * position too, which `@arguments-by-name` and `@optional-arguments-by-name` may forbid
+     */
+    private static function getVariadicKeyType(FunctionLikeStorage $storage): Union
+    {
+        foreach ($storage->params as $param) {
+            if ($storage->requiresNamedArgument($param)) {
+                return Type::getString();
+            }
+        }
+
+        return Type::getArrayKey();
     }
 
     /**
@@ -2362,6 +2989,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $this->source->getFQCLN(),
                 true,
             ),
+            $inferred_return_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
         );
     }
 
@@ -2606,6 +3234,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public function getFunctionNode(): Closure|Function_|ClassMethod|ArrowFunction
+    {
+        return $this->function;
+    }
+
+    /**
      * The storage this analyzer was created with (the one of the function-like being analysed).
      *
      * @psalm-mutation-free
@@ -2613,6 +3249,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     public function getStorage(): FunctionLikeStorage
     {
         return $this->storage;
+    }
+
+    /**
+     * The node of the function-like being analysed
+     *
+     * @return TFunction
+     * @psalm-mutation-free
+     */
+    public function getFunctionLikeNode(): Closure|Function_|ClassMethod|ArrowFunction
+    {
+        return $this->function;
     }
 
     /**
@@ -2898,7 +3545,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             if ($add_mutations) {
                 if (!$context->collect_initializations) {
-                    $hash = md5($real_method_id . '::' . $context->getScopeSummary());
+                    $hash = hash('xxh3', $real_method_id . '::' . $context->getScopeSummary());
 
                     // if we know that the function has no effects on vars, we don't bother rechecking
                     if (isset(self::$no_effects_hashes[$hash])) {
@@ -2955,6 +3602,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
 
                 if ($this->storage instanceof MethodStorage && $this->storage->if_this_is_type) {
+                    $if_this_is_type = TypeExpander::expandUnion(
+                        $codebase,
+                        $this->storage->if_this_is_type,
+                        $context->self,
+                        $context->self,
+                        $this->getParentFQCLN(),
+                    );
+
                     $template_result = new TemplateResult($this->getTemplateTypeMap() ?? [], []);
 
                     TemplateStandinTypeReplacer::fillTemplateResult(
@@ -2962,7 +3617,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $template_result,
                         $codebase,
                         null,
-                        $this->storage->if_this_is_type,
+                        $if_this_is_type,
                     );
 
                     foreach ($context->vars_in_scope as $var_name => &$var_type) {
@@ -2971,8 +3626,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         }
                     }
 
-                    $context->vars_in_scope['$this'] = $this->storage->if_this_is_type
-                        ->setProperties($props);
+                    $context->vars_in_scope['$this'] = $if_this_is_type->setProperties($props);
                 } else {
                     $context->vars_in_scope['$this'] = new Union([$this_object_type], $props);
                 }
@@ -3032,7 +3686,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $this->getSuppressedIssues(),
                     true,
                 );
-                    
+
                 if ($codebase->alter_code
                     && $storage->stmt_location !== null
                     && isset($this->getProjectAnalyzer()->getIssuesToFix()['MissingOverrideAttribute'])
@@ -3046,7 +3700,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             if ($overridden_method_ids
                 && !$context->collect_initializations
-                && !$context->collect_mutations
             ) {
                 foreach ($overridden_method_ids as $overridden_method_id) {
                     $parent_method_storage = $codebase->methods->getStorage($overridden_method_id);
@@ -3110,6 +3763,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             MethodAnalyzer::checkMethodSignatureMustOmitReturnType($storage, $codeLocation);
+            MethodAnalyzer::checkDeprecatedMagicMethodSignature($storage, $codeLocation, $this->getSuppressedIssues());
+            MethodAnalyzer::checkSoftDeprecatedMagicMethod(
+                $storage,
+                $appearing_class_storage,
+                $codeLocation,
+                $this->getSuppressedIssues(),
+            );
 
             if ($appearing_class_storage->is_enum) {
                 MethodAnalyzer::checkForbiddenEnumMethod(
@@ -3124,6 +3784,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         } elseif ($this instanceof FunctionAnalyzer) {
             $function_name = $this->function->name->name;
+
+            $name_message = PhpDeprecations::getFunctionNameMessage($function_name);
+
+            if ($name_message !== null) {
+                IssueBuffer::maybeAdd(
+                    new ReservedWord($name_message, new CodeLocation($this, $this->function->name), $function_name),
+                    $this->getSuppressedIssues(),
+                );
+            }
             $namespace_prefix = $this->getNamespace();
             $cased_method_id = ($namespace_prefix !== null ? $namespace_prefix . '\\' : '') . $function_name;
             $context->calling_function_id = strtolower($cased_method_id);
@@ -3156,13 +3825,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     : $param;
             }
 
+            $byref_uses = $storage instanceof FunctionStorage ? $storage->byref_uses : [];
+
             $closure_type = new TClosure(
                 $closure_params,
                 $closure_return_type,
                 $storage->capabilities,
-                $storage instanceof FunctionStorage ? $storage->byref_uses : [],
+                $byref_uses,
                 callable_id: $this->getClosureId(),
+                byref_use_scopes: ClosureAnalyzer::getByRefUseScopes($this->source, $byref_uses),
             );
+            $this->closure_type = $closure_type;
 
             $type_provider->setType(
                 $this->function,

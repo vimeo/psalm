@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +19,30 @@ final class UnusedVariableTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    public function testStaticCallOnUndefinedClassReportsOnlyTheClassWhenItsArgumentUsesAVariable(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $foo = "foo";
+
+                return Missing::config(["foo" => $foo]);',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['UndefinedClass'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     #[Override]
     public function setUp(): void
@@ -29,6 +58,76 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'methodNameOfAStaticCallOnAStringIsUsed' => [
+                'code' => '<?php
+                    function f(string $class): void {
+                        $name = "run";
+                        $class::$name();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+            ],
+            'methodNameOfAStaticCallOnAnUndefinedClassIsUsed' => [
+                'code' => '<?php
+                    $name = "run";
+                    /** @psalm-suppress UndefinedClass */
+                    MissingLibrary::$name();',
+            ],
+            'variableIncrementedInTheConditionOfAnIfInALoopIsUsed' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $items
+                     */
+                    function increment(int $remainder, array $items): array {
+                        if ($remainder > 0) {
+                            $i = 0;
+
+                            foreach ($items as &$item) {
+                                if ($i++ >= $remainder) {
+                                    break;
+                                }
+
+                                $item++;
+                            }
+                        }
+
+                        return $items;
+                    }',
+            ],
+            'variableUsedInArgumentOfStaticCallOnUndefinedClass' => [
+                'code' => '<?php
+                    $foo = "foo";
+
+                    return Missing::config(["foo" => $foo]);',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+            ],
+            'variableUsedInArgumentOfStaticCallOnUndefinedClassInFunction' => [
+                'code' => '<?php
+                    function f(string $a): string {
+                        $b = strtoupper($a);
+
+                        return Missing::config($b);
+                    }
+
+                    echo f("x");',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MixedReturnStatement', 'MixedInferredReturnType'],
+            ],
+            'paramWrittenToAnArrayInAnImpossibleBranchIsUsed' => [
+                'code' => '<?php
+                    function f(int $v): void {
+                        $a = ["test" => null];
+
+                        if ($a["test"] !== null) {
+                            $a["x"] = $v;
+                        }
+
+                        echo $a["test"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'assignmentBeforeABreakInTheElseIsReadAfterTheIf' => [
                 'code' => '<?php
                     /** @param list<string> $list */
@@ -710,6 +809,8 @@ final class UnusedVariableTest extends TestCase
                     }
 
                     bar();',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedSyntax'],
             ],
             'foreachReassigned' => [
                 'code' => '<?php
@@ -1673,6 +1774,8 @@ final class UnusedVariableTest extends TestCase
                         $m = new \ReflectionProperty($mock, "bar");
                         $m->setValue([get_class($mock) => "hello"]);
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
             ],
             'defineBeforeAssignmentInConditional' => [
                 'code' => '<?php
@@ -2625,6 +2728,8 @@ final class UnusedVariableTest extends TestCase
 
                         return $arr;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
             ],
             'memoryFree' => [
                 'code' => '<?php
@@ -2991,6 +3096,51 @@ final class UnusedVariableTest extends TestCase
                         $d += $l;
                     }',
             ],
+            'arrayAccessObjectWrittenThroughAnOffset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return false; }
+                        public function offsetGet(mixed $offset): string { return ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void { echo "set"; }
+                        public function offsetUnset(mixed $offset): void { echo "unset"; }
+                    }
+
+                    function push(Bag $bag): void { $bag[] = "a"; }
+                    function set(Bag $bag): void { $bag[1] = "a"; }
+                    function setArrayObject(ArrayObject $object): void { $object["k"] = "a"; }
+                    function setLocal(): void { $bag = new Bag(); $bag[] = "a"; }
+                    function unsetOffset(Bag $bag): void { unset($bag[1]); }
+                    function coalesce(Bag $bag): void { $bag[1] ??= "a"; }
+                    function concat(Bag $bag): void { $bag[1] .= "a"; }
+                    function byReference(Bag &$bag): void { $bag[] = "a"; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayAccessItemOfAnArrayWrittenThroughAnOffset' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return false; }
+                        public function offsetGet(mixed $offset): string { return ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void { echo "set"; }
+                        public function offsetUnset(mixed $offset): void { echo "unset"; }
+                    }
+
+                    /** @param array<string, Bag> $bags */
+                    function pushToItem(array $bags): void { $bags["k"][] = "a"; }
+                    /** @param array{k: Bag} $bags */
+                    function pushToShapeItem(array $bags): void { $bags["k"][] = "a"; }
+                    /** @param list<Bag> $bags */
+                    function pushToListItem(array $bags): void { $bags[0][] = "a"; }
+                    /** @param array<string, Bag|list<string>> $items */
+                    function pushToItemMaybeAnObject(array $items): void { $items["k"][] = "a"; }
+                    function pushToLocalItem(): void { $bags = ["k" => new Bag()]; $bags["k"][] = "a"; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'mixedArrayAccessMightBeObject' => [
                 'code' => '<?php
                     function takesResults(array $arr) : void {
@@ -3046,6 +3196,9 @@ final class UnusedVariableTest extends TestCase
                             return new self($value);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'noUnusedVariableDefinedInBranchOfIf' => [
                 'code' => '<?php
@@ -3243,6 +3396,28 @@ final class UnusedVariableTest extends TestCase
                     function takesArray(array $_arr): void {}
                 ',
             ],
+            'arrayHoldingReferenceToOffsetIsUsed' => [ // #14112
+                'code' => '<?php
+                    /** @param array<string, int|null> $arr */
+                    function f(array $arr, string $k): array {
+                        $out = [];
+                        $out["a"] = &$arr[$k];
+                        $out["a"] = 5;
+                        return $arr;
+                    }
+                ',
+            ],
+            'writeToVariableAnArrayItemIsBoundToIsUsedByTheArray' => [
+                'code' => '<?php
+                    function f(): array {
+                        $x = 1;
+                        $out = [];
+                        $out["a"] = &$x;
+                        $x = 2;
+                        return $out;
+                    }
+                ',
+            ],
             'usedPlusInAddition' => [
                 'code' => '<?php
                     function takesAnInt(): void {
@@ -3386,6 +3561,67 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => ['RedundantCondition'],
                 'php_version' => '8.0',
             ],
+            'writeAfterLoopToVariableBoundToItemsOfArrayUnitedSinceIsUsed' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $x = 1;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        $out = $out + ["q" => 3];
+                        $x = "z";
+                        return $out;
+                    }
+                ',
+            ],
+            'writeAfterLoopToVariableBoundToItemsOfArrayUnitedSinceOnTheRightIsUsed' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $x = 1;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        $out = ["q" => 3] + $out;
+                        $x = "z";
+                        return $out;
+                    }
+                ',
+            ],
+            'writeAfterSwitchToVariableBoundToArrayItemInACaseIsUsed' => [
+                'code' => '<?php
+                    function f(string $k, int $c): array {
+                        $x = 1;
+                        $out = [];
+                        switch ($c) {
+                            case 1:
+                                $out[$k] = &$x;
+                                break;
+                            default:
+                                echo "d";
+                        }
+                        $x = "z";
+                        return $out;
+                    }
+                ',
+            ],
+            'writeAfterLoopToVariableBoundToArrayItemsIsUsed' => [ // #14206
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $x = 1;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        $x = "z";
+                        return $out;
+                    }
+                ',
+            ],
         ];
     }
 
@@ -3427,6 +3663,23 @@ final class UnusedVariableTest extends TestCase
                             foreach ($list as $item) {
                                 $found = $item;
                                 break;
+                            }
+                        }
+
+                        return is_string($found ?? null) ? "found" : "";
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'overwrittenAssignmentInTheIfIsUnusedWhenTheElseAssignsInANestedIf' => [
+                'code' => '<?php
+                    /** @param list<string> $list */
+                    function f(array $list, bool $b): string {
+                        if ($b) {
+                            $found = "dead";
+                            $found = "a";
+                        } else {
+                            if ($list) {
+                                $found = $list[0];
                             }
                         }
 
@@ -4686,6 +4939,22 @@ final class UnusedVariableTest extends TestCase
                 'error_message' => 'UnusedVariable',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'writeAfterLoopToVariableBoundToItemsOfArrayAssignedSinceIsUnused' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): array {
+                        $x = 1;
+                        $out = [];
+                        foreach ($keys as $k) {
+                            $out[$k] = &$x;
+                        }
+                        $out = ["a" => 5];
+                        $x = "z";
+                        return $out;
+                    }
+                ',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
             ],
         ];
     }

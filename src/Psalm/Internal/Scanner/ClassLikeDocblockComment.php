@@ -6,6 +6,8 @@ namespace Psalm\Internal\Scanner;
 
 use PhpParser\Node\Stmt\ClassMethod;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\NamedArguments;
+use Psalm\Storage\TemplateVariance;
 
 /**
  * @internal
@@ -50,7 +52,7 @@ final class ClassLikeDocblockComment
     public array $mixins = [];
 
     /**
-     * @var array<int, array{string, ?string, ?string, bool, int}>
+     * @var array<int, array{string, ?string, ?string, TemplateVariance, int}>
      */
     public array $templates = [];
 
@@ -157,6 +159,9 @@ final class ClassLikeDocblockComment
     public bool $consistent_constructor = false;
 
     public bool $consistent_templates = false;
+
+    /** How the arguments of the methods can be passed */
+    public ?NamedArguments $named_arguments = null;
 
     public bool $stub_override = false;
 

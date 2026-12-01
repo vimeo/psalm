@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Exception\ScopeAnalysisException;
@@ -26,6 +27,7 @@ use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_filter;
@@ -76,6 +78,7 @@ final class OrAnalyzer
             || !$stmt->left->left->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
         ) {
             $if_scope = new IfScope();
+            $pre_left_remove_vars = $context->parent_remove_vars;
 
             try {
                 $if_conditional_scope = IfConditionalAnalyzer::analyze(
@@ -88,6 +91,9 @@ final class OrAnalyzer
                 );
 
                 $left_context = $if_conditional_scope->if_context;
+
+                // the left operand was analysed in this context, which only marked what it changed
+                $context->removeClausesOfVarsChangedSince($pre_left_remove_vars);
 
                 $left_referenced_var_ids = $if_conditional_scope->cond_referenced_var_ids;
                 $left_assigned_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
@@ -123,7 +129,11 @@ final class OrAnalyzer
                     // the left operand always runs: what it assigns replaces what the variable held before
                     $context->vars_in_scope[$var_id] = $type;
                 } elseif (isset($context->vars_in_scope[$var_id])) {
-                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                    $context->vars_in_scope[$var_id] = self::getNarrowedMixed(
+                        $codebase,
+                        $type,
+                        $context->vars_in_scope[$var_id],
+                    ) ?? Type::combineUnionTypes(
                         $context->vars_in_scope[$var_id],
                         $type,
                         $codebase,
@@ -247,19 +257,21 @@ final class OrAnalyzer
         if ($negated_type_assertions) {
             // while in an or, we allow scope to boil over to support
             // statements of the form if ($x === null || $x->foo())
-            [$right_context->vars_in_scope, $right_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                $negated_type_assertions,
-                $active_negated_type_assertions,
-                $right_context->vars_in_scope,
-                $right_context->references_in_scope,
-                $changed_var_ids,
-                $left_referenced_var_ids,
-                $statements_analyzer,
-                [],
-                $left_context->inside_loop,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->left),
-                !$context->inside_negation,
-            );
+            [$right_context->vars_in_scope, $right_context->references_in_scope] =
+                Reconciler::reconcileKeyedTypes(
+                    $negated_type_assertions,
+                    // the types of the variables the condition assigns already assume the part before it
+                    AndAnalyzer::removeAssignedVarIds($active_negated_type_assertions, $left_assigned_var_ids),
+                    $right_context->vars_in_scope,
+                    $right_context->references_in_scope,
+                    $changed_var_ids,
+                    $left_referenced_var_ids,
+                    $statements_analyzer,
+                    [],
+                    $left_context->inside_loop,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt->left),
+                    !$context->inside_negation,
+                );
         }
 
         $right_context->clauses = $clauses_for_right_analysis;
@@ -364,7 +376,10 @@ final class OrAnalyzer
         if (!($stmt->right instanceof PhpParser\Node\Expr\Exit_)) {
             foreach ($right_context->vars_in_scope as $var_id => $type) {
                 if (isset($context->vars_in_scope[$var_id])) {
-                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                    $context->vars_in_scope[$var_id] = (isset($right_assigned_var_ids[$var_id])
+                        ? null
+                        : self::getNarrowedMixed($codebase, $type, $context->vars_in_scope[$var_id])
+                    ) ?? Type::combineUnionTypes(
                         $context->vars_in_scope[$var_id],
                         $type,
                         $codebase,
@@ -415,7 +430,10 @@ final class OrAnalyzer
                         $codebase,
                     );
                 } elseif (isset($if_body_context->vars_in_scope[$var_id])) {
-                    $if_body_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                    $if_body_context->vars_in_scope[$var_id] = (isset($right_assigned_var_ids[$var_id])
+                        ? null
+                        : self::getNarrowedMixed($codebase, $type, $if_body_context->vars_in_scope[$var_id])
+                    ) ?? Type::combineUnionTypes(
                         $type,
                         $if_body_context->vars_in_scope[$var_id],
                         $codebase,
@@ -454,5 +472,15 @@ final class OrAnalyzer
         ];
 
         return true;
+    }
+
+    /**
+     * The type a mixed variable keeps when an operand only narrowed it, null when the types are to be combined
+     */
+    private static function getNarrowedMixed(Codebase $codebase, Union $operand_type, Union $type): ?Union
+    {
+        return IfAnalyzer::isNarrowedMixed($codebase, $operand_type, $type)
+            ? $type->addParentNodes($operand_type->parent_nodes)
+            : null;
     }
 }

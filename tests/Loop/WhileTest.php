@@ -21,6 +21,74 @@ final class WhileTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testAVariableDefinedOnSomeWaysOutOfTheLoopKeepsItsType(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function nextRow(): ?int {
+                    return rand(0, 1) ? 1 : null;
+                }
+
+                function inAWhile(): void {
+                    while ($row = nextRow()) {
+                        $last = $row;
+                    }
+                    /** @psalm-check-type-exact $last? = int */;
+                }
+
+                function atABreakOfAWhile(int $i): void {
+                    while ($i > 0) {
+                        if ($i === 5) {
+                            $found = "a";
+                            break;
+                        }
+                        $i--;
+                    }
+                    /** @psalm-check-type-exact $found? = "a" */;
+                }
+
+                function inAFor(int $n): void {
+                    for ($i = 0; $i < $n; $i++) {
+                        $x = $i;
+                    }
+                    /** @psalm-check-type-exact $x? = int<0, max> */;
+                }
+
+                function notFromTheEndOfALoopOnlyLeftByABreak(): void {
+                    while (true) {
+                        $x = 1;
+                        if (rand(0, 1)) {
+                            unset($x);
+                            break;
+                        }
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                    }
+                    echo $x;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'PossiblyUndefinedVariable 42:26',
+                'MixedArgument 42:26',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAnIssueInTheLoopDoesNotChangeTheUndefinedVariableIssues(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -217,6 +285,640 @@ final class WhileTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableAssignedBeforeEveryBreakOfAnEnteredWhileInsideALoopIsDefinedAfterIt' => [
+                'code' => '<?php
+                    function pick(): void {
+                        foreach ([1, 2] as $_) {
+                            $i = 0;
+                            while ($i < 10) {
+                                $picked = $i;
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                                $i++;
+                            }
+                            /** @psalm-check-type-exact $picked = int<0, 9> */;
+                        }
+                    }',
+            ],
+            'compoundAssignmentInTheConditionIsNarrowedByIt' => [
+                'code' => '<?php
+                    $try = 8;
+                    while (($try += 1) < 10) {
+                        echo $try;
+                    }
+                    $afterLoop = $try;
+
+                    $s = (string) rand(0, 1);
+                    $concatenated = ($s .= "a") === "1a" ? $s : "other";',
+                'assertions' => [
+                    '$afterLoop===' => '10',
+                    '$concatenated===' => '\'1a\'|\'other\'',
+                ],
+            ],
+            'assignmentInsideACompoundAssignmentIsFollowedByTheLoop' => [
+                'code' => '<?php
+                    $a = null;
+                    $b = null;
+                    $c = null;
+                    $s = "";
+                    while (rand(0, 1)) {
+                        $c = $b;
+                        $s .= ($b = $a) ? "x" : "y";
+                        $a = 1;
+                    }',
+                'assertions' => [
+                    '$c===' => '1|null',
+                ],
+            ],
+            'assignmentInsideACoalesceAssignmentIsFollowedByTheLoop' => [
+                'code' => '<?php
+                    $a = null;
+                    $b = null;
+                    $c = null;
+                    $x = null;
+                    while (rand(0, 1)) {
+                        $c = $b;
+                        $x ??= ($b = $a);
+                        $a = 1;
+                    }',
+                'assertions' => [
+                    '$c===' => '1|null',
+                ],
+            ],
+            'assignmentInsideTheOffsetOfAnIncrementIsFollowedByTheLoop' => [
+                'code' => '<?php
+                    $a = null;
+                    $b = null;
+                    $c = null;
+                    $counts = [0, 0];
+                    while (rand(0, 1)) {
+                        $c = $b;
+                        $counts[($b = $a) ? 1 : 0]++;
+                        $a = 1;
+                    }',
+                'assertions' => [
+                    '$c===' => '1|null',
+                ],
+            ],
+            'variableAssignedInALoopOverARangeStartBelowTheEndIsDefined' => [
+                'code' => '<?php
+                    $try = rand(0, 5);
+                    while (++$try < 10) {
+                        $name = "thing";
+                    }',
+                'assertions' => [
+                    '$name===' => '\'thing\'',
+                ],
+            ],
+            'varAssignedRightOfLogicalAndInTheConditionIsDefinedInTheBody' => [
+                'code' => '<?php
+                    /** @return int|false */
+                    function h() {
+                        return rand(0, 1) ? 3 : false;
+                    }
+                    function f(bool $b): void {
+                        while ($b and false !== ($j = h())) {
+                            echo $j;
+                            $b = (bool) rand(0, 1);
+                        }
+                    }',
+            ],
+            'varUnsetBeforeContinueAndAssignedByTheConditionStaysDefined' => [
+                'code' => '<?php
+                    function nextRow(): ?array {
+                        return rand(0, 1) ? [] : null;
+                    }
+                    function f(): ?array {
+                        while ($row = nextRow()) {
+                            if (rand(0, 1)) {
+                                unset($row);
+                                continue;
+                            }
+                        }
+                        return $row;
+                    }',
+            ],
+            'whileChainOfPropertyAssignmentsCarriesTheTypeToTheFirstOne' => [
+                'code' => '<?php
+                    final class P {
+                        public static int|string $first = 0;
+                        public static int|string $second = 0;
+
+                        public int|string $a = 0;
+                        public int|string $b = 0;
+                    }
+
+                    $p = new P();
+                    $p->a = 0;
+                    $p->b = 0;
+                    P::$first = 0;
+                    P::$second = 0;
+                    $c = 0;
+
+                    while (rand(0, 1)) {
+                        $z = 1;
+                        $p->a = $p->b;
+                        $p->b = $c;
+                        P::$first = P::$second;
+                        P::$second = $c;
+                        $c = "s";
+                    }
+
+                    $a = $p->a;
+                    $first = P::$first;',
+                'assertions' => [
+                    '$a===' => "'s'|0",
+                    '$first===' => "'s'|0",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'whileChainOfPropertiesNotInScopeBeforeTheLoopKeepsTheirDeclaredType' => [
+                'code' => '<?php
+                    final class P {
+                        public static int|string $first = 0;
+                        public static int|string $second = 0;
+
+                        public int|string $a = 0;
+                        public int|string $b = 0;
+                    }
+
+                    function f(P $p): void {
+                        $c = 0;
+
+                        while (rand(0, 1)) {
+                            $p->a = $p->b;
+                            $p->b = $c;
+                            P::$first = P::$second;
+                            P::$second = $c;
+                            $c = "s";
+                        }
+
+                        $a = $p->a;
+                        $first = P::$first;
+                        /** @psalm-check-type-exact $a = int|string */
+                        /** @psalm-check-type-exact $first = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'barePostDecrementConditionIsMinusOneAfterTheLoop' => [
+                'code' => '<?php
+                    $i = 3;
+                    while ($i--) {}
+                    $afterLoop = $i;
+
+                    function getInt(): int {
+                        return 1;
+                    }
+                    $j = getInt();
+                    $afterIncrement = $j++ ? 0 : $j;',
+                'assertions' => [
+                    '$afterLoop===' => '-1',
+                    '$afterIncrement===' => '0|1',
+                ],
+            ],
+            'whileCounterIncrementedThroughAReferenceIsWidened' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $i = 0;
+                        $r = &$i;
+                        while (true) {
+                            $r += rand(1, 3);
+                            if ($i > 10) {
+                                break;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'whileCounterIncrementedIsWidenedForItsReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $i = 0;
+                        $r = &$i;
+                        while (true) {
+                            $i += rand(1, 3);
+                            if ($r > 10) {
+                                break;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'whileTypeGoingIntoAByReferenceArgumentReachesTheVariablesItFeeds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = [0];
+                        $b = [0];
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $b;
+                            array_push($b, $c);
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = list{0: 0, 1?: 's'|0, ...<'s'|0>} */;
+                    }
+                    PHP,
+            ],
+            'whileTypeGoingIntoAByReferenceArgumentOfACallInAnAssignmentReachesTheVariablesItFeeds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = [0];
+                        $b = [0];
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $b;
+                            $n = array_push($b, $c);
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = list{0: 0, 1?: 's'|0, ...<'s'|0>} */;
+                    }
+                    PHP,
+            ],
+            'whileTypeGoingIntoAByReferenceArgumentOfAMethodReachesTheVariablesItFeeds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Box {
+                        /**
+                         * @template T
+                         * @param T $from
+                         * @param-out T $to
+                         */
+                        public function copy(mixed $from, mixed &$to): void {
+                            $to = $from;
+                        }
+                    }
+                    function f(Box $o): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $b;
+                            $o->copy($c, $b);
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 's'|0 */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'whileTypeGoingIntoAByReferenceArgumentOfANullsafeMethodReachesTheVariablesItFeeds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Box {
+                        /**
+                         * @template T
+                         * @param T $from
+                         * @param-out T $to
+                         */
+                        public function copy(mixed $from, mixed &$to): void {
+                            $to = $from;
+                        }
+                    }
+                    function f(?Box $o): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $b;
+                            $o?->copy($c, $b);
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 's'|0 */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'whileTypeWrittenThroughAByReferenceForeachReachesTheVariablesTheArrayFeeds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = [0];
+                        $b = [0];
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $b;
+                            foreach ($b as &$v) {
+                                $v = $c;
+                            }
+                            unset($v);
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = list{'s'|0} */;
+                    }
+                    PHP,
+            ],
+            'whileTypeGoingIntoAByReferenceArgumentOfAConstructorReachesTheVariablesItFeeds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Copier {
+                        /**
+                         * @template T
+                         * @param T $from
+                         * @param-out T $to
+                         */
+                        public function __construct(mixed $from, mixed &$to) {
+                            $to = $from;
+                        }
+                    }
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $b;
+                            new Copier($c, $b);
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 's'|0 */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'whileVariableBoundByReferenceInTheConditionIsDefinedAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, ?int> $arr */
+                    function f(array $arr, string $k): void {
+                        while (($v = &$arr[$k]) !== null) {
+                            $arr[$k] = null;
+                        }
+                        /** @psalm-check-type-exact $v = null */;
+                    }
+                    PHP,
+            ],
+            'whileOneIsOnlyLeftByABreak' => [
+                'code' => '<?php
+                    function withOne(): string {
+                        while (1) {
+                            $x = rand(0, 1) ? "s" : null;
+
+                            if ($x === null) {
+                                continue;
+                            }
+
+                            break;
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'whileVariableBoundByReferenceInTheConditionOfALoopLeftByABreakIsDefinedAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, ?int> $arr */
+                    function f(array $arr, string $k): void {
+                        while (($v = &$arr[$k]) !== null) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            $arr[$k] = null;
+                        }
+                        /** @psalm-check-type-exact $v = int|null */;
+                    }
+                    PHP,
+            ],
+            'whileChainsOfDifferentLengthsMeetingOnOneVariableAreAnalysedUntilTheyReachTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $q = 0;
+                        $r = 0;
+                        $y = 0;
+                        $z = 0;
+                        while (rand(0, 1)) {
+                            $w = 1;
+                            $z = $a;
+                            $a = rand(0, 1) ? $y : $q;
+                            $q = $r;
+                            $r = "s";
+                            $y = 1.5;
+                        }
+                        /** @psalm-check-type-exact $z = 0|1.5|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileChainReachingAVariableThatGrowsOnItsOwnIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = [];
+                        $b = 0;
+                        $c = 0;
+                        $z = [];
+                        while (rand(0, 1)) {
+                            $w = 1;
+                            $z = $a;
+                            $a = [$a, $b];
+                            $b = $c;
+                            $c = "s";
+                        }
+                        $z1 = $z[1] ?? 0;
+                        /** @psalm-check-type-exact $z1 = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileChainThroughNestedForeachValuesIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            foreach ([$b] as $a) {}
+                            foreach ([$c] as $b) {}
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileChainThroughNestedForeachKeysIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            foreach ([$b => 1] as $a => $_) {}
+                            foreach ([$c => 1] as $b => $_) {}
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileChainThroughAReferenceIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $b;
+                            $r = &$c;
+                            $b = $r;
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileChainNotStartingAtTheFirstAssignmentIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $b;
+                            $b = $c;
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileChainThroughArrayLiteralsIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = [];
+                        $b = [];
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $a = [$b];
+                            $b = [$c];
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = list{0?: list{0?: 0|'s'}} */;
+                    }
+                    PHP,
+            ],
+            'whileChainThroughADestructuringSwapIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            [$a, $b] = [$b, $c];
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileChainThroughACoalescingAssignmentIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = rand(0, 1) ? 0 : null;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $a ??= $b;
+                            $b = $c;
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s'|null */;
+                    }
+                    PHP,
+            ],
+            'whileChainThroughAnAssignmentInsideAnOverwritingOneIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $b = rand(0, 1) ? ($a = $b) : $c;
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileChainThroughACompoundAssignmentIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $n = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            $n += $b;
+                            $b = $c;
+                            $c = 1.5;
+                        }
+                        /** @psalm-check-type-exact $n = float|int<0, max> */;
+                    }
+                    PHP,
+            ],
+            'whileChainReadAfterAConditionalAssignmentIsAnalysedUntilItReachesTheFirst' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $a = 0;
+                        $b = 0;
+                        $c = 0;
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                $b = 1;
+                            }
+                            $a = $b;
+                            $b = $c;
+                            $c = "s";
+                        }
+                        /** @psalm-check-type-exact $a = 0|1|'s' */;
+                    }
+                    PHP,
+            ],
+            'whileCounterCopiedAlongAChainIsStillWidened' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $i = 0;
+                        $j = 0;
+                        $k = 0;
+                        while (rand(0, 1)) {
+                            $k = $j;
+                            $j = $i;
+                            $i++;
+                        }
+                        /** @psalm-check-type-exact $k = int<0, max> */;
+                    }
+                    PHP,
+            ],
             'whileBodyStartingWithAForeachIsAnalysedUntilTheLastAssignmentReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php
@@ -993,6 +1695,87 @@ final class WhileTest extends TestCase
                     }',
                 'assertions' => [
                     '$i===' => '0',
+                ],
+            ],
+            'counterDecrementedByTheConditionOfALoopLeftByABreakHoldsWhatTheBreakOrTheConditionLeaves' => [
+                'code' => '<?php
+                    $i = 5;
+                    while ($i-- > 0) {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+
+                    $j = 5;
+                    while (--$j > 0) {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+
+                    $k = 5;
+                    while ($k-- > 0) {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                break 2;
+                            }
+                        }
+                    }',
+                'assertions' => [
+                    '$i===' => 'int<-1, 4>',
+                    '$j===' => 'int<0, 4>',
+                    '$k===' => 'int<-1, 4>',
+                ],
+            ],
+            'loopLeftOnlyByABreakOfAnOuterLoopHasNoBreaksOfItsOwn' => [
+                'code' => '<?php
+                    /** @param list<int> $items */
+                    function f(array $items): int {
+                        $n = 3;
+                        while ($n-- > 0) {
+                            foreach ($items as $item) {
+                                if ($item) {
+                                    break 2;
+                                }
+                            }
+                        }
+                        return $n;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'counterReassignedBeforeABreakOfALoopDecrementingItInTheConditionKeepsThatValue' => [
+                'code' => '<?php
+                    $i = 5;
+                    while ($i-- > 0) {
+                        if (rand(0, 1)) {
+                            $i = 5;
+                            break;
+                        }
+                    }
+
+                    $j = 5;
+                    do {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    } while ($j-- > 0);
+
+                    $k = 5;
+                    while ($k-- > 0) {
+                        try {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        } finally {
+                            $k = 50;
+                        }
+                    }',
+                'assertions' => [
+                    '$i===' => 'int<-1, 5>',
+                    '$j===' => 'int<-1, 5>',
+                    '$k===' => 'int<0, 50>',
                 ],
             ],
             'incrementOfSeveralLiteralsInALoopIsWidened' => [
@@ -2003,6 +2786,136 @@ final class WhileTest extends TestCase
                         return $z;
                     }',
             ],
+            'whileWhoseConditionHoldsOnEntryRunsAtLeastOnce' => [
+                'code' => '<?php
+                    final class Link {
+                        public function __construct(public Link|string $inner) {}
+                    }
+
+                    /** @param non-empty-list<Link> $links */
+                    function take(array $links): void {}
+
+                    function f(Link|string $value): void {
+                        if ($value instanceof Link) {
+                            $stack = [];
+                            while ($value instanceof Link) {
+                                $stack[] = $value;
+                                $value = $value->inner;
+                            }
+                            take($stack);
+                        }
+                    }
+
+                    function nullable(?int $x): void {
+                        if ($x !== null) {
+                            $seen = [];
+                            while ($x !== null) {
+                                $seen[] = $x;
+                                $x = rand(0, 1) ? null : $x + 1;
+                            }
+                            /** @psalm-check-type-exact $seen = non-empty-list<int> */;
+                        }
+                    }
+
+                    function bothOperandsHold(?int $x, ?int $y): void {
+                        if ($x !== null && $y !== null) {
+                            $seen = [];
+                            while ($x !== null && $y !== null) {
+                                $seen[] = $x;
+                                $x = rand(0, 1) ? null : $x + 1;
+                                $y = rand(0, 1) ? null : $y;
+                            }
+                            /** @psalm-check-type-exact $seen = non-empty-list<int> */;
+                        }
+                    }
+
+                    function oneOperandMayNotHold(Link|string $value, bool $flag): void {
+                        if ($value instanceof Link) {
+                            $stack = [];
+                            while ($flag && $value instanceof Link) {
+                                $stack[] = $value;
+                                $value = $value->inner;
+                            }
+                            /** @psalm-check-type-exact $stack = list<Link> */;
+                        }
+                    }
+
+                    function notEntered(Link|string $value): void {
+                        $stack = [];
+                        while ($value instanceof Link) {
+                            $stack[] = $value;
+                            $value = $value->inner;
+                        }
+                        /** @psalm-check-type-exact $stack = list<Link> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'whileWithACallInItsConditionMayNotRunEvenIfTheOtherOperandHolds' => [
+                'code' => '<?php
+                    function foo(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(?int $x): void {
+                        if ($x !== null) {
+                            $seen = [];
+                            while ($x !== null && foo()) {
+                                $seen[] = $x;
+                                $x = null;
+                            }
+                            /** @psalm-check-type-exact $seen = list<int> */;
+                        }
+                    }',
+            ],
+            'whileThatAssignsInItsConditionMayNotRun' => [
+                'code' => '<?php
+                    function next_val(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function f(?int $n): void {
+                        if ($n !== null) {
+                            $seen = [];
+                            while (($n = next_val()) !== null) {
+                                $seen[] = $n;
+                            }
+                            /** @psalm-check-type-exact $seen = list<int> */;
+                        }
+                    }',
+            ],
+            'variableAssignedInTheRightOperandOfOrIsDefinedAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<int, int> $t */
+                    function f(array $t, int $d): int {
+                        $s = 0;
+                        while (!($s > 3) || ($a = $t[$s] ?? 0) === $d) {
+                            $s++;
+                        }
+                        return $a;
+                    }
+
+                    function g(bool $x): int {
+                        while (!$x or ($b = rand()) === 3) {
+                            $x = true;
+                        }
+                        return $b;
+                    }
+                PHP,
+            ],
+            'variableAssignedInTheRightOperandOfOrInTheLastForConditionIsDefinedAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $x): int {
+                        for ($i = 0; $i++, !$x || ($c = rand()) === 3;) {
+                            $x = true;
+                        }
+                        return $c;
+                    }
+                PHP,
+            ],
         ];
     }
 
@@ -2013,6 +2926,93 @@ final class WhileTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'forWhoseEarlierConditionChangesTheVariableMayNotRun' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $l */
+                    function take(array $l): void {}
+
+                    function setNull(?int &$x): void { $x = null; }
+
+                    function f(?int $x): void {
+                        if ($x !== null) {
+                            $seen = [];
+                            for (; setNull($x), $x !== null;) {
+                                $seen[] = $x;
+                            }
+                            take($seen);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'varUnsetBeforeContinueIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $x = 0;
+                        while ($n-- > 0) {
+                            if ($n % 2) {
+                                unset($x);
+                                continue;
+                            }
+                            $x = 5;
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'whileChainOfThisPropertyAssignmentsCarriesTheTypeToTheFirstOne' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    final class P {
+                        public int|string $a = 0;
+                        public int|string $b = 0;
+
+                        public function f(): void {
+                            $this->a = 0;
+                            $this->b = 0;
+                            $c = 0;
+
+                            while (rand(0, 1)) {
+                                $z = 1;
+                                $this->a = $this->b;
+                                $this->b = $c;
+                                $c = "s";
+                            }
+
+                            takesInt($this->a);
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'whileGenericPropertyNotInScopeCarriesTheTypeAssignedToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $box = new Box(0);
+                        $a = $c = 0;
+
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $box->value;
+                            $box->value = $c;
+                            $c = true;
+                        }
+
+                        takesInt($a);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:34 - Argument 1 of takesInt expects int, but 0|true provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'whileAnonymousClassPropertyNotSetInConstructor' => [
                 'code' => <<<'PHP'
                     <?php
@@ -2289,7 +3289,7 @@ final class WhileTest extends TestCase
             ],
             'variableAssignedInALoopOverARangeStartIsPossiblyUndefined' => [
                 'code' => '<?php
-                    $try = rand(0, 5);
+                    $try = rand(0, 15);
                     while (++$try < 10) {
                         $name = "thing";
                     }
@@ -2397,6 +3397,57 @@ final class WhileTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'variableAssignedInTheRightOperandOfAndIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $x): int {
+                        while ($x && ($a = rand()) === 3) {
+                            $x = false;
+                        }
+                        return $a;
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedInTheRightOperandOfOrIsPossiblyUndefinedAfterALoopWithABreak' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $x): int {
+                        while (!$x || ($a = rand()) === 3) {
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            $x = true;
+                        }
+                        return $a;
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedInAnOrThatIsOneConjunctOfTheWhileConditionIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function w(bool $x): int {
+                        while ((!$x || ($a = rand()) === 3) && rand(0, 1)) {
+                            $x = true;
+                        }
+                        return $a;
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedInAnOrThatIsNotTheLastForConditionIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $x): int {
+                        for (; !$x || ($b = rand()) === 3, rand(0, 1);) {
+                            $x = true;
+                        }
+                        return $b;
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
         ];
     }

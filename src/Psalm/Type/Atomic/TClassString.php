@@ -67,7 +67,7 @@ class TClassString extends TString
     }
 
     #[Override]
-    public function getId(bool $exact = true, bool $nested = false): string
+    public function getId(bool $exact = true): string
     {
         if ($this->is_interface) {
             $key = 'interface-string';
@@ -166,6 +166,29 @@ class TClassString extends TString
     protected function getChildNodeKeys(): array
     {
         return $this->as_type ? ['as_type'] : [];
+    }
+
+    /**
+     * @return static
+     */
+    #[Override]
+    public function replaceTemplateTypesWithArgTypes(
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): self {
+        if (!$this->as_type) {
+            return $this;
+        }
+
+        $as_type = $this->as_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+
+        if ($as_type === $this->as_type) {
+            return $this;
+        }
+
+        $cloned = clone $this;
+        $cloned->as_type = $as_type;
+        return $cloned;
     }
 
     /**

@@ -11,6 +11,7 @@ use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Exception\UnpreparedAnalysisException;
+use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -144,7 +145,8 @@ class FileAnalyzer extends SourceAnalyzer
             $this->context = new Context();
         }
 
-        if ($codebase->config->useStrictTypesForFile($this->file_path)) {
+        // the statements of a namespace are analysed before the declare statement that precedes it
+        if (DeclareAnalyzer::declaresStrictTypes($codebase, $this->file_path)) {
             $this->context->strict_types = true;
         }
 
@@ -345,9 +347,17 @@ class FileAnalyzer extends SourceAnalyzer
                 }
             } else {
                 if ($stmt instanceof PhpParser\Node\Stmt\If_) {
-                    foreach ($stmt->stmts as $if_stmt) {
-                        if ($if_stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-                            $this->populateClassLikeAnalyzers($if_stmt);
+                    $branches = [$stmt, ...$stmt->elseifs];
+
+                    if ($stmt->else) {
+                        $branches[] = $stmt->else;
+                    }
+
+                    foreach ($branches as $branch) {
+                        foreach ($branch->stmts as $if_stmt) {
+                            if ($if_stmt instanceof PhpParser\Node\Stmt\ClassLike) {
+                                $this->populateClassLikeAnalyzers($if_stmt);
+                            }
                         }
                     }
                 }
@@ -373,6 +383,9 @@ class FileAnalyzer extends SourceAnalyzer
                 return;
             }
 
+            if (!$this->isStorageDeclaration($stmt, $stmt->name->name)) {
+                return;
+            }
 
             $class_analyzer = new ClassAnalyzer($stmt, $this, $stmt->name->name);
 
@@ -385,7 +398,9 @@ class FileAnalyzer extends SourceAnalyzer
             }
 
             // this can happen when stubbing
-            if (!$this->codebase->interfaceExists($stmt->name->name)) {
+            if (!$this->codebase->interfaceExists($stmt->name->name)
+                || !$this->isStorageDeclaration($stmt, $stmt->name->name)
+            ) {
                 return;
             }
 
@@ -395,6 +410,15 @@ class FileAnalyzer extends SourceAnalyzer
 
             $this->interface_analyzers_to_analyze[strtolower($fq_class_name)] = $class_analyzer;
         }
+    }
+
+    private function isStorageDeclaration(PhpParser\Node\Stmt\ClassLike $stmt, string $fq_class_name): bool
+    {
+        return ClassLikeAnalyzer::isStorageDeclaration(
+            $this->codebase->classlike_storage_provider->get($fq_class_name),
+            $stmt,
+            $this->file_path,
+        );
     }
 
     /**
@@ -439,7 +463,6 @@ class FileAnalyzer extends SourceAnalyzer
         }
 
         $call_context = new Context($this_context->self);
-        $call_context->collect_mutations = $this_context->collect_mutations;
         $call_context->collect_initializations = $this_context->collect_initializations;
         $call_context->collect_nonprivate_initializations = $this_context->collect_nonprivate_initializations;
         $call_context->initialized_methods = $this_context->initialized_methods;

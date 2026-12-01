@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class EmptyTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -21,6 +23,52 @@ final class EmptyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'emptyOnRequiredKeyOfANestedShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{foo: array{bar: string}} $a
+                     */
+                    function f(array $a): bool {
+                        return empty($a["foo"]["bar"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'emptyOnRequiredShapeKey' => [
+                'code' => '<?php
+                    /** @param array{foo: string} $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }',
+            ],
+            'nonEmptyMixedMayStillBeAnyTruthyValue' => [
+                'code' => '<?php
+                    /** @var mixed $foo */
+                    if (!empty($foo)) {
+                        if ($foo === "a") {
+                            echo 1;
+                        }
+                        if ($foo === true) {
+                            echo 2;
+                        }
+                    }',
+            ],
+            'emptyMixedMayStillBeAnyFalsyValue' => [
+                'code' => '<?php
+                    /** @var mixed $foo */
+                    if (empty($foo)) {
+                        if ($foo === 0) {
+                            echo 1;
+                        }
+                        if ($foo === null) {
+                            echo 2;
+                        }
+                        if ($foo === false) {
+                            echo 3;
+                        }
+                    }',
+            ],
             'emptyOfAnOffsetWithAKeyThatMayBeAnyString' => [
                 'code' => '<?php
                     function f(string $k): void {
@@ -53,6 +101,37 @@ final class EmptyTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'emptyOnBoolDefinedInSomeBranches' => [
+                'code' => '<?php
+                    function f(bool $c): bool {
+                        if ($c) {
+                            $distinct = true;
+                        }
+                        return empty($distinct);
+                    }',
+            ],
+            'emptyOnBoolDefinedInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): bool {
+                        foreach ($l as $_) {
+                            $seen = true;
+                        }
+                        return !empty($seen);
+                    }',
+            ],
+            'emptyOnBoolDefinedInATry' => [
+                'code' => '<?php
+                    function g(): void {}
+                    function f(): bool {
+                        try {
+                            $done = true;
+                            g();
+                        } catch (Exception $e) {
+                        }
+                        return empty($done);
+                    }',
             ],
             'ifNotUndefinedAndEmpty' => [
                 'code' => '<?php
@@ -325,6 +404,7 @@ final class EmptyTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MissingParamType', 'MixedArgument', 'MixedArrayOffset', 'MixedArrayAccess'],
+                'php_version' => '8.0',
             ],
             'possiblyEmptyIterable' => [
                 'code' => '<?php
@@ -821,6 +901,153 @@ final class EmptyTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'UndefinedGlobalVariable'],
             ],
+            'notEmptyOffsetWithoutIdDefinesArrayInLoop' => [
+                'code' => '<?php
+                    /** @var list<array{string, string, string}> $menu */
+                    $menu = $GLOBALS["m"];
+                    foreach ($menu as $data) {
+                        if (empty($submenu[$data[2]])) {
+                            continue;
+                        }
+                        $old_parent = $data[2];
+                        $new_parent = $data[1];
+                        foreach ($submenu[$old_parent] as $index => $_) {
+                            $submenu[$new_parent][$index] = 1;
+                        }
+                    }',
+            ],
+            'emptyOffsetWithoutIdThenReturnDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => [1]];
+                        }
+                        if (empty($a[$d[0]])) {
+                            return;
+                        }
+                        foreach ($a[$d[0]] as $_) {}
+                    }',
+            ],
+            'notEmptyOffsetWithoutIdDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => [1]];
+                        }
+                        if (!empty($a[$d[0]])) {
+                            foreach ($a[$d[0]] as $_) {}
+                        }
+                    }',
+            ],
+            'emptyOffsetWithoutIdDefinesArrayInElse' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => [1]];
+                        }
+                        if (empty($a[$d[0]])) {
+                            echo "empty";
+                        } else {
+                            foreach ($a[$d[0]] as $_) {}
+                        }
+                    }',
+            ],
+            'emptyOffsetWithoutIdInOrThenReturnDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d, bool $b): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => [1]];
+                        }
+                        if (empty($a[$d[0]]) || $b) {
+                            return;
+                        }
+                        foreach ($a[$d[0]] as $_) {}
+                    }',
+            ],
+            'emptyNestedOffsetWithoutIdThenReturnDefinesArrays' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = ["k" => [$d[0] => 1]];
+                        }
+                        if (empty($a["k"][$d[0]])) {
+                            return 0;
+                        }
+                        return count($a["k"]);
+                    }',
+            ],
+            'notEmptyOffsetWithoutIdOfNullablePropertyDefinesIt' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, true>|null */
+                        public ?array $a = null;
+
+                        /** @param array{string} $d */
+                        public function f(array $d): int {
+                            if (empty($this->a[$d[0]])) {
+                                return 0;
+                            }
+                            return count($this->a);
+                        }
+                    }',
+            ],
+            'emptyOffsetWithoutIdIdenticalToFalseDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (empty($a[$d[0]]) === false) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
+            'falseIdenticalToEmptyOffsetWithoutIdDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (false === empty($a[$d[0]])) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
+            'emptyOffsetWithoutIdNotIdenticalToTrueDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (empty($a[$d[0]]) !== true) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
+            'notEmptyOffsetWithoutIdInWhileConditionDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => [1]];
+                        }
+                        while (!empty($a[$d[0]])) {
+                            foreach ($a[$d[0]] as $_) {}
+                            break;
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -831,6 +1058,115 @@ final class EmptyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'emptyOnDefinedBool' => [
+                'code' => '<?php
+                    function f(bool $c): bool {
+                        if ($c) {
+                            $distinct = true;
+                        } else {
+                            $distinct = false;
+                        }
+                        return empty($distinct);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'emptyOnOptionalShapeKeyIsRisky' => [
+                'code' => '<?php
+                    /** @param array{foo?: string} $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'emptyOnNullableShapeKeyIsRisky' => [
+                'code' => '<?php
+                    /** @param array{foo: ?string} $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'emptyOnShapeKeyOfAnArrayThatChangesInALoopIsRisky' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, string> $other
+                     */
+                    function f(string $s, array $other): void {
+                        $a = ["foo" => $s];
+
+                        foreach ([1, 2] as $_) {
+                            if (empty($a["foo"])) {
+                                echo "empty";
+                            }
+
+                            $a = $other;
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'emptyOnKeyOfUnsealedArrayIsRisky' => [
+                'code' => '<?php
+                    /** @param array<string, string> $arg */
+                    function foo(array $arg): bool {
+                        return empty($arg["foo"]);
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'nonEmptyMixedIsNeverFalse' => [
+                'code' => '<?php
+                    /** @var mixed $foo */
+                    if (!empty($foo)) {
+                        if ($foo === false) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - '
+                    . 'non-empty-mixed does not contain false',
+            ],
+            'nonEmptyMixedIsNeverAnEmptyString' => [
+                'code' => '<?php
+                    /** @var mixed $foo */
+                    if (!empty($foo)) {
+                        if ($foo === "") {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - '
+                    . "'' cannot be identical to non-empty-mixed",
+            ],
+            'nonEmptyMixedIsNeverNull' => [
+                'code' => '<?php
+                    /** @var mixed $foo */
+                    if (!empty($foo)) {
+                        if ($foo === null) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - '
+                    . 'non-empty-mixed does not contain null',
+            ],
+            'nonEmptyMixedIsNeverInAListOfFalsyValues' => [
+                'code' => '<?php
+                    /** @var mixed $foo */
+                    if (!empty($foo)) {
+                        if (in_array($foo, [0, "", null], true)) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - '
+                    . 'Operand of type false is always falsy',
+            ],
+            'emptyMixedIsNeverTrue' => [
+                'code' => '<?php
+                    /** @var mixed $foo */
+                    if (empty($foo)) {
+                        if ($foo === true) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - '
+                    . 'empty-mixed does not contain true',
+            ],
             'emptyOfAnOffsetWithALiteralKeyVariable' => [
                 'code' => '<?php
                     $a = ["key" => "test"];
@@ -1016,6 +1352,20 @@ final class EmptyTest extends TestCase
                     assert(isset($a["a"]));
                     if (empty($a["a"])) {}',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOffsetWithoutIdKeepsArrayPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => 1];
+                        }
+                        if (empty($a[$d[0]])) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
         ];
     }

@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Cli;
 
-use Composer\Autoload\ClassLoader;
 use LanguageServerProtocol\MessageType;
 use Psalm\Config;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\ErrorHandler;
-use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\LanguageServer\ClientConfiguration;
 use Psalm\Internal\LanguageServer\LanguageServer as LanguageServerLanguageServer;
@@ -17,31 +15,19 @@ use Psalm\Internal\LanguageServer\PathMapper;
 use Psalm\Report;
 
 use function array_key_exists;
-use function array_map;
-use function array_search;
 use function array_slice;
 use function chdir;
-use function error_log;
 use function explode;
 use function fwrite;
 use function gc_disable;
-use function getcwd;
-use function getopt;
-use function implode;
-use function in_array;
 use function is_array;
 use function is_numeric;
 use function is_string;
-use function preg_replace;
-use function realpath;
 use function setlocale;
 use function str_contains;
-use function str_starts_with;
 use function strlen;
 use function strtolower;
-use function substr;
 
-use const DIRECTORY_SEPARATOR;
 use const LC_CTYPE;
 use const PHP_EOL;
 use const STDERR;
@@ -105,58 +91,24 @@ final class LanguageServer
 
         $args = array_slice($argv, 1);
 
-        $psalm_proxy = array_search('--language-server', $args, true);
-
-        if ($psalm_proxy !== false) {
-            unset($args[$psalm_proxy]);
-        }
-
-        array_map(
-            static function (string $arg) use ($valid_long_options): void {
-                if (str_starts_with($arg, '--') && $arg !== '--') {
-                    $arg_name = (string) preg_replace('/=.*$/', '', substr($arg, 2), 1);
-
-                    if (!in_array($arg_name, $valid_long_options, true)
-                        && !in_array($arg_name . ':', $valid_long_options, true)
-                        && !in_array($arg_name . '::', $valid_long_options, true)
-                    ) {
-                        fwrite(
-                            STDERR,
-                            'Unrecognised argument "--' . $arg_name . '"' . PHP_EOL
-                            . 'Type --help to see a list of supported arguments' . PHP_EOL,
-                        );
-                        error_log('Bad argument');
-                        exit(1);
-                    }
-                }
-            },
+        CliUtils::rejectUnrecognisedOptions(
             $args,
+            $valid_short_options,
+            $valid_long_options,
+            ['--language-server'],
         );
 
         // get options from command line
-        $options = CliUtils::chosenByOperator(getopt(implode('', $valid_short_options), $valid_long_options));
-        if ($options === false) {
-            // shouldn't really happen, but just in case
-            fwrite(
-                STDERR,
-                'Failed to get CLI args' . PHP_EOL,
-            );
-            exit(1);
-        }
+        $options = CliUtils::getOptions($args, $valid_short_options, $valid_long_options);
 
         CliUtils::setMemoryLimit($options, '1');
 
-        if (array_key_exists('help', $options)) {
-            $options['h'] = false;
-        }
-
-        if (array_key_exists('version', $options)) {
-            $options['v'] = false;
-        }
-
-        if (isset($options['config'])) {
-            $options['c'] = $options['config'];
-        }
+        CliUtils::syncShortOptions($options, [
+            'help' => 'h',
+            'version' => 'v',
+            'config' => 'c',
+            'root' => 'r',
+        ]);
 
         if (isset($options['c']) && is_array($options['c'])) {
             fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
@@ -252,46 +204,18 @@ final class LanguageServer
             exit;
         }
 
-        if (getcwd() === false) {
-            fwrite(STDERR, 'Cannot get current working directory' . PHP_EOL);
-            exit(1);
-        }
-
-        if (isset($options['root'])) {
-            $options['r'] = $options['root'];
-        }
-
-        $current_dir = (string) getcwd();
-
-        if (isset($options['r']) && is_string($options['r'])) {
-            $root_path = realpath($options['r']);
-
-            if ($root_path === false) {
-                fwrite(
-                    STDERR,
-                    'Could not locate root directory ' . $current_dir . DIRECTORY_SEPARATOR . $options['r'] . PHP_EOL,
-                );
-                exit(1);
-            }
-
-            $current_dir = $root_path;
-        }
+        $current_dir = CliUtils::getCurrentDir($options);
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
 
         $include_collector = new IncludeCollector();
 
-        $autoloaders = $include_collector->runAndCollect(
-            // we ignore the FQN because of a hack in scoper.inc that needs full path
-            // phpcs:ignore SlevomatCodingStandard.Namespaces.ReferenceUsedNamesOnly.ReferenceViaFullyQualifiedName
-            /** @return list<ClassLoader> */
-            static fn(): array =>
-                CliUtils::requireAutoloaders(
-                    $current_dir,
-                    isset($options['r']),
-                    $vendor_dir,
-                    !array_key_exists('v', $options),
-                ),
+        $autoloaders = CliUtils::loadAutoloaders(
+            $include_collector,
+            $current_dir,
+            isset($options['r']),
+            $vendor_dir,
+            !array_key_exists('v', $options),
         );
 
         if (array_key_exists('v', $options)) {
@@ -299,17 +223,7 @@ final class LanguageServer
             exit;
         }
 
-        $ini_handler = new PsalmRestarter('PSALM');
-
-        $ini_handler->disableExtensions([
-            'grpc',
-            'uopz',
-            // extensions bellow are incompatible with JIT
-            'pcov',
-            'blackfire',
-            // Issues w/ parallel forking
-            'uv',
-        ]);
+        $ini_handler = CliUtils::createRestarter('PSALM');
 
         $disableXdebug = !isset($options['disable-xdebug'])
             || !is_string($options['disable-xdebug'])

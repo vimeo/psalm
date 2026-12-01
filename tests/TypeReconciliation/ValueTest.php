@@ -29,6 +29,27 @@ final class ValueTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'notIdenticalToAVariableOfSeveralLiteralsKeepsThemInTheElseif' => [
+                'code' => '<?php
+                    $a = rand(0, 1) ? "a" : "b";
+                    $b = rand(0, 1) ? "a" : "b";
+
+                    $s = rand(0, 1) ? $a : $b;
+                    if (rand(0, 1)) {
+                        $s = "c";
+                    }
+
+                    if ($s === $a) {
+                        $result = $s;
+                    } elseif ($s === $b) {
+                        $result = $s;
+                    } else {
+                        $result = null;
+                    }',
+                'assertions' => [
+                    '$result===' => '\'a\'|\'b\'|null',
+                ],
+            ],
             'looseComparisonOfAnObjectOrAStringWithAStringKeepsTheObject' => [
                 'code' => <<<'PHP'
                     <?php
@@ -706,9 +727,7 @@ final class ValueTest extends TestCase
                     $x = 0;
                     if ($x !== $y) {
                     } else {
-                        if (!is_string($x)) {
-                            chr($x);
-                        }
+                        chr($x);
                     }',
             ],
             'convertNullArrayKeyToEmptyString' => [
@@ -1282,6 +1301,37 @@ final class ValueTest extends TestCase
                     }
                     PHP,
             ],
+            'nonEmptyScalarMayBeIdenticalToTruthyScalars' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-empty-scalar $n
+                     * @param scalar $s
+                     */
+                    function f($n, $s): void {
+                        if ($n === 'a') {}
+                        if ($n === 1) {}
+                        if ($n === true) {}
+                        if ($n === $s) {}
+                    }
+                    PHP,
+            ],
+            'emptyScalarMayBeIdenticalToFalsyScalars' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param empty-scalar $e
+                     * @param scalar $s
+                     */
+                    function f($e, $s): void {
+                        if ($e === '') {}
+                        if ($e === '0') {}
+                        if ($e === 0) {}
+                        if ($e === false) {}
+                        if ($e === $s) {}
+                    }
+                    PHP,
+            ],
             'nonEmptyScalarIdenticalToCallableIsCallableString' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1310,6 +1360,200 @@ final class ValueTest extends TestCase
                 'assertions' => [
                     '$c===' => 'callable-array{0: class-string|object, 1: non-empty-string}',
                 ],
+            ],
+            'callableMayBeCountable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return callable */
+                    function c() {
+                        return 'strlen';
+                    }
+
+                    $c = c();
+
+                    if (!is_countable($c)) { // [new ArrayObject(), 'count']
+                        throw new RuntimeException();
+                    }
+
+                    $c();
+                    echo count($c);
+                    PHP,
+                'assertions' => [
+                    '$c===' => 'callable-array{0: class-string|object, 1: non-empty-string}',
+                ],
+            ],
+            'arrayOrCallableMayBeCountableArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<int, string>|callable */
+                    function c() {
+                        return [];
+                    }
+
+                    $c = c();
+
+                    if (!is_countable($c)) {
+                        throw new RuntimeException();
+                    }
+                    PHP,
+                'assertions' => [
+                    '$c===' => 'array<int, object|string>',
+                ],
+            ],
+            'arrayOrCallableMayBeIterableArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<int, string>|callable */
+                    function c() {
+                        return [];
+                    }
+
+                    $c = c();
+
+                    if (!is_iterable($c)) {
+                        throw new RuntimeException();
+                    }
+                    PHP,
+                'assertions' => [
+                    '$c===' => 'array<int, object|string>',
+                ],
+            ],
+            'iterableWithoutArrayKeysMayBeCountableEmptyArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return iterable<object, int> */
+                    function i() {
+                        return [];
+                    }
+
+                    $i = i();
+
+                    if (!is_countable($i)) {
+                        throw new RuntimeException();
+                    }
+                    PHP,
+                'assertions' => [
+                    '$i===' => 'Traversable<object, int>&Countable|array<never, never>',
+                ],
+            ],
+            'templatedIterableMayBeCountableArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @param iterable<TKey, TValue> $i
+                     * @return list<TValue>
+                     */
+                    function f(iterable $i): array {
+                        if (is_countable($i) && is_array($i)) {
+                            return array_values($i);
+                        }
+
+                        return [];
+                    }
+                    PHP,
+            ],
+            'emptyIterableMayBeCountableEmptyArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return iterable<never, never> */
+                    function i() {
+                        return [];
+                    }
+
+                    $i = i();
+
+                    if (!is_countable($i) || !is_array($i)) {
+                        throw new RuntimeException();
+                    }
+                    PHP,
+                'assertions' => [
+                    '$i===' => 'array<never, never>',
+                ],
+            ],
+            'iterableMayBeCountableArrayOrTraversable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return iterable<string, int> */
+                    function i() {
+                        return [];
+                    }
+
+                    $i = i();
+
+                    if (!is_countable($i)) {
+                        throw new RuntimeException();
+                    }
+                    PHP,
+                'assertions' => [
+                    '$i===' => 'Traversable<string, int>&Countable|array<string, int>',
+                ],
+            ],
+            'countableIterableIsCountableTraversable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return iterable<int, string>&Countable */
+                    function i() {
+                        return new ArrayObject([]);
+                    }
+
+                    $i = i();
+
+                    if (!is_countable($i)) {
+                        throw new RuntimeException();
+                    }
+                    PHP,
+                'assertions' => [
+                    '$i===' => 'Traversable<int, string>&Countable',
+                ],
+            ],
+            'isCountableKeepsOtherTypes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface I {}
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     */
+                    function f(mixed $m, $t, I $i, object $o, Countable|string $cs, array|string $as): void {
+                        if (is_countable($m)) {
+                            /** @psalm-check-type-exact $m = Countable|array<array-key, mixed> */
+                        }
+                        if (is_countable($t)) {
+                            /** @psalm-check-type-exact $t = Countable|array<array-key, mixed> */
+                        }
+                        if (is_countable($i)) {
+                            /** @psalm-check-type-exact $i = I&Countable */
+                        }
+                        if (is_countable($o)) {
+                            /** @psalm-check-type-exact $o = Countable */
+                        }
+                        if (is_countable($cs)) {
+                            /** @psalm-check-type-exact $cs = Countable */
+                        }
+                        if (!is_countable($as)) {
+                            /** @psalm-check-type-exact $as = string */
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'notCountableCallableOrIterable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(callable $c, iterable $i): void {
+                        if (!is_countable($c)) { // 'strlen'
+                            /** @psalm-check-type-exact $c = callable */
+                        }
+                        if (!is_countable($i)) { // a Generator
+                            /** @psalm-check-type-exact $i = iterable<mixed, mixed> */
+                        }
+                    }
+                    PHP,
             ],
             'arrayOfStringsMayBeCallable' => [
                 'code' => <<<'PHP'
@@ -1398,6 +1642,285 @@ final class ValueTest extends TestCase
                 'assertions' => [
                     '$a===' => 'callable-array{0: class-string|object, 1: non-empty-string}',
                 ],
+            ],
+            'notIdenticalToStringKeepsWiderTypes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array-key */
+                    function k() { return 1; }
+                    /** @return scalar */
+                    function sc() { return 1; }
+                    function c(): callable { return "strlen"; }
+                    function s(): string { return ""; }
+
+                    $s = s();
+                    $k = k();
+                    $loose = k();
+                    $sc = sc();
+                    $c = c();
+
+                    $k = $k !== $s ? $k : null;
+                    $loose = $loose != $s ? $loose : null;
+                    $sc = $sc !== $s ? $sc : null;
+                    $c = $c !== $s ? $c : null;
+                    PHP,
+                'assertions' => [
+                    '$k===' => 'array-key|null',
+                    '$loose===' => 'array-key|null',
+                    '$sc===' => 'null|scalar',
+                    '$c===' => 'callable[impure]|null',
+                ],
+            ],
+            'notIdenticalToIntKeepsWiderTypes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array-key */
+                    function k() { return 1; }
+                    /** @return scalar */
+                    function sc() { return 1; }
+                    /** @return numeric */
+                    function n() { return 1; }
+                    function i(): int { return 1; }
+
+                    $i = i();
+                    $k = k();
+                    $sc = sc();
+                    $n = n();
+
+                    $k = $k !== $i ? $k : null;
+                    $sc = $sc !== $i ? $sc : null;
+                    $n = $n !== $i ? $n : null;
+                    PHP,
+                'assertions' => [
+                    '$k===' => 'array-key|null',
+                    '$sc===' => 'null|scalar',
+                    '$n===' => 'null|numeric',
+                ],
+            ],
+            'notIdenticalToFloatKeepsWiderTypes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return scalar */
+                    function sc() { return 1; }
+                    /** @return numeric */
+                    function n() { return 1; }
+                    function f(): float { return 1.0; }
+
+                    $f = f();
+                    $sc = sc();
+                    $n = n();
+
+                    $sc = $sc !== $f ? $sc : null;
+                    $n = $n !== $f ? $n : null;
+                    PHP,
+                'assertions' => [
+                    '$sc===' => 'null|scalar',
+                    '$n===' => 'null|numeric',
+                ],
+            ],
+            'notIdenticalToNumericKeepsWiderTypes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array-key */
+                    function k() { return 1; }
+                    /** @return scalar */
+                    function sc() { return 1; }
+                    /** @return numeric */
+                    function n() { return 1; }
+
+                    $n = n();
+                    $k = k();
+                    $sc = sc();
+
+                    $k = $k !== $n ? $k : null;
+                    $sc = $sc !== $n ? $sc : null;
+                    PHP,
+                'assertions' => [
+                    '$k===' => 'array-key|null',
+                    '$sc===' => 'null|scalar',
+                ],
+            ],
+            'notIdenticalToBoolKeepsScalar' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return scalar */
+                    function sc() { return 1; }
+                    function b(): bool { return true; }
+
+                    $b = b();
+                    $sc = sc();
+
+                    $sc = $sc !== $b ? $sc : null;
+                    PHP,
+                'assertions' => [
+                    '$sc===' => 'null|scalar',
+                ],
+            ],
+            'notIdenticalToBoolKeepsBoolLiterals' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return true|int */
+                    function ti() { return rand(0, 1) ? true : 1; }
+                    /** @return false|string */
+                    function fs() { return rand(0, 1) ? false : ""; }
+                    function b(): bool { return true; }
+
+                    $b = b();
+                    $ti = ti();
+                    $fs = fs();
+
+                    $ti = $ti !== $b ? $ti : null;
+                    $fs = $fs !== $b ? $fs : null;
+                    PHP,
+                'assertions' => [
+                    '$ti===' => 'int|null|true',
+                    '$fs===' => 'false|null|string',
+                ],
+            ],
+            'notIdenticalToSameWideTypeKeepsIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return resource */
+                    function r() { return STDIN; }
+                    function c(): callable { return "strlen"; }
+
+                    $r1 = r();
+                    $r2 = r();
+                    $c1 = c();
+                    $c2 = c();
+
+                    $r1 = $r1 !== $r2 ? $r1 : null;
+                    $c1 = $c1 !== $c2 ? $c1 : null;
+                    PHP,
+                'assertions' => [
+                    '$r1===' => 'null|resource',
+                    '$c1===' => 'callable[impure]|null',
+                ],
+            ],
+            'notIdenticalTemplatedAssertionKeepsWiderTypes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $expected
+                     * @param mixed $actual
+                     * @psalm-assert !=T $actual
+                     */
+                    function assertNotSameValue($expected, $actual): void {}
+                    /** @return array-key */
+                    function k() { return 1; }
+                    function s(): string { return ""; }
+                    function c(): callable { return "strlen"; }
+
+                    $s = s();
+                    $k = k();
+                    $c1 = c();
+                    $c2 = c();
+
+                    assertNotSameValue($s, $k);
+                    assertNotSameValue($c2, $c1);
+                    PHP,
+                'assertions' => [
+                    '$k===' => 'array-key',
+                    '$c1===' => 'callable[impure]',
+                ],
+            ],
+            'offsetOfPropertyIsNotOfIntOrBool' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var scalar */
+                        public $v = 1;
+                        /** @var numeric */
+                        public $n = 1;
+                        /** @var array-key */
+                        public $k = 1;
+                    }
+                    function a(): A { return new A(); }
+
+                    $a = a();
+                    $r = isset($a->v[0]) ? $a->v : null;
+                    $rn = isset($a->n[0]) ? $a->n : null;
+                    $rk = isset($a->k[0]) ? $a->k : null;
+                    PHP,
+                'assertions' => [
+                    '$r===' => 'non-empty-string|null',
+                    '$rn===' => 'non-empty-string|null',
+                    '$rk===' => 'non-empty-string|null',
+                ],
+                'ignored_issues' => ['InvalidArrayAccess'],
+            ],
+            'notIdenticalToObjectKeepsCallableAndIterable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function c(): callable { return "strlen"; }
+                    function it(): iterable { return []; }
+                    function o(): object { return new stdClass(); }
+
+                    $o = o();
+                    $c = c();
+                    $it = it();
+
+                    $c = $c !== $o ? $c : null;
+                    $it = $it !== $o ? $it : null;
+                    PHP,
+                'assertions' => [
+                    '$c===' => 'callable[impure]|null',
+                    '$it===' => 'iterable<mixed, mixed>|null',
+                ],
+            ],
+            'notIdenticalToArrayKeepsCallableAndIterable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function c(): callable { return "strlen"; }
+                    function it(): iterable { return []; }
+                    function a(): array { return []; }
+
+                    $a = a();
+                    $c = c();
+                    $it = it();
+
+                    $c = $c !== $a ? $c : null;
+                    $it = $it !== $a ? $it : null;
+                    PHP,
+                'assertions' => [
+                    '$c===' => 'callable[impure]|null',
+                    '$it===' => 'iterable<mixed, mixed>|null',
+                ],
+            ],
+            'notIdenticalToResourceKeepsResource' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return resource */
+                    function r() { return STDIN; }
+                    /** @return resource|int */
+                    function ri() { return 1; }
+
+                    $r = r();
+                    $ri = ri();
+
+                    $ri = $ri !== $r ? $ri : null;
+                    PHP,
+                'assertions' => [
+                    '$ri===' => 'int|null|resource',
+                ],
+            ],
+            'notIdenticalToCallableKeepsCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function c(): callable { return "strlen"; }
+                    function ci(): callable|int { return 1; }
+
+                    $c = c();
+                    $ci = ci();
+
+                    $ci = $ci !== $c ? $ci : null;
+                    PHP,
+                'assertions' => [
+                    '$ci===' => 'callable[impure]|int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
@@ -1581,6 +2104,14 @@ final class ValueTest extends TestCase
                     if ($s == 3) {}',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'stringNotRepresentableAsIntIsNeverLooselyEqualToZero' => [
+                'code' => '<?php
+                    /** @param "1e999"|"5" $s */
+                    function foo(string $s): void {
+                        if ($s == 0) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'badIfOrAssertionWithSwitch' => [
                 'code' => '<?php
                     function foo(string $s) : void {
@@ -1642,6 +2173,16 @@ final class ValueTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'does not contain',
+            ],
+            'callableStringNeverCountable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param callable-string $c */
+                    function f(string $c): void {
+                        if (is_countable($c)) {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'numericNeverIdenticalToCallableString' => [
                 'code' => <<<'PHP'
@@ -1733,6 +2274,66 @@ final class ValueTest extends TestCase
                     /** @param callable(int): int $c */
                     function f(callable $c): void {
                         if ($c === 'strrev') {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'nonEmptyScalarNeverIdenticalToEmptyString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-scalar $n */
+                    function f($n): void {
+                        if ($n === '') {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'nonEmptyScalarNeverIdenticalToZero' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-scalar $n */
+                    function f($n): void {
+                        if ($n === 0) {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'nonEmptyScalarNeverIdenticalToFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-scalar $n */
+                    function f($n): void {
+                        if ($n === false) {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyScalarNeverIdenticalToNonEmptyString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param empty-scalar $e */
+                    function f($e): void {
+                        if ($e === 'a') {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyScalarNeverIdenticalToTrue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param empty-scalar $e */
+                    function f($e): void {
+                        if ($e === true) {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyScalarNeverIdenticalToCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param empty-scalar $e */
+                    function f($e, callable $c): void {
+                        if ($e === $c) {}
                     }
                     PHP,
                 'error_message' => 'DocblockTypeContradiction',

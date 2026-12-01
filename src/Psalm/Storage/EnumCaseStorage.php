@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Storage;
 
+use Override;
 use Psalm\CodeLocation;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -15,21 +17,35 @@ use Psalm\Type\Atomic\TLiteralString;
  * @psalm-immutable
  * @api
  */
-final class EnumCaseStorage
+final class EnumCaseStorage implements HasAttributesInterface
 {
     use UnserializeMemoryUsageSuppressionTrait;
 
     /**
+     * @param list<AttributeStorage> $attributes
      * @psalm-mutation-free
      */
     public function __construct(
         public TLiteralString|TLiteralInt|UnresolvedConstantComponent|null $value,
         public CodeLocation $stmt_location,
         public bool $deprecated = false,
+        public array $attributes = [],
     ) {
     }
 
     public function getValue(ClassLikes $classlikes): TLiteralInt|TLiteralString|null
+    {
+        try {
+            return $this->resolveValue($classlikes);
+        } catch (CircularReferenceException) {
+            return null;
+        }
+    }
+
+    /**
+     * @throws CircularReferenceException when the value refers back to this case
+     */
+    public function resolveValue(ClassLikes $classlikes): TLiteralInt|TLiteralString|null
     {
         $case_value = $this->value;
 
@@ -48,5 +64,15 @@ final class EnumCaseStorage
         }
 
         return $case_value;
+    }
+
+    /**
+     * @return list<AttributeStorage>
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function getAttributeStorages(): array
+    {
+        return $this->attributes;
     }
 }

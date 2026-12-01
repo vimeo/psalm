@@ -18,6 +18,7 @@ use Psalm\Config;
 use Psalm\Internal\Diff\FileDiffer;
 use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\Fork\IgbinarySerializer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\PhpTraverser\CustomTraverser;
 use Psalm\Internal\PhpVisitor\CloningVisitor;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
@@ -39,7 +40,6 @@ use function count;
 use function hash;
 use function ini_set;
 use function max;
-use function md5;
 use function serialize;
 use function str_contains;
 use function str_replace;
@@ -139,6 +139,10 @@ final class StatementsProvider
             [$kept_parsed_from, $kept_statements] = $this->vendor_statements[$file_path] ?? [null, null];
 
             if ($kept_statements !== null && $kept_parsed_from === $parsed_from) {
+                if (Perf\Collector::$enabled) {
+                    Perf\Collector::parserCacheHit();
+                }
+
                 return self::unserializeStatements($kept_statements);
             }
 
@@ -147,6 +151,10 @@ final class StatementsProvider
             $parse_errors = [];
 
             $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::parsed();
+            }
 
             self::reportParseErrors($parse_errors, $file_contents, $file_path);
 
@@ -226,6 +234,10 @@ final class StatementsProvider
             $file_changes,
         );
 
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::parsed();
+        }
+
         self::reportParseErrors($parse_errors, $file_contents, $file_path);
 
         if ($existing_file_contents !== null && $existing_statements !== null && ($parse_errors === [] || $stmts)) {
@@ -240,8 +252,7 @@ final class StatementsProvider
             $unchanged_members = array_fill_keys($unchanged_members, true);
             $unchanged_signature_members = array_fill_keys($unchanged_signature_members, true);
 
-            // do NOT change this to hash, it will fail on Windows for whatever reason
-            $file_path_hash = md5($file_path);
+            $file_path_hash = hash('xxh3', $file_path);
 
             $changed_members = array_map(
                 static function (string $key) use ($file_path_hash): string {
@@ -493,6 +504,10 @@ final class StatementsProvider
         array $stmts,
         array $parse_errors,
     ): array {
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::parserCacheHit();
+        }
+
         self::reportParseErrors($parse_errors, $file_contents, $file_path);
 
         if ($parse_errors !== [] && !$stmts) {

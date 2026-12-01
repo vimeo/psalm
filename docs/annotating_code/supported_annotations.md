@@ -302,6 +302,11 @@ A magic method can have several `@method` (or `@psalm-method`) lines of the same
 
 ```php
 <?php
+final class LimitedQuery {}
+final class UnlimitedQuery {}
+final class PagedResult { public function getPageCount(): int { return 1; } }
+final class PlainResult { public function getAllRecords(): array { return []; } }
+
 /**
  * @method PagedResult search(LimitedQuery $query)
  * @method PlainResult search(UnlimitedQuery $query)
@@ -309,7 +314,9 @@ A magic method can have several `@method` (or `@psalm-method`) lines of the same
  * @method string count(int $table, int $limit)
  */
 class Searcher {
-    public function __call(string $name, array $args): object {}
+    public function __call(string $name, array $args): mixed {
+        throw new BadMethodCallException($name);
+    }
 }
 
 $searcher = new Searcher();
@@ -319,6 +326,66 @@ $searcher->search(new UnlimitedQuery())->getAllRecords(); // no issue
 $searcher->count("users");                                // int
 $searcher->count(1, 2);                                   // string
 $searcher->count(1.5);                                    // InvalidArgument, TooFewArguments
+```
+
+### `@psalm-overload`
+
+Declares one signature a function or method can be called with, for one whose behaviour depends on the arguments. A call is checked against the first `@psalm-overload` whose parameters accept its arguments (by position and by name), or, when none does, against its own signature if that accepts them (an `int|string` argument for separate `int` and `string` overloads), else against the last overload. A first-class callable (`search(...)`) has the own signature. A method that overrides one with overloads has its own signature unless it declares the overloads again. On a constructor, `new` is checked like a call of a method (the return type of an overload is not used).
+
+```php
+<?php
+/**
+ * @psalm-overload (LimitedQuery $query): PagedResult
+ * @psalm-overload (UnlimitedQuery $query): PlainResult
+ */
+function search(Query $query): Result {
+    // ...
+}
+
+search(new LimitedQuery())->getPageCount();    // no issue
+search(new LimitedQuery())->getAllRecords();   // UndefinedMethod
+search(new UnlimitedQuery())->getAllRecords(); // no issue
+
+/** @var LimitedQuery|UnlimitedQuery $query */
+search($query);                                // Result, from the function's own signature
+
+class Repository {
+    /**
+     * @psalm-overload (string $id): int
+     * @psalm-overload (int $id): string
+     */
+    public static function find(string|int $id): int|string {
+        // ...
+    }
+}
+
+Repository::find("a"); // int
+Repository::find(1);   // string
+
+class Connection {
+    /**
+     * @psalm-overload (string $dsnOrHost)
+     * @psalm-overload (string $dsnOrHost, int $port)
+     */
+    public function __construct(string $dsnOrHost, ?int $port = null) {}
+}
+
+new Connection("sqlite::memory:"); // no issue
+new Connection("localhost", 3306); // no issue
+new Connection(3306);              // InvalidArgument, TooFewArguments
+```
+
+An overload has to fit the signature: the same parameter names at the same positions, and types the signature accepts. By-reference comes from the signature.
+
+```php
+<?php
+/**
+ * @psalm-overload (int $value): int
+ * @psalm-overload (string $other): string
+ */
+function pick(int|string $value): int|string { // InvalidDocblock: $other is at the position of $value
+    return $value;
+}
 ```
 
 ### `@psalm-seal-methods`, `@psalm-no-seal-methods`, `@seal-methods`, `@no-seal-methods`
@@ -769,6 +836,51 @@ Incidentally, it will change the inferred type for the following code:
 ```
 The type of `$a` is `array<array-key, int>` without `@no-named-arguments` but becomes `list<int>` with it, because it excludes the case where the offset would be a string with the name of the parameter
 
+This annotation can also be used in the docblock of a class, an interface, a trait or an enum. It then applies to all the methods of that class, unless a method has `@arguments-by-name`, `@optional-arguments-by-name` or `@stable-parameter-names`.
+
+### `@optional-arguments-by-name`
+
+Callers must pass the arguments of optional parameters (the ones that have a default value) by name. Psalm emits a `PositionalArgumentNotAllowed` issue when such an argument is passed by position.
+
+The names of optional parameters are stable, but not their order. An optional parameter can be added, moved or removed without breaking callers. For required parameters, the order is stable and the names are not.
+
+```php
+<?php
+final class Configuration
+{
+    /**
+     * @optional-arguments-by-name
+     */
+    public function __construct(
+        string $dialect,
+        array $groups = [],
+        bool $allowExtraAttributes = true,
+    ) {
+    }
+}
+
+new Configuration('openapi-3.1', groups: ['read']); // OK
+new Configuration('openapi-3.1', ['read']); // PositionalArgumentNotAllowed
+```
+
+This annotation, `@arguments-by-name` and `@stable-parameter-names` can also be used in the docblock of a class, an interface, a trait or an enum. They then apply to the public and protected methods of that class. In a trait, they apply to private methods too, because the classes that use the trait can call them. A tag on a method replaces the tag on the class. A method that overrides or implements a tagged method keeps the tag of the parent method, unless the overriding method declares another tag. These annotations can't be combined with each other, nor with `@no-named-arguments`. They also apply to `@internal` code when `allowInternalNamedArgumentCalls` is `false`.
+
+Variadic parameters are not affected. But a variadic parameter gets arguments passed by position only when the parameters before it are passed by position too. When one of these parameters must be passed by name, the type of `...$args` is `array<string, T>` instead of `array<array-key, T>`.
+
+When arguments are unpacked from an array, integer keys are passed by position and string keys are passed by name.
+
+### `@arguments-by-name`
+
+Callers must pass all arguments by name, except the ones of variadic parameters. Psalm emits a `PositionalArgumentNotAllowed` issue for each argument passed by position.
+
+Parameter names are stable, but not their order. See `@optional-arguments-by-name` for where this annotation can be used.
+
+### `@stable-parameter-names`
+
+Callers can pass arguments by name or by position. Both the names and the order of the parameters are stable. Psalm doesn't report anything at call sites.
+
+A method that overrides a method with this annotation and renames a parameter is reported as `ParamNameMismatch`, even when `allowNamedArgumentCalls` is `false`. See `@optional-arguments-by-name` for where this annotation can be used.
+
 ### `@psalm-ignore-variable-property` and `@psalm-ignore-variable-method`
 
 Instructs Psalm to ignore variable property fetch / variable method call when looking for dead code.
@@ -899,6 +1011,8 @@ class FooClass extends BaseClass {}
 class BarClass extends BaseClass {}
 class BazClass extends BaseClass {} // this is an error
 ```
+
+Psalm also reads the `@phpstan-sealed` spelling. When a docblock has both, only the `@psalm-inheritors` tags are used.
 
 ## Type Syntax
 

@@ -456,20 +456,6 @@ final class Methods
                         );
                     }
 
-                    // the templates of the overridden method are not those of this one, whose docblock declares its
-                    // own: they stand for the types they are bounded by
-                    $method_template_types = $this->getStorage($method_id)->template_types;
-                    if (!$is_from_documenting_method
-                        && $method_template_types !== null
-                        && $method_template_types !== []
-                    ) {
-                        $type = self::replaceTemplatesByTheirBounds(
-                            $source ? $source->getCodebase() : ProjectAnalyzer::getInstance()->getCodebase(),
-                            $type,
-                            $method_template_types,
-                        );
-                    }
-
                     // unrelated ancestors that disagree give no type
                     if ($inherited_type !== null && $inherited_type->getId() !== $type->getId()) {
                         $inherited_type = null;
@@ -488,23 +474,88 @@ final class Methods
                     $inherited_type = $inherited_type->getBuilder()->addType(new TNull)->freeze();
                 }
 
+                $codebase = $source ? $source->getCodebase() : ProjectAnalyzer::getInstance()->getCodebase();
+
+                $signature_type = $param->signature_type
+                    ? $this->expandSignatureType($codebase, $param->signature_type, $appearing_fq_class_name)
+                    : null;
+
+                // the docblock of an overridden method only documents what its own native type accepts: what the
+                // native type of the override accepts beyond what any of them documents keeps its native type
+                if ($signature_type) {
+                    // the documenting method's types are compared with the other methods documenting the parameter
+                    $covering_params = $documenting_params;
+
+                    if ($is_from_documenting_method) {
+                        foreach ($overridden_method_ids as $method_id) {
+                            $overridden_param = $this->getStorage($method_id)->params[$i] ?? null;
+
+                            if ($overridden_param !== null
+                                && $overridden_param->type
+                                && $overridden_param->has_docblock_type
+                            ) {
+                                $covering_params[$method_id->fq_class_name] ??= [$method_id, $overridden_param];
+                            }
+                        }
+                    }
+
+                    $overridden_signature_types = [];
+
+                    foreach ($covering_params as [$method_id, $overridden_param]) {
+                        if ($overridden_param->signature_type === null) {
+                            $overridden_signature_types = [];
+                            break;
+                        }
+
+                        $overridden_signature_types[] = $this->expandSignatureType(
+                            $codebase,
+                            $overridden_param->signature_type,
+                            $method_id->fq_class_name,
+                        );
+                    }
+
+                    $widened_types = [];
+
+                    if ($overridden_signature_types) {
+                        foreach ($signature_type->getAtomicTypes() as $atomic_type) {
+                            foreach ($overridden_signature_types as $overridden_signature_type) {
+                                if (UnionTypeComparator::isContainedBy(
+                                    $codebase,
+                                    new Union([$atomic_type]),
+                                    $overridden_signature_type,
+                                )) {
+                                    continue 2;
+                                }
+                            }
+
+                            $widened_types[] = $atomic_type;
+                        }
+                    }
+
+                    if ($widened_types) {
+                        $inherited_type = Type::combineUnionTypes(
+                            $inherited_type,
+                            new Union($widened_types),
+                            $codebase,
+                            false,
+                            false,
+                        );
+                    }
+                }
+
                 // a type the native type of the override doesn't contain is not the type of the override's parameter
                 // (the documenting method's types are applied as they always were)
                 if (!$is_from_documenting_method
-                    && $param->signature_type
+                    && $signature_type
                     && !$inherited_type->hasTemplate()
-                    && !UnionTypeComparator::isContainedBy(
-                        $source ? $source->getCodebase() : ProjectAnalyzer::getInstance()->getCodebase(),
-                        $inherited_type,
-                        $param->signature_type,
-                    )
+                    && !UnionTypeComparator::isContainedBy($codebase, $inherited_type, $signature_type)
                 ) {
                     continue;
                 }
 
                 // the template a conditional return type of this method makes of the parameter stays, bounded by
                 // the inherited type
-                $param_atomic = $param->type?->isSingle() ? $param->type->getSingleAtomic() : null;
+                $param_atomic = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
                 if ($param_atomic instanceof TTemplateParam
                     && isset($storage->template_types[$param_atomic->param_name][$param_atomic->defining_class])
                 ) {
@@ -524,28 +575,20 @@ final class Methods
     }
 
     /**
-     * @param non-empty-array<string, non-empty-array<string, Union>> $template_types
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * A native type with its `self` and `parent` resolved in the class that declares it
      */
-    private static function replaceTemplatesByTheirBounds(
-        Codebase $codebase,
-        Union $type,
-        array $template_types,
-    ): Union {
-        // a bound may name another template of the method
-        foreach ($template_types as $_) {
-            if ($type->getTemplateTypes() === []) {
-                break;
-            }
+    private function expandSignatureType(Codebase $codebase, Union $type, string $fq_class_name): Union
+    {
+        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
 
-            $type = TemplateInferredTypeReplacer::replace(
-                $type,
-                new TemplateResult($template_types, $template_types),
-                $codebase,
-            );
-        }
-
-        return $type;
+        return TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            $class_storage->name,
+            $class_storage->name,
+            $class_storage->parent_class,
+            false,
+        );
     }
 
     public static function localizeType(
@@ -797,7 +840,7 @@ final class Methods
                 && isset($args[0])
                 && $source_analyzer
                 && ($first_arg_type = $source_analyzer->getNodeTypeProvider()->getType($args[0]->value))
-                && $first_arg_type->isSingle()
+                && $first_arg_type->isSingleAtomic()
             ) {
                 foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
                     if ($atomic_type instanceof TCallable
@@ -869,7 +912,11 @@ final class Methods
 
             $overridden_storage = $this->getStorage($overridden_method_id);
 
-            if ($overridden_storage->return_type) {
+            // a method that only documents its params says nothing more of the return type than its signature, which
+            // the signature of the overriding method already fits
+            if ($overridden_storage->return_type
+                && ($overridden_storage->has_docblock_return_type || !$candidate_type)
+            ) {
                 // a docblock `@return null` stands for void, a native `null` return type is a type of its own
                 if ($overridden_storage->return_type->isNull()
                     && !$overridden_storage->signature_return_type?->isNull()

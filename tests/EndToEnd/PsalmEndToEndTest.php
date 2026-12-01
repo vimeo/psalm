@@ -9,13 +9,16 @@ use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
 use Symfony\Component\Process\Process;
 
+use function array_column;
 use function assert;
 use function basename;
+use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function json_decode;
 use function mkdir;
 use function preg_replace;
+use function realpath;
 use function sort;
 use function str_contains;
 use function str_replace;
@@ -23,9 +26,12 @@ use function substr_count;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
+use function var_export;
 
+use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
+use const PHP_EOL;
 
 /**
  * Tests some of the most important use cases of the psalm command,
@@ -73,6 +79,36 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Could not find any composer autoloaders', $analysis->getErrorOutput());
     }
 
+    public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndExplain_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir . '/vendor', 0777, true);
+
+        try {
+            file_put_contents($project_dir . '/composer.json', '{');
+            file_put_contents($project_dir . '/vendor/autoload.php', '<?php echo "project autoloader"; exit(3);');
+
+            $known = self::newProcess([PHP_BINARY, $this->psalm, '--explain=83'], $project_dir, self::agentEnvVarsToUnset());
+            $known->run();
+            $unknown = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--explain=NotAnIssue'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $unknown->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(0, $known->getExitCode(), $known->getErrorOutput());
+        $this->assertStringStartsWith('# PossiblyNullReference', $known->getOutput());
+        $this->assertSame(1, $unknown->getExitCode());
+        $this->assertSame('', $unknown->getOutput());
+        $this->assertStringContainsString('Unknown issue: NotAnIssue', $unknown->getErrorOutput());
+    }
+
     public function testInit(): void
     {
         $this->assertStringContainsString(
@@ -111,6 +147,135 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
     }
 
+    public function testEmptyComposerJsonIsAValidProject(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndEmptyComposerJson_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            file_put_contents($project_dir . '/composer.json', '{}');
+            mkdir($project_dir . '/vendor');
+            file_put_contents($project_dir . '/vendor/autoload.php', "<?php\n");
+
+            $init = self::newProcess([PHP_BINARY, $this->psalm, '--init'], $project_dir, self::agentEnvVarsToUnset());
+            $init->run();
+
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\necho strlen('a');\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm><projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertStringNotContainsString('Invalid composer.json', $init->getErrorOutput());
+        $this->assertStringContainsString(
+            'Could not located any PSR-0 or PSR-4-compatible paths',
+            $init->getErrorOutput(),
+        );
+        $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+        $this->assertStringContainsString('No errors found!', $analysis->getOutput());
+    }
+
+    public function testTheScanCacheOfAnotherCliPhpVersionIsNotReused(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndCliPhpVersion_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\ntrait T {\n    public const C = 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $results = [];
+
+            foreach (['8.2', '8.1', '8.2', '8.1'] as $version) {
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress', '--php-version=' . $version],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $results[] = [$analysis->getExitCode(), $analysis->getOutput(), $analysis->getErrorOutput()];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertConstantDeclarationInTraitReported([false, true, false, true], $results);
+    }
+
+    public function testTheScanCacheOfAnotherComposerPhpVersionIsNotReused(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndComposerPhpVersion_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            mkdir($project_dir . '/vendor');
+            file_put_contents($project_dir . '/vendor/autoload.php', "<?php\n");
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\ntrait T {\n    public const C = 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $results = [];
+
+            foreach (['^8.2', '^8.1'] as $constraint) {
+                file_put_contents($project_dir . '/composer.json', '{"require": {"php": "' . $constraint . '"}}');
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress'],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $results[] = [$analysis->getExitCode(), $analysis->getOutput(), $analysis->getErrorOutput()];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertConstantDeclarationInTraitReported([false, true], $results);
+    }
+
+    /**
+     * @param list<bool> $expected
+     * @param list<array{?int, string, string}> $results exit code, stdout and stderr of each run
+     */
+    private function assertConstantDeclarationInTraitReported(array $expected, array $results): void
+    {
+        foreach ($expected as $i => $reported) {
+            [$exit_code, $output, $error_output] = $results[$i];
+            $this->assertSame($reported ? 2 : 0, $exit_code, "run $i: " . $output . $error_output);
+            $this->assertSame(
+                $reported,
+                str_contains($output, 'ConstantDeclarationInTrait'),
+                "run $i: " . $output . $error_output,
+            );
+        }
+    }
+
     /**
      * @param list<string> $args
      */
@@ -140,6 +305,35 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'review after the report' => [['report.json', '--review', 'code']];
     }
 
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideConfigPathsThatAreNotFiles')]
+    public function testAConfigPathThatIsNotAFileIsReportedWithoutACrash(array $args, string $expected_suffix): void
+    {
+        $process = self::newProcess([PHP_BINARY, $this->psalm, ...$args], self::$tmpDir, self::agentEnvVarsToUnset());
+        $process->run();
+
+        $output = $process->getOutput() . $process->getErrorOutput();
+        $this->assertSame(1, $process->getExitCode(), $output);
+        $this->assertStringContainsString(
+            'Cannot read the config file ' . (string) realpath(self::$tmpDir) . $expected_suffix,
+            $process->getErrorOutput(),
+        );
+        $this->assertStringNotContainsString('Uncaught', $output);
+        $this->assertStringNotContainsString('crashed', $output);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideConfigPathsThatAreNotFiles(): iterable
+    {
+        yield 'a directory' => [['-c', 'src'], DIRECTORY_SEPARATOR . 'src'];
+        yield 'an empty path' => [['-c', ''], ''];
+    }
+
     public function testPsalm(): void
     {
         $this->runPsalmInit(1);
@@ -156,6 +350,166 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('InvalidReturnStatement', $result['STDOUT']);
         $this->assertStringContainsString('2 errors', $result['STDOUT']);
         $this->assertSame(2, $result['CODE']);
+    }
+
+    /**
+     * @param array<string, string|false> $env
+     */
+    #[DataProvider('provideDefaultOutputFormats')]
+    public function testTheOutputFormatOnStdoutWithoutTheFlag(array $env, bool $is_compact): void
+    {
+        $process = $this->runPsalmWithoutAnOutputFormat([], $env);
+
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        if ($is_compact) {
+            $this->assertMatchesRegularExpression(
+                '#^ERROR \S*FileWithErrors\.php:\d+:\d+ InvalidReturnStatement: #m',
+                $process->getOutput(),
+            );
+            $this->assertStringNotContainsString('2 errors', $process->getOutput());
+        } else {
+            $this->assertStringContainsString('ERROR: InvalidReturnStatement - ', $process->getOutput());
+            $this->assertStringContainsString('2 errors', $process->getOutput());
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string|false>, bool}>
+     * @psalm-pure
+     */
+    public static function provideDefaultOutputFormats(): iterable
+    {
+        yield 'no agent' => [[], false];
+        yield 'agent' => [['CLAUDECODE' => '1'], true];
+        yield 'agent in GitHub Actions' => [['CLAUDECODE' => '1', 'GITHUB_ACTIONS' => 'true'], true];
+    }
+
+    public function testAnExplicitOutputFormatBeatsTheAgentDefault(): void
+    {
+        $process = $this->runPsalmWithoutAnOutputFormat(['--output-format=console'], ['CLAUDECODE' => '1']);
+
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('ERROR: InvalidReturnStatement - ', $process->getOutput());
+    }
+
+    public function testAReportIsNotAffectedByTheAgentDefault(): void
+    {
+        $report = self::$tmpDir . '/report.json';
+
+        try {
+            $process = $this->runPsalmWithoutAnOutputFormat(['--report=' . $report], ['CLAUDECODE' => '1']);
+
+            $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+            $this->assertMatchesRegularExpression('#^ERROR \S*FileWithErrors\.php:\d+:\d+ #m', $process->getOutput());
+            $this->assertFileExists($report);
+            $issues = json_decode((string) file_get_contents($report), true, 512, JSON_THROW_ON_ERROR);
+            $this->assertIsArray($issues);
+            $this->assertContains('InvalidReturnStatement', array_column($issues, 'type'));
+        } finally {
+            @unlink($report);
+        }
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string|false> $env
+     */
+    #[DataProvider('provideRunsWithoutAConfig')]
+    public function testTheInitHintOfAMissingConfigIsPrintedUnderAnAgent(
+        array $args,
+        array $env,
+        bool $hint_is_printed,
+    ): void {
+        // self::$tmpDir has a composer project but, between tests, no psalm.xml
+        $process = $this->runPsalmInTheProject(
+            ['--no-cache', ...$args],
+            [
+                'CI' => false,
+                'GITHUB_ACTIONS' => false,
+                'GITHUB_WORKFLOW' => false,
+                'TERMINAL_EMULATOR' => false,
+                ...$env,
+            ],
+        );
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        if ($hint_is_printed) {
+            $this->assertStringContainsString('psalm --init', $process->getErrorOutput());
+        } else {
+            $this->assertStringNotContainsString('psalm --init', $process->getErrorOutput());
+        }
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, array<string, string|false>, bool}>
+     * @psalm-pure
+     */
+    public static function provideRunsWithoutAConfig(): iterable
+    {
+        yield 'agent with the default format' => [[], ['CLAUDECODE' => '1'], true];
+        yield 'no agent with an explicit compact format' => [['--output-format=compact'], [], false];
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string|false> $env
+     */
+    private function runPsalmWithoutAnOutputFormat(array $args, array $env): Process
+    {
+        $this->runPsalmInit(1);
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string) $psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+
+        // Whatever CI or IDE the tests run in must not pick the format
+        $no_guesses = [
+            'CI' => false,
+            'GITHUB_ACTIONS' => false,
+            'GITHUB_WORKFLOW' => false,
+            'TERMINAL_EMULATOR' => false,
+        ];
+
+        return $this->runPsalmInTheProject(['--no-cache', '--monochrome', ...$args], [...$no_guesses, ...$env]);
+    }
+
+    public function testStatisticsOfANonConsoleFormatGoToStderr(): void
+    {
+        $this->runPsalmInit(1);
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string) $psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+
+        /** @param list<string> $args */
+        $run = function (array $args): Process {
+            $process = self::newProcess(
+                [PHP_BINARY, $this->psalm, '-c=' . self::$tmpDir . '/psalm.xml', '--no-cache', '--output-format=json', ...$args],
+                null,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+            $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+
+            return $process;
+        };
+
+        $plain = $run([]);
+        $with_stats = $run(['--stats', '--debug-performance']);
+
+        $this->assertNotNull(json_decode($with_stats->getOutput(), true));
+        $this->assertSame($plain->getOutput(), $with_stats->getOutput());
+        $this->assertStringContainsString('Checks took', $with_stats->getErrorOutput());
+        $this->assertStringContainsString('Psalm was able to infer types for', $with_stats->getErrorOutput());
+        $this->assertStringContainsString("-----------------\n", $with_stats->getErrorOutput());
+        $this->assertStringContainsString("\nPerformance\n", $with_stats->getErrorOutput());
+        $this->assertStringNotContainsString("\e[", $with_stats->getErrorOutput());
+        $this->assertStringContainsString('Checks took', $plain->getErrorOutput());
+        $this->assertStringNotContainsString("-----------------\n", $plain->getErrorOutput());
+        $this->assertStringNotContainsString('Performance', $plain->getErrorOutput());
+
+        $quiet = $run(['--no-progress', '--stats', '--debug-performance']);
+
+        $this->assertSame($plain->getOutput(), $quiet->getOutput());
+        $this->assertSame('', $quiet->getErrorOutput());
     }
 
     // Psalm forks its workers only with these extensions (never on Windows)
@@ -244,6 +598,21 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(0, substr_count($result['STDOUT'], 'ParseError'));
     }
 
+    public function testTruncatedEllipsisInDocblockReportsInvalidDocblock(): void
+    {
+        $this->runPsalmInit(1);
+        $file = self::$tmpDir . '/src/TruncatedEllipsis.php';
+        file_put_contents($file, <<<'PHP'
+            <?php
+            /** @param int.. $a */
+            function f($a): void {}
+            PHP);
+
+        $result = $this->runPsalm(['--no-cache', '--no-progress', $file], self::$tmpDir, true);
+        $this->assertStringContainsString('InvalidDocblock', $result['STDOUT']);
+        $this->assertStringContainsString('Unexpected token . in docblock for f', $result['STDOUT']);
+    }
+
     public function testPsalmWithPHPVersionOverride(): void
     {
         $this->runPsalmInit(1);
@@ -282,6 +651,31 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             'Target PHP version: 8.6 (set by config file)',
             $result['STDERR'],
         );
+    }
+
+    public function testThePolyfillsPsalmRequiresDontDefineFunctionsForTheProject(): void
+    {
+        @unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            '<?xml version="1.0"?>
+            <psalm errorLevel="8" runTaintAnalysis="false" findUnusedCode="false">
+                <projectFiles><directory name="src"/></projectFiles>
+            </psalm>',
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/Polyfilled.php',
+            "<?php\narray_find([1], fn(int \$x): bool => \$x > 0);\nclamp(5, 0, 10);\n"
+                . "echo RoundingMode::HalfEven->name;\n",
+        );
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--php-version=8.3', '--output-format=compact']);
+        @unlink(self::$tmpDir . '/src/Polyfilled.php');
+
+        $this->assertStringContainsString('UndefinedFunction: Function array_find ', $process->getOutput());
+        $this->assertStringContainsString('UndefinedFunction: Function clamp ', $process->getOutput());
+        $this->assertStringContainsString('RoundingMode is not defined', $process->getOutput());
+        $this->assertSame(2, $process->getExitCode());
     }
 
     /*
@@ -363,6 +757,167 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame('', $process->getErrorOutput());
     }
 
+    public function testRefactorHelpListsMonochromeOnceAndRejectsTheUnusedFileOption(): void
+    {
+        $help = self::newProcess([PHP_BINARY, $this->psalmRefactor, '--help'], self::$tmpDir, self::agentEnvVarsToUnset());
+        $help->run();
+
+        $this->assertSame(0, $help->getExitCode(), $help->getErrorOutput());
+        $this->assertSame(1, substr_count($help->getOutput(), '-m, --monochrome'));
+        $this->assertDoesNotMatchRegularExpression('/^\s*-m\s*$/m', $help->getOutput());
+
+        $file = self::newProcess(
+            [PHP_BINARY, $this->psalmRefactor, '-f', 'src/Foo.php', '--help'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $file->run();
+
+        $this->assertSame(1, $file->getExitCode());
+        $this->assertStringContainsString('Unrecognised argument "-f"', $file->getErrorOutput());
+    }
+
+    public function testRefactorAcceptsMemoryLimitAndUseIniDefaultsOptions(): void
+    {
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-refactor',
+                '--memory-limit=1G',
+                '--use-ini-defaults',
+                '--help',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('', $process->getErrorOutput());
+        $this->assertStringContainsString('--memory-limit=LIMIT', $process->getOutput());
+        $this->assertStringContainsString('--use-ini-defaults', $process->getOutput());
+        $this->assertStringContainsString('Cannot be combined with --use-ini-defaults', $process->getOutput());
+    }
+
+    public function testRefactorAppliesMemoryLimitBeforeProjectSetup(): void
+    {
+        $memory_limit_file = self::$tmpDir . '/refactor-memory-limit.txt';
+        $prepend_file = self::$tmpDir . '/refactor-memory-limit-prepend.php';
+        file_put_contents(
+            $prepend_file,
+            "<?php\nregister_shutdown_function(static function (): void {\n"
+                . "    file_put_contents(\n"
+                . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
+                . "    );\n"
+                . "});\n",
+        );
+
+        try {
+            $process = self::newProcess(
+                [
+                    PHP_BINARY,
+                    '-d',
+                    'auto_prepend_file=' . $prepend_file,
+                    __DIR__ . '/../../psalm-refactor',
+                    '--memory-limit=32M',
+                    '--root=missing-project',
+                ],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+
+            $this->assertSame('32M', file_get_contents($memory_limit_file));
+            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
+        } finally {
+            unlink($prepend_file);
+            if (file_exists($memory_limit_file)) {
+                unlink($memory_limit_file);
+            }
+        }
+    }
+
+    public function testRefactorHonoursUseIniDefaults(): void
+    {
+        $memory_limit_file = self::$tmpDir . '/refactor-ini-defaults-memory-limit.txt';
+        $prepend_file = self::$tmpDir . '/refactor-ini-defaults-prepend.php';
+        file_put_contents(
+            $prepend_file,
+            "<?php\nregister_shutdown_function(static function (): void {\n"
+                . "    file_put_contents(\n"
+                . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
+                . "    );\n"
+                . "});\n",
+        );
+
+        try {
+            $process = self::newProcess(
+                [
+                    PHP_BINARY,
+                    '-d',
+                    'memory_limit=64M',
+                    '-d',
+                    'auto_prepend_file=' . $prepend_file,
+                    __DIR__ . '/../../psalm-refactor',
+                    '--use-ini-defaults',
+                    '--root=missing-project',
+                ],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+
+            $this->assertSame('64M', file_get_contents($memory_limit_file));
+            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
+        } finally {
+            unlink($prepend_file);
+            if (file_exists($memory_limit_file)) {
+                unlink($memory_limit_file);
+            }
+        }
+    }
+
+    public function testPsalterHonoursUseIniDefaults(): void
+    {
+        $memory_limit_file = self::$tmpDir . '/psalter-ini-defaults-memory-limit.txt';
+        $prepend_file = self::$tmpDir . '/psalter-ini-defaults-prepend.php';
+        file_put_contents(
+            $prepend_file,
+            "<?php\nregister_shutdown_function(static function (): void {\n"
+                . "    file_put_contents(\n"
+                . "        " . var_export($memory_limit_file, true) . ", (string) ini_get('memory_limit')\n"
+                . "    );\n"
+                . "});\n",
+        );
+
+        try {
+            $process = self::newProcess(
+                [
+                    PHP_BINARY,
+                    '-d',
+                    'memory_limit=64M',
+                    '-d',
+                    'auto_prepend_file=' . $prepend_file,
+                    $this->psalter,
+                    '--use-ini-defaults',
+                    '--issues=all',
+                    '--root=missing-project',
+                ],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+
+            $this->assertStringContainsString('Could not locate root directory', $process->getErrorOutput());
+            $this->assertSame('64M', file_get_contents($memory_limit_file));
+        } finally {
+            unlink($prepend_file);
+            if (file_exists($memory_limit_file)) {
+                unlink($memory_limit_file);
+            }
+        }
+    }
+
     /**
      * @param list<string> $args
      */
@@ -394,5 +949,266 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'psalm --threads=0' => ['psalm', ['--threads=0'], '--threads' . $message];
         yield 'psalm --scan-threads=-1' => ['psalm', ['--scan-threads=-1'], '--scan-threads' . $message];
         yield 'psalter --threads=abc' => ['psalter', ['--issues=all', '--threads=abc'], '--threads' . $message];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideTypeCoverageBelowTheMinimum')]
+    public function testTypeCoverageBelowTheMinimumFailsAFullRun(string $attributes, array $args): void
+    {
+        $process = $this->runPsalmOnAProjectWithTypeCoverage($attributes, [...$args, '--output-format=json']);
+
+        $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+        $this->assertSame("[]\n", $process->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideTypeCoverageBelowTheMinimum(): iterable
+    {
+        yield 'option' => ['', ['--min-type-coverage=95']];
+        yield 'config' => ['minTypeCoverage="95"', []];
+        yield 'option overrides config' => ['minTypeCoverage="50"', ['--min-type-coverage=95']];
+    }
+
+    public function testIssuesAndATypeCoverageBelowTheMinimumAreBothReported(): void
+    {
+        $this->writeAProjectWithTypeCoverage('minTypeCoverage="95"');
+        file_put_contents(self::$tmpDir . '/src/WithAnIssue.php', "<?php\nnew Missing();\n");
+
+        $process = $this->runPsalmInTheProject(['--no-cache', '--output-format=json']);
+
+        $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+        $this->assertStringContainsString('UndefinedClass', $process->getOutput());
+    }
+
+    public function testTypeCoverageIsOnlyCheckedOnAFullRun(): void
+    {
+        $this->writeAProjectWithTypeCoverage('minTypeCoverage="95"');
+
+        $full_run = $this->runPsalmInTheProject(['--no-cache', '--output-format=json']);
+
+        $this->assertSame(2, $full_run->getExitCode(), $full_run->getOutput() . $full_run->getErrorOutput());
+        $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $full_run->getErrorOutput());
+
+        $partial_run = $this->runPsalmInTheProject(['--no-cache', '--output-format=json', 'src/Untyped.php']);
+
+        $this->assertSame(0, $partial_run->getExitCode(), $partial_run->getOutput() . $partial_run->getErrorOutput());
+        $this->assertSame('', $partial_run->getErrorOutput());
+    }
+
+    public function testTypeCoverageOfAWarmRunDoesNotCountADeletedFile(): void
+    {
+        $this->writeAProjectWithTypeCoverage('minTypeCoverage="95" cacheDirectory="cache"');
+
+        $cold_run = $this->runPsalmInTheProject(['--output-format=json']);
+
+        $this->assertSame(2, $cold_run->getExitCode(), $cold_run->getOutput() . $cold_run->getErrorOutput());
+
+        // the other file is fully typed
+        unlink(self::$tmpDir . '/src/Untyped.php');
+        $warm_run = $this->runPsalmInTheProject(['--output-format=json']);
+
+        $this->assertSame(0, $warm_run->getExitCode(), $warm_run->getOutput() . $warm_run->getErrorOutput());
+        $this->assertSame('', $warm_run->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideTypeCoverageNotChecked')]
+    public function testTypeCoverageNotBelowTheMinimumOrNotCheckedPasses(string $attributes, array $args): void
+    {
+        $process = $this->runPsalmOnAProjectWithTypeCoverage($attributes, ['--output-format=json', ...$args]);
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringNotContainsString('Type coverage', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideTypeCoverageNotChecked(): iterable
+    {
+        yield 'option overrides config' => ['minTypeCoverage="95"', ['--min-type-coverage=77.77']];
+        yield 'creating the baseline' => ['minTypeCoverage="95"', ['--set-baseline=psalm-baseline.xml']];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInvalidMinTypeCoverage')]
+    public function testInvalidMinTypeCoverageIsAnError(array $args, string $message): void
+    {
+        $process = $this->runPsalmOnAProjectWithTypeCoverage('', $args);
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertSame($message . PHP_EOL, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideInvalidMinTypeCoverage(): iterable
+    {
+        $message = '--min-type-coverage expects a percentage from 0 to 100 with at most two decimals';
+
+        yield 'three decimals' => [['--min-type-coverage=95.555'], $message];
+        yield 'above 100' => [['--min-type-coverage=100.01'], $message];
+        yield 'not a number' => [['--min-type-coverage=abc'], $message];
+        yield 'repeated' => [
+            ['--min-type-coverage=90', '--min-type-coverage=95'],
+            'Only one --min-type-coverage can be given',
+        ];
+        yield 'paths' => [
+            ['--min-type-coverage=95', 'src/Untyped.php'],
+            'Cannot check the minimum type coverage when checking specific files',
+        ];
+        yield 'paths after the terminator' => [
+            ['--min-type-coverage=95', '--', 'src/Untyped.php'],
+            'Cannot check the minimum type coverage when checking specific files',
+        ];
+        yield 'creating the baseline' => [
+            ['--min-type-coverage=95', '--set-baseline=psalm-baseline.xml'],
+            'Cannot check the minimum type coverage when creating or updating the baseline',
+        ];
+        yield 'updating the baseline' => [
+            ['--min-type-coverage=95', '--update-baseline'],
+            'Cannot check the minimum type coverage when creating or updating the baseline',
+        ];
+    }
+
+    /**
+     * @param array<string, string|false> $env
+     */
+    #[DataProvider('provideTaintRunWithASarifReport')]
+    public function testTypeCoverageBelowTheMinimumOfATaintRunWithASarifReport(array $env, int $exit_code): void
+    {
+        $report = self::$tmpDir . '/report.sarif';
+
+        try {
+            $process = $this->runPsalmOnAProjectWithTypeCoverage(
+                'minTypeCoverage="95"',
+                ['--taint-analysis', '--report=' . $report, '--output-format=json'],
+                $env,
+            );
+
+            $this->assertSame($exit_code, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+            $this->assertSame('Type coverage 77.77% is below the minimum of 95.00%' . PHP_EOL, $process->getErrorOutput());
+        } finally {
+            @unlink($report);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string|false>, int}>
+     * @psalm-pure
+     */
+    public static function provideTaintRunWithASarifReport(): iterable
+    {
+        // like for issues, so that a following step can upload the report
+        yield 'in GitHub Actions' => [['GITHUB_WORKFLOW' => 'CI'], 0];
+        yield 'elsewhere' => [['GITHUB_WORKFLOW' => false], 2];
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, list<string>, bool}>
+     * @psalm-pure
+     */
+    public static function provideProgressUnderAnAgentAndCi(): iterable
+    {
+        yield 'CI only' => [['CI' => 'true'], [], true];
+        yield 'agent only' => [['CLAUDECODE' => '1'], [], false];
+        yield 'agent and CI: the agent wins' => [['CLAUDECODE' => '1', 'CI' => 'true'], [], false];
+        yield 'agent and CI with --long-progress' => [
+            ['CLAUDECODE' => '1', 'CI' => 'true'],
+            ['--long-progress'],
+            true,
+        ];
+        yield 'CI only with --no-progress' => [['CI' => 'true'], ['--no-progress'], false];
+    }
+
+    /**
+     * @param array<string, string> $env
+     * @param list<string> $args
+     */
+    #[DataProvider('provideProgressUnderAnAgentAndCi')]
+    public function testAnAgentMarkerBeatsCiForTheProgress(array $env, array $args, bool $has_breadcrumbs): void
+    {
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            '<?xml version="1.0"?>
+            <psalm errorLevel="8" findUnusedCode="false">
+                <projectFiles><directory name="src"/></projectFiles>
+            </psalm>',
+        );
+
+        $unset_ci = [];
+        foreach (['TRAVIS', 'CIRCLECI', 'APPVEYOR', 'JENKINS_URL', 'SCRUTINIZER', 'GITLAB_CI', 'CI', 'GITHUB_WORKFLOW', 'DRONE'] as $name) {
+            $unset_ci[$name] = false;
+        }
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--output-format=compact', ...$args],
+            self::$tmpDir,
+            [...self::agentEnvVarsToUnset(), ...$unset_ci, ...$env],
+        );
+        $process->run();
+
+        $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        if ($has_breadcrumbs) {
+            $this->assertStringContainsString('Scanning files', $process->getErrorOutput());
+        } else {
+            $this->assertStringNotContainsString('Scanning files', $process->getErrorOutput());
+        }
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string|false> $env
+     */
+    private function runPsalmOnAProjectWithTypeCoverage(string $attributes, array $args, array $env = []): Process
+    {
+        $this->writeAProjectWithTypeCoverage($attributes);
+
+        return $this->runPsalmInTheProject(['--no-cache', ...$args], $env);
+    }
+
+    private function writeAProjectWithTypeCoverage(string $attributes): void
+    {
+        @unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            '<?xml version="1.0"?>
+            <psalm errorLevel="8" runTaintAnalysis="false" findUnusedCode="false" ' . $attributes . '>
+                <projectFiles><directory name="src"/></projectFiles>
+            </psalm>',
+        );
+        // Psalm infers the types of 7 of the 9 expressions: 77.7778%
+        file_put_contents(self::$tmpDir . '/src/Typed.php', "<?php\nfunction typed(int \$a): int { \$b = \$a + 1; return \$b * 2; }\n");
+        file_put_contents(self::$tmpDir . '/src/Untyped.php', "<?php\nfunction untyped(\$a) { return \$a->foo(\$a->bar); }\n");
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string|false> $env
+     */
+    private function runPsalmInTheProject(array $args, array $env = []): Process
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-progress', ...$args],
+            self::$tmpDir,
+            [...self::agentEnvVarsToUnset(), ...$env],
+        );
+        $process->run();
+
+        return $process;
     }
 }

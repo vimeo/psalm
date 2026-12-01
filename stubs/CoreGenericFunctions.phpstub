@@ -448,7 +448,8 @@ function array_fill_keys(array $keys, $value): array
  * @param non-empty-string $pattern
  * @param array<TKey, string> $array
  * @param 0|1 $flags 1=PREG_GREP_INVERT
- * @return array<TKey, string>
+ * @return array<TKey, string>|false
+ * @psalm-ignore-falsable-return
  * @psalm-flow ($array) -> return
  */
 function preg_grep($pattern, array $array, $flags = 0)
@@ -688,13 +689,17 @@ function sscanf(string $string, string $format, &...$vars) {}
  * @psalm-pure
  *
  * @return (
- *     func_num_args() is 1
- *     ? array{dirname: string, basename: string, extension?: string, filename: string}
+ *     $flags is 15
+ *     ? (
+ *         $path is non-empty-string
+ *         ? array{dirname: string, basename: string, extension?: string, filename: string}
+ *         : array{dirname?: string, basename: string, extension?: string, filename: string}
+ *     )
  *     : string
  * )
  * @psalm-flow ($path) -> return
  */
-function pathinfo(string $path, int $flags = \PATHINFO_DIRNAME) {}
+function pathinfo(string $path, int $flags = 15) {}
 
 /**
  * @psalm-pure
@@ -945,12 +950,20 @@ function array_sum(array $array) {}
 /**
  * @param array $array
  *
+ * The product of booleans is whether they are all true, as 1 or 0
+ *
  * @return (
- *     $array is array<int>
- *     ? int
- *     : ($array is array<float>
- *         ? float
- *         : float|int
+ *     $array is array<true>
+ *     ? 1
+ *     : ($array is array<bool>
+ *         ? 0|1
+ *         : ($array is array<int>
+ *             ? int
+ *             : ($array is array<float>
+ *                 ? float
+ *                 : float|int
+ *             )
+ *         )
  *     )
  * )
  */
@@ -974,14 +987,28 @@ function array_product(array $array) {}
  * 520 is FILTER_SANITIZE_NUMBER_FLOAT
  * @psalm-taint-escape ($filter is 520 ? 'input_except_sleep' : null)
  *
+ * 513 is FILTER_SANITIZE_STRING, 515 FILTER_SANITIZE_SPECIAL_CHARS, 522 FILTER_SANITIZE_FULL_SPECIAL_CHARS, which
+ * encode quotes unless told not to, but for 515
+ * @psalm-taint-escape ($filter is 513|515|522 ? 'html' : null)
+ * @psalm-taint-escape ($filter is 515 ? 'has_quotes' : null)
+ * @psalm-taint-escape ($filter is 513|522 ? ($options is 0 ? 'has_quotes' : null) : null)
+ *
+ * 514 is FILTER_SANITIZE_ENCODED, as rawurlencode()
+ * @psalm-taint-escape ($filter is 514 ? 'html'|'has_quotes'|'url_component'|'header'|'html_attribute'|'url_scheme' : null)
+ *
+ * 275 is FILTER_VALIDATE_IP, 276 FILTER_VALIDATE_MAC
+ * @psalm-taint-escape ($filter is 275|276 ? 'html'|'has_quotes'|'header'|'shell' : null)
+ *
  * @psalm-flow ($value, $filter, $options) -> return
  */
 function filter_var(mixed $value, int $filter = FILTER_DEFAULT, array|int $options = 0): mixed {}
 
 /**
+ * The attributes of an allowed tag pass through, so only stripping every tag escapes html
+ *
  * @psalm-pure
  *
- * @psalm-taint-escape html
+ * @psalm-taint-escape ($allowed_tags is null ? "html" : null)
  * @psalm-flow ($string) -> return
  */
 function strip_tags(string $string, ?string $allowed_tags = null) : string {}
@@ -1048,7 +1075,11 @@ function htmlspecialchars_decode(string $string, ?int $flags = null) : string {}
  * @psalm-taint-escape has_quotes
  * @psalm-taint-escape url_component
  * @psalm-taint-escape header
+ * @psalm-taint-escape html_attribute
+ * @psalm-taint-escape url_scheme
  * @psalm-flow ($string) -> return
+ *
+ * @return ($string is non-empty-string ? non-empty-string : string)
  */
 function urlencode(string $string) : string {}
 
@@ -1059,9 +1090,31 @@ function urlencode(string $string) : string {}
  * @psalm-taint-escape has_quotes
  * @psalm-taint-escape url_component
  * @psalm-taint-escape header
+ * @psalm-taint-escape html_attribute
+ * @psalm-taint-escape url_scheme
  * @psalm-flow ($string) -> return
+ *
+ * @return ($string is non-empty-string ? non-empty-string : string)
  */
 function rawurlencode(string $string) : string {}
+
+/**
+ * @psalm-pure
+ *
+ * @psalm-flow ($string) -> return
+ *
+ * @return ($string is non-empty-string ? non-empty-string : string)
+ */
+function urldecode(string $string) : string {}
+
+/**
+ * @psalm-pure
+ *
+ * @psalm-flow ($string) -> return
+ *
+ * @return ($string is non-empty-string ? non-empty-string : string)
+ */
+function rawurldecode(string $string) : string {}
 
 /**
  * @psalm-pure
@@ -1071,6 +1124,8 @@ function rawurlencode(string $string) : string {}
  * @psalm-taint-escape url_component
  * @psalm-taint-escape url_path
  * @psalm-taint-escape header
+ * @psalm-taint-escape html_attribute
+ * @psalm-taint-escape url_scheme
  * @psalm-flow ($data) -(serialization)-> return
  * @psalm-flow ($numeric_prefix, $arg_separator) -> return
  */
@@ -1331,7 +1386,8 @@ function preg_replace($pattern, $replacement, $subject, int $limit = -1, &$count
  * @psalm-purity-from-template P
  *
  * @psalm-taint-specialize
- * @psalm-flow ($subject) -> return
+ * @psalm-flow ($subject, $callback()) -> return
+ * @psalm-flow ($subject) -> $callback()
  */
 function preg_replace_callback($pattern, $callback, $subject, int $limit = -1, &$count = null, int $flags = 0) {}
 
@@ -1350,7 +1406,8 @@ function preg_replace_callback($pattern, $callback, $subject, int $limit = -1, &
  * @psalm-purity-from-template P
  *
  * @psalm-taint-specialize
- * @psalm-flow ($subject) -> return
+ * @psalm-flow ($subject, $pattern()) -> return
+ * @psalm-flow ($subject) -> $pattern()
  */
 function preg_replace_callback_array(array $pattern, $subject, int $limit = -1, &$count = null, int $flags = 0) {}
 
@@ -1540,12 +1597,15 @@ function printf(string $format, ...$values) {}
 function vprintf(string $format, array $values) {}
 
 /**
+ * A local path, which isn't the URL of a server
+ *
  * @psalm-pure
  *
  * @return string|false
  * @psalm-ignore-falsable-return
  *
  * @psalm-flow ($path) -> return
+ * @psalm-taint-escape ssrf
  */
 function realpath(string $path) {}
 
@@ -1721,6 +1781,10 @@ function ldap_escape(string $value, string $ignore = "", int $flags = 0) : strin
  *
  * @param int<1, 2147483647> $depth
  * @return mixed
+ *
+ * A JSON string can hold any character as an escape sequence: the taints escapes of the JSON text removed are given
+ * back in a plugin
+ *
  * @psalm-flow ($json) -(unserialization)-> return
  */
 function json_decode(string $json, ?bool $associative = null, int $depth = 512, int $flags = 0) {}
@@ -1793,6 +1857,10 @@ function base64_decode(string $string, bool $strict = false) {}
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-taint-escape html
+ * @psalm-taint-escape has_quotes
+ * @psalm-taint-escape html_attribute
+ * @psalm-taint-escape url_scheme
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)
@@ -1841,6 +1909,48 @@ function get_defined_constants(bool $categorize = false): array {}
  */
 function is_a($object_or_class, string $class, $allow_string = false): bool{}
 
+// The file tests read the file system, so they are deliberately not `@psalm-pure`: they only assert that the
+// path they found is not empty.
+/**
+ * @psalm-assert-if-true =non-empty-string $filename
+ */
+function file_exists(string $filename): bool {}
+
+/**
+ * @psalm-assert-if-true =non-empty-string $filename
+ */
+function is_dir(string $filename): bool {}
+
+/**
+ * @psalm-assert-if-true =non-empty-string $filename
+ */
+function is_executable(string $filename): bool {}
+
+/**
+ * @psalm-assert-if-true =non-empty-string $filename
+ */
+function is_file(string $filename): bool {}
+
+/**
+ * @psalm-assert-if-true =non-empty-string $filename
+ */
+function is_link(string $filename): bool {}
+
+/**
+ * @psalm-assert-if-true =non-empty-string $filename
+ */
+function is_readable(string $filename): bool {}
+
+/**
+ * @psalm-assert-if-true =non-empty-string $filename
+ */
+function is_writable(string $filename): bool {}
+
+/**
+ * @psalm-assert-if-true =non-empty-string $filename
+ */
+function is_writeable(string $filename): bool {}
+
 /**
  * @template T of array|string
  * @param T $string
@@ -1874,7 +1984,7 @@ function stream_select(null|array &$read, null|array &$write, null|array &$excep
 /**
  * @psalm-pure
  *
- * @psalm-taint-escape sql
+ * @psalm-taint-escape sql_in_quotes
  * @psalm-flow ($string) -> return
  */
 function mysqli_escape_string(mysqli $mysql, $string) {}
@@ -1882,7 +1992,7 @@ function mysqli_escape_string(mysqli $mysql, $string) {}
 /**
  * @psalm-pure
  *
- * @psalm-taint-escape sql
+ * @psalm-taint-escape sql_in_quotes
  * @psalm-flow ($string) -> return
  */
 function mysqli_real_escape_string(mysqli $mysql, $string) {}
@@ -1890,7 +2000,7 @@ function mysqli_real_escape_string(mysqli $mysql, $string) {}
 /**
  * @psalm-pure
  *
- * @psalm-taint-escape sql
+ * @psalm-taint-escape sql_in_quotes
  * @psalm-flow ($string_literal) -> return
  */
 function db2_escape_string($string_literal) {}
@@ -1898,21 +2008,21 @@ function db2_escape_string($string_literal) {}
 /**
  * @psalm-pure
  *
- * @psalm-taint-escape sql
+ * @psalm-taint-escape sql_in_quotes
  * @psalm-flow ($string) -> return
  */
 function cubrid_real_escape_string($string) {}
 
 /**
- * @psalm-pure
+ * @psalm-capabilities io
  *
- * @psalm-taint-escape sql
+ * @psalm-taint-escape sql_in_quotes
  * @psalm-flow ($string1, $string2) -> return
  */
 function pg_escape_bytea($string1, $string2 = null) {}
 
 /**
- * @psalm-pure
+ * @psalm-capabilities io
  *
  * @psalm-taint-escape sql
  * @psalm-flow ($string1, $string2) -> return
@@ -1920,7 +2030,7 @@ function pg_escape_bytea($string1, $string2 = null) {}
 function pg_escape_identifier($string1, $string2 = null) {}
 
 /**
- * @psalm-pure
+ * @psalm-capabilities io
  *
  * @psalm-taint-escape sql
  * @psalm-flow ($string1, $string2) -> return
@@ -1928,9 +2038,9 @@ function pg_escape_identifier($string1, $string2 = null) {}
 function pg_escape_literal($string1, $string2 = null) {}
 
 /**
- * @psalm-pure
+ * @psalm-capabilities io
  *
- * @psalm-taint-escape sql
+ * @psalm-taint-escape sql_in_quotes
  * @psalm-flow ($string1, $string2) -> return
  */
 function pg_escape_string($string1, $string2 = null) {}

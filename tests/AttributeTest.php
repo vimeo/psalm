@@ -92,6 +92,25 @@ final class AttributeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'getAttributesOfAUnionOfAttributeClasses' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    #[OnClass]
+                    final class X {}
+
+                    /** @param OnMethod::class|OnClass::class $c */
+                    function f(string $c): void {
+                        (new ReflectionClass(X::class))->getAttributes($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'attributeOfTheClassConstantTargetOnClassConstants' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS_CONSTANT)]
@@ -139,6 +158,9 @@ final class AttributeTest extends TestCase
                             public string $name = "",
                         ) {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'functionAttributeExists' => [
                 'code' => '<?php
@@ -406,6 +428,49 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'userDefinedOverrideAttributeOnClassConstant' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS_CONSTANT)]
+                    class Override {}
+
+                    class C {
+                        #[Override]
+                        public const int K = 1;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'attributeOnEnumCase' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS_CONSTANT)]
+                    final class OnConst {}
+
+                    enum E {
+                        #[OnConst]
+                        #[\Deprecated]
+                        case A;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'getAttributesOfOverrideOnClassConstantInPhp86' => [
+                'code' => '<?php
+                    class Foo
+                    {
+                        public const string BAR = "baz";
+                    }
+
+                    $r = new ReflectionClassConstant(Foo::class, "BAR");
+                    $r->getAttributes(\Override::class);
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
+            ],
             'delayedTargetValidationDefersInternalAttributeTarget' => [
                 'code' => '<?php
                     #[\DelayedTargetValidation]
@@ -540,6 +605,9 @@ final class AttributeTest extends TestCase
                         public function __construct(#[Foo, Bar] private int $test) {}
                     }
                 ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'multipleAttributesInMultipleGroups' => [
                 'code' => '<?php
@@ -607,6 +675,31 @@ final class AttributeTest extends TestCase
                         public const C = 1;
                     }',
                 'error_message' => 'UndefinedAttributeClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27',
+            ],
+            'attributeOfAnotherTargetOnEnumCase' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnlyMethod {}
+
+                    enum E {
+                        #[OnlyMethod]
+                        case A;
+                    }
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27 - Attribute OnlyMethod cannot be used on a class constant',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'overrideAttributeOnEnumCaseBeforePhp86' => [
+                'code' => '<?php
+                    enum E {
+                        #[\Override]
+                        case A;
+                    }
+                ',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Attribute Override cannot be used on a class constant',
+                'error_levels' => [],
+                'php_version' => '8.5',
             ],
             'attributeOfAnotherTargetOnClassConstant' => [
                 'code' => '<?php
@@ -701,6 +794,8 @@ final class AttributeTest extends TestCase
                     #[Table()]
                     class Video {}',
                 'error_message' => 'TooFewArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'invalidArgument' => [
                 'code' => '<?php
@@ -728,6 +823,8 @@ final class AttributeTest extends TestCase
                     #[Table("videos")]
                     function foo() : void {}',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'interfaceCannotBeAttributeClass' => [
                 'code' => '<?php
@@ -906,6 +1003,7 @@ final class AttributeTest extends TestCase
                     $r->getAttributes(Attr::class);
                 ',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:39 - Attribute Attr cannot be used on a method',
+                'error_levels' => ['DeprecatedMethod'],
             ],
             'getAttributesOnPropertyWithNonPropertyAttribute' => [
                 'code' => '<?php

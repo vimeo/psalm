@@ -35,7 +35,6 @@ use function substr_count;
  * Provides method handlers for all textDocument/* methods
  *
  * @internal
- * @psalm-suppress PossiblyUnusedProperty deps read only from reflection-invoked JSON-RPC handlers
  */
 final class TextDocument
 {
@@ -62,6 +61,10 @@ final class TextDocument
      */
     public function didOpen(TextDocumentItem $textDocument): void
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return;
+        }
+
         $this->server->logDebug(
             'textDocument/didOpen',
             ['version' => $textDocument->version, 'uri' => $textDocument->uri],
@@ -85,6 +88,10 @@ final class TextDocument
      */
     public function didSave(TextDocumentIdentifier $textDocument, ?string $text = null): void
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return;
+        }
+
         $this->server->logDebug(
             'textDocument/didSave',
             ['uri' => (array) $textDocument],
@@ -107,6 +114,10 @@ final class TextDocument
      */
     public function didChange(VersionedTextDocumentIdentifier $textDocument, array $contentChanges): void
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return;
+        }
+
         $this->server->logDebug(
             'textDocument/didChange',
             ['version' => $textDocument->version, 'uri' => $textDocument->uri],
@@ -142,6 +153,10 @@ final class TextDocument
      */
     public function didClose(TextDocumentIdentifier $textDocument): void
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return;
+        }
+
         $this->server->logDebug(
             'textDocument/didClose',
             ['uri' => $textDocument->uri],
@@ -150,6 +165,7 @@ final class TextDocument
         $file_path = $this->server->uriToPath($textDocument->uri);
 
         $this->codebase->file_provider->closeFile($file_path);
+        $this->server->cancelPendingAnalysis($file_path);
         $this->server->client->textDocument->publishDiagnostics($textDocument->uri, []);
     }
 
@@ -162,6 +178,10 @@ final class TextDocument
      */
     public function definition(TextDocumentIdentifier $textDocument, Position $position): ?Location
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return null;
+        }
+
         if (!$this->server->client->clientConfiguration->provideDefinition) {
             return null;
         }
@@ -176,6 +196,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
@@ -213,6 +235,10 @@ final class TextDocument
      */
     public function hover(TextDocumentIdentifier $textDocument, Position $position): ?Hover
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return null;
+        }
+
         if (!$this->server->client->clientConfiguration->provideHover) {
             return null;
         }
@@ -227,6 +253,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $reference = $this->codebase->getReferenceAtPositionAsReference($file_path, $position);
@@ -268,6 +296,10 @@ final class TextDocument
      */
     public function completion(TextDocumentIdentifier $textDocument, Position $position): ?CompletionList
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return null;
+        }
+
         if (!$this->server->client->clientConfiguration->provideCompletion) {
             return null;
         }
@@ -282,6 +314,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $completion_data = $this->codebase->getCompletionDataAtPosition($file_path, $position);
@@ -330,6 +364,10 @@ final class TextDocument
      */
     public function signatureHelp(TextDocumentIdentifier $textDocument, Position $position): ?SignatureHelp
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return null;
+        }
+
         if (!$this->server->client->clientConfiguration->provideSignatureHelp) {
             return null;
         }
@@ -344,6 +382,8 @@ final class TextDocument
         if (!$this->codebase->config->isInProjectDirs($file_path)) {
             return null;
         }
+
+        $this->server->analyzePendingFile($file_path);
 
         try {
             $argument_location = $this->codebase->getFunctionArgumentAtPosition($file_path, $position);
@@ -402,6 +442,10 @@ final class TextDocument
      */
     public function codeAction(TextDocumentIdentifier $textDocument, CodeActionContext $context): ?array
     {
+        if (!LanguageServer::isFileUri($textDocument->uri)) {
+            return null;
+        }
+
         if (!$this->server->client->clientConfiguration->provideCodeActions) {
             return null;
         }

@@ -21,13 +21,12 @@ use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_merge;
 use function count;
 use function in_array;
-use function preg_match;
-use function preg_quote;
 
 /**
  * @internal
@@ -125,8 +124,20 @@ final class ElseAnalyzer
 
             foreach ($changed_var_ids as $changed_var_id => $_) {
                 foreach ($else_context->vars_in_scope as $var_id => $_) {
-                    if (preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-]/', $var_id)
+                    if (Reconciler::dependsOnNarrowedVar(
+                        $statements_analyzer->getCodebase(),
+                        $var_id,
+                        $changed_var_id,
+                        $else_context->vars_in_scope,
+                    )
                         && !array_key_exists($var_id, $changed_var_ids)
+                        && !Reconciler::narrowingKeepsProperty(
+                            $codebase,
+                            $original_context->vars_in_scope[$changed_var_id] ?? null,
+                            $else_context->vars_in_scope[$changed_var_id] ?? null,
+                            $changed_var_id,
+                            $var_id,
+                        )
                     ) {
                         $else_context->removePossibleReference($var_id);
                     }
@@ -138,7 +149,6 @@ final class ElseAnalyzer
 
         $pre_stmts_assigned_var_ids = $else_context->assigned_var_ids;
         $else_context->assigned_var_ids = [];
-        $else_context->fully_assigned_var_ids = [];
 
         $pre_possibly_assigned_var_ids = $else_context->possibly_assigned_var_ids;
         $else_context->possibly_assigned_var_ids = [];
@@ -164,11 +174,11 @@ final class ElseAnalyzer
         $else_context->possibly_assigned_var_ids += $pre_possibly_assigned_var_ids;
 
         if ($else) {
-            $outer_context->references_rebound_in_blocks
+            $if_scope->references_rebound_in_blocks
                 += $outer_context->mergeConstraintsOfReferencesReboundIn($else_context, $else->stmts, $codebase);
 
             foreach ($else_context->byref_constraints as $var_id => $byref_constraint) {
-                if (isset($outer_context->references_rebound_in_blocks[$var_id])) {
+                if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
                     continue;
                 }
 
@@ -210,6 +220,19 @@ final class ElseAnalyzer
         $has_continue_statement = $final_actions === [ScopeAnalyzer::ACTION_CONTINUE];
 
         $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
+
+        // the classes every block that falls through to the code after the if has proved to exist
+        if ($else) {
+            $phantom_classes_of_blocks = $if_scope->phantom_classes_of_blocks;
+
+            if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
+                $phantom_classes_of_blocks[] = $else_context->phantom_classes;
+            }
+
+            if ($phantom_classes_of_blocks) {
+                $outer_context->phantom_classes = array_intersect_key(...$phantom_classes_of_blocks);
+            }
+        }
 
         // if it doesn't end in a return
         if (!$has_leaving_statements) {

@@ -199,7 +199,7 @@ final class CliOutput
             if ($param->is_optional
                 || $param->is_variadic
                 || $param->signature_type === null
-                || !$param->signature_type->isSingle()
+                || !$param->signature_type->isSingleAtomic()
             ) {
                 continue;
             }
@@ -386,7 +386,6 @@ final class CliOutput
         CodeLocation $code_location,
     ): void {
         if ($context->collect_initializations
-            || $context->collect_mutations
             || self::isInCliOnlyCode($statements_analyzer, $context)
         ) {
             return;
@@ -434,7 +433,10 @@ final class CliOutput
             $problems[] = 'it doesn\'t declare a constructor';
         }
 
-        $unserialize_method = isset($storage->declaring_method_ids['__unserialize']) ? '__unserialize' : '__wakeup';
+        $unserialize_method = isset($storage->declaring_method_ids['__wakeup'])
+            && !isset($storage->declaring_method_ids['__unserialize'])
+            ? '__wakeup'
+            : '__unserialize';
         if (!self::declaresMethod($storage, $unserialize_method)) {
             $problems[] = 'it doesn\'t declare ' . $unserialize_method . '(), which unserialize() calls instead of'
                 . ' the constructor';
@@ -466,7 +468,6 @@ final class CliOutput
     public static function isInstanceGuard(Codebase $codebase, MethodStorage $storage, Context $context): bool
     {
         if ($context->collect_initializations
-            || $context->collect_mutations
             || $context->self === null
             || $storage->cased_name === null
             || !$codebase->classlike_storage_provider->has($context->self)

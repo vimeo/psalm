@@ -14,6 +14,7 @@ use Psalm\Type\Union;
 use function array_map;
 use function array_values;
 use function assert;
+use function strtolower;
 
 /**
  * Represents a value of an array or enum.
@@ -39,19 +40,14 @@ final class TValueOf extends Atomic
     ): Union {
         if ($atomic_type instanceof TEnumCase) {
             assert(isset($cases[$atomic_type->case_name]), 'Should\'ve been verified in TValueOf#getValueType');
+            // the value of a case in a cycle or of an undefined constant is not known
             $value = $cases[$atomic_type->case_name]->getValue($codebase->classlikes);
-            assert($value !== null, 'Backed enum must have a value.');
 
-            return new Union([$value]);
+            return new Union([$value ?? new TMixed()]);
         }
 
         return new Union(array_map(
-            static function (EnumCaseStorage $case) use ($codebase): Atomic {
-                $case_value = $case->getValue($codebase->classlikes);
-                // Backed enum must have a value
-                assert($case_value !== null);
-                return $case_value;
-            },
+            static fn(EnumCaseStorage $case): Atomic => $case->getValue($codebase->classlikes) ?? new TMixed(),
             array_values($cases),
         ));
     }
@@ -70,6 +66,12 @@ final class TValueOf extends Atomic
     public function getKey(bool $include_extra = true): string
     {
         return 'value-of<' . $this->type . '>';
+    }
+
+    #[Override]
+    public function getId(bool $exact = true): string
+    {
+        return 'value-of<' . $this->type->getId() . '>';
     }
 
     /**
@@ -151,6 +153,12 @@ final class TValueOf extends Atomic
                         continue;
                     }
                 }
+            } elseif ($atomic_type instanceof TNamedObject
+                && !$atomic_type instanceof TEnumCase
+                && strtolower($atomic_type->value) === 'backedenum'
+            ) {
+                // any backed enum: its cases are backed by ints or by strings
+                $value_atomics = new Union([new TInt(), new TString()]);
             } elseif ($atomic_type instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($atomic_type->value)
             ) {

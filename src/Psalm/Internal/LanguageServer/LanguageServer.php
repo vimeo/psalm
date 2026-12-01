@@ -35,6 +35,8 @@ use Psalm\Config;
 use Psalm\ErrorBaseline;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\BaselineMatcher;
+use Psalm\Internal\CacheMode;
 use Psalm\Internal\Composer;
 use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Server\TextDocument as ServerTextDocument;
@@ -51,25 +53,27 @@ use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Revolt\EventLoop;
 use Throwable;
 
+use function array_column;
 use function array_combine;
+use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_reduce;
-use function array_search;
 use function array_shift;
-use function array_splice;
 use function array_unshift;
 use function array_values;
 use function cli_set_process_title;
-use function count;
 use function explode;
 use function fwrite;
 use function get_object_vars;
+use function hrtime;
 use function implode;
 use function is_object;
+use function is_string;
 use function json_encode;
 use function max;
+use function min;
 use function parse_url;
 use function rawurlencode;
 use function realpath;
@@ -85,8 +89,8 @@ use function trim;
 use function uniqid;
 use function urldecode;
 
-use const ARRAY_FILTER_USE_KEY;
 use const JSON_PRETTY_PRINT;
+use const PHP_URL_PATH;
 use const STDERR;
 use const STDIN;
 use const STDOUT;
@@ -116,9 +120,17 @@ final class LanguageServer extends Dispatcher
     public ?string $trace = null;
 
     /**
-     * The AMP Delay token
+     * The timer of the debounced analysis
      */
-    private string $versionedAnalysisDelayToken = '';
+    private string $pendingAnalysisToken = '';
+
+    /**
+     * The files waiting for analysis, with the document version to publish their diagnostics for and the time, in
+     * seconds of now(), after which they are analyzed
+     *
+     * @var array<string, array{uri: string, version: ?int, deadline: float}>
+     */
+    private array $pendingAnalysis = [];
 
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
@@ -227,10 +239,10 @@ final class LanguageServer extends Dispatcher
         if ($inMemory) {
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($base_dir), false),
-                new FileStorageCacheProvider($config, Composer::getLockFile($base_dir), false),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir), false),
-                new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir), false),
+                new ParserCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
+                new FileStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
+                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
+                new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
                 new InMemoryProjectCacheProvider,
             );
         } else {
@@ -493,36 +505,11 @@ final class LanguageServer extends Dispatcher
              */
             $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':',"[", "(", ",", " "];
         }
-                /**
-                 * The server provides document symbol support.
-                 * Support "Find all symbols"
-                 */
-                $serverCapabilities->documentSymbolProvider = false;
-                /**
-                 * The server provides workspace symbol support.
-                 * Support "Find all symbols in workspace"
-                 */
-                $serverCapabilities->workspaceSymbolProvider = false;
-                /**
-                 * The server provides goto definition support.
-                 * Support "Go to definition"
-                 */
-                $serverCapabilities->definitionProvider = true;
-                /**
-                 * The server provides find references support.
-                 * Support "Find all references"
-                 */
-                $serverCapabilities->referencesProvider = false;
-                /**
-                 * The server provides hover support.
-                 * Support "Hover"
-                 */
-                $serverCapabilities->hoverProvider = true;
-                /**
-                 * The server does not support documentHighlight-ing
-                 * Ref: https://github.com/vimeo/psalm/issues/10397
-                 */
-                $serverCapabilities->documentHighlightProvider = false;
+        /**
+         * The server does not support documentHighlight-ing
+         * Ref: https://github.com/vimeo/psalm/issues/10397
+         */
+        $serverCapabilities->documentHighlightProvider = false;
 
         /**
          * Whether code action supports the `data` property which is
@@ -584,7 +571,7 @@ final class LanguageServer extends Dispatcher
      */
     public function queueChangeFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
-        $this->doVersionedAnalysisOnChangeDebounce([$file_path => $uri], $version);
+        $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onChangeDebounceMs);
     }
 
     /**
@@ -592,7 +579,7 @@ final class LanguageServer extends Dispatcher
      */
     public function queueOpenFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
-        $this->doVersionedAnalysisOnOpenDebounce([$file_path => $uri], $version);
+        $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onOpenDebounceMs);
     }
 
     /**
@@ -608,6 +595,8 @@ final class LanguageServer extends Dispatcher
      */
     public function queueSaveFileAnalysis(string $file_path, string $uri): void
     {
+        // the saved text may be newer than the version of a pending change, e.g. after a change over the line limit
+        $this->cancelPendingAnalysis($file_path);
         $this->queueFileAnalysisWithOpenedFiles([$file_path => $uri]);
     }
 
@@ -634,59 +623,117 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
-     * Debounced Queue File Analysis with optional version for onChange events
+     * Drops a file from the pending analysis, so that a file closed before its debounced analysis runs gets no
+     * diagnostics after the client cleared them.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function cancelPendingAnalysis(string $file_path): void
+    {
+        unset($this->pendingAnalysis[$file_path]);
+    }
+
+    /**
+     * Analyzes a file that waits for a debounced analysis right away, so that a request about it reads the analysis of
+     * its current contents. The other pending files keep their deadlines.
+     */
+    public function analyzePendingFile(string $file_path): void
+    {
+        if (!isset($this->pendingAnalysis[$file_path])) {
+            return;
+        }
+
+        $this->pendingAnalysis[$file_path]['deadline'] = 0.0;
+        $this->analyzePendingFiles();
+    }
+
+    /**
+     * Adds the files to the pending analysis, due after the debounce of this event. Analysis blocks the event loop, so
+     * the events that arrive meanwhile only update the pending files, and each file is analyzed once, at its latest
+     * version. Each event only moves the deadline of its own files.
      *
      * @param array<string, string> $files
      */
-    public function doVersionedAnalysisOnChangeDebounce(array $files, ?int $version = null): void
+    private function scheduleAnalysis(array $files, ?int $version, ?int $debounce_ms): void
     {
-        EventLoop::cancel($this->versionedAnalysisDelayToken);
-        if ($this->client->clientConfiguration->onChangeDebounceMs === null) {
-            $this->doVersionedAnalysis($files, $version);
+        $this->addPendingAnalysis($files, $version, ($debounce_ms ?? 0) / 1000);
+
+        if ($debounce_ms === null) {
+            $this->analyzePendingFiles();
         } else {
-            /** @psalm-suppress MixedAssignment,UnusedPsalmSuppress */
-            $this->versionedAnalysisDelayToken = EventLoop::delay(
-                $this->client->clientConfiguration->onChangeDebounceMs / 1000,
-                fn() => $this->doVersionedAnalysis($files, $version),
-            );
+            $this->armPendingAnalysisTimer();
         }
     }
 
     /**
-     * Debounced Queue File Analysis with optional version for onOpen events
-     *
      * @param array<string, string> $files
+     * @psalm-capabilities read-props|write-this-props|write-refs|time
      */
-    public function doVersionedAnalysisOnOpenDebounce(array $files, ?int $version = null): void
+    private function addPendingAnalysis(array $files, ?int $version, float $delay = 0.0): void
     {
-        if ($this->client->clientConfiguration->onOpenDebounceMs === null) {
-            $this->doVersionedAnalysis($files, $version);
-        } else {
-            EventLoop::delay(
-                $this->client->clientConfiguration->onOpenDebounceMs / 1000,
-                function () use ($files, $version): void {
-                    $files = array_filter(
-                        $files,
-                        fn(string $file_path) => $this->project_analyzer->getCodebase()->file_provider
-                        ->isOpen($file_path),
-                        ARRAY_FILTER_USE_KEY,
-                    );
-                    $this->doVersionedAnalysis($files, $version);
-                },
-            );
+        $deadline = self::now() + $delay;
+        foreach ($files as $file_path => $uri) {
+            $this->pendingAnalysis[$file_path] = [
+                'uri' => $uri,
+                'version' => $version ?? $this->pendingAnalysis[$file_path]['version'] ?? null,
+                'deadline' => $deadline,
+            ];
         }
     }
 
+    private function armPendingAnalysisTimer(): void
+    {
+        EventLoop::cancel($this->pendingAnalysisToken);
+        if ($this->pendingAnalysis === []) {
+            return;
+        }
+
+        $deadline = min(array_column($this->pendingAnalysis, 'deadline'));
+        /** @psalm-suppress MixedAssignment,UnusedPsalmSuppress */
+        $this->pendingAnalysisToken = EventLoop::delay(
+            max(0.0, $deadline - self::now()),
+            $this->analyzePendingFiles(...),
+        );
+    }
+
     /**
-     * Queue File Analysis with optional version
+     * Queue File Analysis with optional version, together with the pending files that are due
      *
      * @param array<string, string> $files
      */
     public function doVersionedAnalysis(array $files, ?int $version = null): void
     {
-        EventLoop::cancel($this->versionedAnalysisDelayToken);
+        $this->addPendingAnalysis($files, $version);
+        $this->analyzePendingFiles();
+    }
+
+    /**
+     * @psalm-capabilities time
+     */
+    private static function now(): float
+    {
+        return (float) hrtime(true) / 1e9;
+    }
+
+    /**
+     * Analyzes the pending files whose deadline has passed, and arms the timer for the others
+     */
+    private function analyzePendingFiles(): void
+    {
+        $now = self::now();
+        $pending = array_filter($this->pendingAnalysis, static fn(array $file): bool => $file['deadline'] <= $now);
+        $this->pendingAnalysis = array_diff_key($this->pendingAnalysis, $pending);
+        $this->armPendingAnalysisTimer();
+
+        if ($pending === []) {
+            return;
+        }
+
+        $files = array_map(static fn(array $file): string => $file['uri'], $pending);
+        $versions = array_map(static fn(array $file): ?int => $file['version'], $pending);
+
         try {
-            $this->logDebug("Doing Analysis from version: $version");
+            $this->logDebug('Doing Analysis', ['versions' => $versions]);
             $this->codebase->reloadFiles(
                 $this->project_analyzer,
                 array_keys($files),
@@ -699,7 +746,7 @@ final class LanguageServer extends Dispatcher
             $this->logDebug("Reloading Files");
             $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
-            $this->emitVersionedIssues($files, $version);
+            $this->emitVersionedIssues($files, $versions);
         } catch (Throwable $e) {
             $this->logError((string) $e);
         }
@@ -709,21 +756,23 @@ final class LanguageServer extends Dispatcher
      * Emit Publish Diagnostics
      *
      * @param array<string, string> $files
+     * @param array<string, ?int> $versions the document version of each file, if known
      */
-    public function emitVersionedIssues(array $files, ?int $version = null): void
+    public function emitVersionedIssues(array $files, array $versions = []): void
     {
         $this->logDebug("Perform Analysis", [
             'files' => array_keys($files),
-            'version' => $version,
+            'versions' => $versions,
         ]);
 
         //Copy variable here to be able to process it
         $issue_baseline = $this->issue_baseline;
 
         $data = IssueBuffer::clear();
+        $config = $this->project_analyzer->getCodebase()->config;
         foreach ($files as $file_path => $uri) {
             //Dont report errors in files we are not watching
-            if (!$this->project_analyzer->getCodebase()->config->isInProjectDirs($file_path)) {
+            if (!$config->isInProjectDirs($file_path)) {
                 continue;
             }
             $diagnostics = array_map(
@@ -774,32 +823,17 @@ final class LanguageServer extends Dispatcher
                     return self::omitNullProperties($diagnostic);
                 },
                 array_filter(
-                    array_map(static function (IssueData $issue_data) use (&$issue_baseline) {
-                        if (empty($issue_baseline)) {
-                            return $issue_data;
+                    array_map(static function (IssueData $issue_data) use (&$issue_baseline, $config): IssueData {
+                        if (BaselineMatcher::consume(
+                            $config,
+                            $issue_baseline,
+                            $issue_data->file_name,
+                            $issue_data->type,
+                            $issue_data->selected_text,
+                        )) {
+                            $issue_data->severity = IssueData::SEVERITY_INFO;
                         }
-                        //Process Baseline
-                        $file = $issue_data->file_name;
-                        $type = $issue_data->type;
-                        if (isset($issue_baseline[$file][$type]) && $issue_baseline[$file][$type]['o'] > 0) {
-                            if ($issue_baseline[$file][$type]['o'] === count($issue_baseline[$file][$type]['s'])) {
-                                $position = array_search(
-                                    str_replace("\r\n", "\n", trim($issue_data->selected_text)),
-                                    $issue_baseline[$file][$type]['s'],
-                                    true,
-                                );
 
-                                if ($position !== false) {
-                                    $issue_data->severity = IssueData::SEVERITY_INFO;
-                                    array_splice($issue_baseline[$file][$type]['s'], $position, 1);
-                                    $issue_baseline[$file][$type]['o']--;
-                                }
-                            } else {
-                                $issue_baseline[$file][$type]['s'] = [];
-                                $issue_data->severity = IssueData::SEVERITY_INFO;
-                                $issue_baseline[$file][$type]['o']--;
-                            }
-                        }
                         return $issue_data;
                     }, $data[$file_path] ?? []),
                     function (IssueData $issue_data) {
@@ -815,7 +849,11 @@ final class LanguageServer extends Dispatcher
                 ),
             );
 
-            $this->client->textDocument->publishDiagnostics($uri, array_values($diagnostics), $version);
+            $this->client->textDocument->publishDiagnostics(
+                $uri,
+                array_values($diagnostics),
+                $versions[$file_path] ?? null,
+            );
         }
     }
 
@@ -843,6 +881,16 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * The client cancels a request it no longer needs. Requests are answered synchronously, in the order they arrive,
+     * so the request was already answered when its cancellation is read.
+     *
+     * @psalm-capabilities read-props
+     */
+    public function cancelRequest(): void
+    {
+    }
+
+    /**
      * The shutdown request is sent from the client to the server. It asks the server to shut down, but to not exit
      * (otherwise the response might not be delivered correctly to the client). There is a separate exit notification
      * that asks the server to exit. Clients must not send any notifications other than exit or requests to a server to
@@ -853,12 +901,6 @@ final class LanguageServer extends Dispatcher
     {
         $this->clientStatus('closing');
         $this->logInfo("Shutting down...");
-        $codebase = $this->project_analyzer->getCodebase();
-        $scanned_files = $codebase->scanner->getScannedFiles();
-        $codebase->file_reference_provider->updateReferenceCache(
-            $codebase,
-            $scanned_files,
-        );
         $this->clientStatus('closed');
     }
 
@@ -1002,6 +1044,20 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * Whether the URI names a file (`file://`), rather than e.g. an unsaved `untitled:` document
+     *
+     * @psalm-pure
+     */
+    public static function isFileUri(string $uri): bool
+    {
+        $fragments = parse_url($uri);
+
+        return $fragments !== false
+            && ($fragments['scheme'] ?? null) === 'file'
+            && isset($fragments['path']);
+    }
+
+    /**
      * Transforms URI into file path
      */
     public function uriToPath(string $uri): string
@@ -1031,15 +1087,11 @@ final class LanguageServer extends Dispatcher
      */
     private function getPathPart(string $uri): string
     {
-        $fragments = parse_url($uri);
-        if ($fragments === false
-            || !isset($fragments['scheme'])
-            || $fragments['scheme'] !== 'file'
-            || !isset($fragments['path'])
-        ) {
+        $path = parse_url($uri, PHP_URL_PATH);
+        if (!self::isFileUri($uri) || !is_string($path)) {
             throw new InvalidArgumentException("Not a valid file URI: $uri");
         }
-        return $fragments['path'];
+        return $path;
     }
 
     // the methods below forward special paths

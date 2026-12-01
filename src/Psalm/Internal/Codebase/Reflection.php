@@ -91,6 +91,7 @@ final class Reflection
 
         $storage = $this->storage_provider->create($class_name);
         $storage->abstract = $reflected_class->isAbstract();
+        $storage->final = $reflected_class->isFinal();
         $storage->is_interface = $reflected_class->isInterface();
 
         $storage->potential_declaring_method_ids['__construct'][$class_name_lower . '::__construct'] = true;
@@ -132,6 +133,17 @@ final class Reflection
             $property_type->queueClassLikesForScanning($this->codebase);
             $storage->properties[$property_name]->type = $property_type;
 
+            // the native type the running PHP declares holds for the PHP version analysed when it is not older
+            if ($class_property->hasType()) {
+                if ($this->codebase->analysis_php_version_id >= PHP_MAJOR_VERSION * 10_000 + PHP_MINOR_VERSION * 100) {
+                    $storage->properties[$property_name]->signature_type = $property_type;
+                } else {
+                    $storage->properties[$property_name]->has_unrecorded_signature_type = true;
+                }
+            }
+
+            $storage->properties[$property_name]->has_default = $class_property->hasDefaultValue();
+
             if ($class_property->isStatic()) {
                 $storage->properties[$property_name]->is_static = true;
             }
@@ -142,6 +154,15 @@ final class Reflection
                 $storage->properties[$property_name]->visibility = ClassLikeAnalyzer::VISIBILITY_PROTECTED;
             } elseif ($class_property->isPrivate()) {
                 $storage->properties[$property_name]->visibility = ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+            }
+
+            $storage->properties[$property_name]->set_visibility = $storage->properties[$property_name]->visibility;
+            if (PHP_VERSION_ID >= 8_04_00) {
+                if ($class_property->isPrivateSet()) {
+                    $storage->properties[$property_name]->set_visibility = ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+                } elseif ($class_property->isProtectedSet()) {
+                    $storage->properties[$property_name]->set_visibility = ClassLikeAnalyzer::VISIBILITY_PROTECTED;
+                }
             }
 
             $property_id = $class_property->class . '::$' . $property_name;
@@ -200,6 +221,13 @@ final class Reflection
         $reflection_methods = $reflected_class->getMethods(
             (ReflectionMethod::IS_PUBLIC | ReflectionMethod::IS_PROTECTED),
         );
+
+        // a private constructor (Closure, HashContext) makes `new` fail
+        $reflection_constructor = $reflected_class->getConstructor();
+
+        if ($reflection_constructor && $reflection_constructor->isPrivate()) {
+            $reflection_methods[] = $reflection_constructor;
+        }
 
         if ($class_name_lower === 'generator') {
             $storage->template_types = [
@@ -296,6 +324,7 @@ final class Reflection
 
         $storage->is_static = $method->isStatic();
         $storage->abstract = $method->isAbstract();
+        $storage->final = $method->isFinal() || $declaring_class->isFinal();
 
         if (isset(self::PURE_METHODS[$fq_class_name_lc . '::' . $method_name_lc])) {
             $storage->capabilities = Capabilities::NONE;
@@ -440,11 +469,9 @@ final class Reflection
                 $storage->addParam($param_obj);
             }
 
-            if ($reflection_return_type = (PHP_VERSION_ID >= 8_01_00 ? (
-                ($reflection_function->getTentativeReturnType()
-                    ?? $reflection_function->getReturnType()
-                )
-            ) : $reflection_function->getReturnType())) {
+            if ($reflection_return_type = $reflection_function->getTentativeReturnType()
+                ?? $reflection_function->getReturnType()
+            ) {
                 $storage->return_type = self::getPsalmTypeFromReflectionType($reflection_return_type);
             }
         } else {
