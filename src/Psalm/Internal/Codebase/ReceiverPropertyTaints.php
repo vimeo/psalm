@@ -424,7 +424,7 @@ final class ReceiverPropertyTaints
                 }
 
                 self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
-                self::addKeyedWrite($codebase, $graph, $class_storage, $write_node, true);
+                self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
 
                 continue;
             }
@@ -472,7 +472,7 @@ final class ReceiverPropertyTaints
 
             if ($write['element'] === null) {
                 if (!$class_storage->specialize_instance) {
-                    self::addKeyedWrite($codebase, $graph, $class_storage, $write_node, true);
+                    self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
                 } elseif ($instance_node !== null) {
                     foreach (self::getInstanceBagNames($codebase, $class_storage, [[false, '']]) as [, $name]) {
                         $element_node = DataFlowNode::getForAssignment(
@@ -661,7 +661,13 @@ final class ReceiverPropertyTaints
         }
 
         if (!$class_storage->specialize_instance) {
-            self::addKeyedRead($codebase, $graph, $class_storage, $fetch_node, true);
+            // a node of its own, as there is only one path from a node to another: those of the array property and of
+            // its elements may come from the same one
+            $array_node = DataFlowNode::getForAssignment('bag properties fetch ' . $index, $call_location);
+            $graph->addNode($array_node);
+            $graph->addPath($array_node, $fetch_node, '=');
+
+            self::addKeyedRead($codebase, $graph, $class_storage, $array_node, true);
 
             return;
         }
@@ -675,6 +681,28 @@ final class ReceiverPropertyTaints
                 $graph->addPath($parent_node, $element_node, 'property-fetch-' . $name);
             }
         }
+    }
+
+    /**
+     * Sets each property of the property bag to what is under its name in the arrays reaching $write_node, through a
+     * node of its own, as there is only one path from a node to another: those into the array property and its elements
+     * may go to the same one
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function addKeyedBagWrite(
+        Codebase $codebase,
+        TaintFlowGraph $graph,
+        ClassLikeStorage $class_storage,
+        DataFlowNode $write_node,
+        int $index,
+        CodeLocation $call_location,
+    ): void {
+        $array_node = DataFlowNode::getForAssignment('bag properties write ' . $index, $call_location);
+        $graph->addNode($array_node);
+        $graph->addPath($write_node, $array_node, '=');
+
+        self::addKeyedWrite($codebase, $graph, $class_storage, $array_node, true);
     }
 
     /**

@@ -14988,6 +14988,92 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'propertyBagArrayHoldsWhatIsSetThroughAnInterfaceWithFlowsByName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties -> return */
+                        abstract public function toArray(): array;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    interface Entity {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, mixed $value): void;
+                    }
+
+                    function save(Entity $entity): void {
+                        $entity->set("other", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->toArray()["other"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagArraySetIsGotThroughAnInterfaceWithFlowsByName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($values) -> $this->properties */
+                        abstract public function setProperties(array $values): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    interface Entity {
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed;
+                    }
+
+                    function save(Model $model): void {
+                        $model->setProperties(["other" => (string) $_GET["x"]]);
+                    }
+
+                    function show(Entity $entity): void {
+                        echo (string) $entity->get("other");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementsSetInAForeachCopyAreGotThroughAnInterfaceWithFlowsByName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    interface Entity {
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed;
+                    }
+
+                    function save(Model $model): void {
+                        foreach (["other" => (string) $_GET["x"]] as $name => $value) {
+                            $model->set($name, $value);
+                        }
+                    }
+
+                    function show(Entity $entity): void {
+                        echo (string) $entity->get("other");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'propertyBagOfAnInterface' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
