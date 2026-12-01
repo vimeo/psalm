@@ -1264,6 +1264,14 @@ final class FunctionCallReturnTypeFetcher
             }
         }
 
+        FuncGetArgsTaints::taintArguments(
+            $statements_analyzer,
+            $callable_id,
+            $storage,
+            $args,
+            $specialization_location,
+        );
+
         // the callables passed, which the body may call (see taintCallableParamCall())
         foreach ($storage->params as $i => $_) {
             foreach (self::callableArgIndices($storage->params, $args, $i) as $arg_index) {
@@ -1513,10 +1521,20 @@ final class FunctionCallReturnTypeFetcher
         'fopen' => 0,
         'file_get_contents' => 0,
         'file' => 0,
+        'splfileobject::__construct' => 0,
     ];
 
     /**
-     * fopen()/file_get_contents()/file() called with a literal 'php://input' or
+     * The builtins calling a callable with what they read from the terminal => the offset of the parameter taking it
+     *
+     * @var array<string, int>
+     */
+    private const TERMINAL_CALLBACK_ARG = [
+        'readline_callback_handler_install' => 1,
+    ];
+
+    /**
+     * fopen(), file_get_contents(), file() or the constructor of SplFileObject called with a literal 'php://input' or
      * 'php://stdin' path, or with a URL the analysis can tell has a network scheme
      * (`https://`, `ftp://`...), read user-controlled data, so their return value
      * becomes a taint source: whoever runs the server chooses what it answers.
@@ -1529,9 +1547,9 @@ final class FunctionCallReturnTypeFetcher
      * These are callmap-only functions, so they never get a FunctionLikeStorage and
      * are skipped by {@see self::taintReturnType()}.
      */
-    private static function taintPhpInputSource(
+    public static function taintPhpInputSource(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall|PhpParser\Node\Expr\New_ $stmt,
         string $function_id,
         Union &$stmt_type,
         Context $context,
@@ -1584,6 +1602,51 @@ final class FunctionCallReturnTypeFetcher
         );
     }
 
+    private static function taintTerminalCallback(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        Context $context,
+    ): void {
+        $function_id = strtolower($function_id);
+        $offset = self::TERMINAL_CALLBACK_ARG[$function_id] ?? null;
+        $graph = $offset === null ? null : $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($offset === null || $graph === null) {
+            return;
+        }
+
+        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
+        foreach ($stmt->getArgs() as $i => $arg) {
+            $type = ($arg->name === null ? $i === $offset : $arg->name->name === 'callback')
+                ? $statements_analyzer->node_data->getType($arg->value)
+                : null;
+
+            if ($type === null) {
+                continue;
+            }
+
+            $source = InternalTaintSourceMap::addSource(
+                $graph,
+                $statements_analyzer,
+                $stmt,
+                $function_id,
+                $statements_analyzer->getCodebase()->getInputTaints(),
+                $context,
+                Type::getString(),
+            );
+            $value_node = DataFlowNode::getForAssignment($function_id . ' line', $location);
+            $graph->addNode($value_node);
+
+            foreach ($source->parent_nodes as $source_node) {
+                $graph->addPath($source_node, $value_node, '=');
+            }
+
+            self::taintCallablesGiven($statements_analyzer, $graph, $function_id, $type, $value_node, $location);
+        }
+    }
+
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
      * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints.
@@ -1596,6 +1659,15 @@ final class FunctionCallReturnTypeFetcher
         Context $context,
     ): void {
         $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
+        $stmt_type = FuncGetArgsTaints::taintResult(
+            $statements_analyzer,
+            $stmt,
+            $function_id,
+            $context,
+            $stmt_type,
+        );
+
+        self::taintTerminalCallback($statements_analyzer, $stmt, $function_id, $context);
 
         $taints = InternalTaintSourceMap::getTaints(
             $function_id,
