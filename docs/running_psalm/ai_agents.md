@@ -29,8 +29,9 @@ ln -s ../../vendor/vimeo/psalm/skills/psalm .claude/skills/psalm      # Claude C
 ```
 
 Claude Code loads `.claude/skills/psalm` as a plugin if you start it in the root of the project: it asks you to approve
-the MCP server, `vendor/bin/psalm-mcp`, and also starts the language server. Other agents get the skill alone, so
-[add the MCP server](#other-agents) to them.
+the MCP server, `vendor/bin/psalm-mcp`, and also starts the language server. If Composer installs to another directory,
+[install the plugin](#claude-code) instead. Other agents get the skill alone, so [add the MCP server](#other-agents) to
+them.
 
 ## Claude Code
 
