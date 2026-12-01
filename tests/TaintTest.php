@@ -3825,6 +3825,7 @@ final class TaintTest extends TestCase
                     write("/tmp/" . substr($hex, 0, 8));
                     run((string) json_decode((string) json_encode("hex " . $hex)));
                     run(urldecode($hex));
+                    run(pack("a*", $hex));
                     run((string) hex2bin(bin2hex("safe")));
                     run((string) hex2bin(bin2hex(secret())));',
             ],
