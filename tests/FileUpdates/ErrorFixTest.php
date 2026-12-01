@@ -107,6 +107,36 @@ final class ErrorFixTest extends TestCase
         }
     }
 
+    public function testUpdatingAFileKeepsTheGlobalConstantAStubDeclaresToo(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $polyfill = '<?php
+            if (!defined("APP_MODE")) {
+                define("APP_MODE", "dev");
+            }';
+
+        $this->addStubFile($src . 'constants.phpstub', '<?php const APP_MODE = "prod";');
+        $this->file_provider->registerFile($src . 'A.php', $polyfill);
+        $this->file_provider->registerFile($src . 'B.php', '<?php echo APP_MODE;');
+
+        $codebase->addFilesToAnalyze([$src . 'A.php' => $src . 'A.php', $src . 'B.php' => $src . 'B.php']);
+        $codebase->scanFiles();
+        $codebase->config->visitStubFiles($codebase);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::clear());
+
+        $this->file_provider->registerFile($src . 'A.php', $polyfill . ' // changed');
+        $codebase->reloadFiles($this->project_analyzer, [$src . 'A.php']);
+        $codebase->addFilesToAnalyze([$src . 'B.php' => $src . 'B.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame([], IssueBuffer::clear());
+    }
+
     /**
      * @return array<string,array{files: array<int, array<string,string>>,error_counts:array<int,int>,ignored_issues?:array<string,string>}>
      */
