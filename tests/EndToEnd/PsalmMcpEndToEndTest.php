@@ -492,6 +492,10 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->writeProject($repository . '/backend', 'backend');
         // not the repository's
         $this->writeProject($repository . '/backend/vendor', 'a dependency');
+        $this->writeProject($repository . '/clone', 'another repository');
+        mkdir($repository . '/clone/.git');
+        $this->writeProject($repository . '/clones/clone', 'another repository');
+        mkdir($repository . '/clones/clone/.git');
         mkdir($repository . '/.git');
 
         $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $repository]);
@@ -533,6 +537,18 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $result = $this->request('tools/call', ['name' => 'psalm_check', 'arguments' => (object) []]);
         $this->assertTrue(self::at($result, 'isError'));
         $this->assertStringContainsString('shared with other users', self::string($result, 'content', 0, 'text'));
+    }
+
+    public function testTheLauncherOfTheSkillDoesNotReadThePathOfTheRepositoryAsAPattern(): void
+    {
+        $repository = self::$tmpDir . '/src/repository[ab]';
+        $this->writeProject($repository . '/backend', 'backend');
+        mkdir($repository . '/.git');
+        $this->writeProject(self::$tmpDir . '/src/repositorya/backend', 'another directory');
+
+        $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $repository]);
+
+        $this->assertSame("backend\n", $this->readLine());
     }
 
     public function testTheLauncherOfTheSkillAsksWhichProjectOfARepository(): void

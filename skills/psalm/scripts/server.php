@@ -49,8 +49,25 @@ function isProject(string $dir): bool
 }
 
 /**
- * @return list<string> the directories of the same owner up to two levels below that have a psalm.xml, only in the
- *                      root of a Git repository: other directories, such as one for downloads, hold unrelated projects
+ * Doesn't use glob(), which reads a `[` of the path as a pattern
+ *
+ * @return list<string> the directories in the directory, without hidden ones
+ */
+function getDirectories(string $dir): array
+{
+    $directories = [];
+    foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $name) {
+        if (!str_starts_with($name, '.') && is_dir($dir . '/' . $name)) {
+            $directories[] = $dir . '/' . $name;
+        }
+    }
+
+    return $directories;
+}
+
+/**
+ * @return list<string> the directories up to two levels below that have a psalm.xml, only in the root of a Git
+ *                      repository: other directories, such as one for downloads, hold unrelated projects
  */
 function findProjectsBelow(string $dir): array
 {
@@ -59,14 +76,13 @@ function findProjectsBelow(string $dir): array
     }
 
     $projects = [];
-    foreach (['/*', '/*/*'] as $level) {
-        foreach (glob($dir . $level, GLOB_ONLYDIR) ?: [] as $project) {
-            // realpath: not through a symlink
-            if (strtr((string) realpath($project), '\\', '/') === strtr($project, '\\', '/')
-                && (is_file($project . '/psalm.xml') || is_file($project . '/psalm.xml.dist'))
-                && fileowner($project) === fileowner($dir)
-                && fileowner(dirname($project)) === fileowner($dir)
-                && preg_match('#/(?:vendor|node_modules)(?:/|$)#', substr($project, strlen($dir))) !== 1
+    foreach (getDirectories($dir) as $child) {
+        if (!isPartOfRepository($child, $dir)) {
+            continue;
+        }
+        foreach ([$child, ...getDirectories($child)] as $project) {
+            if ((is_file($project . '/psalm.xml') || is_file($project . '/psalm.xml.dist'))
+                && isPartOfRepository($project, $dir)
             ) {
                 $projects[] = $project;
             }
@@ -74,6 +90,18 @@ function findProjectsBelow(string $dir): array
     }
 
     return $projects;
+}
+
+/**
+ * Whether the directory belongs to the Git repository: it is no dependency, no other repository, has the same owner,
+ * and isn't reached through a symlink
+ */
+function isPartOfRepository(string $dir, string $repository): bool
+{
+    return !in_array(basename($dir), ['vendor', 'node_modules'], true)
+        && !file_exists($dir . '/.git')
+        && fileowner($dir) === fileowner($repository)
+        && strtr((string) realpath($dir), '\\', '/') === strtr($dir, '\\', '/');
 }
 
 function isInGitRepository(string $dir): bool
@@ -106,8 +134,8 @@ function getVendorDirs(string $root): array
         && str_starts_with(strtr($project_vendor_dir, '\\', '/') . '/', strtr($root, '\\', '/') . '/')
         ? [$project_vendor_dir]
         : [];
-    foreach ([...(glob($root . '/vendor-bin/*/vendor') ?: []), ...(glob($root . '/tools/*/vendor') ?: [])] as $dir) {
-        $dirs[] = $dir;
+    foreach ([...getDirectories($root . '/vendor-bin'), ...getDirectories($root . '/tools')] as $dir) {
+        $dirs[] = $dir . '/vendor';
     }
     $dirs[] = $root . '/tools/vendor';
 
