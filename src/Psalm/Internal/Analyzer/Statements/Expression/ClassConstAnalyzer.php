@@ -157,6 +157,8 @@ final class ClassConstAnalyzer
 
     /**
      * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
+     *
+     * @psalm-capabilities read-props
      */
     private static function getDeclaringClass(
         Codebase $codebase,
