@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -52,6 +53,11 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             );
 
             $statements_source->data_flow_graph->addNode($function_return_sink);
+            $path_type = DecodingCalls::getTranslationPathType(
+                isset($call_args[1]) ? $statements_source->node_data->getType($call_args[1]->value) : null,
+                isset($call_args[2]) ? $statements_source->node_data->getType($call_args[2]->value) : null,
+            ) ?? 'arg';
+
             foreach ($call_args as $i => $_) {
                 $function_param_sink = DataFlowNode::getForCallableArg(
                     'builtin',
@@ -66,7 +72,7 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
                 $statements_source->data_flow_graph->addPath(
                     $function_param_sink,
                     $function_return_sink,
-                    'arg',
+                    $path_type,
                     0,
                     0,
                     0,

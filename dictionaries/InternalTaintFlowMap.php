@@ -93,6 +93,13 @@ return [
     'dngettext' => ['singular', 'plural'],
     'gettext' => ['message'],
     'ngettext' => ['singular', 'plural'],
+    // zlib and bz2
+    'bzcompress' => ['data'],
+    'deflate_add' => ['data'],
+    'gzcompress' => ['data'],
+    'gzdeflate' => ['data'],
+    'gzencode' => ['data'],
+    'zlib_encode' => ['data'],
     // filter
     'filter_var_array' => ['array', 'options'],
     // mbstring

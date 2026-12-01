@@ -9552,6 +9552,20 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
+            'hexadecimalEncodingIsEscaped' => [
+                'code' => '<?php
+                    echo bin2hex((string) $_GET["x"]);
+                    readfile("/tmp/" . bin2hex((string) $_GET["x"]));',
+            ],
+            'escapedTextWithReplacementsThatDecodeNothing' => [
+                'code' => '<?php
+                    $x = htmlspecialchars((string) $_GET["x"], ENT_QUOTES);
+                    echo str_replace(["&nbsp;", "[b]", "[/b]"], [" ", "<b>", "</b>"], $x);
+                    echo str_replace("\n", "<br>", $x);
+                    echo (string) preg_replace("~\[i\]~", "<i>", $x);
+                    echo strtr($x, ["a" => "b"]);
+                    echo strtr($x, "ab", "-_");',
+            ],
             'taintFreeByRefParamOverwrittenBeforeReturning' => [
                 'code' => '<?php
                     function fill(string &$out): void {
@@ -11187,6 +11201,47 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'hexadecimalEncodingDecodedBack' => [
+                'code' => '<?php
+                    echo hex2bin(bin2hex((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'compressedTextDecompressedBack' => [
+                'code' => '<?php
+                    final class Cache {
+                        public string $data = "";
+                    }
+
+                    $cache = new Cache();
+                    $cache->data = (string) gzcompress((string) $_GET["x"]);
+                    echo (string) gzuncompress($cache->data);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesReplacedByTheirCharacters' => [
+                'code' => '<?php
+                    echo str_replace(["&lt;", "&gt;"], ["<", ">"], htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReplacedByASpecialCharacter' => [
+                'code' => '<?php
+                    echo str_replace("[", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesReplacedByTheirCharactersWithARegex' => [
+                'code' => '<?php
+                    echo (string) preg_replace("~&lt;~", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesTranslatedToTheirCharacters' => [
+                'code' => '<?php
+                    echo strtr(htmlspecialchars((string) $_GET["x"]), ["&lt;" => "<"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'charactersTranslatedToSpecialOnes' => [
+                'code' => '<?php
+                    echo strtr(htmlspecialchars((string) $_GET["x"]), "[]", "<>");',
+                'error_message' => 'TaintedHtml',
+            ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
                     interface P {

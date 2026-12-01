@@ -9,10 +9,17 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_map;
+use function array_values;
 use function preg_match;
+use function str_contains;
+use function str_split;
+use function strpbrk;
 use function strtolower;
 
 use const ENT_QUOTES;
@@ -93,6 +100,17 @@ final class DecodingCalls
         'iconv' => ['from_encoding', 'to_encoding'],
         'mb_convert_encoding' => ['from_encoding', 'to_encoding'],
         'pack' => ['format'],
+        'preg_replace' => ['pattern', 'replacement'],
+        'str_ireplace' => ['search', 'replace'],
+        'str_replace' => ['search', 'replace'],
+    ];
+
+    /** The special characters, as escapes and encodings write them */
+    private const ENCODED_CHARACTERS = [
+        '<' => '~&lt;|&#0*60;|&#x0*3c;|%3c|x3c|u003c~i',
+        '>' => '~&gt;|&#0*62;|&#x0*3e;|%3e|x3e|u003e~i',
+        '"' => '~&quot;|&#0*34;|&#x0*22;|%22|x22|u0022|\\\\"|""~i',
+        "'" => "~&apos;|&#0*39;|&#x0*27;|%27|x27|u0027|\\\\\\\\'|''~i",
     ];
 
     /**
@@ -167,6 +185,14 @@ final class DecodingCalls
                 : DataFlowGraph::HTML_DECODING_WITHOUT_QUOTES_PATH_TYPE;
         }
 
+        if ($function_id === 'str_replace' || $function_id === 'str_ireplace') {
+            return self::getReplacementPathType($types['search'] ?? null, $types['replace'] ?? null);
+        }
+
+        if ($function_id === 'preg_replace') {
+            return self::getReplacementPathType($types['pattern'] ?? null, $types['replacement'] ?? null);
+        }
+
         if ($function_id === 'pack') {
             $patterns = ['format' => '~^(?:[aAZxX@](?:\*|\d*))*$~D'];
         } elseif ($function_id === 'iconv' || $function_id === 'mb_convert_encoding') {
@@ -191,5 +217,136 @@ final class DecodingCalls
         }
 
         return 'arg';
+    }
+
+    /**
+     * The type of the path of the string a call replaces texts in: it decodes what is replaced by the special character
+     * it encodes (`str_replace('&lt;', '<', $html)`), and any text without one replaced by a special character alone
+     *
+     * @psalm-pure
+     */
+    public static function getReplacementPathType(?Union $search, ?Union $replace): ?string
+    {
+        return array_any(
+            self::getReplacements($search, $replace),
+            /** @param array{string, string} $replacement */
+            static fn(array $replacement): bool => self::isDecoding(...$replacement),
+        ) ? DataFlowGraph::HTML_DECODING_PATH_TYPE : null;
+    }
+
+    /**
+     * Whether a text replaced by another gives a special character that wasn't there
+     *
+     * @psalm-pure
+     */
+    private static function isDecoding(string $searched, string $replacement): bool
+    {
+        foreach (self::ENCODED_CHARACTERS as $character => $encoded) {
+            if (str_contains($replacement, $character)
+                && (preg_match($encoded, $searched)
+                    || ($replacement === $character && strpbrk($searched, '<>"\'') === false))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The literal texts replaced, each with a literal text it is replaced by: those of arrays at the same position
+     *
+     * @return list<array{string, string}>
+     * @psalm-pure
+     */
+    private static function getReplacements(?Union $search, ?Union $replace): array
+    {
+        $replacements = [];
+
+        foreach (self::getLiteralTexts($search) as $position => $searched_texts) {
+            $replacement_texts = self::getLiteralTexts($replace);
+            $replacement_texts = $replace !== null && $replace->isArray()
+                ? $replacement_texts[$position] ?? []
+                : $replacement_texts[0] ?? [];
+
+            foreach ($searched_texts as $searched) {
+                foreach ($replacement_texts as $replacement) {
+                    $replacements[] = [$searched, $replacement];
+                }
+            }
+        }
+
+        return $replacements;
+    }
+
+    /**
+     * The literal strings of a type, or of each of the elements of an array shape
+     *
+     * @return array<int<0, max>, list<string>>
+     * @psalm-pure
+     */
+    private static function getLiteralTexts(?Union $type): array
+    {
+        $texts = [[]];
+
+        foreach ($type?->getAtomicTypes() ?? [] as $atomic) {
+            if ($atomic instanceof TLiteralString) {
+                $texts[0][] = $atomic->value;
+            } elseif ($atomic instanceof TKeyedArray) {
+                foreach (array_values($atomic->properties) as $position => $property) {
+                    foreach ($property->getLiteralStrings() as $literal) {
+                        $texts[$position][] = $literal->value;
+                    }
+
+                    $texts[$position] ??= [];
+                }
+            }
+        }
+
+        return $texts;
+    }
+
+    /**
+     * The type of the path of the string given to strtr(), by the types of its other arguments
+     *
+     * @psalm-pure
+     */
+    public static function getTranslationPathType(?Union $from, ?Union $to): ?string
+    {
+        if ($from === null) {
+            return null;
+        }
+
+        foreach ($from->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                foreach ($atomic->properties as $searched => $replacement) {
+                    $replacement_texts = array_map(
+                        static fn(TLiteralString $literal): string => $literal->value,
+                        $replacement->getLiteralStrings(),
+                    );
+
+                    if (array_any(
+                        $replacement_texts,
+                        static fn(string $text): bool => self::isDecoding((string) $searched, $text),
+                    )) {
+                        return DataFlowGraph::HTML_DECODING_PATH_TYPE;
+                    }
+                }
+            } elseif ($atomic instanceof TLiteralString) {
+                // each character by the one at its position
+                foreach ($to?->getLiteralStrings() ?? [] as $replacement) {
+                    foreach (str_split($atomic->value) as $position => $character) {
+                        if (isset($replacement->value[$position])
+                            && strpbrk($replacement->value[$position], '<>"\'') !== false
+                            && strpbrk($character, '<>"\'') === false
+                        ) {
+                            return DataFlowGraph::HTML_DECODING_PATH_TYPE;
+                        }
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 }
