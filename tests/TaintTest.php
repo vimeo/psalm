@@ -4755,6 +4755,58 @@ final class TaintTest extends TestCase
                     fetch($origin . "/" . $value);
                     fetch("https://api.example.com" . "/{$value}");',
             ],
+            'dontTaintAnElementOfAnArrayOfUrls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @param array<string, string> $urls */
+                    function redirectToOneOf(array $urls, string $key): void {
+                        redirectTo($urls[$key]);
+                    }
+
+                    $value = (string) $_GET["value"];
+                    $urls = ["https://example.com/" . $value, "/account?tab=" . $value];
+                    redirectTo($urls[0]);
+                    redirectTo($urls[1]);
+                    redirectToOneOf(["url" => "https://example.com/" . $value], "url");
+                    ["first" => $first] = ["first" => "https://example.com/" . $value];
+                    redirectTo($first);',
+            ],
+            'dontTaintAnElementOfWhatMayNotBeAString' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @param list<string>|false $urls */
+                    function redirectToFirst(array|false $urls): void {
+                        redirectTo($urls[0] ?? "");
+                    }
+
+                    /**
+                     * @template T as list<string>
+                     * @param T $urls
+                     */
+                    function redirectToFirstOf(array $urls): void {
+                        redirectTo($urls[0]);
+                    }
+
+                    function redirectToUrl(mixed $urls): void {
+                        redirectTo((string) $urls["url"]);
+                    }
+
+                    function redirectToEach(mixed $urls): void {
+                        foreach ($urls as $url) {
+                            redirectTo((string) $url);
+                        }
+                    }
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    redirectToFirst([$url]);
+                    redirectToFirstOf([$url]);
+                    redirectToUrl(["url" => $url]);
+                    redirectToEach([$url]);',
+            ],
             'dontTaintSsrfAfterAPathFromTheRoot' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink ssrf $uri */
@@ -16360,6 +16412,91 @@ final class TaintTest extends TestCase
                     $value = (string) $_GET["value"];
                     file_get_contents("https://api.example.com/items/{$value}/details");',
                 'error_message' => 'TaintedUrlComponent',
+            ],
+            'taintRedirectInTheCharactersOfAMixedUrl' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    function redirectToEnd(mixed $url): void {
+                        $cut = "";
+                        for ($i = 21; $i < 99; $i++) {
+                            $cut .= (string) $url[$i];
+                        }
+                        redirectTo($cut);
+                    }
+
+                    redirectToEnd("https://example.com/?" . (string) $_GET["value"]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectInTheCharactersOfAUrlInAnArray' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $urls = ["url" => "https://example.com/?" . (string) $_GET["value"]];
+                    $cut = "";
+                    for ($i = 21; $i < strlen($urls["url"]); $i++) {
+                        $cut .= $urls["url"][$i];
+                    }
+                    redirectTo($cut);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectInTheCharactersOfAUrlOfATemplate' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /**
+                     * @template T as string
+                     * @param T $url
+                     */
+                    function redirectToEnd(string $url): void {
+                        redirectTo($url[21] . $url[22] . $url[23]);
+                    }
+
+                    redirectToEnd("https://example.com/?" . (string) $_GET["value"]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectInTheCharactersOfAUrlOrAnArray' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @param list<string>|string $url */
+                    function redirectToEnd(array|string $url): void {
+                        redirectTo($url[21] . $url[22]);
+                    }
+
+                    redirectToEnd("https://example.com/?" . (string) $_GET["value"]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectInTheCharactersOfAUrlAtANumericOffset' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $url = "https://example.com/?" . (string) $_GET["value"];
+                    redirectTo((string) $url["21"] . (string) $url["22"]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectInTheCharactersOfAUrl' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $value = (string) $_GET["value"];
+                    $url = "https://example.com/?" . $value;
+                    $cut = "";
+                    for ($i = 21; $i < strlen($url); $i++) {
+                        $cut .= $url[$i];
+                    }
+                    redirectTo($cut);',
+                'error_message' => 'TaintedRedirect',
             ],
             'taintUrlComponentInTheFragmentOfAFormattedUrl' => [
                 'code' => '<?php // --taint-analysis
