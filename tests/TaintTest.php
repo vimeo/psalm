@@ -16380,6 +16380,19 @@ final class TaintTest extends TestCase
                     redirectTo(item("a", true));',
                 'error_message' => 'TaintedRedirect',
             ],
+            'taintRedirectAfterAPathFromTheRootOfAValueCutOutOfAPathWithTextBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $value = substr("/items/" . (string) $_GET["value"], 7);
+                    redirectTo(Config::$base . "/x{$value}");',
+                'error_message' => 'TaintedRedirect',
+            ],
             'taintRedirectAfterAPathFromTheRootWithASlashBeforeIt' => [
                 'code' => '<?php // --taint-analysis
                     final class Config {
