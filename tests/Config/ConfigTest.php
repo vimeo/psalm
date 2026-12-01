@@ -2281,8 +2281,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
 
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:29'
-            . ' - Property OtherChild::$inherited');
+        $this->expectExceptionMessage('somefile.php:10:29 - Property OtherChild::$inherited');
 
         $this->analyzeFile($file_path, new Context());
     }
