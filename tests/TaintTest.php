@@ -5263,6 +5263,28 @@ final class TaintTest extends TestCase
                     fetch($origin . "/" . $value);
                     fetch("https://api.example.com" . "/{$value}");',
             ],
+            'dontTaintAUrlAfterAnotherElementOfItsArrayIsAssigned' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    final class Links {
+                        /** @var list<string> */
+                        public array $urls = [];
+                    }
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    $urls = [$url];
+                    $urls[1] = "a";
+                    redirectTo($urls[0]);
+                    $named = ["url" => $url];
+                    $named["name"] = "a";
+                    redirectTo($named["url"]);
+                    $links = new Links();
+                    $links->urls = [$url];
+                    $links->urls[] = "a";
+                    redirectTo($links->urls[0]);',
+            ],
             'dontTaintAnElementOfAnArrayOfUrls' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink redirect $url */
@@ -17400,6 +17422,89 @@ final class TaintTest extends TestCase
 
                     $url = "https://example.com/?" . (string) $_GET["value"];
                     redirectTo((string) $url["21"] . (string) $url["22"]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectToAUrlWithACharacterOverwritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    $url[19] = ".";
+                    redirectTo($url);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectToAUrlWithACharacterAtAnyOffsetOverwritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    function overwritten(string $url, int $offset): string {
+                        $url[$offset] = ".";
+                        return $url;
+                    }
+
+                    redirectTo(overwritten("https://example.com/" . (string) $_GET["value"], 19));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectToAUrlInAnArrayWithACharacterOverwritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $urls = ["url" => "https://example.com/" . (string) $_GET["value"]];
+                    $urls["url"][19] = ".";
+                    redirectTo($urls["url"]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectToAPropertyWithACharacterOverwritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    final class Link {
+                        public string $url = "";
+                    }
+
+                    $link = new Link();
+                    $link->url = "https://example.com/" . (string) $_GET["value"];
+                    $link->url[19] = ".";
+                    redirectTo($link->url);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectToAPropertyWithACharacterOverwrittenElsewhere' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    final class Link {
+                        public string $url = "";
+                    }
+
+                    function overwrite(Link $link): void {
+                        $link->url[19] = ".";
+                    }
+
+                    function redirectToLink(Link $link): void {
+                        redirectTo($link->url);
+                    }
+
+                    $link = new Link();
+                    $link->url = "https://example.com/" . (string) $_GET["value"];',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectToAStaticPropertyWithACharacterOverwritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    final class Link {
+                        public static string $url = "";
+                    }
+
+                    Link::$url = "https://example.com/" . (string) $_GET["value"];
+                    Link::$url[19] = ".";
+                    redirectTo(Link::$url);',
                 'error_message' => 'TaintedRedirect',
             ],
             'taintRedirectInTheCharactersOfAUrl' => [
