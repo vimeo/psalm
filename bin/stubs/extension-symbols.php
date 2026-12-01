@@ -21,7 +21,8 @@ foreach (ExtensionStubSymbols::readFromStubs($root . '/stubs/extensions') as $sy
 file_put_contents(
     $root . '/dictionaries/ExtensionStubSymbols.php',
     "<?php // phpcs:ignoreFile\n\n/**\n"
-    . " * The extensions whose stubs (stubs/extensions) declare a class-like, function or constant, by its lowercase name.\n"
+    . " * The extensions whose stubs (stubs/extensions) declare a class-like, function or constant, by its lowercase"
+    . " name.\n"
     . " * Written by bin/stubs/extension-symbols.php.\n *\n"
     . " * @var array<lowercase-string, non-empty-list<string>>\n */\nreturn [\n" . $lines . "];\n",
 );
