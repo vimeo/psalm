@@ -1352,7 +1352,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
         $non_float_types = [];
-        $redundant = true;
+        // An integer calculation may have overflowed to a float.
+        $redundant = $is_equality
+            || !$existing_var_type->from_calculation
+            || !$existing_var_type->hasInt();
 
         foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam) {
