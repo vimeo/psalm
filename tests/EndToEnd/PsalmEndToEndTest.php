@@ -757,6 +757,37 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame('', $process->getErrorOutput());
     }
 
+    public function testRefactorDryRunPrintsTheDiffAndWritesNothing(): void
+    {
+        $this->runPsalmInit(1);
+        $file = self::$tmpDir . '/src/Renamed.php';
+        $code = "<?php\nnamespace Acme\\SampleProject;\nfinal class Renamed { public static function old(): int { return 1; } }\n"
+            . "echo Renamed::old();\n";
+        file_put_contents($file, $code);
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-refactor',
+                '--rename',
+                'Acme\SampleProject\Renamed::old',
+                '--to',
+                'Acme\SampleProject\Renamed::new',
+                '--dry-run',
+                '--monochrome',
+                '--no-progress',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('+echo Renamed::new();', $process->getOutput());
+        $this->assertStringContainsString('1 file would be changed (dry run)', $process->getOutput());
+        $this->assertSame($code, file_get_contents($file));
+    }
+
     public function testRefactorHelpListsMonochromeOnceAndRejectsTheUnusedFileOption(): void
     {
         $help = self::newProcess([PHP_BINARY, $this->psalmRefactor, '--help'], self::$tmpDir, self::agentEnvVarsToUnset());
