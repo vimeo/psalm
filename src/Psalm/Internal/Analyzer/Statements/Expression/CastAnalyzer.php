@@ -70,6 +70,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -1192,7 +1193,16 @@ final class CastAnalyzer
             return $result_type;
         }
 
-        $removed_taints = $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+        $removed_taints = 0;
+
+        if ($cast_type !== 'string') {
+            $result_type = $result_type->setFromTypeVariable(false);
+        } elseif ($cast_value_type?->isFromTypeVariable() === true) {
+            $result_type = $result_type->setFromTypeVariable(true);
+            $removed_taints = TaintKind::ARRAY_ONLY;
+        }
+
+        $removed_taints |= $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
 
         if ($removed_taints !== 0 && $parent_nodes) {
             $cast_node = DataFlowNode::getForAssignment(
