@@ -2178,6 +2178,7 @@ final class ClassLikeNodeScanner
                 $property_storage->internal = [NamespaceAnalyzer::getNameSpaceRoot($fq_classlike_name)];
             }
             $property_storage->native_readonly = $storage->readonly || $stmt->isReadonly();
+            $property_storage->is_abstract = $stmt->isAbstract();
             $property_storage->readonly = $property_storage->native_readonly
                 || ($var_comment && $var_comment->readonly);
             $property_storage->readonly_default = $property_storage->native_readonly
