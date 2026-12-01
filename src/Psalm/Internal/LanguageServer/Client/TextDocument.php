@@ -43,4 +43,15 @@ final class TextDocument
             'version' => $version,
         ]);
     }
+
+    /**
+     * Removes the diagnostics of a document, also when diagnostics are turned off
+     */
+    public function clearDiagnostics(string $uri): void
+    {
+        $this->handler->notify('textDocument/publishDiagnostics', [
+            'uri' => $uri,
+            'diagnostics' => [],
+        ]);
+    }
 }

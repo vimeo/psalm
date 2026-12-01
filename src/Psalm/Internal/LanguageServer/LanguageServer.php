@@ -69,6 +69,7 @@ use function fwrite;
 use function get_object_vars;
 use function hrtime;
 use function implode;
+use function is_array;
 use function is_object;
 use function is_string;
 use function json_encode;
@@ -287,9 +288,6 @@ final class LanguageServer extends Dispatcher
             $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
         }
 
-        //Setup Project Analyzer
-        $project_analyzer->provide_completion = (bool) $clientConfiguration->provideCompletion;
-
         @cli_set_process_title('Psalm ' . PSALM_VERSION . ' - PHP Language Server');
 
         if (!$clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
@@ -360,6 +358,7 @@ final class LanguageServer extends Dispatcher
      * @param ClientInfo|null $clientInfo Information about the client
      * @param string|null $trace The initial trace setting. If omitted trace is disabled ('off').
      * @param string|null $workDoneToken The token to be used to report progress during init.
+     * @param mixed $initializationOptions settings, as the psalm section of the client configuration takes them
      * @psalm-return InitializeResult
      */
     public function initialize(
@@ -368,10 +367,19 @@ final class LanguageServer extends Dispatcher
         ?string $rootUri = null,
         ?string $trace = null,
         ?string $workDoneToken = null,
+        mixed $initializationOptions = null,
     ): InitializeResult {
         $this->clientInfo = $clientInfo;
         $this->clientCapabilities = $capabilities;
         $this->trace = $trace;
+
+        $this->client->applySettings(match (true) {
+            is_object($initializationOptions) && isset($initializationOptions->psalm)
+                => $initializationOptions->psalm,
+            is_array($initializationOptions) && isset($initializationOptions['psalm'])
+                => $initializationOptions['psalm'],
+            default => $initializationOptions,
+        });
 
         if ($rootUri !== null) {
             $this->path_mapper->configureClientRoot($this->getPathPart($rootUri));
@@ -483,28 +491,29 @@ final class LanguageServer extends Dispatcher
         /**
          * The server provides completion support.
          * Support "Completion"
+         *
+         * Always, so that the provideCompletion setting can turn it on after the start; completion() answers nothing
+         * while it is off.
          */
-        if ($this->project_analyzer->provide_completion) {
-            $serverCapabilities->completionProvider = new CompletionOptions();
-            /**
-             * The server provides support to resolve additional
-             * information for a completion item.
-             */
-            $serverCapabilities->completionProvider->resolveProvider = false;
-            /**
-             * Most tools trigger completion request automatically without explicitly
-             * requesting it using a keyboard shortcut (e.g. Ctrl+Space). Typically they
-             * do so when the user starts to type an identifier. For example if the user
-             * types `c` in a JavaScript file code complete will automatically pop up
-             * present `console` besides others as a completion item. Characters that
-             * make up identifiers don't need to be listed here.
-             *
-             * If code complete should automatically be trigger on characters not being
-             * valid inside an identifier (for example `.` in JavaScript) list them in
-             * `triggerCharacters`.
-             */
-            $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':',"[", "(", ",", " "];
-        }
+        $serverCapabilities->completionProvider = new CompletionOptions();
+        /**
+         * The server provides support to resolve additional
+         * information for a completion item.
+         */
+        $serverCapabilities->completionProvider->resolveProvider = false;
+        /**
+         * Most tools trigger completion request automatically without explicitly
+         * requesting it using a keyboard shortcut (e.g. Ctrl+Space). Typically they
+         * do so when the user starts to type an identifier. For example if the user
+         * types `c` in a JavaScript file code complete will automatically pop up
+         * present `console` besides others as a completion item. Characters that
+         * make up identifiers don't need to be listed here.
+         *
+         * If code complete should automatically be trigger on characters not being
+         * valid inside an identifier (for example `.` in JavaScript) list them in
+         * `triggerCharacters`.
+         */
+        $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':',"[", "(", ",", " "];
         /**
          * The server does not support documentHighlight-ing
          * Ref: https://github.com/vimeo/psalm/issues/10397
@@ -529,13 +538,7 @@ final class LanguageServer extends Dispatcher
          */
         $serverCapabilities->signatureHelpProvider = new SignatureHelpOptions(['(', ',']);
 
-        if ($this->client->clientConfiguration->baseline !== null) {
-            $this->logInfo('Utilizing Baseline: '.$this->client->clientConfiguration->baseline);
-            $this->issue_baseline= ErrorBaseline::read(
-                new FileProvider,
-                $this->client->clientConfiguration->baseline,
-            );
-        }
+        $this->loadBaseline();
 
         $this->logInfo("Initializing: Complete.");
         $progress->end('initialized');
@@ -564,6 +567,68 @@ final class LanguageServer extends Dispatcher
             $this->logError((string) $e);
         }
         $this->clientStatus('running');
+    }
+
+    /**
+     * Applies the client configuration after its settings changed from $previous. The open files are analyzed again
+     * when their diagnostics change.
+     */
+    public function clientConfigurationChanged(ClientConfiguration $previous): void
+    {
+        $configuration = $this->client->clientConfiguration;
+
+        if ($configuration->onchangeLineLimit !== $previous->onchangeLineLimit) {
+            $this->project_analyzer->onchange_line_limit = $configuration->onchangeLineLimit;
+        }
+
+        if ($configuration->findUnusedVariables !== $previous->findUnusedVariables
+            && $configuration->findUnusedVariables !== null
+        ) {
+            if ($configuration->findUnusedVariables) {
+                $this->codebase->reportUnusedVariables();
+            } else {
+                $this->codebase->find_unused_variables = false;
+            }
+        }
+
+        if ($configuration->baseline !== $previous->baseline) {
+            $this->loadBaseline();
+        }
+
+        $open_files = $this->codebase->file_provider->getOpenFilesPath();
+
+        if ($previous->provideDiagnostics && !$configuration->provideDiagnostics) {
+            foreach ($open_files as $file_path) {
+                $this->client->textDocument->clearDiagnostics($this->pathToUri($file_path));
+            }
+            return;
+        }
+
+        if ($open_files !== []
+            && ((!$previous->provideDiagnostics && $configuration->provideDiagnostics)
+                || $configuration->hideWarnings !== $previous->hideWarnings
+                || $configuration->findUnusedVariables !== $previous->findUnusedVariables
+                || $configuration->baseline !== $previous->baseline)
+        ) {
+            $this->queueFileAnalysisWithOpenedFiles();
+        }
+    }
+
+    private function loadBaseline(): void
+    {
+        $baseline = $this->client->clientConfiguration->baseline;
+        if ($baseline === null) {
+            $this->issue_baseline = [];
+            return;
+        }
+
+        $this->logInfo('Utilizing Baseline: ' . $baseline);
+        try {
+            $this->issue_baseline = ErrorBaseline::read(new FileProvider, $baseline);
+        } catch (Throwable $e) {
+            $this->issue_baseline = [];
+            $this->logError('Could not read the baseline ' . $baseline . ': ' . $e->getMessage());
+        }
     }
 
     /**

@@ -16,6 +16,8 @@ use Psalm\Internal\Provider\FileReferenceProvider;
 use function array_filter;
 use function array_map;
 use function in_array;
+use function is_array;
+use function is_object;
 use function realpath;
 
 /**
@@ -98,19 +100,25 @@ final class Workspace
         }
     }
 
-    // @codingStandardsIgnoreStart
     /**
-     * A notification sent from the client to the server to signal the change of configuration settings.
+     * A notification sent from the client to the server to signal the change of configuration settings. Clients that
+     * push settings send their psalm section along, the others are asked for it.
      *
-     * @psalm-suppress PossiblyUnusedMethod, UnusedParam, MissingParamType
+     * @psalm-suppress PossiblyUnusedMethod
      */
-    public function didChangeConfiguration($settings): void
+    public function didChangeConfiguration(mixed $settings = null): void
     {
-        // @codingStandardsIgnoreEnd
         $this->server->logDebug(
             'workspace/didChangeConfiguration',
         );
-        $this->server->client->refreshConfiguration();
+
+        if (is_object($settings) && isset($settings->psalm)) {
+            $this->server->client->applySettings($settings->psalm);
+        } elseif (is_array($settings) && isset($settings['psalm'])) {
+            $this->server->client->applySettings($settings['psalm']);
+        } else {
+            $this->server->client->refreshConfiguration();
+        }
     }
 
     // @codingStandardsIgnoreStart

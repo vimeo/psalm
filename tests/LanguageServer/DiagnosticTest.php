@@ -697,6 +697,124 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame('', $this->documentSymbols("<?php\nclass A {}", true, enabled: false));
     }
 
+    public function testTheSettingsOfAConfigurationChangeApply(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nundefined_function();"),
+            $this->didChangeConfiguration(['provideDiagnostics' => false]),
+        ], 2, null, $times, issue_types: $issue_types);
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testASettingThatChangesTheDiagnosticsReanalyzesTheOpenFiles(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nfunction f(): void { \$unused = 1; }"),
+            $this->didChangeConfiguration(['findUnusedVariables' => true]),
+        ], 2, null, $times, issue_types: $issue_types);
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
+    }
+
+    public function testABaselineFromTheSettingsAppliesToTheOpenFiles(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, <<<'XML'
+            <?xml version="1.0" encoding="UTF-8"?>
+            <files>
+              <file src="src/a.php">
+                <UndefinedFunction>
+                  <code><![CDATA[undefined_function()]]></code>
+                </UndefinedFunction>
+              </file>
+            </files>
+            XML);
+
+        try {
+            $published = $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nundefined_function();"),
+                $this->didChangeConfiguration(['baseline' => $baseline, 'hideWarnings' => true]),
+            ], 2, null, $times, issue_types: $issue_types);
+        } finally {
+            unlink($baseline);
+        }
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testTheInitializationOptionsApply(): void
+    {
+        $clientConfiguration = new ClientConfiguration(provideHover: true);
+
+        $this->initializeServer(
+            $this->generateInitializeRequest(['psalm' => ['provideHover' => false]]),
+            $clientConfiguration,
+        );
+
+        $this->assertFalse($clientConfiguration->provideHover);
+    }
+
+    public function testCompletionCanBeTurnedOnAfterTheStart(): void
+    {
+        $clientConfiguration = new ClientConfiguration(provideCompletion: false);
+        $result = $this->initializeServer($this->generateInitializeRequest(), $clientConfiguration);
+
+        $this->assertStringContainsString('"completionProvider":', $result);
+    }
+
+    public function testTheSettingsSetEachOption(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            new MockProtocolStream(),
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+
+        $server->client->applySettings((object) [
+            'hideWarnings' => false,
+            'provideCompletion' => false,
+            'provideDefinition' => false,
+            'provideHover' => false,
+            'provideSignatureHelp' => false,
+            'provideDocumentSymbols' => false,
+            'provideCodeActions' => false,
+            'provideDiagnostics' => false,
+            'findUnusedVariables' => true,
+            'onChangeDebounceMs' => 300,
+            'onOpenDebounceMs' => 50,
+            'onchangeLineLimit' => 2000,
+            'logLevel' => MessageType::WARNING,
+        ]);
+
+        $expected = new ClientConfiguration(
+            hideWarnings: false,
+            provideCompletion: false,
+            provideDefinition: false,
+            provideHover: false,
+            provideSignatureHelp: false,
+            provideDocumentSymbols: false,
+            provideCodeActions: false,
+            provideDiagnostics: false,
+            findUnusedVariables: true,
+            logLevel: MessageType::WARNING,
+            onchangeLineLimit: 2000,
+        );
+        $expected->onChangeDebounceMs = 300;
+        $expected->onOpenDebounceMs = 50;
+        $this->assertEquals($expected, $clientConfiguration);
+        $this->assertSame(2000, $this->project_analyzer->onchange_line_limit);
+        $this->assertTrue($this->codebase->find_unused_variables);
+    }
+
     public function testADocumentSymbolRequestReadsThePendingChange(): void
     {
         $clientConfiguration = new ClientConfiguration();
@@ -711,6 +829,50 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
         $this->assertStringContainsString('"name":"B"', json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
         $this->assertStringNotContainsString('"name":"A"', json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param array<string, mixed> $settings the psalm section
+     * @return array<string, mixed>
+     * @psalm-pure
+     */
+    private function didChangeConfiguration(array $settings): array
+    {
+        return [
+            'method' => 'workspace/didChangeConfiguration',
+            'params' => ['settings' => ['psalm' => $settings]],
+        ];
+    }
+
+    /**
+     * Sends the initialize request and returns its result as JSON
+     */
+    private function initializeServer(array $request, ClientConfiguration $clientConfiguration): string
+    {
+        $request['id'] = 1;
+        $read = new MockProtocolStream();
+        $write = new MockProtocolStream();
+        $read->write(new Message(MessageBody::parseArray($request)));
+
+        /** @var DeferredFuture<string> */
+        $result = new DeferredFuture;
+        $write->on('message', static function (Message $message) use ($result): void {
+            if ($message->body instanceof SuccessResponse && $message->body->id === 1 && !$result->isComplete()) {
+                $result->complete(json_encode($message->body->result, JSON_THROW_ON_ERROR));
+            }
+        });
+
+        new LanguageServer(
+            $read,
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+
+        return $result->getFuture()->await(new TimeoutCancellation(30));
     }
 
     /**
@@ -791,6 +953,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @param list<array<string, mixed>> $notifications the notifications and requests
      * @param-out list<float> $times the hrtime() of each publication, in seconds
      * @param-out array<int, mixed> $responses the result of each request, by id
+     * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -799,9 +962,11 @@ final class DiagnosticTest extends AsyncTestCase
         ?ClientConfiguration $clientConfiguration = null,
         ?array &$times = null,
         ?array &$responses = null,
+        ?array &$issue_types = null,
     ): array {
         $times = [];
         $responses = [];
+        $issue_types = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
             $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;");
@@ -841,7 +1006,7 @@ final class DiagnosticTest extends AsyncTestCase
         $all_published = new DeferredFuture;
         $write->on(
             'message',
-            static function (Message $message) use (&$published, &$times, &$responses, $expected, $all_published): void {
+            static function (Message $message) use (&$published, &$times, &$responses, &$issue_types, $expected, $all_published): void {
                 if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
                     /** @psalm-suppress MixedAssignment */
                     $responses[$message->body->id] = $message->body->result;
@@ -852,9 +1017,13 @@ final class DiagnosticTest extends AsyncTestCase
                 ) {
                     return;
                 }
-                /** @var object{uri?: string, version?: ?int} $params */
+                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}}>} $params */
                 $params = $message->body->params;
                 $published[] = [basename($params->uri ?? ''), $params->version ?? null];
+                $issue_types[basename($params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): string => $diagnostic->data->type ?? '',
+                    $params->diagnostics ?? [],
+                );
                 $times[] = (float) hrtime(true) / 1e9;
                 if (count($published) === $expected && !$all_published->isComplete()) {
                     $all_published->complete(null);
@@ -1126,9 +1295,12 @@ final class DiagnosticTest extends AsyncTestCase
         return IssueBuffer::clear();
     }
 
-    private function generateInitializeRequest(): array
+    /**
+     * @param ?array<string, mixed> $initialization_options
+     */
+    private function generateInitializeRequest(?array $initialization_options = null): array
     {
-        return [
+        $request = [
           'method' => 'initialize',
           'params' => [
               'processId' => rand(),
@@ -1519,6 +1691,12 @@ final class DiagnosticTest extends AsyncTestCase
               'trace' => 'off',
             ],
         ];
+
+        if ($initialization_options !== null) {
+            $request['params']['initializationOptions'] = $initialization_options;
+        }
+
+        return $request;
     }
 
     private function generateDidChangeRequest(): array

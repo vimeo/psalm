@@ -138,8 +138,6 @@ final class ProjectAnalyzer
 
     public ?int $onchange_line_limit = null;
 
-    public bool $provide_completion = false;
-
     /**
      * @var list<string>
      */
