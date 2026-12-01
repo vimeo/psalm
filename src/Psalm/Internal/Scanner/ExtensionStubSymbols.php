@@ -86,8 +86,9 @@ final class ExtensionStubSymbols
     public static function readFromStubs(string $stubs_dir): array
     {
         $extensions = [];
+        $stub_paths = glob($stubs_dir . '/*.phpstub');
 
-        foreach (glob($stubs_dir . '/*.phpstub') ?: [] as $stub_path) {
+        foreach ($stub_paths === false ? [] : $stub_paths as $stub_path) {
             foreach (self::readSymbols($stub_path) as $symbol) {
                 $extensions[$symbol][] = basename($stub_path, '.phpstub');
             }

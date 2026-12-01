@@ -120,7 +120,6 @@ final class ExpressionScanner
 
     /**
      * @param list<string> $extensions
-     * @psalm-external-mutation-free
      */
     private static function addReferencedExtensions(FileStorage $file_storage, array $extensions): void
     {
