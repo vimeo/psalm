@@ -11,6 +11,7 @@ use Amp\DeferredCancellation;
 use Amp\Future;
 use JsonException;
 use Psalm\Internal\Cli\IssueDocs;
+use Revolt\EventLoop;
 use Throwable;
 use stdClass;
 
@@ -24,6 +25,7 @@ use function array_map;
 use function array_pop;
 use function array_values;
 use function explode;
+use function extension_loaded;
 use function in_array;
 use function is_array;
 use function is_int;
@@ -38,6 +40,8 @@ use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
 use const JSON_UNESCAPED_UNICODE;
 use const PHP_OS_FAMILY;
+use const SIGINT;
+use const SIGTERM;
 
 /**
  * A Model Context Protocol server: JSON-RPC messages, one per line, on stdin and stdout. Each message is handled in
@@ -77,6 +81,17 @@ final class McpServer
      */
     public function run(): void
     {
+        // without the extension, or on Windows, a signal stops this process at once
+        if (extension_loaded('pcntl')) {
+            foreach ([SIGINT, SIGTERM] as $signal) {
+                EventLoop::unreference(EventLoop::onSignal($signal, function (): void {
+                    $this->stop();
+                    // after the cancelled calls killed their processes, which the exit waits for
+                    EventLoop::delay(0.1, static fn(): never => exit(0));
+                }));
+            }
+        }
+
         $input = getStdin();
         $output = getStdout();
 
@@ -120,14 +135,19 @@ final class McpServer
         } while ($chunk !== null);
 
         // closing the input is how a client stops the server
+        $this->stop();
+
+        Future\awaitAll($handlers);
+    }
+
+    private function stop(): void
+    {
         foreach ($this->requests as $request) {
             $request->cancel();
         }
 
         // the calls that wait for an answer get none
         $this->tools->close();
-
-        Future\awaitAll($handlers);
     }
 
     /**
@@ -377,6 +397,12 @@ final class McpServer
                             'items' => ['type' => 'string'],
                             'description' => 'Files or directories, relative to the project root. Omit to check'
                                 . ' the whole project.',
+                        ],
+                        'types' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'description' => 'Only report these issue types, such as `PossiblyNullReference`. Use it to'
+                                . ' see the issues that a long result left out.',
                         ],
                         'show_info' => [
                             'type' => 'boolean',
