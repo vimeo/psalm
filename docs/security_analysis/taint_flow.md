@@ -421,7 +421,9 @@ function show(Model $model): void {
   `$model->toArray()['title']` are tainted. What is under a key the analysis doesn't know (an array whose keys aren't
   literals, or a key read with a variable) may be any property, and a key that names no property of the class is
   still returned under that key.
-+ When `$name` isn't a literal string, the call sets or returns every property it may name. A copy loop,
++ When `$name` isn't a literal string, the call sets or returns every property it may name, also a declared one: for
+  methods setting and getting the elements of an array property, use the flows of
+  [properties held in an array property](#properties-held-in-an-array-property). A copy loop,
   `foreach ($values as $name => $value) { $model->set($name, $value); }`, sets each property to what is under its
   name in `$values`, as `($values) -> $this->{key}` does, when `$name` and `$value` are still the key and the value of
   the loop.
@@ -431,8 +433,9 @@ function show(Model $model): void {
 ### Properties held in an array property
 
 Models often hold their properties in an array property under their names, and their methods read and write them
-there. `@psalm-taint-property-bag` on the class names that array property: in the methods of the class and of the
-classes extending it, an element of it under a literal key is the property of that name.
+there. `@psalm-taint-property-bag` on the class names that array property: an element of it is the property of that
+name, in the methods of the class and of the classes extending it, and in the flows of the methods setting and getting
+properties by name.
 
 ```php
 <?php // --taint-analysis
@@ -442,17 +445,26 @@ abstract class Model
     /** @var array<string, mixed> */
     protected array $properties = [];
 
+    /** @psalm-flow $this->properties[$name] -> return */
     public function __get(string $name): mixed {
         return $this->properties[$name] ?? null;
     }
+
+    /** @psalm-flow ($value) -> $this->properties[$name] */
+    abstract public function set(string $name, mixed $value): void;
+
+    /** @psalm-flow $this->properties -> return */
+    abstract public function toArray(): array;
 }
 
 /**
  * @property string $title
  * @property string $body
  */
-final class Article extends Model
+abstract class Article extends Model
 {
+    public int $id = 0;
+
     public function setTitle(string $title): void {
         $this->properties['title'] = $title;
     }
@@ -464,19 +476,28 @@ final class Article extends Model
 
 function save(Article $article): void {
     $article->setTitle($_GET['title'] ?? '');
+    $article->set('title', $_GET['title'] ?? '');
 }
 
 function show(Article $article): void {
-    echo $article->title;     // TaintedHtml
-    echo $article->getBody(); // no issue
+    echo $article->title;              // TaintedHtml
+    echo $article->toArray()['title']; // TaintedHtml
+    echo $article->getBody();          // no issue
+    echo $article->id;                 // no issue
 }
 ```
 
 + `$this->properties['title']` reads `$this->title`, and `$this->properties['title'] = $value` sets it, also under
   further keys (`$this->properties['tags']['main'] = $tag`). They meet `$object->title`, `@property` tags and the
   flows of [properties set and got by name](#properties-set-and-got-by-name).
-+ An element under a key that isn't a literal, and the whole array, are only the array property: declare the flows
-  of the methods setting and getting properties by name with `@psalm-flow`.
++ `($value) -> $this->properties[$name]` sets the property named by `$name`, and `$this->properties[$name] -> return`
+  returns it: those of `@property` tags and those without a tag when `$name` isn't a literal string, but never a
+  declared property, unlike `$this->$name`. `$this->properties[*]` is any of them. `($values) -> $this->properties`
+  and `$this->properties -> return` set and return each of them under its name, like `$this->{key}`. These flows also
+  apply to the parent classes, interfaces and subclasses of the class, and the rules of
+  [a property and its elements](#a-property-and-its-elements) apply too.
++ In the bodies of the methods, an element under a key that isn't a literal, and the whole array, are only the array
+  property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`.
 
 ### A property and its elements
 
@@ -518,7 +539,8 @@ function show(Request $request): void {
   returns it. The arrays set keep their keys.
 + `($value) -> $this->vars[$name]` sets the element of `vars` under the key given to `$name`, like
   `$object->vars[$name] = $value`, and `$this->vars[$name] -> return` returns it. Keys are told apart as for
-  [keyed stores](#keyed-stores).
+  [keyed stores](#keyed-stores). When the array property holds the properties of the object under their names, see
+  [properties held in an array property](#properties-held-in-an-array-property).
 + `$this->vars[*]` is any element: `($value) -> $this->vars[*]` for a method like `add()`, `$this->vars[*] -> return`
   for one returning any of them.
 + The flows into the properties of a constructor set them on the object it constructs: `new Request(['title' =>
