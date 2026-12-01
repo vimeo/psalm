@@ -7173,6 +7173,38 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'classStringPropertyOfAParentReadInAChildIsTheClassStringOfTheBoundClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Repository {
+                        /** @var class-string<T> */
+                        protected string $model;
+
+                        /** @param class-string<T> $model */
+                        public function __construct(string $model) {
+                            $this->model = $model;
+                        }
+                    }
+
+                    final class Foo {}
+
+                    /** @extends Repository<Foo> */
+                    final class FooRepository extends Repository {
+                        /** @return class-string<Foo> */
+                        public function getModel(): string {
+                            return $this->model;
+                        }
+
+                        public function setModel(): void {
+                            $this->model = Foo::class;
+                        }
+                    }
+
+                    $model = (new FooRepository(Foo::class))->getModel();',
+                'assertions' => [
+                    '$model===' => 'class-string<Foo>',
+                ],
+            ],
             'classStringOfAnUnboundedTemplatePassedToTheSameTemplateClassString' => [
                 'code' => '<?php
                     /** @template T */
@@ -7265,6 +7297,30 @@ final class ClassTemplateTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:45'
                     . ' - Argument 1 of Factory::setClass expects class-string<T:Factory as object>, but parent type class-string<Foo> provided',
+            ],
+            'classStringOfAnotherClassAssignedInAChildToTheClassStringPropertyOfTheParent' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Repository {
+                        /** @var class-string<T> */
+                        protected string $model;
+
+                        /** @param class-string<T> $model */
+                        public function __construct(string $model) {
+                            $this->model = $model;
+                        }
+                    }
+
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @extends Repository<Foo> */
+                    final class FooRepository extends Repository {
+                        public function setModel(): void {
+                            $this->model = Bar::class;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'anyClassStringPassedToTheTemplateClassStringOfThis' => [
                 'code' => '<?php

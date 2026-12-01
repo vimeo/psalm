@@ -6,6 +6,7 @@ namespace Psalm\Internal\TypeVisitor;
 
 use Override;
 use Psalm\Internal\Codebase\Methods;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -43,9 +44,14 @@ final class TypeLocalizer extends MutableTypeVisitor
                     $types = array_values($extended_param->getAtomicTypes());
 
                     if (count($types) === 1 && $types[0] instanceof TNamedObject) {
-                        $type = $type->setAs(
-                            $type->as,
+                        // the template is bound to that class, as a TTemplateParam below is replaced by it
+                        $type = new TClassString(
+                            $types[0]->value,
                             $types[0],
+                            false,
+                            false,
+                            false,
+                            $type->from_docblock,
                         );
                     } elseif ($type->as_type !== null) {
                         $type = $type->setAs(
