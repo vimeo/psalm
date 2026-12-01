@@ -1095,6 +1095,7 @@ final class AssignmentAnalyzer
      * Collects the ids of the variables written by a (possibly nested) destructuring target.
      *
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     public static function getDestructuredVarIds(PhpParser\Node $target): array
     {
