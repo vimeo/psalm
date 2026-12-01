@@ -3803,6 +3803,15 @@ final class TaintTest extends TestCase
                         echo $key;
                     }',
             ],
+            'whitespaceReplacedInAUrlKeepsItsStart' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $input = (string) $_GET["a"];
+                    redirectTo(str_replace(" ", "%20", "https://example.com/?x=" . $input));
+                    redirectTo(str_replace([" ", "\t"], "+", "/search/" . $input));',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -12160,6 +12169,38 @@ final class TaintTest extends TestCase
                         echo $key;
                     }',
                 'error_message' => 'TaintedHtml',
+            ],
+            'whitespaceRemovedFromAUrl' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    redirectTo(str_replace(" ", "", "/" . (string) $_GET["a"]));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'whitespaceReplacedWithASlashInAUrl' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    redirectTo(str_replace(" ", "/", "/" . (string) $_GET["a"]));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'lettersReplacedInAUrl' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    redirectTo(str_replace("e", "%20", "https://example.com/?x=" . (string) $_GET["a"]));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'whitespaceAndAHostReplacedInAUrl' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    redirectTo(str_replace([" ", "https://example.com/"], "%20", "https://example.com/?x=" . (string) $_GET["a"]));',
+                'error_message' => 'TaintedRedirect',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
