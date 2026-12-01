@@ -14,7 +14,6 @@ use LanguageServerProtocol\Position;
 use LanguageServerProtocol\Range;
 use LanguageServerProtocol\SignatureHelp;
 use LanguageServerProtocol\SymbolInformation;
-use LanguageServerProtocol\SymbolKind;
 use LanguageServerProtocol\TextDocumentContentChangeEvent;
 use LanguageServerProtocol\TextDocumentIdentifier;
 use LanguageServerProtocol\TextDocumentItem;
@@ -495,7 +494,7 @@ final class TextDocument
             }
             $symbol = self::getSymbol(
                 $function_storage->cased_name,
-                SymbolKind::FUNCTION,
+                DocumentSymbol::KIND_FUNCTION,
                 $function_storage->stmt_location,
                 $function_storage->location,
                 $file_path,
@@ -539,7 +538,7 @@ final class TextDocument
         foreach ($storage->constants as $name => $constant_storage) {
             $children[] = self::getSymbol(
                 $name,
-                SymbolKind::CONSTANT,
+                DocumentSymbol::KIND_CONSTANT,
                 $constant_storage->stmt_location,
                 $constant_storage->location,
                 $file_path,
@@ -549,7 +548,7 @@ final class TextDocument
         foreach ($storage->properties as $name => $property_storage) {
             $children[] = self::getSymbol(
                 '$' . $name,
-                SymbolKind::PROPERTY,
+                DocumentSymbol::KIND_PROPERTY,
                 $property_storage->stmt_location,
                 $property_storage->location,
                 $file_path,
@@ -559,7 +558,7 @@ final class TextDocument
         foreach ($storage->methods as $name => $method_storage) {
             $children[] = self::getSymbol(
                 $method_storage->cased_name ?? $name,
-                $name === '__construct' ? SymbolKind::CONSTRUCTOR : SymbolKind::METHOD,
+                $name === '__construct' ? DocumentSymbol::KIND_CONSTRUCTOR : DocumentSymbol::KIND_METHOD,
                 $method_storage->stmt_location,
                 $method_storage->location,
                 $file_path,
@@ -567,11 +566,11 @@ final class TextDocument
         }
 
         if ($storage->is_interface) {
-            $kind = SymbolKind::INTERFACE;
+            $kind = DocumentSymbol::KIND_INTERFACE;
         } elseif ($storage->is_enum) {
-            $kind = SymbolKind::ENUM;
+            $kind = DocumentSymbol::KIND_ENUM;
         } else {
-            $kind = SymbolKind::CLASS_;
+            $kind = DocumentSymbol::KIND_CLASS;
         }
 
         return self::getSymbol(
@@ -587,6 +586,7 @@ final class TextDocument
     /**
      * Symbols declared in another file, e.g. the methods of a used trait, are left out
      *
+     * @param DocumentSymbol::KIND_* $kind
      * @param list<DocumentSymbol> $children
      * @psalm-pure
      */
