@@ -880,6 +880,31 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * `self` and `static` of a bound are those of the called method (the class it appears in and the receiver),
+     * not those of the caller
+     */
+    private static function expandBound(
+        Codebase $codebase,
+        Union $bound,
+        TemplateResult $template_result,
+        ?string $calling_class,
+    ): Union {
+        $static_class_type = $template_result->static_class_type;
+
+        if ($static_class_type instanceof TNamedObject) {
+            $static_class_type = $static_class_type->value;
+        }
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $bound,
+            $template_result->self_class ?? $calling_class,
+            $static_class_type ?? $calling_class,
+            null,
+        );
+    }
+
+    /**
      * @return list<Atomic>
      */
     private static function handleTemplateParamStandin(
@@ -967,13 +992,7 @@ final class TemplateStandinTypeReplacer
                     $atomic_types[] = $as_atomic_type;
                 }
             } else {
-                $replacement_type = TypeExpander::expandUnion(
-                    $codebase,
-                    $replacement_type,
-                    $calling_class,
-                    $calling_class,
-                    null,
-                );
+                $replacement_type = self::expandBound($codebase, $replacement_type, $template_result, $calling_class);
 
                 // the receiver's type arguments are in the caller's terms already: their templates are the caller's
                 if ($depth < 10 && !$template_result->of_receiver) {
@@ -1067,13 +1086,7 @@ final class TemplateStandinTypeReplacer
 
             $matching_input_keys = [];
 
-            $as = TypeExpander::expandUnion(
-                $codebase,
-                $atomic_type->as,
-                $calling_class,
-                $calling_class,
-                null,
-            );
+            $as = self::expandBound($codebase, $atomic_type->as, $template_result, $calling_class);
 
             $as = self::replace(
                 $as,

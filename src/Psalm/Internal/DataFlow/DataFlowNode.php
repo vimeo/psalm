@@ -19,6 +19,8 @@ use function max;
 use function str_starts_with;
 use function strlen;
 use function strpos;
+use function strrpos;
+use function strspn;
 use function strtolower;
 use function substr;
 use function substr_compare;
@@ -357,6 +359,22 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * The id of the function-like the node of id $id (see getForMethodArgument()) is an argument of, with the suffix
+     * of a body analyzed for an inheriting class, null if it is another node
+     *
+     * @psalm-pure
+     */
+    public static function getFunctionLikeOfArgument(string $id): ?string
+    {
+        $pos = strrpos($id, '#');
+        $offset_length = $pos === false ? 0 : strspn($id, '0123456789', $pos + 1);
+
+        return $pos === false || $offset_length === 0
+            ? null
+            : substr($id, 0, $pos) . substr($id, $pos + 1 + $offset_length);
+    }
+
+    /**
      * The value a by-reference parameter is left with when the function-like returns: what the
      * variable passed to it holds after the call.
      *
@@ -449,6 +467,23 @@ final class DataFlowNode implements Stringable
         return self::make(
             ($param_node->unspecialized_id ?? $param_node->id) . '[*]',
             $param_node->label . '[*]',
+            $param_node->code_location,
+            $param_node->specialization_key,
+            $taints,
+        );
+    }
+
+    /**
+     * The sink of the value under the literal key $key of the array a parameter is given, for its key sinks (see
+     * FunctionLikeParameter::$key_sinks): the parameter's node flows into it through a fetch of that key.
+     *
+     * @psalm-mutation-free
+     */
+    public static function getForArgumentKey(self $param_node, string $key, int $taints): self
+    {
+        return self::make(
+            ($param_node->unspecialized_id ?? $param_node->id) . "['" . $key . "']",
+            $param_node->label . "['" . $key . "']",
             $param_node->code_location,
             $param_node->specialization_key,
             $taints,
@@ -782,19 +817,6 @@ final class DataFlowNode implements Stringable
             $specialization_key,
             $taints,
         );
-    }
-
-    /**
-     * What the virtual calls of a method on a class give the `$this` of the overrides of the classes extending it
-     * that may run instead: shared by all those calls, so it has no location.
-     *
-     * @psalm-pure
-     */
-    public static function getForThisDispatch(string $cased_method_id): self
-    {
-        $label = 'dispatch of $this to ' . $cased_method_id;
-
-        return self::make(strtolower($label), $label, null);
     }
 
     /**

@@ -7534,6 +7534,46 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:3',
             ],
+            'propertyReadOnlyWhereIssetHoldsIsReportedAtTheEndOfAConstructorWithoutReturn' => [
+                'code' => '<?php
+                    final class Response {
+                        private string $key;
+
+                        public function __construct(bool $pushed) {
+                            if (!$pushed) {
+                                $this->key = "key";
+                            }
+                        }
+
+                        public function key(): ?string {
+                            return isset($this->key) ? $this->key : null;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:3',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+            ],
+            'propertyReadOnlyWhereIssetHoldsInATraitIsReportedAtTheEndOfAConstructorWithoutReturn' => [
+                'code' => '<?php
+                    trait ReadsTheKey {
+                        public function key(): ?string {
+                            return isset($this->key) ? $this->key : null;
+                        }
+                    }
+
+                    final class Response {
+                        use ReadsTheKey;
+
+                        private string $key;
+
+                        public function __construct(bool $pushed) {
+                            if (!$pushed) {
+                                $this->key = "key";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:11',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+            ],
             'notSetInAllBranchesOfIf' => [
                 'code' => '<?php
                     class A {

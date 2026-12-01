@@ -407,8 +407,9 @@ final class NegatedAssertionReconciler extends Reconciler
             }
 
             if ($key && $code_location && !$is_equality) {
+                // the type before the negation removed its atoms tells where they come from
                 self::triggerIssueForImpossible(
-                    $existing_var_type,
+                    $original_var_type,
                     $old_var_type_string,
                     $key,
                     $assertion,
