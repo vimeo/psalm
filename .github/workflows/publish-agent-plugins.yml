@@ -16,10 +16,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  branch:
-    if: github.repository == 'vimeo/psalm'
-    permissions:
-      contents: write # to push the agent-plugins branch
+  repository:
+    # off until the repository variable PUBLISH_AGENT_PLUGINS is true, which needs the psalm/agent-plugins repository and
+    # the private part of a deploy key that can write to it in the secret AGENT_PLUGINS_DEPLOY_KEY
+    if: github.repository == 'vimeo/psalm' && vars.PUBLISH_AGENT_PLUGINS == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Set up PHP
@@ -30,8 +30,16 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
-      - name: Publish the marketplace branch
-        run: php bin/ci/publish-agent-plugins.php "$GITHUB_REF_NAME"
+      - name: Publish to psalm/agent-plugins
+        env:
+          DEPLOY_KEY: ${{ secrets.AGENT_PLUGINS_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy_key"
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/deploy_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          php bin/ci/publish-agent-plugins.php "$GITHUB_REF_NAME"
 
   npm:
     # off until the repository variable PUBLISH_OPENCODE_NPM is true, which needs the opencode-psalm package on npmjs.com
@@ -53,7 +61,7 @@ jobs:
       - name: Publish opencode-psalm
         run: |
           php bin/ci/publish-agent-plugins.php --build "$GITHUB_REF_NAME" "$RUNNER_TEMP/agent-plugins"
-          cd "$RUNNER_TEMP/agent-plugins/psalm"
+          cd "$RUNNER_TEMP/agent-plugins"
           if npm view "opencode-psalm@$GITHUB_REF_NAME" version > /dev/null 2>&1; then
             echo "opencode-psalm $GITHUB_REF_NAME is published already"
             exit 0

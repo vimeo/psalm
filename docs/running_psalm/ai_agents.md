@@ -35,13 +35,13 @@ the MCP server, and also starts the language server. Other agents get the skill 
 ## Claude Code
 
 ```text
-/plugin marketplace add vimeo/psalm#agent-plugins
+/plugin marketplace add psalm/agent-plugins
 /plugin install psalm@psalm
 ```
 
 The plugin adds the MCP tools, the skill, and the language server, which shows Claude Psalm's errors after each edit.
-The `agent-plugins` branch gets each Psalm release, and `/plugin marketplace update psalm` fetches the latest. Claude
-Code then ignores the plugin in `.claude/skills`.
+[psalm/agent-plugins](https://github.com/psalm/agent-plugins) gets each Psalm release, and
+`/plugin marketplace update psalm` fetches the latest. Claude Code then ignores the plugin in `.claude/skills`.
 
 To offer the plugin to everyone who opens the project, add this to `.claude/settings.json`:
 
@@ -49,7 +49,7 @@ To offer the plugin to everyone who opens the project, add this to `.claude/sett
 {
   "extraKnownMarketplaces": {
     "psalm": {
-      "source": {"source": "github", "repo": "vimeo/psalm", "ref": "agent-plugins"}
+      "source": {"source": "github", "repo": "psalm/agent-plugins"}
     }
   },
   "enabledPlugins": {"psalm@psalm": true}
@@ -67,7 +67,7 @@ PSALM_PROJECT_DIR=/repo/backend        # the project, if several directories hav
 ## OpenCode
 
 ```bash
-opencode plugin add 'github:vimeo/psalm#agent-plugins::path:psalm/opencode'
+opencode plugin add github:psalm/agent-plugins
 ```
 
 Or load the plugin of the installed Psalm, in `opencode.json`:
@@ -81,6 +81,14 @@ Or load the plugin of the installed Psalm, in `opencode.json`:
 The plugin adds the MCP tools and the skill. OpenCode 1 takes the same path under `"plugin"`. It also starts the
 language server if `opencode.json` has an `"lsp"` section. OpenCode 1 doesn't load skills from plugins, so
 [install the skill](#the-skill-of-the-installed-psalm) there.
+
+## Gemini CLI
+
+```bash
+gemini extensions install https://github.com/psalm/agent-plugins
+```
+
+The extension adds the MCP tools and the skill.
 
 ## Other agents
 
@@ -108,7 +116,7 @@ If PHP runs in a container, start the server there:
 claude mcp add psalm -- docker compose exec -T php vendor/bin/psalm-mcp
 ```
 
-The file is `.cursor/mcp.json` for Cursor and `.gemini/settings.json` for Gemini CLI. With the PHAR, the command is
+The file is `.cursor/mcp.json` for Cursor. With the PHAR, the command is
 `php psalm.phar --mcp`. `psalm-mcp --help` lists the options: `--config`, `--use-baseline`, `--php-version`, ….
 
 ## Project instructions
