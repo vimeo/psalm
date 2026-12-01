@@ -993,8 +993,8 @@ class Reconciler
 
             $array_key = implode('', array_slice($key_parts, 0, -3));
 
-            // array_key_exists() is only true for a non-empty array, or before PHP 8 an object too. The first assertion
-            // makes the loop below add the isset ones on the keys the array is nested in
+            // array_key_exists() is only true for a non-empty array, or before PHP 8 an object too. The non-empty
+            // assertion makes the loop below add the isset ones on the keys the array is nested in
             $array_type = self::getPathType($array_key, $existing_types);
 
             // the offset of an object is left to it, and a value that can't be a non-empty array is left as it is where
@@ -1033,8 +1033,9 @@ class Reconciler
                 }
             }
 
+            // after the array's own assertions: the offsets of the active ones stay where they are
             if ($array_assertions) {
-                $new_types[$array_key] = array_merge($array_assertions, $new_types[$array_key] ?? []);
+                $new_types[$array_key] = array_merge($new_types[$array_key] ?? [], $array_assertions);
             }
         }
 
@@ -2518,9 +2519,17 @@ class Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
+        $existing_array_type = $existing_var_atomic_types['array'] ?? null;
+
         $from_docblock = $existing_var_type->from_docblock
             || (isset($existing_var_atomic_types[$assertion_string])
-                && $existing_var_atomic_types[$assertion_string]->from_docblock);
+                && $existing_var_atomic_types[$assertion_string]->from_docblock)
+            // that the array is a list is only the docblock's: a check of it is a guard of the docblock
+            || (($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
+                && $asserted_list->is_list
+                && $existing_array_type instanceof TKeyedArray
+                && $existing_array_type->is_list
+                && $existing_array_type->refines_native_array);
 
         if ($redundant) {
             if ($existing_var_type->from_property

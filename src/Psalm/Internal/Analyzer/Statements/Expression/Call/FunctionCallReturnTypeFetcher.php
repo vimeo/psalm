@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -48,6 +49,7 @@ use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -607,6 +609,10 @@ final class FunctionCallReturnTypeFetcher
             $node_location,
         ) ? $node_location : null;
 
+        if ($specialization_location !== null) {
+            self::taintCallableReceiver($statements_analyzer, $graph, $stmt, $callable_id, $storage, $node_location);
+        }
+
         // Return value: taint sources (@psalm-taint-source), argument-to-return flows
         // (@psalm-flow), and the implicit param->return flow of an analyzed function body.
         // The body links its per-argument entry nodes (getForMethodArgument) to this return
@@ -680,6 +686,52 @@ final class FunctionCallReturnTypeFetcher
         );
 
         $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
+    }
+
+    /**
+     * The object a closure of a method holds (see MethodCallReturnTypeFetcher::fetch()), which the body of a method
+     * that takes its own `$this` (see FunctionLikeAnalyzer) is called on
+     */
+    private static function taintCallableReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $callable_id,
+        FunctionLikeStorage $storage,
+        CodeLocation $call_location,
+    ): void {
+        if (!$storage instanceof MethodStorage
+            || !$storage->specialize_call
+            || $storage->is_static
+            || $storage->location === null
+            || !$stmt->name instanceof PhpParser\Node\Expr
+            || !($callable_type = $statements_analyzer->node_data->getType($stmt->name))
+            || !$callable_type->parent_nodes
+        ) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $method_id = MethodIdentifier::wrap($callable_id);
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null) {
+            return;
+        }
+
+        $this_node = MethodCallReturnTypeFetcher::getThisInNode(
+            $statements_analyzer,
+            $method_id,
+            $declaring_method_id,
+            $storage->location,
+            DataFlowNode::getSpecializationKey($call_location),
+        );
+
+        $graph->addNode($this_node);
+
+        foreach ($callable_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $this_node, '=');
+        }
     }
 
     /**
@@ -1843,17 +1895,25 @@ final class FunctionCallReturnTypeFetcher
                 : null;
 
             $position_removed_taints = 0;
+            $arg_restored_taints = [];
 
             if ($format_arg) {
                 $prefixes = [];
+                $formats = ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $format_arg->value);
 
-                foreach (ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $format_arg->value) as $format) {
+                foreach ($formats as $format) {
                     // the text formatted before the first conversion specification
                     preg_match('~^(?:[^%]|%%)*~', $format, $matches);
                     $prefixes[] = str_replace('%%', '%', $matches[0] ?? '');
                 }
 
                 $position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($prefixes);
+
+                $starting_arg = $function_id === 'sprintf' ? self::getArgSprintfFormatsStartWith($formats) : null;
+
+                foreach ($args as $i => $_) {
+                    $arg_restored_taints[$i] = TaintShadows::restoredBy($prefixes, $i === $starting_arg);
+                }
             }
 
             $format_type = $format_arg ? $statements_analyzer->node_data->getType($format_arg->value) : null;
@@ -1904,6 +1964,7 @@ final class FunctionCallReturnTypeFetcher
                 $added_taints,
                 $arg_removed_taints,
                 $position_removed_taints,
+                $arg_restored_taints,
             );
         }
 
@@ -2079,6 +2140,33 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * The position (from 1) of the value all of $formats format first, as it is (`%s`, `%2$s`), or null if none
+     *
+     * @param list<string> $formats
+     * @psalm-pure
+     */
+    private static function getArgSprintfFormatsStartWith(array $formats): ?int
+    {
+        $starting_arg = null;
+
+        foreach ($formats as $format) {
+            if (preg_match('~^(?:[^%]|%%)*+%(?:(\d+)\$)?s~', $format, $matches) !== 1) {
+                return null;
+            }
+
+            $arg = (int) ($matches[1] ?? 1);
+
+            if ($starting_arg !== null && $starting_arg !== $arg) {
+                return null;
+            }
+
+            $starting_arg = $arg;
+        }
+
+        return $starting_arg;
+    }
+
+    /**
      * The parameters of builtins whose taints the return value holds as they are given, though the builtin escapes
      * those of its other parameters: http_build_query() encodes the keys and values of $data, but neither the prefix
      * it adds to numeric keys nor the separator.
@@ -2110,6 +2198,7 @@ final class FunctionCallReturnTypeFetcher
         'chop' => true,
         'htmlspecialchars' => true,
         'htmlentities' => true,
+        'str_repeat' => true,
         'strval' => true,
         'array_change_key_case' => true,
         'array_chunk' => true,
@@ -2192,7 +2281,6 @@ final class FunctionCallReturnTypeFetcher
         'implode' => true,
         'join' => true,
         'sprintf' => true,
-        'str_repeat' => true,
         'vsprintf' => true,
     ];
 
@@ -2202,6 +2290,8 @@ final class FunctionCallReturnTypeFetcher
      * @param array<int, int> $arg_removed_taints the taints removed from the flows of some of $args only, by index
      * @param int $position_removed_taints the taints the place of the values in the string returned removes from all
      *   of them (see TaintShadows)
+     * @param array<int, int> $arg_restored_taints the taints the flows of some of $args get back of their shadows, by
+     *   index
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function taintUsingFlows(
@@ -2216,6 +2306,7 @@ final class FunctionCallReturnTypeFetcher
         int $added_taints = 0,
         array $arg_removed_taints = [],
         int $position_removed_taints = 0,
+        array $arg_restored_taints = [],
     ): void {
         foreach ($function_storage->return_source_params as $i => $path_type) {
             $arg_indices = self::callableArgIndices($function_storage->params, $args, $i);
@@ -2240,7 +2331,7 @@ final class FunctionCallReturnTypeFetcher
                     $added_taints,
                     $arg_removed_taints[$arg_index] ?? 0,
                     $position_removed_taints,
-                    self::getRestoredTaints($function_id, $args),
+                    $arg_restored_taints[$arg_index] ?? self::getRestoredTaints($function_id, $args),
                 );
             }
         }
