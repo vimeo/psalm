@@ -1000,14 +1000,28 @@ function array_product(array $array) {}
  * 520 is FILTER_SANITIZE_NUMBER_FLOAT
  * @psalm-taint-escape ($filter is 520 ? 'input_except_sleep' : null)
  *
+ * 513 is FILTER_SANITIZE_STRING, 515 FILTER_SANITIZE_SPECIAL_CHARS, 522 FILTER_SANITIZE_FULL_SPECIAL_CHARS, which
+ * encode quotes unless told not to, but for 515
+ * @psalm-taint-escape ($filter is 513|515|522 ? 'html' : null)
+ * @psalm-taint-escape ($filter is 515 ? 'has_quotes' : null)
+ * @psalm-taint-escape ($filter is 513|522 ? ($options is 0 ? 'has_quotes' : null) : null)
+ *
+ * 514 is FILTER_SANITIZE_ENCODED, as rawurlencode()
+ * @psalm-taint-escape ($filter is 514 ? 'html'|'has_quotes'|'url_component'|'header'|'html_attribute'|'url_scheme' : null)
+ *
+ * 275 is FILTER_VALIDATE_IP, 276 FILTER_VALIDATE_MAC
+ * @psalm-taint-escape ($filter is 275|276 ? 'html'|'has_quotes'|'header'|'shell' : null)
+ *
  * @psalm-flow ($value, $filter, $options) -> return
  */
 function filter_var(mixed $value, int $filter = FILTER_DEFAULT, array|int $options = 0): mixed {}
 
 /**
+ * The attributes of an allowed tag pass through, so only stripping every tag escapes html
+ *
  * @psalm-pure
  *
- * @psalm-taint-escape html
+ * @psalm-taint-escape ($allowed_tags is null ? "html" : null)
  * @psalm-flow ($string) -> return
  */
 function strip_tags(string $string, ?string $allowed_tags = null) : string {}

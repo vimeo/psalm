@@ -20,6 +20,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function is_string;
 use function preg_replace;
 use function str_starts_with;
 use function strlen;
@@ -108,7 +109,11 @@ final class CoalesceAnalyzer
                 $statements_analyzer,
             ) === null;
 
-        if ($has_call_root || $has_untracked_offset) {
+        // `??=` creates the offsets it reads: a missing one is not a value isset() could narrow
+        $is_offset_assignment = $left_expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $left_expr->getAttribute('coalesceAssignmentTarget') === true;
+
+        if ($has_call_root || $has_untracked_offset || $is_offset_assignment) {
             // the offset makes it unique; issue messages show the code of the operand ({@see self::getDisplayName()})
             $left_offset = (int) $left_expr->getAttribute('startFilePos');
             $left_var_id = self::TEMPORARY_VAR_PREFIX . $left_offset;
@@ -118,7 +123,8 @@ final class CoalesceAnalyzer
             // properties and offsets that an assignment drops) belongs to the real context
             $was_inside_isset = $context->inside_isset;
             $was_inside_general_use = $context->inside_general_use;
-            // `??` gives isset semantics only to the fetch chain above the root, a nullsafe fetch included
+            // `??` gives isset semantics only to the fetch chain above the root, a nullsafe fetch included, and to the
+            // variable a nullsafe call at the root is made on (`$a?->b() ?? 1` doesn't warn when `$a` is undefined)
             $fetch_root = $left_expr;
 
             while ($fetch_root instanceof PhpParser\Node\Expr\ArrayDimFetch
@@ -129,7 +135,11 @@ final class CoalesceAnalyzer
             }
 
             $has_fetch_chain = $fetch_root !== $left_expr;
-            $context->inside_isset = $was_inside_isset || $has_fetch_chain;
+            $context->inside_isset = $was_inside_isset
+                || $has_fetch_chain
+                || ($fetch_root instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                    && $fetch_root->var instanceof PhpParser\Node\Expr\Variable
+                    && is_string($fetch_root->var->name));
             // the value of the left operand decides which side is taken
             $context->inside_general_use = true;
 
