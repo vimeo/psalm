@@ -4834,7 +4834,11 @@ final class TaintTest extends TestCase
                     fetch(vsprintf("https://api.example.com%s", [$path]));
                     fetch(sprintf("%s?a=1", $url));
                     fetch(sprintf("%2\$s%1\$s", "?a=1", $url));
-                    fetch(str_repeat($url, 2));',
+                    fetch(str_repeat($url, 2));
+                    fetch(implode("?", [$url, "a=1"]));
+                    fetch(implode("&", [$url, "a=1", "b=2"]));
+                    fetch(join("", [$url]));
+                    fetch(implode("", ["https://api.example.com", $path]));',
             ],
             'dontTaintUrlPathInTheQueryOrTheFragmentOfAUrl' => [
                 'code' => '<?php // --taint-analysis
@@ -16226,6 +16230,131 @@ final class TaintTest extends TestCase
                     function fetch(string $url): void {}
 
                     fetch(sprintf("%s%s", Config::$base, "https://example.com/" . (string) $_GET["value"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartImplodedAfterAnotherElement' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    fetch(implode("", [Config::$base, "a", $url]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartImplodedAfterAStreamWrapper' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    fetch(implode("", ["php://filter/read=", $url]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartImplodedAfterAnUnknownSeparator' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    fetch(implode(Config::$base, ["", $url]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartImplodedInAnArrayOfAnyOrder' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    $parts = [1 => $url];
+                    $parts[0] = Config::$base;
+                    fetch(implode("", $parts));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartImplodedAmongManyElements' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    fetch(implode("", [Config::$base, "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", $url]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartImplodedInAListBuiltInALoop' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    $parts = [];
+                    foreach ([Config::$base, "a"] as $part) {
+                        $parts[] = $part;
+                    }
+                    $parts[] = $url;
+                    fetch(implode("", $parts));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfAfterAUrlStartImplodedInANestedList' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    $parts = [[Config::$base, $url]];
+                    fetch(implode("", $parts[0]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfOfAnImplodedElement' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    fetch(implode("", [(string) $_GET["first"], "a"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintSsrfOfALaterImplodedElement' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink ssrf $url */
+                    function fetch(string $url): void {}
+
+                    $url = "https://example.com/" . (string) $_GET["value"];
+                    fetch(implode("", ["", (string) $_GET["second"]]));',
                 'error_message' => 'TaintedSSRF',
             ],
             'taintSsrfAfterAUrlStartFormattedAfterALaterArgument' => [
