@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -287,6 +288,10 @@ final class ArrayFunctionArgumentsAnalyzer
 
             $new = [];
             foreach ($closure_arg_type->getAtomicTypes() as $closure_type) {
+                if ($closure_type instanceof TClosure || $closure_type instanceof TCallable) {
+                    $closure_type = CallableTemplates::atBounds($statements_analyzer->getCodebase(), $closure_type);
+                }
+
                 self::checkClosureType(
                     $statements_analyzer,
                     $context,

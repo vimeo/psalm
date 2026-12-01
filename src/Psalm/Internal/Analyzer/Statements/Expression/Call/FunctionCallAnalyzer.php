@@ -34,6 +34,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateBound;
@@ -300,11 +301,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_name instanceof PhpParser\Node\Expr && !$is_first_class_callable) {
+            $callee_type = $statements_analyzer->node_data->getType($function_name);
             $generic_signature = self::getGenericCallableSignature(
                 $statements_analyzer,
                 $context,
-                $statements_analyzer->node_data->getType($function_name),
-            );
+                $callee_type,
+            ) ?? self::getCallableTemplateSignature($codebase, $callee_type, $function_call_info);
 
             if ($generic_signature !== null) {
                 [
@@ -484,6 +486,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info->callable_return_type,
                     $function_call_info->callable_template_types,
                     $template_result,
+                    $function_call_info->callable_template_defaults,
                 ),
             );
         }
@@ -573,6 +576,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $candidate_callable->params,
                             $candidate_callable->return_type,
                             $candidate_callable->purity,
+                            templates: $candidate_callable->templates,
                         );
                     }
                 }
@@ -1433,6 +1437,61 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The signature of a generic callable called (`$f` of type `Closure<T>(T): T`), with its templates named for
+     * the call to infer them from its arguments, as for the call of a generic function. A union of callables
+     * differing only in the names of their templates is called as one of them.
+     *
+     * @return array{
+     *     list<FunctionLikeParameter>|null,
+     *     ?Union,
+     *     array<string, non-empty-array<string, Union>>,
+     * }|null
+     */
+    private static function getCallableTemplateSignature(
+        Codebase $codebase,
+        ?Union $callee_type,
+        FunctionCallInfo $function_call_info,
+    ): ?array {
+        $callables = $callee_type?->getAtomicTypes() ?? [];
+        $callable = reset($callables);
+
+        if ((!$callable instanceof TClosure && !$callable instanceof TCallable) || $callable->templates === null) {
+            return null;
+        }
+
+        foreach ($callables as $other_callable) {
+            if ($other_callable !== $callable
+                && !CallableTemplates::areAlphaEquivalent(
+                    $codebase,
+                    new Union([$callable]),
+                    new Union([$other_callable]),
+                )
+            ) {
+                return null;
+            }
+        }
+
+        [$opened, $template_params, $defaults] = CallableTemplates::open(
+            $codebase,
+            $callable,
+            CallableTemplates::OPEN_OWNER,
+        );
+
+        $template_types = [];
+
+        foreach ($template_params as $offset => $template_param) {
+            $template_types[$template_param->param_name][CallableTemplates::OPEN_OWNER] = $template_param->as;
+
+            if ($defaults[$offset] ?? null) {
+                $function_call_info->callable_template_defaults[$template_param->param_name]
+                    [CallableTemplates::OPEN_OWNER] = $defaults[$offset];
+            }
+        }
+
+        return [$opened->params, $opened->return_type, $template_types];
+    }
+
+    /**
      * @param non-empty-lowercase-string $function_id
      * @return list<array{TClosure, TClosure, non-empty-array<string, non-empty-array<string, Union>>}>
      */
@@ -1755,15 +1814,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
     /**
      * The return type of a call of a first-class callable: the templates of the callable the arguments don't bind
-     * stand for their bounds, as in the type of the closure, while those in scope where it's called stay
+     * stand for their defaults or bounds, as in the type of the closure, while those in scope where it's called stay
      *
      * @param array<string, non-empty-array<string, Union>> $callable_template_types
+     * @param array<string, array<string, Union>> $callable_template_defaults
      */
     private static function getCallableReturnType(
         Codebase $codebase,
         Union $return_type,
         array $callable_template_types,
         TemplateResult $template_result,
+        array $callable_template_defaults = [],
     ): Union {
         $bounds_result = new TemplateResult([], []);
         $bounds_result->lower_bounds = $template_result->lower_bounds;
@@ -1771,7 +1832,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         foreach ($callable_template_types as $template_name => $bounds) {
             foreach ($bounds as $defining_class => $bound) {
                 $bounds_result->lower_bounds[$template_name][$defining_class]
-                    ??= [new TemplateBound($bound)];
+                    ??= [new TemplateBound($callable_template_defaults[$template_name][$defining_class] ?? $bound)];
             }
         }
 
@@ -1934,6 +1995,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             $function_call_info->function_storage->capabilities |= $closure_capabilities;
         }
+
+        // the only callable called infers its templates from the arguments, see getCallableTemplateSignature(): one
+        // of several takes and returns what the bounds of its templates allow
+        $var_type_part = CallableTemplates::atBounds($codebase, $var_type_part);
 
         $function_call_info->function_params = $var_type_part->params;
 
