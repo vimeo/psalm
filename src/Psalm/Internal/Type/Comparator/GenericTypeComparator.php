@@ -365,6 +365,7 @@ final class GenericTypeComparator
             $bound = new TemplateBound($container_param);
             // what the object may hold, not a value given to it: no issue reports it
             $bound->from_invariant_argument_mirror = true;
+            $bound->from_handed_object = true;
 
             $atomic_comparison_result->type_variable_lower_bounds[] = [$atomic_type->name, $bound];
         }

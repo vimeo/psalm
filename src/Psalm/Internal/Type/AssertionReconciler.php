@@ -1150,8 +1150,7 @@ final class AssertionReconciler extends Reconciler
                 // provisional (the variable's constraints reconcile at the
                 // end of the function-like), so it cannot prove the
                 // assertion redundant
-                && !$redundant_comparison_result->type_variable_lower_bounds
-                && !$redundant_comparison_result->type_variable_upper_bounds
+                && !$redundant_comparison_result->constrainsTypeVariables()
             ) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,

@@ -17,6 +17,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\HandedObjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -508,6 +509,8 @@ abstract class CallAnalyzer
             );
         }
 
+        $bounds_before_call = $statements_analyzer->type_variable_tracker->snapshotBounds();
+
         if (ArgumentsAnalyzer::checkArgumentsMatch(
             $statements_analyzer,
             $args,
@@ -531,6 +534,15 @@ abstract class CallAnalyzer
                 strtolower((string) $method_id),
             );
         }
+
+        HandedObjectAnalyzer::forgetHandedObjects(
+            $statements_analyzer,
+            $context,
+            $bounds_before_call,
+            $method_storage,
+            $template_result,
+            $args,
+        );
 
         return true;
     }

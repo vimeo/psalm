@@ -417,6 +417,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $template_result = new TemplateResult($function_call_info->callable_template_types, []);
 
+        $bounds_before_call = $statements_analyzer->type_variable_tracker->snapshotBounds();
+
         // do this here to allow closure param checks
         if (!$is_first_class_callable && $function_call_info->function_params !== null) {
             CliOutput::markPrintedArgs(
@@ -472,6 +474,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result,
             $code_location,
             $function_call_info->function_id,
+        );
+
+        HandedObjectAnalyzer::forgetHandedObjects(
+            $statements_analyzer,
+            $context,
+            $bounds_before_call,
+            $function_call_info->function_storage,
+            $template_result,
+            $is_first_class_callable ? [] : $stmt->getArgs(),
+            $stmt->name instanceof PhpParser\Node\Expr
+                ? $statements_analyzer->node_data->getType($stmt->name) ?? Type::getMixed()
+                : null,
         );
 
         $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];

@@ -41,6 +41,7 @@ use function array_flip;
 use function array_map;
 use function array_values;
 use function basename;
+use function explode;
 use function getcwd;
 use function implode;
 use function in_array;
@@ -52,6 +53,7 @@ use function memory_get_usage;
 use function memory_reset_peak_usage;
 use function range;
 use function sort;
+use function str_contains;
 use function str_repeat;
 use function str_starts_with;
 use function strpos;
@@ -2423,6 +2425,137 @@ final class TaintTest extends TestCase
         }
 
         return $result;
+    }
+
+    public function testTaintsSetOnAnObjectByWhateverACallLetHoldIt(): void
+    {
+        $code = '<?php
+            /** @template V */
+            final class Bag {
+                /** @var array<string, V> */
+                private array $values;
+                /**
+                 * @param array<string, V> $values
+                 * @psalm-flow ($values) -> $this->{key}
+                 * @psalm-mutation-free
+                 */
+                public function __construct(array $values) { $this->values = $values; }
+                /**
+                 * @param V $value
+                 * @psalm-flow ($value) -> $this->$name
+                 */
+                public function set(string $name, mixed $value): void { $this->values[$name] = $value; }
+                /**
+                 * @return V|null
+                 * @psalm-flow $this->$name -> return
+                 * @psalm-mutation-free
+                 */
+                public function get(string $name): mixed { return $this->values[$name] ?? null; }
+            }
+            final class Holder {
+                public static ?Bag $stored = null;
+                /** @psalm-mutation-free */
+                public function __construct(public ?Bag $bag = null) {}
+                /** @psalm-external-mutation-free */
+                public function keep(Bag $bag): void { $this->bag = $bag; }
+            }
+            final class Thrown extends Exception {
+                /** @psalm-mutation-free */
+                public function __construct(public Bag $bag) {}
+            }
+            interface Looker {
+                /** @psalm-pure */
+                public function look(Bag $bag): string;
+            }
+            function fill(?Bag ...$bags): void { foreach ($bags as $bag) { $bag?->set("title", is_string($_GET["x"]) ? $_GET["x"] : ""); } }
+            /** @psalm-pure */
+            function look(Bag $bag): string { return "x"; }
+            /** @psalm-pure */
+            function give(Bag $bag): Bag { return $bag; }
+            /** @psalm-pure */
+            function hold(Bag $bag): Holder { return new Holder($bag); }
+            /**
+             * @return list<Bag>
+             * @psalm-pure
+             */
+            function wrap(Bag $bag): array { return [$bag]; }
+            /**
+             * @return Generator<int, Bag>
+             * @psalm-pure
+             */
+            function generate(Bag $bag): Generator { yield $bag; }
+            /**
+             * @return Closure(): void
+             * @psalm-pure
+             */
+            function later(Bag $bag): Closure { return static function () use ($bag): void { fill($bag); }; }
+            /**
+             * @param-out Bag $out
+             * @psalm-capabilities write-refs
+             */
+            function out(Bag $bag, ?Bag &$out): void { $out = $bag; }
+            /** @psalm-capabilities write-globals */
+            function store(Bag $bag): void { Holder::$stored = $bag; }
+            /** @psalm-pure */
+            function fail(Bag $bag): string { throw new Thrown($bag); }
+
+            /** @param Closure(Bag): string $impure */
+            function test(Looker $looker, Closure $impure): void {
+                $bag = new Bag([]); fill($bag); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); fill(...[$bag]); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); fill(null, bags: $bag); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); $impure($bag); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); fill(give($bag)); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); fill(hold($bag)->bag); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); fill((new Holder($bag))->bag); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); fill(...wrap($bag)); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); foreach (generate($bag) as $b) { fill($b); } echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); later($bag)(); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); out($bag, $b); fill($b); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); store($bag); fill(Holder::$stored); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); $h = new Holder(); $h->keep($bag); fill($h->bag); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); array_map("fill", [$bag]); echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); try { fail($bag); } catch (Thrown $e) { fill($e->bag); } echo (string) $bag->get("title"); // tainted
+                $bag = new Bag([]); look($bag); echo (string) $bag->get("title");
+                $bag = new Bag([]); look(bag: $bag); $looker->look($bag); echo (string) $bag->get("title");
+            }
+
+            /** @return list<Closure(): void> */
+            function testCaptured(): array {
+                $read = [];
+                $bag = new Bag([]);
+                foreach ([1, 2] as $_) {
+                    fail($bag);
+                    $read[] = function () use ($bag): void { echo (string) $bag->get("title"); }; // tainted
+                }
+                return $read;
+            }';
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $tainted_lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+
+        $expected_lines = [];
+
+        foreach (explode("\n", $code) as $i => $line) {
+            if (str_contains($line, '// tainted')) {
+                $expected_lines[] = $i + 1;
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_lines, $tainted_lines);
     }
 
     /**

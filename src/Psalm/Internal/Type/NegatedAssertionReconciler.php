@@ -344,9 +344,7 @@ final class NegatedAssertionReconciler extends Reconciler
                                 false,
                                 $forward_comparison_result,
                             )) {
-                            if (!$forward_comparison_result->type_variable_lower_bounds
-                                && !$forward_comparison_result->type_variable_upper_bounds
-                            ) {
+                            if (!$forward_comparison_result->constrainsTypeVariables()) {
                                 $existing_var_type->removeType($part_name);
                             }
                         } elseif (!$is_direct_hit
@@ -359,9 +357,7 @@ final class NegatedAssertionReconciler extends Reconciler
                                 $reverse_comparison_result,
                             )
                         ) {
-                            if (!$reverse_comparison_result->type_variable_lower_bounds
-                                && !$reverse_comparison_result->type_variable_upper_bounds
-                            ) {
+                            if (!$reverse_comparison_result->constrainsTypeVariables()) {
                                 $existing_var_type->different = true;
                             }
                         }
