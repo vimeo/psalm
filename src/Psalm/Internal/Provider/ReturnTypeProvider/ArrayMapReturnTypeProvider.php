@@ -326,7 +326,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $generic_key_type,
                 $mapping_return_type,
             )->addParentNodes(self::getElementNodes($statements_source, $event, $mapping_return_type))
-                ->addParentNodes(self::getKeyNodes($statements_source, $event));
+                ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
         }
 
         $mapped_array_type = count($call_args) === 2 && !($array_arg_type->is_list ?? false)
@@ -346,7 +346,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             ->addParentNodes(
                 self::getElementNodes($statements_source, $event, Type::getMixed()->addParentNodes($element_nodes)),
             )
-            ->addParentNodes(self::getKeyNodes($statements_source, $event));
+            ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
     }
 
     /**
@@ -515,6 +515,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     private static function getKeyNodes(
         StatementsAnalyzer $statements_analyzer,
         FunctionReturnTypeProviderEvent $event,
+        ?Union $key_type,
     ): array {
         $call_args = $event->getCallArgs();
         $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
@@ -532,8 +533,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $keys_node = DataFlowNode::getForAssignment('array_map elements by key', $location);
         $graph->addNode($keys_node);
 
+        // what the keys cannot hold, given their type
+        $removed_taints = $key_type?->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()) ?? 0;
+
         foreach ($array_type->parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $fetched_keys_node, 'arraykey-fetch');
+            $graph->addPath($parent_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
         }
 
         $graph->addPath($fetched_keys_node, $keys_node, 'arraykey-assignment');

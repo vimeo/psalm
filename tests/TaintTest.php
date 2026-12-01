@@ -3507,6 +3507,20 @@ final class TaintTest extends TestCase
 
                     apply("run", ["label" => (string) $_GET["a"]]);',
             ],
+            'arrayMapKeepsIntKeysWithoutTheTaintsOfText' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array<int, string> */
+                    function rows(): array { return [(int) $_GET["a"] => "x"]; }
+
+                    foreach (array_map(fn(string $s): string => $s, rows()) as $key => $_) {
+                        echo $key;
+                    }
+
+                    $input = (string) $_GET["b"];
+                    foreach (array_map(fn(string $s): string => $s, ["a" => $input]) as $key => $_) {
+                        echo $key;
+                    }',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -11640,6 +11654,23 @@ final class TaintTest extends TestCase
 
                     apply("run", [(string) $_GET["a"]]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'arrayMapKeepsTheSleepTaintOfIntKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array<int, string> */
+                    function rows(): array { return [(int) $_GET["a"] => "x"]; }
+
+                    foreach (array_map(fn(string $s): string => $s, rows()) as $key => $_) {
+                        sleep($key);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'arrayMapKeepsTheTaintsOfStringKeys' => [
+                'code' => '<?php // --taint-analysis
+                    foreach (array_map(fn(string $s): string => "x", [(string) $_GET["a"] => "x"]) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
