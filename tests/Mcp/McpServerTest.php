@@ -14,6 +14,8 @@ use Psalm\Internal\Mcp\ToolError;
 use Psalm\Internal\Mcp\Tools;
 use Psalm\Internal\VersionUtils;
 
+use function Amp\delay;
+use function count;
 use function define;
 use function defined;
 use function json_decode;
@@ -33,16 +35,21 @@ final class McpServerTest extends TestCase
         }
 
         $this->server = new McpServer(new class implements Tools {
-            /**
-             * @psalm-pure
-             */
             #[Override]
             public function call(string $name, array $arguments, Cancellation $cancellation): string
             {
                 return match ($name) {
                     'psalm_check' => 'checked ' . json_encode($arguments, JSON_THROW_ON_ERROR),
+                    'psalm_references' => self::wait(),
                     default => throw new ToolError('No psalm.xml was found.'),
                 };
+            }
+
+            private static function wait(): string
+            {
+                delay(0.1);
+
+                return 'waited';
             }
 
             /**
@@ -52,7 +59,7 @@ final class McpServerTest extends TestCase
             public function close(): void
             {
             }
-        });
+        }, 0.02);
     }
 
     /**
@@ -168,6 +175,35 @@ final class McpServerTest extends TestCase
 
         $this->assertFalse(self::at($result, 'isError'));
         $this->assertSame('checked {"paths":["a.php"]}', self::at($result, 'content', 0, 'text'));
+    }
+
+    public function testTheClientIsToldThatACallStillRuns(): void
+    {
+        $notifications = [];
+        $this->server->setNotify(static function (string $notification) use (&$notifications): void {
+            /** @var mixed */
+            $notifications[] = json_decode($notification, true, 512, JSON_THROW_ON_ERROR);
+        });
+
+        $params = ['name' => 'psalm_references', 'arguments' => ['symbol' => 'A']];
+        $call = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call'];
+
+        $this->send($call + ['params' => $params]);
+        $this->assertSame([], $notifications, 'the client did not ask for it');
+
+        $response = $this->send($call + ['params' => $params + ['_meta' => ['progressToken' => 'token']]]);
+        $this->assertSame('waited', self::at($response, 'result', 'content', 0, 'text'));
+        $count = count($notifications);
+        $this->assertGreaterThanOrEqual(2, $count);
+        $this->assertSame('notifications/progress', self::at($notifications, 0, 'method'));
+        $this->assertSame('token', self::at($notifications, 0, 'params', 'progressToken'));
+        $this->assertSame([1, 2], [
+            self::at($notifications, 0, 'params', 'progress'),
+            self::at($notifications, 1, 'params', 'progress'),
+        ]);
+
+        delay(0.1);
+        $this->assertCount($count, $notifications, 'the call is over');
     }
 
     public function testAnInvalidArgumentIsAToolError(): void

@@ -2729,7 +2729,12 @@ final class AssertionFinder
         $if_types = [];
         $strict = self::isStrictComparison($conditional);
 
-        [$base_conditional] = self::getOperands($conditional, $null_position);
+        [$base_conditional, $null_operand] = self::getOperands($conditional, $null_position);
+
+        $null_type = (new TNull())->setFromTypeVariable(
+            $source instanceof StatementsAnalyzer
+                && $source->node_data->getType($null_operand)?->isFromTypeVariable() === true,
+        );
 
         $var_name = ExpressionIdentifier::getExtendedVarId(
             $base_conditional,
@@ -2746,7 +2751,7 @@ final class AssertionFinder
             }
 
             $if_types[$var_name] = [[self::withPolarity(
-                $strict ? new IsType(new TNull()) : new IsLooselyEqual(new TNull()),
+                $strict ? new IsType($null_type) : new IsLooselyEqual($null_type),
                 $negated,
             )]];
         } elseif ($strict
@@ -4124,8 +4129,10 @@ final class AssertionFinder
      * @return list<Assertion>
      * @psalm-pure
      */
-    private static function getIntKeyAssertions(int $key, Union $looked_up_type): array
+    private static function getIntKeyAssertions(TLiteralInt|TLiteralString $key, Union $looked_up_type): array
     {
+        $int_key = (new TLiteralInt((int) $key->value))->setFromTypeVariable($key->from_type_variable);
+
         foreach ($looked_up_type->getAtomicTypes() as $atomic_type) {
             $atomic_types = $atomic_type instanceof TTemplateParam
                 ? $atomic_type->as->getAtomicTypes()
@@ -4133,7 +4140,7 @@ final class AssertionFinder
 
             foreach ($atomic_types as $bound_atomic_type) {
                 if (!$bound_atomic_type instanceof TInt && !$bound_atomic_type instanceof TString) {
-                    return [new IsLooselyEqual(new TLiteralInt($key))];
+                    return [new IsLooselyEqual($int_key)];
                 }
             }
         }
@@ -4141,11 +4148,13 @@ final class AssertionFinder
         $assertions = [];
 
         if (!$looked_up_type->isString(true)) {
-            $assertions[] = new IsIdentical(new TLiteralInt($key));
+            $assertions[] = new IsIdentical($int_key);
         }
 
         if (!$looked_up_type->isInt(true)) {
-            $assertions[] = new IsIdentical(TLiteralString::make((string) $key));
+            $assertions[] = new IsIdentical(
+                TLiteralString::make((string) $key->value)->setFromTypeVariable($key->from_type_variable),
+            );
         }
 
         return $assertions;
@@ -4260,7 +4269,7 @@ final class AssertionFinder
                             } else {
                                 array_push(
                                     $literal_assertions,
-                                    ...self::getIntKeyAssertions($string_to_int, $first_var_type),
+                                    ...self::getIntKeyAssertions($array_literal_type, $first_var_type),
                                 );
                             }
                         }
@@ -4268,7 +4277,7 @@ final class AssertionFinder
                         foreach ($key_type->getLiteralInts() as $array_literal_type) {
                             array_push(
                                 $literal_assertions,
-                                ...self::getIntKeyAssertions($array_literal_type->value, $first_var_type),
+                                ...self::getIntKeyAssertions($array_literal_type, $first_var_type),
                             );
                         }
                     } else {

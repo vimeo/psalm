@@ -4,31 +4,44 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\EndToEnd;
 
+use FilesystemIterator;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 use RuntimeException;
+use SplFileInfo;
 use Symfony\Component\Process\Process;
 
 use function dirname;
+use function extension_loaded;
 use function fclose;
 use function fgets;
 use function file_get_contents;
 use function file_put_contents;
 use function filemtime;
+use function fileperms;
 use function fwrite;
 use function getenv;
 use function is_resource;
 use function json_decode;
 use function json_encode;
 use function mkdir;
+use function posix_kill;
+use function preg_match;
 use function proc_close;
 use function proc_open;
 use function proc_terminate;
 use function rmdir;
+use function sprintf;
 use function str_replace;
 use function stream_select;
+use function time;
 use function touch;
+use function trim;
 use function uniqid;
 use function unlink;
+use function usleep;
 
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
@@ -73,6 +86,23 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
     private string $stderr = '';
 
     private int $id = 0;
+
+    /**
+     * The files of the dependencies get an older time: the server loads the project again if one of them was written in
+     * the second it started
+     */
+    #[Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        /** @var SplFileInfo $file */
+        foreach (new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator(self::$tmpDir . '/vendor', FilesystemIterator::SKIP_DOTS),
+        ) as $file) {
+            touch($file->getPathname(), time() - 60);
+        }
+    }
 
     #[Override]
     public function tearDown(): void
@@ -135,6 +165,11 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
         $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+        // Windows has no change time, so there the modification time has to be recent
+        if (PHP_OS_FAMILY === 'Windows') {
+            return;
+        }
 
         // the same size and modification time, so that only the contents tell that the file changed
         $mtime = (int) filemtime($file);
@@ -316,6 +351,64 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No references to Acme\SampleProject\User::getName found.', $output);
     }
 
+    public function testAClassThatIsDeletedIsUndefined(): void
+    {
+        $this->initPsalm();
+        $user = self::$tmpDir . '/src/User.php';
+        file_put_contents($user, "<?php\nnamespace Acme\\SampleProject;\nfinal class User {}\n");
+        file_put_contents(
+            self::$tmpDir . '/src/UsesUser.php',
+            "<?php\nnamespace Acme\\SampleProject;\nfunction same(User \$user): User { return \$user; }\n",
+        );
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/UsesUser.php']]);
+        $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+        unlink($user);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/UsesUser.php']]);
+        $this->assertStringContainsString('UndefinedClass - src/UsesUser.php:3:15', $output);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerThreads(): iterable
+    {
+        yield 'one thread' => ['--threads=1'];
+        yield 'several threads' => ['--threads=2'];
+    }
+
+    #[DataProvider('providerThreads')]
+    public function testTheReferencesOfAClassAreListedAgainAfterAChange(string $threads): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            file_put_contents(
+                self::$tmpDir . "/src/Import$i.php",
+                "<?php\nnamespace Acme\\Importer;\nuse Acme\\SampleProject\\User;\n"
+                    . "function import$i(User \$user): string { return \$user->getName(); }\n",
+            );
+        }
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
+        $this->initPsalm();
+        $this->startServer([__DIR__ . '/../../psalm-mcp', $threads]);
+
+        $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User']);
+        $this->assertStringContainsString('32 references to Acme\SampleProject\User:', $output);
+        for ($i = 0; $i < 10; $i++) {
+            $this->assertStringContainsString("src/Import$i.php:3:5 use Acme\\SampleProject\\User;", $output);
+            $this->assertStringContainsString("src/Import$i.php:4:18 ", $output);
+        }
+
+        // an import that is gone isn't listed
+        file_put_contents(self::$tmpDir . '/src/Import3.php', "<?php\nnamespace Acme\\Importer;\n");
+        $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User']);
+        $this->assertStringContainsString('29 references to Acme\SampleProject\User:', $output);
+        $this->assertStringNotContainsString('src/Import3.php', $output);
+    }
+
     public function testTheWholeProjectIsCheckedWithPsalm(): void
     {
         $this->initPsalm();
@@ -325,6 +418,142 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('InvalidReturnType', $output);
         $this->assertStringContainsString('2 errors found', $output);
         $this->assertStringContainsString('Exit code 2: issues found.', $output);
+    }
+
+    public function testALongResultIsCutAndWrittenToAReport(): void
+    {
+        $code = "<?php\nnamespace Acme\\SampleProject;\n";
+        for ($i = 0; $i < 300; $i++) {
+            $code .= "undefined_function_with_a_long_name_$i('a long argument, so that the snippet is long');\n";
+        }
+        file_put_contents(self::$tmpDir . '/src/Long.php', $code);
+        $this->initPsalm();
+        $this->startServer();
+
+        // in the worker, and in a run on the whole project
+        $reports = [];
+        foreach ([['paths' => ['src']], []] as $arguments) {
+            $output = $this->callTool('psalm_check', $arguments);
+            $this->assertStringContainsString('302 issues' . "\n", $output);
+            $this->assertStringContainsString('UndefinedFunction 300', $output);
+            $this->assertSame(1, preg_match('/Showing (\d+) of 302: (\d+) issues NOT shown/', $output, $matches));
+            $this->assertSame(302, (int) $matches[1] + (int) $matches[2]);
+
+            $this->assertSame(1, preg_match('/with their taint traces: (.+)$/m', $output, $matches));
+            $report = trim($matches[1]);
+            $this->assertFileExists($report);
+            /** @var mixed $issues */
+            $issues = json_decode((string) file_get_contents($report), true);
+            $this->assertIsArray($issues);
+            $this->assertCount(302, $issues);
+            $reports[] = $report;
+
+            $output = $this->callTool('psalm_check', $arguments + ['types' => ['InvalidReturnType']]);
+            $this->assertStringContainsString('1 issue of type InvalidReturnType', $output);
+            $this->assertStringNotContainsString('UndefinedFunction', $output);
+            if ($arguments !== []) {
+                $this->assertStringContainsString('Of all types: 302 issues found in 2 files.', $output);
+            }
+        }
+
+        if (is_resource($this->stdin)) {
+            fclose($this->stdin);
+        }
+        $this->assertNull($this->readLine());
+        if (is_resource($this->process)) {
+            proc_close($this->process);
+        }
+        foreach ($reports as $report) {
+            $this->assertFileDoesNotExist($report);
+        }
+    }
+
+    public function testTheReportsAreRemovedWhenASignalStopsTheServer(): void
+    {
+        if (!extension_loaded('pcntl')) {
+            $this->markTestSkipped('Needs pcntl');
+        }
+
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src'], 'types' => ['InvalidReturnType']]);
+        $this->assertSame(1, preg_match('/with their taint traces: (.+)$/m', $output, $matches));
+        $report = trim($matches[1]);
+        $this->assertFileExists($report);
+        $this->assertSame('0700', sprintf('%04o', (int) fileperms(dirname($report)) & 0777));
+
+        if (is_resource($this->process)) {
+            proc_terminate($this->process);
+        }
+        $this->assertNull($this->readLine());
+
+        $this->assertDirectoryDoesNotExist(dirname($report));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerStops(): iterable
+    {
+        yield 'a signal' => ['signal'];
+        yield 'the end of the input' => ['end'];
+        yield 'a cancellation' => ['cancellation'];
+    }
+
+    #[DataProvider('providerStops')]
+    public function testNoProcessOfAStoppedCheckIsLeft(string $stop): void
+    {
+        if (!extension_loaded('pcntl') || !extension_loaded('posix')) {
+            $this->markTestSkipped('Needs pcntl and posix');
+        }
+
+        $this->initPsalm();
+        // loaded after Psalm restarted itself without Xdebug
+        file_put_contents(
+            self::$tmpDir . '/src/Slow.php',
+            '<?php file_put_contents(__DIR__ . "/slow.pid", (string) getmypid()); sleep(60);',
+        );
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm autoloader="src/Slow.php"', $config),
+        );
+        $this->startServer();
+
+        $this->send(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+
+        $pid = 0;
+        $this->waitFor(static function () use (&$pid): bool {
+            $pid = (int) @file_get_contents(self::$tmpDir . '/src/slow.pid');
+            return $pid > 0;
+        });
+        $this->assertTrue(posix_kill($pid, 0));
+
+        if ($stop === 'signal' && is_resource($this->process)) {
+            proc_terminate($this->process);
+        } elseif ($stop === 'end' && is_resource($this->stdin)) {
+            fclose($this->stdin);
+        } else {
+            $this->send(['jsonrpc' => '2.0', 'method' => 'notifications/cancelled', 'params' => ['requestId' => 1]]);
+        }
+
+        $this->waitFor(static fn(): bool => !posix_kill($pid, 0));
+        $this->assertFalse(posix_kill($pid, 0));
+    }
+
+    /**
+     * @param callable(): bool $condition
+     */
+    private function waitFor(callable $condition): void
+    {
+        for ($i = 0; $i < 200 && !$condition(); $i++) {
+            usleep(50_000);
+        }
     }
 
     public function testAPingIsAnsweredWhileTheWholeProjectIsChecked(): void

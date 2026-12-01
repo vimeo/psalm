@@ -46,6 +46,7 @@ use Psalm\Type\Union;
 use UnitEnum;
 
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
@@ -149,17 +150,24 @@ final class Populator
         Perf\Collector::step('populate.dependents');
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
-            // `+=` on the typed property would copy the whole array on every merge
             $dependents = $class_storage->dependent_classlikes;
+            $level = $dependents;
 
-            foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
-                try {
-                    $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
-                } catch (InvalidArgumentException) {
-                    continue;
+            while ($level !== []) {
+                $next_level = [];
+
+                foreach ($level as $dependent_classlike_lc => $_) {
+                    try {
+                        $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
+                    } catch (InvalidArgumentException) {
+                        continue;
+                    }
+
+                    $next_level += $dependee_storage->dependent_classlikes;
                 }
 
-                $dependents += $dependee_storage->dependent_classlikes;
+                $level = array_diff_key($next_level, $dependents);
+                $dependents += $level;
             }
 
             $class_storage->dependent_classlikes = $dependents;
@@ -1796,7 +1804,7 @@ final class Populator
             ];
         }
 
-        foreach ($storage->referenced_classlikes as $fq_class_name) {
+        foreach ($storage->referenced_classlikes + $storage->builtin_param_classlikes as $fq_class_name) {
             try {
                 $classlike_storage = $this->classlike_storage_provider->get($fq_class_name);
             } catch (InvalidArgumentException) {

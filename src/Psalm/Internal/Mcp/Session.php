@@ -30,6 +30,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Progress\VoidProgress;
 use Psalm\Report\ConsoleReport;
+use Psalm\Report\JsonReport;
 use Psalm\Report\ReportOptions;
 use Throwable;
 
@@ -38,6 +39,7 @@ use function array_slice;
 use function clearstatcache;
 use function count;
 use function explode;
+use function file_put_contents;
 use function get_included_files;
 use function implode;
 use function is_dir;
@@ -71,6 +73,9 @@ use const DIRECTORY_SEPARATOR;
 final class Session
 {
     private const MAX_REFERENCES = 200;
+
+    private const PATHS_NOTE = ' Unused classes and methods and taint paths between files are only reported when the'
+        . ' whole project is checked (call this tool without paths).';
 
     private readonly Codebase $codebase;
 
@@ -129,6 +134,8 @@ final class Session
     /**
      * @param array<string,string|false|list<string|false>> $options
      * @param list<string> $setup_files
+     * @param int<1, max> $threads
+     * @param int<1, max> $scan_threads
      */
     public static function create(
         Config $config,
@@ -136,6 +143,8 @@ final class Session
         array $options,
         array $setup_files,
         int $started_at,
+        int $threads,
+        int $scan_threads,
     ): self {
         CliUtils::initCachePhpVersion($options, $config);
 
@@ -164,14 +173,13 @@ final class Session
             $codebase->reportUnusedCode();
         }
 
-        // one thread, like the language server: a worker forked while the server reads stdin would read it too
         $project_analyzer = new ProjectAnalyzer(
             $config,
             $providers,
             null,
             [],
-            1,
-            1,
+            $threads,
+            $scan_threads,
             $progress,
             $codebase,
         );
@@ -246,8 +254,10 @@ final class Session
      * The issues Psalm reports in the given files
      *
      * @param list<string> $paths
+     * @param list<string> $types only these issue types, all of them if empty
+     * @param string $report_path where to write all the issues to if they are too many to return
      */
-    public function check(array $paths, bool $show_info): string
+    public function check(array $paths, bool $show_info, array $types, string $report_path): string
     {
         $this->sync();
 
@@ -300,9 +310,18 @@ final class Session
             ? 'No issues found in ' . self::countFiles(count($files)) . '.'
             : $count . ' issue' . ($count === 1 ? '' : 's') . ' found in ' . self::countFiles(count($files)) . '.';
 
-        return rtrim($report) . ($report === '' ? '' : "\n\n") . $summary
-            . ' Unused classes and methods and taint paths between files are only reported when the whole project'
-            . ' is checked (call this tool without paths).';
+        $output = rtrim($report) . ($report === '' ? '' : "\n\n") . $summary . self::PATHS_NOTE;
+
+        if (strlen($output) <= CheckReport::MAX_LENGTH && $types === []) {
+            return $output;
+        }
+
+        $json = (new JsonReport($issues, [], $report_options))->create();
+        CheckReport::createDirectory($report_path);
+        file_put_contents($report_path, $json);
+
+        return CheckReport::create($output, $json, $types, $report_path) . "\n\n"
+            . ($types === [] ? '' : 'Of all types: ') . $summary . self::PATHS_NOTE;
     }
 
     /**
@@ -402,13 +421,22 @@ final class Session
                 . ' `App\foo` for a function.';
         }
 
-        $output = [];
-        foreach (array_slice($locations, 0, self::MAX_REFERENCES) as $location) {
-            $output[] = $location->file_name . ':' . $location->getLineNumber() . ':' . $location->getColumn()
-                . ' ' . trim(self::shorten($location->getSnippet()));
+        usort($locations, static fn(CodeLocation $a, CodeLocation $b): int =>
+            [$a->file_name, $a->getLineNumber(), $a->getColumn()]
+                <=> [$b->file_name, $b->getLineNumber(), $b->getColumn()]);
+
+        $positions = [];
+        foreach ($locations as $location) {
+            // a call and the name in it can start at the same place
+            $positions[$location->file_name . ':' . $location->getLineNumber() . ':' . $location->getColumn()]
+                = $location;
         }
 
-        $count = count($locations);
+        $count = count($positions);
+        $output = [];
+        foreach (array_slice($positions, 0, self::MAX_REFERENCES) as $position => $location) {
+            $output[] = $position . ' ' . trim(self::shorten($location->getSnippet()));
+        }
 
         return $count . ' reference' . ($count === 1 ? '' : 's') . ' to ' . $symbol . ':' . "\n"
             . implode("\n", $output)

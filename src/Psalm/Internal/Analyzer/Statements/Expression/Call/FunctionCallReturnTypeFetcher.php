@@ -23,6 +23,7 @@ use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\DatabaseTaints;
+use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\StringContext;
@@ -34,8 +35,6 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
-use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -556,6 +555,8 @@ final class FunctionCallReturnTypeFetcher
         // function's argument sinks. Re-create those connections generically here.
         $target = self::getCallableTarget($statements_analyzer, $callable_id);
 
+        self::taintBuiltinCallableSinks($statements_analyzer, $graph, $stmt, $callable_id, $target[0] ?? null);
+
         if ($target === null) {
             // a closure: what its body returns (which a return type it declares doesn't hold), from what its
             // parameters are given
@@ -688,6 +689,43 @@ final class FunctionCallReturnTypeFetcher
         );
 
         $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
+    }
+
+    /**
+     * The sinks of the parameters of a builtin no stub declares (see dictionaries/InternalTaintSinkMap.php): the others
+     * are those of the parameters of its storage (see taintCallableParams())
+     */
+    private static function taintBuiltinCallableSinks(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $callable_id,
+        ?FunctionLikeStorage $storage,
+    ): void {
+        if (!InternalCallMapHandler::inCallMap($callable_id)) {
+            return;
+        }
+
+        $params = InternalCallMapHandler::getCallablesFromCallMap($callable_id)[0]->params ?? [];
+
+        foreach ($params as $i => $param) {
+            if ($param->sinks === 0 || ($storage->params[$i] ?? null)?->location !== null) {
+                continue;
+            }
+
+            foreach (self::callableArgIndices($params, $stmt->getArgs(), $i) as $arg_index) {
+                $arg = $stmt->getArgs()[$arg_index]->value;
+                $sink_node = DataFlowNode::getForAssignment(
+                    'call to ' . $callable_id . '#' . ($i + 1),
+                    new CodeLocation($statements_analyzer->getSource(), $arg),
+                )->setTaints($param->sinks);
+                $graph->addSink($sink_node);
+
+                foreach ($statements_analyzer->node_data->getType($arg)->parent_nodes ?? [] as $parent_node) {
+                    $graph->addPath($parent_node, $sink_node, 'arg');
+                }
+            }
+        }
     }
 
     /**
@@ -1017,6 +1055,12 @@ final class FunctionCallReturnTypeFetcher
                 $graph->addSink($param_node);
             }
 
+            if ($param->value_sinks) {
+                $graph->addArgumentValuesSink($param_node, $param->value_sinks);
+            }
+
+            $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+
             $graph->addPath($argument_node, $param_node, 'arg');
 
             // preg_replace_callback() passes the parts of the subject a pattern matches
@@ -1182,6 +1226,8 @@ final class FunctionCallReturnTypeFetcher
                 if ($param->value_sinks) {
                     $graph->addArgumentValuesSink($param_node, $param->value_sinks);
                 }
+
+                $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath($parent_node, $param_node, 'arg');
@@ -1657,6 +1703,7 @@ final class FunctionCallReturnTypeFetcher
         $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
 
         $args = $stmt->getArgs();
+        $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
         foreach ($flows as $offset => $path_type) {
             foreach (self::callableArgIndices($params, $args, $offset) as $arg_offset) {
                 $arg_type = $statements_analyzer->node_data->getType($args[$arg_offset]->value);
@@ -1668,7 +1715,7 @@ final class FunctionCallReturnTypeFetcher
                     $graph->addPath(
                         $parent_node,
                         $return_node,
-                        $path_type,
+                        $call_path_type ?? $path_type,
                         0,
                         $removed_taints | $arg_type->getTaintsToRemove($input_taints),
                         0,
@@ -1915,11 +1962,7 @@ final class FunctionCallReturnTypeFetcher
         $codebase = $statements_analyzer->getCodebase();
         $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
 
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event)
-            // what the decoders give back of the taints escapes removed: their flows only, not a source of input
-            // anywhere the call is (an argument, an array item...), as a handler of the event would be
-            | JsonFunctionTainter::getGivenBackTaints($statements_analyzer, $stmt)
-            | HtmlFunctionTainter::getGivenBackTaints($statements_analyzer, $stmt);
+        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
         $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
         $node_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
@@ -2013,6 +2056,7 @@ final class FunctionCallReturnTypeFetcher
                 : null;
 
             $position_removed_taints = 0;
+            $arg_position_removed_taints = [];
             $arg_restored_taints = [];
 
             if ($format_arg) {
@@ -2036,7 +2080,9 @@ final class FunctionCallReturnTypeFetcher
 
             $format_type = $format_arg ? $statements_analyzer->node_data->getType($format_arg->value) : null;
 
-            $arg_removed_taints = $format_type && $format_type->allStringLiterals()
+            $arg_removed_taints = $format_type
+                && $format_type->allStringLiterals()
+                && !$format_type->isFromTypeVariable()
                 ? self::getTaintsRemovedBySprintfFormats(
                     ConcatAnalyzer::getLiteralValues($format_type),
                     $args,
@@ -2065,6 +2111,8 @@ final class FunctionCallReturnTypeFetcher
                     $removed_from_arg = ($arg_removed_taints[$i] ?? 0) | $arg_context->getRemovedTaints();
                     unset($arg_removed_taints[$i]);
                     $arg_removed_taints[$param_offset] = $removed_from_arg;
+                    $arg_position_removed_taints[$param_offset] = ($arg_position_removed_taints[$param_offset] ?? 0)
+                        | $arg_context->getPositionRemovedTaints();
 
                     ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $arg_context, $arg->value);
                 }
@@ -2082,10 +2130,12 @@ final class FunctionCallReturnTypeFetcher
                 $added_taints,
                 $arg_removed_taints,
                 $position_removed_taints,
+                $arg_position_removed_taints,
                 $arg_restored_taints,
                 $function_id === 'implode' || $function_id === 'join'
                     ? self::getImplodedListFlows($statements_analyzer, $args)
                     : [],
+                DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
             );
         }
 
@@ -2325,7 +2375,7 @@ final class FunctionCallReturnTypeFetcher
             $first_type = $list->properties[0] ?? null;
             $separator_type = $statements_analyzer->node_data->getType($args[0]->value);
 
-            $starts = $first_type && $first_type->allStringLiterals()
+            $starts = $first_type && $first_type->allStringLiterals() && !$first_type->isFromTypeVariable()
                 ? ConcatAnalyzer::concatLiterals(
                     ConcatAnalyzer::getLiteralValues($first_type),
                     ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $args[0]->value),
@@ -2335,7 +2385,10 @@ final class FunctionCallReturnTypeFetcher
             $other_keys = "'" . implode("'|'", range(1, $count - 1)) . "'";
             $flows['arrayvalue-fetch-' . $other_keys] = TaintShadows::restoredBy(
                 $starts ?? [],
-                $count === 2 && $separator_type && $separator_type->allStringLiterals(),
+                $count === 2
+                    && $separator_type
+                    && $separator_type->allStringLiterals()
+                    && !$separator_type->isFromTypeVariable(),
             );
         }
 
@@ -2477,6 +2530,8 @@ final class FunctionCallReturnTypeFetcher
      * @param array<int, PhpParser\Node\Arg> $args
      * @param int $input_taints the taints of user input (see Codebase::getInputTaints())
      * @param array<int, int> $arg_removed_taints the taints removed from the flows of some of $args only, by index
+     * @param array<int, int> $arg_position_removed_taints the taints the place of some of $args in the string returned
+     *   removes from them, by index (see TaintShadows)
      * @param int $position_removed_taints the taints the place of the values in the string returned removes from all
      *   of them (see TaintShadows)
      * @param array<int, int> $arg_restored_taints the taints the flows of some of $args get back of their shadows, by
@@ -2497,8 +2552,10 @@ final class FunctionCallReturnTypeFetcher
         int $added_taints = 0,
         array $arg_removed_taints = [],
         int $position_removed_taints = 0,
+        array $arg_position_removed_taints = [],
         array $arg_restored_taints = [],
         array $element_flows = [],
+        ?string $call_path_type = null,
     ): void {
         foreach ($function_storage->return_source_params as $i => $path_type) {
             $arg_indices = self::callableArgIndices($function_storage->params, $args, $i);
@@ -2548,14 +2605,14 @@ final class FunctionCallReturnTypeFetcher
                     $function_id,
                     $i,
                     $arg_index,
-                    $path_type,
+                    $call_path_type ?? $path_type,
                     $specialization_location,
                     $function_call_node,
                     $input_taints,
                     $removed_taints,
                     $added_taints,
                     $arg_removed_taints[$arg_index] ?? 0,
-                    $position_removed_taints,
+                    $position_removed_taints | ($arg_position_removed_taints[$arg_index] ?? 0),
                     $arg_restored_taints[$arg_index] ?? self::getRestoredTaints($function_id, $args),
                 );
             }
@@ -2579,6 +2636,7 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $function_call_node,
         int $input_taints,
         int $removed_taints,
+        ?string $call_path_type = null,
     ): void {
         foreach ($function_storage->return_source_params as $i => $path_type) {
             if (in_array($i, $given_params, true)) {
@@ -2588,7 +2646,7 @@ final class FunctionCallReturnTypeFetcher
                     $function_id,
                     $i,
                     $i,
-                    $path_type,
+                    $call_path_type ?? $path_type,
                     $specialization_location,
                     $function_call_node,
                     $input_taints,

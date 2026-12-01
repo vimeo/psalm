@@ -73,6 +73,13 @@ use function unpack;
 use const SORT_STRING;
 
 /**
+ * @psalm-type CallSpecializedOverride = array{
+ *     cased_body_method_id: string,
+ *     body_method_id: string,
+ *     storage: MethodStorage,
+ *     offsets: list<int>,
+ *     variadic_offset: ?int,
+ * }
  * @internal
  */
 final class TaintFlowGraph extends DataFlowGraph
@@ -229,6 +236,18 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $empty_dispatches = [];
+
+    /**
+     * The overrides specialized by call that the virtual calls of a method dispatch to through nodes of each call's
+     * own, by the id of the node the calls dispatch to the other overrides through (see
+     * MethodCallReturnTypeFetcher::getReturnDispatchNode()): the ids of the body of each (see
+     * FunctionLikeAnalyzer::getBodyMethodId()), its storage, and for an argument the offsets of the parameters taking
+     * it, with the offset of the variadic parameter of the override taking the arguments after its first. Found once,
+     * only used while analysing, so never serialized nor merged by addGraph().
+     *
+     * @var array<string, list<CallSpecializedOverride>>
+     */
+    private array $call_specialized_dispatches = [];
 
     /**
      * Call sites specialized speculatively, before knowing whether the callee is pure:
@@ -825,6 +844,30 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records the overrides specialized by call that the virtual calls dispatching through $node go to with nodes of
+     * their own (see $call_specialized_dispatches)
+     *
+     * @param list<CallSpecializedOverride> $overrides
+     * @psalm-external-mutation-free
+     */
+    public function addCallSpecializedDispatch(DataFlowNode $node, array $overrides): void
+    {
+        $this->call_specialized_dispatches[$node->id] = $overrides;
+    }
+
+    /**
+     * The overrides specialized by call that the virtual calls dispatching through $node go to with nodes of their own,
+     * or null if they weren't looked for yet (see $call_specialized_dispatches)
+     *
+     * @return list<CallSpecializedOverride>|null
+     * @psalm-mutation-free
+     */
+    public function getCallSpecializedDispatch(DataFlowNode $node): ?array
+    {
+        return $this->call_specialized_dispatches[$node->id] ?? null;
+    }
+
+    /**
      * Forgets what the analysis recorded of the start of the string assigned to the variable whose node $node is
      *
      * @psalm-external-mutation-free
@@ -865,13 +908,44 @@ final class TaintFlowGraph extends DataFlowGraph
      * FunctionLikeParameter::$value_sinks): the parameter's node flows into the sink through a fetch of any
      * value, so what the array holds only as a key doesn't reach it.
      */
-    public function addArgumentValuesSink(DataFlowNode $param_node, int $taints): void
-    {
+    public function addArgumentValuesSink(
+        DataFlowNode $param_node,
+        int $taints,
+        int $added_taints = 0,
+        int $removed_taints = 0,
+    ): void {
         $sink = DataFlowNode::getForArgumentValues($param_node, $taints);
         $this->addNode($param_node);
         $this->addNode($sink);
         $this->addSink($sink);
-        $this->addPath($param_node, $sink, 'arrayvalue-fetch');
+        $this->addPath($param_node, $sink, 'arrayvalue-fetch', $added_taints, $removed_taints);
+    }
+
+    /**
+     * Makes the values under the literal keys of $key_sinks of the array given to a parameter sinks of their taints
+     * (see FunctionLikeParameter::$key_sinks): the parameter's node flows into each sink through a fetch of its key,
+     * which a value assigned under another known key doesn't take, while one under a key not known does.
+     *
+     * @param array<array-key, int> $key_sinks
+     */
+    public function addArgumentKeySinks(
+        DataFlowNode $param_node,
+        array $key_sinks,
+        int $added_taints = 0,
+        int $removed_taints = 0,
+    ): void {
+        if ($key_sinks === []) {
+            return;
+        }
+
+        $this->addNode($param_node);
+
+        foreach ($key_sinks as $key => $taints) {
+            $sink = DataFlowNode::getForArgumentKey($param_node, (string) $key, $taints);
+            $this->addNode($sink);
+            $this->addSink($sink);
+            $this->addPath($param_node, $sink, "arrayvalue-fetch-'" . $key . "'", $added_taints, $removed_taints);
+        }
     }
 
     /**
@@ -889,7 +963,14 @@ final class TaintFlowGraph extends DataFlowGraph
     public function __serialize(): array
     {
         $data = get_object_vars($this);
-        unset($data['table'], $data['nodes'], $data['sources'], $data['sinks'], $data['forward_edges']);
+        unset(
+            $data['table'],
+            $data['nodes'],
+            $data['sources'],
+            $data['sinks'],
+            $data['forward_edges'],
+            $data['call_specialized_dispatches'],
+        );
 
         $ids = [];
         $node_rows = [];
@@ -1639,12 +1720,13 @@ final class TaintFlowGraph extends DataFlowGraph
         } elseif ($predecessor->code_location !== null) {
             $issue_location = $predecessor->code_location;
 
-            // the values of an argument (see addArgumentValuesSink()) are reported like a sink on the argument
-            // itself: where the argument comes from, when its parameter is declared where issues aren't
-            // reported (a stub)
+            // the values of an argument (see addArgumentValuesSink() and addArgumentKeySinks()) are reported like a
+            // sink on the argument itself: where the argument comes from, when its parameter is declared where
+            // issues aren't reported (a stub)
             $argument_location = $predecessor->taintSource?->code_location;
+            $argument_id = $predecessor->unspecialized_id ?? $predecessor->id;
             if ($argument_location !== null
-                && $sink->id === ($predecessor->unspecialized_id ?? $predecessor->id) . '[*]'
+                && ($sink->id === $argument_id . '[*]' || str_starts_with($sink->id, $argument_id . "['"))
                 && !$config->reportIssueInFile('TaintedInput', $issue_location->file_path)
             ) {
                 $issue_location = $argument_location;

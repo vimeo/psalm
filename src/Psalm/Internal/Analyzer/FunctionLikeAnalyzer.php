@@ -32,6 +32,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
@@ -99,6 +100,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_combine;
 use function array_diff_key;
 use function array_filter;
@@ -3035,10 +3037,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     ): void {
         $storage = $this->getFunctionLikeStorage($statements_analyzer);
 
-        foreach ($storage->params as $param) {
+        foreach ($storage->params as $i => $param) {
             if ($param->by_ref && isset($context->vars_in_scope['$' . $param->name]) && !$param->is_variadic) {
                 $actual_type = $context->vars_in_scope['$' . $param->name];
-                $param_out_type = $param->out_type ?: $param->type;
+                $param_out_type = $param->out_type
+                    ?? $this->getInheritedTypeWithMethodTemplates($context, $codebase, $storage, $i)
+                    ?? $param->type;
 
                 if ($param_out_type && !$actual_type->hasMixed() && $param->location) {
                     // as the parameter's own type, e.g. with the class constants of an int-mask resolved
@@ -3075,6 +3079,66 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The type that a parameter of a method with its own docblock inherits, if it names a template of a method: what a
+     * call of an overridden method gives is of the type that the argument binds the template to
+     */
+    private function getInheritedTypeWithMethodTemplates(
+        Context $context,
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        int $i,
+    ): ?Union {
+        if (!$this instanceof MethodAnalyzer
+            || !$storage instanceof MethodStorage
+            || (!$storage->has_docblock_param_types && !$storage->has_docblock_return_type)
+            || $storage->params[$i]->has_docblock_type
+        ) {
+            return null;
+        }
+
+        $method_id = $this->getMethodId($context->self);
+        $inherited_type = $codebase->methods->getMethodParams($method_id, $this)[$i]->type;
+
+        if ($inherited_type === null
+            || !array_any(
+                $inherited_type->getTemplateTypes(),
+                static fn(TTemplateParam $template): bool => str_starts_with($template->defining_class, 'fn-'),
+            )
+        ) {
+            return null;
+        }
+
+        // the overridden method may leave another type in it
+        foreach ($codebase->methods->getOverriddenMethodIds($method_id) as $overridden_method_id) {
+            $overridden_out_type = $codebase->methods->hasStorage($overridden_method_id)
+                ? $codebase->methods->getStorage($overridden_method_id)->params[$i]->out_type ?? null
+                : null;
+
+            if ($overridden_out_type === null) {
+                continue;
+            }
+
+            // named by the templates of the overridden method, which the inherited type names no more
+            if ($storage->template_types !== null) {
+                return null;
+            }
+
+            $inherited_type = Type::combineUnionTypes(
+                $inherited_type,
+                Methods::localizeType(
+                    $codebase,
+                    $overridden_out_type,
+                    $method_id->fq_class_name,
+                    $codebase->classlike_storage_provider->get($overridden_method_id->fq_class_name)->name,
+                ),
+                $codebase,
+            );
+        }
+
+        return $inherited_type;
     }
 
     /**

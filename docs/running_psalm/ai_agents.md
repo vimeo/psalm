@@ -184,6 +184,21 @@ ERROR: PossiblyNullReference - src/Greeter.php:8:23 - Cannot call method getName
         return $user->getName();
 ```
 
+If the result is too long for an agent, `psalm_check` returns the counts and the most important issues, security issues
+first. `types: ["InvalidReturnType"]` returns only the issues of these types:
+
+```text
+4800 issues
+By type: MissingReturnType 1200, MissingParamType 1200, …
+By file: src/C0.php 80, src/C1.php 80, …
+
+ERROR: MissingReturnType - src/C0.php:4:19 - Method B\C0::m0 does not have a return type
+…
+
+Showing 230 of 4800: 4570 issues NOT shown. Call psalm_check with `types` or narrower `paths` to see others.
+All the issues, with their taint traces: /tmp/psalm-mcp-4f1c9a2e7b3d5806/check-1.json
+```
+
 Without `paths`, it runs `psalm` on the whole project, which also reports unused code and taint paths between files.
 The server answers other calls while that run lasts, and stops it if the agent cancels the call (except on Windows,
 where it handles one call at a time).

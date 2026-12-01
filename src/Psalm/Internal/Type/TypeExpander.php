@@ -459,7 +459,7 @@ final class TypeExpander
                     $self_class,
                 );
             }
-            if ($parent_class) {
+            if ($parent_class !== null) {
                 $return_type = $return_type->replaceClassLike(
                     'parent',
                     $parent_class,
@@ -1770,7 +1770,7 @@ final class TypeExpander
                 $type_param = $type_param->replaceClassLike('self', $self_class);
             }
 
-            if ($parent_class) {
+            if ($parent_class !== null) {
                 $type_param = $type_param->replaceClassLike('parent', $parent_class);
             }
 

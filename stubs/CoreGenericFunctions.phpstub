@@ -1783,7 +1783,7 @@ function ldap_escape(string $value, string $ignore = "", int $flags = 0) : strin
  * @return mixed
  *
  * A JSON string can hold any character as an escape sequence: the taints escapes of the JSON text removed are given
- * back in a plugin
+ * back (see DecodingCalls)
  *
  * @psalm-flow ($json) -(unserialization)-> return
  */

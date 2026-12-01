@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Mcp;
 
+use Psalm\Internal\CliUtils;
 use Throwable;
 
 use function fgets;
@@ -72,7 +73,14 @@ final class Worker
                 throw new ToolError('Invalid tool call.');
             }
 
-            return [self::TEXT, $this->call($name, $arguments)];
+            /** @var mixed $report_path */
+            $report_path = is_array($call) ? $call['report_path'] ?? null : null;
+
+            if (!is_string($report_path)) {
+                throw new ToolError('Invalid tool call.');
+            }
+
+            return [self::TEXT, $this->call($name, $arguments, CliUtils::chosenByOperator($report_path))];
         } catch (ToolError $e) {
             return [self::ERROR, $e->getMessage()];
         } catch (Throwable $e) {
@@ -87,12 +95,14 @@ final class Worker
     /**
      * @param array<array-key, mixed> $arguments
      */
-    private function call(string $name, array $arguments): string
+    private function call(string $name, array $arguments, string $report_path): string
     {
         return match ($name) {
             'psalm_check' => $this->session->check(
                 Arguments::getPaths($arguments),
                 Arguments::getBool($arguments, 'show_info') ?? false,
+                Arguments::getStrings($arguments, 'types'),
+                $report_path,
             ),
             'psalm_inspect' => $this->session->inspect(
                 Arguments::getString($arguments, 'file') ?? throw new ToolError('`file` is required.'),

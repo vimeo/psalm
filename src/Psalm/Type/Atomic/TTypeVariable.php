@@ -36,6 +36,16 @@ final class TTypeVariable extends Atomic
         parent::__construct($from_docblock);
     }
 
+    /**
+     * @internal
+     * @psalm-pure
+     */
+    #[Override]
+    public function isFromTypeVariable(): bool
+    {
+        return true;
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
