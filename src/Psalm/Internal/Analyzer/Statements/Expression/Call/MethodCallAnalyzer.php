@@ -619,6 +619,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $possible_new_class_types = [];
 
+        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
+
         // each target is analysed from the context the call starts in: the arguments are evaluated once. What a
         // constructor's callees initialize is collected from any target, as the callee is analysed once.
         $several_targets = $call_count > 1 && !$context->collect_initializations;
@@ -633,6 +635,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 }
 
                 $aside = $result->setAsideFoundMethods();
+
+                $union_receiver_assertions?->startReceiver();
 
                 $stmt->name = $method_name;
 
@@ -659,6 +663,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
                 // a receiver without the method (null, false, a missing method) never returns
                 $found_method = $result->existent_method_ids || $result->has_mixed_method_call;
+
+                if ($found_method) {
+                    $union_receiver_assertions?->endReceiver();
+                }
+
                 $correlated_call = $correlated && $method_name instanceof PhpParser\Node\Identifier;
 
                 if ($correlated_call) {
@@ -710,6 +719,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
         if ($targets_vars) {
             $context->vars_in_scope = self::combineTargetVars($targets_vars, $codebase);
         }
+
+        $union_receiver_assertions?->endCall($context, $codebase);
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
             $statements_analyzer->node_data->setIfTrueAssertions(
