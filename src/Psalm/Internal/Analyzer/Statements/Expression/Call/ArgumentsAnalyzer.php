@@ -1745,6 +1745,21 @@ final class ArgumentsAnalyzer
             $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
         }
 
+        if ($function_storage && !$in_call_map && $statements_analyzer->taint_flow_graph) {
+            $body_id = FuncGetArgsTaints::getBodyId($statements_analyzer, $method_id, $function_storage);
+
+            if ($body_id !== null) {
+                FuncGetArgsTaints::taintArguments(
+                    $statements_analyzer,
+                    $body_id,
+                    $function_storage,
+                    $args,
+                    $specialize_taint ? $code_location : null,
+                    $method_id instanceof MethodIdentifier ? $method_id : null,
+                );
+            }
+        }
+
         // the out type of these by-ref params reads templates that later params bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
             if (self::handlePossiblyMatchingByRefParam(
