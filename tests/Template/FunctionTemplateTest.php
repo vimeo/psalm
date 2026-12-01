@@ -3566,7 +3566,7 @@ final class FunctionTemplateTest extends TestCase
 
                     $callable = emptyListWithDefault(...);',
                 'assertions' => [
-                    '$callable===' => 'Closure[impure]():list<mixed>',
+                    '$callable===' => 'Closure[impure]<T = int>():list<T>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
