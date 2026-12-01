@@ -59,6 +59,7 @@ use const JSON_THROW_ON_ERROR;
 final class DiagnosticTest extends AsyncTestCase
 {
     protected Codebase $codebase;
+    private FileReferenceCacheProvider $file_reference_cache;
     /** @psalm-suppress UnusedProperty used only by the parked jestRun helper */
     private int $increment = 0;
 
@@ -76,7 +77,7 @@ final class DiagnosticTest extends AsyncTestCase
             new ParserCacheProvider($config, '', CacheMode::Memory),
             null,
             null,
-            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+            $this->file_reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory),
             new ProjectCacheProvider(),
         );
 
@@ -498,6 +499,30 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([['a.php', null]], $published);
     }
 
+    public function testTheLanguageServerDoesNotPersistTheReferenceCache(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1),
+            $this->didChange('a.php', 2),
+        ], 2);
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertNull($this->file_reference_cache->getCachedFileReferences());
+        $this->assertFalse($this->file_reference_cache->getFileMapCache());
+    }
+
+    public function testASaveReanalyzesTheOpenSubclassesOfTheSavedClass(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function m(): void {} }"),
+            $this->didOpen('b.php', 1, "\nclass B extends A {}\n(new B)->m();"),
+            $this->didSave('a.php', 2, "\nclass A {}"),
+        ], 4, null, $times, issue_types: $issue_types);
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedMethod'], $issue_types['b.php'] ?? null);
+    }
+
     /**
      * @return iterable<string, array{string, array{line: int, character: int}, string}>
      * @psalm-pure
@@ -580,6 +605,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @param list<array<string, mixed>> $notifications the notifications and requests
      * @param-out list<float> $times the hrtime() of each publication, in seconds
      * @param-out array<int, mixed> $responses the result of each request, by id
+     * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -588,9 +614,11 @@ final class DiagnosticTest extends AsyncTestCase
         ?ClientConfiguration $clientConfiguration = null,
         ?array &$times = null,
         ?array &$responses = null,
+        ?array &$issue_types = null,
     ): array {
         $times = [];
         $responses = [];
+        $issue_types = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
             $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;");
@@ -629,7 +657,7 @@ final class DiagnosticTest extends AsyncTestCase
         $all_published = new DeferredFuture;
         $write->on(
             'message',
-            static function (Message $message) use (&$published, &$times, &$responses, $expected, $all_published): void {
+            static function (Message $message) use (&$published, &$times, &$responses, &$issue_types, $expected, $all_published): void {
                 if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
                     /** @psalm-suppress MixedAssignment */
                     $responses[$message->body->id] = $message->body->result;
@@ -640,9 +668,13 @@ final class DiagnosticTest extends AsyncTestCase
                 ) {
                     return;
                 }
-                /** @var object{uri?: string, version?: ?int} $params */
+                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}}>} $params */
                 $params = $message->body->params;
                 $published[] = [basename($params->uri ?? ''), $params->version ?? null];
+                $issue_types[basename($params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): string => $diagnostic->data->type ?? '',
+                    $params->diagnostics ?? [],
+                );
                 $times[] = (float) hrtime(true) / 1e9;
                 if (count($published) === $expected && !$all_published->isComplete()) {
                     $all_published->complete(null);
