@@ -338,6 +338,22 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
+        foreach ($result->magic_call_classes as $magic_call_class) {
+            $result->return_type = MagicCallTaints::taintCall(
+                $statements_analyzer,
+                $stmt,
+                $magic_call_class,
+                '__call',
+                $result->return_type,
+                $class_type->parent_nodes,
+            );
+
+            // the calls of other receiver types may be errors, which end the analysis
+            if ($result->return_type !== null) {
+                $statements_analyzer->node_data->setType($stmt, $result->return_type);
+            }
+        }
+
         if ($result->invalid_method_call_types) {
             $invalid_class_type = $result->invalid_method_call_types[0];
 
