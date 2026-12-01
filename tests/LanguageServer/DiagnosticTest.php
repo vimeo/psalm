@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests\LanguageServer;
 
 use AdvancedJsonRpc\Notification;
+use AdvancedJsonRpc\SuccessResponse;
 use Amp\DeferredFuture;
 use Amp\TimeoutCancellation;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\DiagnosticSeverity;
 use LanguageServerProtocol\MessageType;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -30,15 +32,23 @@ use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\Message as MessageBody;
 use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\TestConfig;
+use Revolt\EventLoop;
 
 use function Amp\delay;
 use function array_map;
+use function basename;
+use function count;
 use function defined;
 use function file_put_contents;
 use function getcwd;
+use function hrtime;
+use function is_int;
 use function json_decode;
 use function json_encode;
+use function ltrim;
 use function rand;
+use function str_repeat;
+use function str_replace;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
@@ -49,6 +59,7 @@ use const JSON_THROW_ON_ERROR;
 final class DiagnosticTest extends AsyncTestCase
 {
     protected Codebase $codebase;
+    private FileReferenceCacheProvider $file_reference_cache;
     /** @psalm-suppress UnusedProperty used only by the parked jestRun helper */
     private int $increment = 0;
 
@@ -66,7 +77,7 @@ final class DiagnosticTest extends AsyncTestCase
             new ParserCacheProvider($config, '', CacheMode::Memory),
             null,
             null,
-            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+            $this->file_reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory),
             new ProjectCacheProvider(),
         );
 
@@ -398,6 +409,374 @@ final class DiagnosticTest extends AsyncTestCase
         delay(0.1);
 
         $this->assertSame([], $errors);
+    }
+
+    public function testTheChangesOfTwoFilesWithinTheDebounceAreBothAnalyzed(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didChange('a.php', 2),
+            $this->didChange('b.php', 5),
+        ], 2);
+
+        $this->assertSame([['a.php', 2], ['b.php', 5]], $published);
+    }
+
+    public function testOpeningAFileKeepsThePendingChangeOfAnother(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didChange('a.php', 4),
+            $this->didOpen('b.php', 1),
+        ], 2);
+
+        $this->assertSame([['b.php', 1], ['a.php', 4]], $published);
+    }
+
+    public function testABurstOfChangesIsAnalyzedOnceAtTheLatestVersion(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didChange('a.php', 1),
+            $this->didChange('a.php', 2),
+            $this->didChange('a.php', 3),
+        ], 1);
+
+        $this->assertSame([['a.php', 3]], $published);
+    }
+
+    public function testAnOpenDoesNotDelayThePendingChangeOfAnother(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 100;
+        $clientConfiguration->onOpenDebounceMs = 2000;
+
+        $published = $this->publishedDiagnostics([
+            $this->didChange('a.php', 2),
+            $this->didOpen('b.php', 1),
+        ], 2, $clientConfiguration, $times);
+
+        $this->assertSame([['a.php', 2], ['b.php', 1]], $published);
+        $this->assertGreaterThan(1.0, $times[1] - $times[0]);
+    }
+
+    public function testAChangeDoesNotDelayThePendingOpenOfAnother(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+        $clientConfiguration->onOpenDebounceMs = 100;
+
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1),
+            $this->didChange('a.php', 2),
+        ], 2, $clientConfiguration, $times);
+
+        $this->assertSame([['b.php', 1], ['a.php', 2]], $published);
+        $this->assertGreaterThan(1.0, $times[1] - $times[0]);
+    }
+
+    public function testAFileClosedBeforeItsDebouncedAnalysisGetsNoDiagnostics(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1),
+            $this->didChange('a.php', 2),
+            $this->didClose('a.php'),
+        ], 2);
+
+        // the didClose notification clears the diagnostics, without a version
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+    }
+
+    public function testASaveAfterAChangeOverTheLineLimitPublishesNoVersion(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 100;
+        $clientConfiguration->onchangeLineLimit = 5;
+
+        $published = $this->publishedDiagnostics([
+            $this->didChange('a.php', 2),
+            $this->didChange('a.php', 3, str_repeat("\n", 10)),
+            $this->didSave('a.php', 3, str_repeat("\n", 10)),
+        ], 1, $clientConfiguration);
+
+        $this->assertSame([['a.php', null]], $published);
+    }
+
+    public function testTheLanguageServerDoesNotPersistTheReferenceCache(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1),
+            $this->didChange('a.php', 2),
+        ], 2);
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertNull($this->file_reference_cache->getCachedFileReferences());
+        $this->assertFalse($this->file_reference_cache->getFileMapCache());
+    }
+
+    public function testASaveReanalyzesTheOpenSubclassesOfTheSavedClass(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function m(): void {} }"),
+            $this->didOpen('b.php', 1, "\nclass B extends A {}\n(new B)->m();"),
+            $this->didSave('a.php', 2, "\nclass A {}"),
+        ], 4, null, $times, issue_types: $issue_types);
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedMethod'], $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, array{line: int, character: int}, string}>
+     * @psalm-pure
+     */
+    public static function providerRequestsAboutAPendingChange(): iterable
+    {
+        $call = ['line' => 6, 'character' => 1];
+        yield 'definition' => ['textDocument/definition', $call, '"start":{"line":5,"character":9}'];
+        yield 'hover' => ['textDocument/hover', $call, '"start":{"line":6,"character":0}'];
+        yield 'completion' => ['textDocument/completion', ['line' => 9, 'character' => 4], '"label":"bar"'];
+        $argument = ['line' => 6, 'character' => 4];
+        yield 'signatureHelp' => ['textDocument/signatureHelp', $argument, '"label":"foo(int $x)"'];
+    }
+
+    /**
+     * @param array{line: int, character: int} $position
+     */
+    #[DataProvider('providerRequestsAboutAPendingChange')]
+    public function testARequestReadsTheAnalysisOfThePendingChange(
+        string $method,
+        array $position,
+        string $expected,
+    ): void {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+
+        // the change moves the code down by three lines and adds the completion target
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nfunction foo(int \$x): void {}\nfoo(1);"),
+            $this->didChange(
+                'a.php',
+                2,
+                "\n\n\n\nfunction foo(int \$x): void {}\nfoo(1);"
+                . "\nclass A { public function bar(): void {} }\n\$a = new A;\n\$a->",
+            ),
+            $this->request(1, $method, 'a.php', $position),
+        ], 2, $clientConfiguration, $times, $responses);
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertStringContainsString($expected, json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+    }
+
+    public function testARequestLeavesTheDeadlinesOfTheOtherPendingFiles(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+
+        $published = $this->publishedDiagnostics([
+            $this->didChange('b.php', 5),
+            $this->didChange('a.php', 2, "\nfunction foo(): void {}\nfoo();"),
+            $this->request(1, 'textDocument/definition', 'a.php', ['line' => 3, 'character' => 1]),
+        ], 2, $clientConfiguration, $times);
+
+        $this->assertSame([['a.php', 2], ['b.php', 5]], $published);
+        $this->assertGreaterThan(1.0, $times[1] - $times[0]);
+    }
+
+    public function testARequestAnalyzesAFileWhoseOpenIsPending(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onOpenDebounceMs = 2000;
+
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nfunction foo(): void {}\nfoo();"),
+            $this->request(1, 'textDocument/definition', 'a.php', ['line' => 3, 'character' => 1]),
+        ], 1, $clientConfiguration, $times, $responses);
+
+        $this->assertSame([['a.php', 1]], $published);
+        $this->assertStringContainsString(
+            '"start":{"line":2,"character":9}',
+            json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR),
+        );
+    }
+
+    /**
+     * Sends the notifications about src/a.php and src/b.php after the initialize request, by default with a 100 ms
+     * debounce of changes and none of opens. Waits for the expected number of publishDiagnostics notifications, and
+     * 0.5 s longer for unexpected ones, and returns the file and version of each, in order.
+     *
+     * @param list<array<string, mixed>> $notifications the notifications and requests
+     * @param-out list<float> $times the hrtime() of each publication, in seconds
+     * @param-out array<int, mixed> $responses the result of each request, by id
+     * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
+     * @return list<array{string, ?int}>
+     */
+    private function publishedDiagnostics(
+        array $notifications,
+        int $expected,
+        ?ClientConfiguration $clientConfiguration = null,
+        ?array &$times = null,
+        ?array &$responses = null,
+        ?array &$issue_types = null,
+    ): array {
+        $times = [];
+        $responses = [];
+        $issue_types = [];
+        $this->codebase->config->throw_exception = false;
+        foreach (['a.php', 'b.php'] as $file_name) {
+            $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;");
+        }
+
+        if ($clientConfiguration === null) {
+            $clientConfiguration = new ClientConfiguration();
+            $clientConfiguration->onChangeDebounceMs = 100;
+        }
+        $clientConfiguration->provideDiagnostics = true;
+        $clientConfiguration->provideDefinition = true;
+        $clientConfiguration->provideHover = true;
+        $clientConfiguration->provideCompletion = true;
+        $clientConfiguration->provideSignatureHelp = true;
+        $clientConfiguration->logLevel = MessageType::ERROR;
+
+        $read = new MockProtocolStream();
+        $write = new MockProtocolStream();
+
+        $read->write(new Message(MessageBody::parseArray($this->generateInitializeRequest())));
+        foreach ($notifications as $notification) {
+            $read->write(new Message(MessageBody::parseArray($notification)));
+        }
+
+        new LanguageServer(
+            $read,
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+
+        $published = [];
+        $all_published = new DeferredFuture;
+        $write->on(
+            'message',
+            static function (Message $message) use (&$published, &$times, &$responses, &$issue_types, $expected, $all_published): void {
+                if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
+                    /** @psalm-suppress MixedAssignment */
+                    $responses[$message->body->id] = $message->body->result;
+                    return;
+                }
+                if (!$message->body instanceof Notification
+                    || $message->body->method !== 'textDocument/publishDiagnostics'
+                ) {
+                    return;
+                }
+                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}}>} $params */
+                $params = $message->body->params;
+                $published[] = [basename($params->uri ?? ''), $params->version ?? null];
+                $issue_types[basename($params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): string => $diagnostic->data->type ?? '',
+                    $params->diagnostics ?? [],
+                );
+                $times[] = (float) hrtime(true) / 1e9;
+                if (count($published) === $expected && !$all_published->isComplete()) {
+                    $all_published->complete(null);
+                }
+            },
+        );
+
+        // a referenced timer, so that missing publications fail the assertion instead of ending the event loop
+        $timeout = EventLoop::delay(30, static fn() => $all_published->complete(null));
+        $all_published->getFuture()->await();
+        EventLoop::cancel($timeout);
+        delay(0.5);
+
+        return $published;
+    }
+
+    private static function filePath(string $file_name): string
+    {
+        return (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . $file_name;
+    }
+
+    private static function fileUri(string $file_name): string
+    {
+        return 'file:///' . ltrim(str_replace('\\', '/', self::filePath($file_name)), '/');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function didChange(string $file_name, int $version, string $text = ''): array
+    {
+        return [
+            'method' => 'textDocument/didChange',
+            'params' => [
+                'textDocument' => [
+                    'uri' => self::fileUri($file_name),
+                    'version' => $version,
+                ],
+                'contentChanges' => [['range' => null, 'rangeLength' => null, 'text' => "<?php\necho $version;$text"]],
+            ],
+        ];
+    }
+
+    /**
+     * @param array{line: int, character: int} $position
+     * @return array<string, mixed>
+     */
+    private function request(int $id, string $method, string $file_name, array $position): array
+    {
+        return [
+            'id' => $id,
+            'method' => $method,
+            'params' => [
+                'textDocument' => ['uri' => self::fileUri($file_name)],
+                'position' => $position,
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function didOpen(string $file_name, int $version, string $text = ''): array
+    {
+        return [
+            'method' => 'textDocument/didOpen',
+            'params' => [
+                'textDocument' => [
+                    'uri' => self::fileUri($file_name),
+                    'languageId' => 'php',
+                    'version' => $version,
+                    'text' => "<?php\necho $version;$text",
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function didSave(string $file_name, int $version, string $text): array
+    {
+        return [
+            'method' => 'textDocument/didSave',
+            'params' => [
+                'textDocument' => ['uri' => self::fileUri($file_name)],
+                'text' => "<?php\necho $version;$text",
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function didClose(string $file_name): array
+    {
+        return [
+            'method' => 'textDocument/didClose',
+            'params' => [
+                'textDocument' => ['uri' => self::fileUri($file_name)],
+            ],
+        ];
     }
 
     /**

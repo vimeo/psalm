@@ -121,6 +121,40 @@ abstract class Atomic implements TypeNode, Stringable
     public ?string $text = null;
 
     /**
+     * Whether the type is only what is known to have reached a type variable of a constructed object (see
+     * TTypeVariable), or comes from such a type: what else its constraint allows may reach it where that can't be seen,
+     * such as in a function the object is passed to
+     *
+     * @internal
+     */
+    public bool $from_type_variable = false;
+
+    /**
+     * Whether the value may be something else than the type says
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isFromTypeVariable(): bool
+    {
+        return $this->from_type_variable;
+    }
+
+    /**
+     * @internal
+     * @return static
+     */
+    public function setFromTypeVariable(bool $from_type_variable): self
+    {
+        if ($from_type_variable === $this->from_type_variable) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_type_variable = $from_type_variable;
+        return $cloned;
+    }
+
+    /**
      * @return static
      */
     public function setFromDocblock(bool $from_docblock): self
