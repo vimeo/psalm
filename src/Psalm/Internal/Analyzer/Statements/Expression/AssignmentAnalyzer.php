@@ -40,6 +40,7 @@ use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
@@ -1091,6 +1092,39 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * Collects the ids of the variables written by a (possibly nested) destructuring target.
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    public static function getDestructuredVarIds(PhpParser\Node $target): array
+    {
+        $var_ids = [];
+
+        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
+            return $var_ids;
+        }
+
+        $stack = [$target];
+
+        while ($list = array_pop($stack)) {
+            foreach ($list->items as $item) {
+                $value = $item?->value;
+
+                if ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
+                    $var_ids['$' . $value->name] = true;
+                } elseif ($value instanceof PhpParser\Node\Expr\List_
+                    || $value instanceof PhpParser\Node\Expr\Array_
+                ) {
+                    $stack[] = $value;
+                }
+            }
+        }
+
+        return $var_ids;
+    }
+
+    /**
      * @param list<VarDocblockComment> $var_comments
      */
     private static function analyzeDocComment(
@@ -1278,6 +1312,10 @@ final class AssignmentAnalyzer
                 && !$var_comment->from_phpstan
                 && (!$not_ignored_docblock_var_ids || isset($not_ignored_docblock_var_ids[$var_comment->var_id]))
                 && isset($context->vars_in_scope[$var_comment->var_id])
+                // a destructuring assignment overwrites its targets, so the @var narrows the earlier type
+                && !isset(self::getDestructuredVarIds($stmt)[$var_comment->var_id])
+                // a possibly undefined variable is defined by the annotation
+                && !$context->vars_in_scope[$var_comment->var_id]->possibly_undefined
                 && $context->vars_in_scope[$var_comment->var_id]->getId() === $var_comment_type->getId()
                 && !$var_comment_type->isMixed()
             ) {
@@ -2251,6 +2289,21 @@ final class AssignmentAnalyzer
             return;
         }
 
+        if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
+            && !$stmt->name instanceof PhpParser\Node\Identifier
+            && ($object_type = $statements_analyzer->node_data->getType($stmt->var)) !== null
+        ) {
+            DynamicPropertyTaints::taintAssignment(
+                $statements_analyzer,
+                $stmt,
+                $stmt->name,
+                $object_type,
+                null,
+                $by_ref_out_type,
+                $context,
+            );
+        }
+
         $var_id = ExpressionIdentifier::getVarId(
             $stmt,
             $statements_analyzer->getFQCLN(),
@@ -2771,7 +2824,7 @@ final class AssignmentAnalyzer
             return;
         }
 
-        if ($array_type->hasMixed()) {
+        if ($array_type->hasMixed() || $array_type->isFromTypeVariable()) {
             $var_type = $var_type->addParentNodes(self::taintDestructuredItem(
                 $statements_analyzer,
                 $array,
@@ -3368,6 +3421,20 @@ final class AssignmentAnalyzer
             if ($assigned_var_id !== null) {
                 $context->remove($assigned_var_id);
                 $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
+            }
+
+            if (!$assign_var->name instanceof PhpParser\Node\Identifier
+                && ($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))
+            ) {
+                DynamicPropertyTaints::taintAssignment(
+                    $statements_analyzer,
+                    $assign_var,
+                    $assign_var->name,
+                    $assign_var_type,
+                    $assign_value,
+                    $assign_value_type,
+                    $context,
+                );
             }
 
             if (($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))

@@ -23,11 +23,13 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
@@ -1030,13 +1032,17 @@ final class ArgumentsAnalyzer
                 $param_storage->type_inferred = true;
             }
 
-            // a call with only the callback is reported as too few arguments
-            if (($method_id === 'array_map' || in_array($method_id, self::ARRAY_FILTERLIKE, true))
-                && isset($args[1 - $argument_offset])
+            // array_map() gives each parameter of its callback the elements of the array after it in the call
+            $element_array = $method_id === 'array_map'
+                ? $args[1 + $closure_param_offset] ?? null
+                : $args[1 - $argument_offset] ?? null;
+
+            if ($element_array !== null
+                && ($method_id === 'array_map' || in_array($method_id, self::ARRAY_FILTERLIKE, true))
             ) {
                 self::taintClosureParamWithArrayElements(
                     $statements_analyzer,
-                    $args[1 - $argument_offset]->value,
+                    $element_array->value,
                     $param_storage,
                     $method_id === 'array_map'
                         ? ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args)
@@ -1744,6 +1750,21 @@ final class ArgumentsAnalyzer
             $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
         }
 
+        if ($function_storage && !$in_call_map && $statements_analyzer->taint_flow_graph) {
+            $body_id = FuncGetArgsTaints::getBodyId($statements_analyzer, $method_id, $function_storage);
+
+            if ($body_id !== null) {
+                FuncGetArgsTaints::taintArguments(
+                    $statements_analyzer,
+                    $body_id,
+                    $function_storage,
+                    $args,
+                    $specialize_taint ? $code_location : null,
+                    $method_id instanceof MethodIdentifier ? $method_id : null,
+                );
+            }
+        }
+
         // the out type of these by-ref params reads templates that later params bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
             if (self::handlePossiblyMatchingByRefParam(
@@ -1808,7 +1829,9 @@ final class ArgumentsAnalyzer
                         $function_param->sinks,
                     );
 
-                    if ($sinks || $function_param->value_sinks) {
+                    // the sinks of the values of an array parameter are on each call's own argument (see
+                    // ArgumentAnalyzer::addArgumentArraySinks())
+                    if ($sinks) {
                         if (!$function_storage) {
                             // Mirror the value-node keying in ArgumentAnalyzer::processTaintedness:
                             // when the caller has no storage, resolve it from the cased method id so
@@ -1863,16 +1886,7 @@ final class ArgumentsAnalyzer
                             );
                         }
 
-                        if ($sinks) {
-                            $statements_analyzer->taint_flow_graph->addSink($sink);
-                        }
-
-                        if ($function_param->value_sinks) {
-                            $statements_analyzer->taint_flow_graph->addArgumentValuesSink(
-                                $sink,
-                                $function_param->value_sinks,
-                            );
-                        }
+                        $statements_analyzer->taint_flow_graph->addSink($sink);
                     }
                 }
             }
@@ -2312,45 +2326,17 @@ final class ArgumentsAnalyzer
                 && $function_param !== null
                 && ($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
             ) {
-                $by_ref_flow_inputs = self::getByRefFlowInputs($method_id, $function_param, $function_params);
-                foreach ($by_ref_flow_inputs as $input_name => $path_type) {
-                    // what the callables given to the parameter leave in their by-reference parameters
-                    $from_callable_refs = str_ends_with($input_name, '(&)');
-                    $input_arg = self::getArgForParam(
-                        $args,
-                        $function_params,
-                        $from_callable_refs ? substr($input_name, 0, -3) : $input_name,
-                    );
-                    $input_type = $input_arg ? $statements_analyzer->node_data->getType($input_arg->value) : null;
-
-                    if ($from_callable_refs && $input_type) {
-                        $input_type = Type::getMixed()->setParentNodes(
-                            FunctionCallReturnTypeFetcher::getCallableByRefOutNodes($statements_analyzer, $input_type),
-                        );
-                    }
-
-                    if (!$input_type || !$input_type->parent_nodes) {
-                        continue;
-                    }
-
-                    if ($path_type === null) {
-                        $by_ref_out_type = $by_ref_out_type->addParentNodes($input_type->parent_nodes);
-
-                        continue;
-                    }
-
-                    $flow_node = DataFlowNode::getForAssignment(
-                        $method_id . '($' . $function_param->name . ')',
-                        $call_location,
-                    );
-                    $graph->addNode($flow_node);
-
-                    foreach ($input_type->parent_nodes as $parent_node) {
-                        $graph->addPath($parent_node, $flow_node, $path_type);
-                    }
-
-                    $by_ref_out_type = $by_ref_out_type->addParentNodes([$flow_node->id => $flow_node]);
-                }
+                $by_ref_out_type = self::addByRefFlows(
+                    $statements_analyzer,
+                    $graph,
+                    $arg,
+                    $args,
+                    $method_id,
+                    $function_param,
+                    $function_params,
+                    $call_location,
+                    $by_ref_out_type,
+                );
             }
 
             // a builtin reading from outside the program into this parameter (socket_recv(), ...)
@@ -2419,7 +2405,8 @@ final class ArgumentsAnalyzer
 
         $analysed_inputs = [];
         foreach ($inputs as $input_key => $input_value) {
-            [$input_name, $path_type] = is_int($input_key) ? [$input_value, null] : [$input_key, $input_value];
+            [$input_name, $path_type] = is_int($input_key) ? [$input_value, 'arg'] : [$input_key, $input_value];
+            $path_type = DecodingCalls::getDeclaredPathType($function_id, $path_type);
             // `callback(&)`: what the callables given to the parameter leave in their by-reference parameters
             $suffix = str_ends_with($input_name, '(&)') ? '(&)' : '';
             $input_name = InternalCallMapHandler::getAnalysedParamName(
@@ -2428,7 +2415,7 @@ final class ArgumentsAnalyzer
                 $function_params,
             );
             if ($input_name !== null) {
-                $analysed_inputs[$input_name . $suffix] = $path_type;
+                $analysed_inputs[$input_name . $suffix] = $path_type === 'arg' ? null : $path_type;
             }
         }
 
@@ -2521,6 +2508,115 @@ final class ArgumentsAnalyzer
 
         return $storage->location !== null
             && $codebase->config->isInProjectDirs($storage->location->file_path);
+    }
+
+    /**
+     * The type $by_ref_out_type a call of the builtin $method_id leaves in the argument $arg of its by-reference
+     * parameter $function_param, with what flows there from its other arguments (see
+     * dictionaries/InternalTaintByRefFlowMap.php)
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     */
+    private static function addByRefFlows(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Arg $arg,
+        array $args,
+        string $method_id,
+        FunctionLikeParameter $function_param,
+        array $function_params,
+        CodeLocation $call_location,
+        Union $by_ref_out_type,
+    ): Union {
+        $by_ref_flow_inputs = self::getByRefFlowInputs($method_id, $function_param, $function_params);
+        foreach ($by_ref_flow_inputs as $input_name => $path_type) {
+            // what the callables given to the parameter leave in their by-reference parameters
+            $from_callable_refs = str_ends_with($input_name, '(&)');
+            $input_arg = self::getArgForParam(
+                $args,
+                $function_params,
+                $from_callable_refs ? substr($input_name, 0, -3) : $input_name,
+            );
+            $input_type = $input_arg ? $statements_analyzer->node_data->getType($input_arg->value) : null;
+
+            if ($from_callable_refs && $input_type) {
+                $by_ref_out_type = $by_ref_out_type->addParentNodes(
+                    self::getNodesChangedByCallables(
+                        $statements_analyzer,
+                        $graph,
+                        $arg->value,
+                        $method_id . '(&$' . $function_param->name . ')',
+                        $call_location,
+                    ),
+                );
+                $input_type = Type::getMixed()->setParentNodes(
+                    FunctionCallReturnTypeFetcher::getCallableByRefOutNodes($statements_analyzer, $input_type),
+                );
+            }
+
+            if (!$input_type || !$input_type->parent_nodes) {
+                continue;
+            }
+
+            if ($path_type === null && $from_callable_refs) {
+                $by_ref_out_type = $by_ref_out_type->addParentNodes($input_type->parent_nodes);
+
+                continue;
+            }
+
+            $flow_node = DataFlowNode::getForAssignment(
+                $method_id . '($' . $function_param->name . ')',
+                $call_location,
+            );
+            $graph->addNode($flow_node);
+
+            // the parts of a string (preg_match(), sscanf(), ...): a value after a URL start can be one alone
+            foreach ($input_type->parent_nodes as $parent_node) {
+                $graph->addPath(
+                    $parent_node,
+                    $flow_node,
+                    $path_type ?? '=',
+                    0,
+                    0,
+                    0,
+                    $from_callable_refs ? 0 : TaintShadows::ALL,
+                );
+            }
+
+            $by_ref_out_type = $by_ref_out_type->addParentNodes([$flow_node->id => $flow_node]);
+        }
+
+        return $by_ref_out_type;
+    }
+
+    /**
+     * What an argument a builtin passes the elements of to callables by reference (array_walk()) still holds after the
+     * call. The callables can cut it: a value after a URL start can be left alone (see TaintShadows).
+     *
+     * @return array<string, DataFlowNode>
+     */
+    private static function getNodesChangedByCallables(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Expr $expr,
+        string $label,
+        CodeLocation $call_location,
+    ): array {
+        $parent_nodes = $statements_analyzer->node_data->getType($expr)->parent_nodes ?? [];
+
+        if ($parent_nodes === []) {
+            return [];
+        }
+
+        $changed_node = DataFlowNode::getForAssignment($label, $call_location);
+        $graph->addNode($changed_node);
+
+        foreach ($parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $changed_node, '=', 0, 0, 0, TaintShadows::ALL);
+        }
+
+        return [$changed_node->id => $changed_node];
     }
 
     /**
@@ -3617,7 +3713,7 @@ final class ArgumentsAnalyzer
 
         $format_type = $statements_analyzer->node_data->getType($format_arg->value);
 
-        if (!$format_type || !$format_type->allStringLiterals()) {
+        if (!$format_type || !$format_type->allStringLiterals() || $format_type->isFromTypeVariable()) {
             return [];
         }
 

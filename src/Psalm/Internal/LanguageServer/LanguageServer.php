@@ -51,6 +51,7 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Revolt\EventLoop;
+use Revolt\EventLoop\Driver\StreamSelectDriver;
 use Throwable;
 
 use function array_column;
@@ -226,6 +227,8 @@ final class LanguageServer extends Dispatcher
 
     /**
      * Start the Server
+     *
+     * @param int<1, max> $scan_threads
      */
     public static function run(
         Config $config,
@@ -233,7 +236,13 @@ final class LanguageServer extends Dispatcher
         string $base_dir,
         PathMapper $path_mapper,
         bool $inMemory = false,
+        int $scan_threads = 1,
     ): void {
+        // the worker pool can't fork while the event loop runs on a driver with a native handle (see Pool)
+        if ($scan_threads > 1 && EventLoop::getDriver()->getHandle() !== null) {
+            EventLoop::setDriver(new StreamSelectDriver());
+        }
+
         $progress = new Progress();
 
         if ($inMemory) {
@@ -278,7 +287,7 @@ final class LanguageServer extends Dispatcher
             null,
             [],
             1,
-            1,
+            $scan_threads,
             $progress,
             $codebase,
         );
@@ -744,6 +753,7 @@ final class LanguageServer extends Dispatcher
             );
 
             $this->logDebug("Reloading Files");
+            // one thread: forking takes longer than analysing the few files that are open
             $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
             $this->emitVersionedIssues($files, $versions);
