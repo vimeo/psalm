@@ -165,8 +165,8 @@ printf '%s\n' "$output" >&2
 each call. When `psalm.xml`, the baseline or a dependency changed, it loads the whole project again. If a
 [language server](language_server.md) of the project runs, such as the one of the Claude Code plugin, `psalm-mcp` uses
 its memory for the tools that only read, except `psalm_references`, `psalm_trace` and checks of the whole project
-(and except on Windows, or with options such as `--config`). The answers are about the files on disk, not about unsaved
-text. Given `src/Greeter.php`:
+(and except on Windows, or with options such as `--config`). The language server answers the editor meanwhile. The
+answers are about the files on disk, not about unsaved text. Given `src/Greeter.php`:
 
 ```php
 <?php

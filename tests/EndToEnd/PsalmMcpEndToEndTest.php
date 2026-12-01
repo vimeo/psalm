@@ -52,6 +52,7 @@ use function stream_select;
 use function stream_set_blocking;
 use function strlen;
 use function strrpos;
+use function strtr;
 use function substr;
 use function sys_get_temp_dir;
 use function time;
@@ -61,6 +62,7 @@ use function uniqid;
 use function unlink;
 use function usleep;
 
+use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_OS_FAMILY;
@@ -733,9 +735,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
     public function testTheCodebaseOfARunningLanguageServerIsUsed(): void
     {
-        if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
-            $this->markTestSkipped('Needs posix');
-        }
+        $this->skipWithoutFork();
 
         $this->initPsalm();
         file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
@@ -754,13 +754,17 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             file_put_contents($file, str_replace("return 'bar';", 'return 1;', $contents));
             $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
             $this->assertStringContainsString('No issues found in 1 file.', $output);
-            $this->readDiagnostics($pipes[1]);
             file_put_contents($file, str_replace("return 'bar';", "return 'baz';", $contents));
             $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
             $this->assertStringContainsString("inferred type ''baz''", $output);
 
-            // the editor gets the diagnostics of its own text
-            $this->assertStringContainsString('"diagnostics":[]', $this->readDiagnostics($pipes[1]));
+            // the editor keeps its own text
+            $this->sendToLanguageServer($pipes[0], ['id' => 2, 'method' => 'textDocument/hover', 'params' => [
+                'textDocument' => ['uri' => 'file://' . (string) realpath($file)],
+                'position' => ['line' => 5, 'character' => 12],
+            ]]);
+            $output = $this->readFromLanguageServer($pipes[1], '"id":2');
+            $this->assertStringNotContainsString('publishDiagnostics', $output);
 
             $output = $this->callTool('psalm_inspect', ['file' => 'src/Greeter.php', 'line' => 8, 'text' => 'getName']);
             $this->assertStringContainsString('type: string', $output);
@@ -803,11 +807,199 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
     }
 
+    /**
+     * A plugin whose analysis of src/Slow.php writes the id of its process to started.txt and lasts until go.txt exists
+     */
+    private function writeSlowPlugin(): void
+    {
+        $dir = (string) realpath(self::$tmpDir);
+        // of another data set
+        @unlink($dir . '/started.txt');
+        @unlink($dir . '/go.txt');
+        file_put_contents($dir . '/SlowPlugin.php', strtr(<<<'PHP'
+        <?php
+        use Psalm\Plugin\EventHandler\AfterFileAnalysisInterface;
+        use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
+
+        final class SlowPlugin implements AfterFileAnalysisInterface
+        {
+            public static function afterAnalyzeFile(AfterFileAnalysisEvent $event): void
+            {
+                if (basename($event->getStatementsSource()->getFilePath()) === 'Slow.php') {
+                    file_put_contents('DIR/started.txt', (string) getmypid());
+                    for ($i = 0; $i < 600 && !is_file('DIR/go.txt'); $i++) {
+                        usleep(100_000);
+                        clearstatcache();
+                    }
+                }
+            }
+        }
+        PHP, ['DIR' => $dir]));
+        // a server loads the project again if one of these was written in the second it started
+        touch($dir . '/SlowPlugin.php', time() - 60);
+        file_put_contents($dir . '/src/Slow.php', "<?php\nnamespace Acme\\SampleProject;\nfinal class Slow {}\n");
+        $config = (string) file_get_contents($dir . '/psalm.xml');
+        file_put_contents($dir . '/psalm.xml', str_replace(
+            '</psalm>',
+            '<plugins><plugin filename="SlowPlugin.php" /></plugins></psalm>',
+            $config,
+        ));
+    }
+
+    /**
+     * The process of the analysis that started
+     */
+    private function waitForSlowAnalysis(): int
+    {
+        $started = self::$tmpDir . '/started.txt';
+        $this->waitFor(static fn(): bool => is_file($started) && file_get_contents($started) !== '', 60);
+        $pid = (int) file_get_contents($started);
+        $this->assertGreaterThan(0, $pid);
+
+        return $pid;
+    }
+
+    private function waitForTheEndOf(int $pid): void
+    {
+        $this->waitFor(static fn(): bool => !posix_kill($pid, 0));
+        $this->assertFalse(posix_kill($pid, 0));
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     * @psalm-pure
+     */
+    public static function providerOtherFiles(): iterable
+    {
+        yield 'one file' => [0];
+        // more than the threads, which then analyse them
+        yield 'a directory' => [100];
+    }
+
+    #[DataProvider('providerOtherFiles')]
+    public function testALongCheckDoesNotBlockTheLanguageServer(int $other_files): void
+    {
+        $this->skipWithoutFork();
+        $this->initPsalm();
+        $this->writeSlowPlugin();
+        for ($i = 0; $i < $other_files; $i++) {
+            file_put_contents(
+                self::$tmpDir . "/src/Other$i.php",
+                "<?php\nnamespace Acme\\SampleProject;\nfunction other$i(): int { return 'a'; }\n",
+            );
+        }
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = str_replace("return 'bar';", 'return 12345;', (string) file_get_contents($file));
+        [$language_server, $pipes] = $this->startLanguageServer($file, $contents);
+
+        try {
+            $this->startServer();
+            $this->send(['jsonrpc' => '2.0', 'id' => 99, 'method' => 'tools/call', 'params' => [
+                'name' => 'psalm_check',
+                'arguments' => ['paths' => [$other_files === 0 ? 'src/Slow.php' : 'src']],
+            ]]);
+            $pid = $this->waitForSlowAnalysis();
+
+            // a request and an edit of the open file
+            $this->sendToLanguageServer($pipes[0], ['id' => 2, 'method' => 'textDocument/hover', 'params' => [
+                'textDocument' => ['uri' => 'file://' . (string) realpath($file)],
+                'position' => ['line' => 5, 'character' => 12],
+            ]]);
+            $this->assertStringContainsString('"id":2', $this->readFromLanguageServer($pipes[1], '"id":2'));
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didChange', 'params' => [
+                'textDocument' => ['uri' => 'file://' . (string) realpath($file), 'version' => 2],
+                'contentChanges' => [['text' => str_replace('12345', "'text'", $contents)]],
+            ]]);
+            $this->assertStringContainsString('InvalidReturn', $this->readDiagnostics($pipes[1]));
+            $this->assertTrue(posix_kill($pid, 0));
+
+            file_put_contents(self::$tmpDir . '/go.txt', '');
+            $response = $this->readResponse();
+            $this->assertSame(99, self::at($response, 'id'));
+            $this->assertStringContainsString(
+                $other_files === 0 ? 'No issues found in 1 file.' : 'issues',
+                self::string($response, 'result', 'content', 0, 'text'),
+            );
+            if ($other_files !== 0) {
+                // of the workers
+                $this->assertStringContainsString(
+                    'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'Other9.php:3:',
+                    self::string($response, 'result', 'content', 0, 'text'),
+                );
+            }
+            $this->assertSame(0, $this->countWorkers());
+            $this->waitForTheEndOf($pid);
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerEndsOfACheck(): iterable
+    {
+        yield 'the call is cancelled' => ['cancel'];
+        yield 'the client is killed' => ['client'];
+        yield 'the language server is killed' => ['language server'];
+    }
+
+    #[DataProvider('providerEndsOfACheck')]
+    public function testNoProcessOfACheckInTheLanguageServerIsLeft(string $end): void
+    {
+        $this->skipWithoutFork();
+        $this->initPsalm();
+        $this->writeSlowPlugin();
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = str_replace("return 'bar';", 'return 12345;', (string) file_get_contents($file));
+        [$language_server, $pipes] = $this->startLanguageServer($file, $contents);
+
+        try {
+            $this->startServer();
+            $this->send(['jsonrpc' => '2.0', 'id' => 99, 'method' => 'tools/call', 'params' => [
+                'name' => 'psalm_check',
+                'arguments' => ['paths' => ['src/Slow.php']],
+            ]]);
+            $pid = $this->waitForSlowAnalysis();
+
+            if ($end === 'cancel') {
+                $this->send([
+                    'jsonrpc' => '2.0',
+                    'method' => 'notifications/cancelled',
+                    'params' => ['requestId' => 99],
+                ]);
+            } elseif ($end === 'client') {
+                $this->assertIsResource($this->process);
+                proc_terminate($this->process, 9);
+            } else {
+                proc_terminate($language_server, 9);
+                // not the process that replaces it
+                file_put_contents(self::$tmpDir . '/go.txt', '');
+            }
+
+            $this->waitForTheEndOf($pid);
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
+    private function skipWithoutFork(): void
+    {
+        if (!extension_loaded('posix') || !extension_loaded('pcntl')) {
+            $this->markTestSkipped('Needs posix and pcntl');
+        }
+    }
+
     public function testAClassThatIsDeletedIsUndefinedInTheLanguageServer(): void
     {
-        if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
-            $this->markTestSkipped('Needs posix');
-        }
+        $this->skipWithoutFork();
 
         $this->initPsalm();
         $user = self::$tmpDir . '/src/User.php';
@@ -829,8 +1021,10 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $this->assertStringContainsString('UndefinedClass - src/UsesUser.php:3:15', $output);
             $this->assertSame(0, $this->countWorkers());
 
-            // for the editor too
-            $this->readDiagnostics($pipes[1], 1);
+            // for the editor too, which tells of it
+            $this->sendToLanguageServer($pipes[0], ['method' => 'workspace/didChangeWatchedFiles', 'params' => [
+                'changes' => [['uri' => 'file://' . dirname((string) realpath($file)) . '/User.php', 'type' => 3]],
+            ]]);
             $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didSave', 'params' => [
                 'textDocument' => ['uri' => 'file://' . (string) realpath($file)],
                 'text' => $code,
@@ -846,9 +1040,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
     public function testAClientThatDoesNotReadDoesNotBlockTheLanguageServer(): void
     {
-        if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
-            $this->markTestSkipped('Needs posix');
-        }
+        $this->skipWithoutFork();
 
         $code = "<?php\nnamespace Acme\\SampleProject;\n";
         for ($i = 0; $i < 300; $i++) {
@@ -885,12 +1077,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
                 'textDocument' => ['uri' => 'file://' . (string) realpath($file)],
                 'position' => ['line' => 4, 'character' => 10],
             ]]);
-            $output = '';
-            $this->waitFor(static function () use ($pipes, &$output): bool {
-                $output .= (string) fread($pipes[1], 65_536);
-                return str_contains($output, '"id":2');
-            }, 30);
-            $this->assertStringContainsString('"id":2', $output);
+            $this->assertStringContainsString('"id":2', $this->readFromLanguageServer($pipes[1], '"id":2'));
 
             $client->disconnect();
             unlink($report_path);
@@ -905,9 +1092,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
     public function testTheCodebaseOfALanguageServerIsNotUsedWithOtherOptions(): void
     {
-        if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
-            $this->markTestSkipped('Needs posix');
-        }
+        $this->skipWithoutFork();
 
         $this->initPsalm();
         $file = self::$tmpDir . '/src/FileWithErrors.php';
@@ -944,13 +1129,25 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
      */
     private function readDiagnostics(mixed $output, int $seconds = 60): string
     {
-        $messages = '';
-        $this->waitFor(static function () use ($output, &$messages): bool {
-            $messages .= (string) fread($output, 65_536);
-            return str_contains($messages, '"diagnostics":');
-        }, $seconds);
+        $messages = $this->readFromLanguageServer($output, '"diagnostics":', $seconds);
 
         return substr($messages, (int) strrpos($messages, 'publishDiagnostics'));
+    }
+
+    /**
+     * What the language server sends until it sends the text
+     *
+     * @param resource $output
+     */
+    private function readFromLanguageServer(mixed $output, string $text, int $seconds = 30): string
+    {
+        $messages = '';
+        $this->waitFor(static function () use ($output, $text, &$messages): bool {
+            $messages .= (string) fread($output, 65_536);
+            return str_contains($messages, $text);
+        }, $seconds);
+
+        return $messages;
     }
 
     /**
