@@ -3803,6 +3803,17 @@ final class TaintTest extends TestCase
                         echo $key;
                     }',
             ],
+            'safeTextReadBackFromAMemoryStream' => [
+                'code' => '<?php // --taint-analysis
+                    $stream = fopen("php://memory", "w+");
+                    assert($stream !== false);
+                    fwrite($stream, "safe");
+                    echo (string) fread($stream, 10);
+                    $escaped = fopen("php://temp", "w+");
+                    assert($escaped !== false);
+                    fwrite($escaped, htmlspecialchars((string) $_GET["a"], ENT_QUOTES));
+                    echo (string) fgets($escaped);',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -12158,6 +12169,71 @@ final class TaintTest extends TestCase
 
                     foreach (array_map(fn(string ...$s): string => "y", ...lists(), ...maps()) as $key => $_) {
                         echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReadBackFromAMemoryStream' => [
+                'code' => '<?php // --taint-analysis
+                    $stream = fopen("php://memory", "w+");
+                    assert($stream !== false);
+                    fwrite($stream, (string) $_GET["a"]);
+                    rewind($stream);
+                    echo (string) fread($stream, 10);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'linesReadBackFromATemporaryStream' => [
+                'code' => '<?php // --taint-analysis
+                    $stream = fopen("php://temp/maxmemory:100", "w+");
+                    assert($stream !== false);
+                    fputcsv($stream, [(string) $_GET["a"]]);
+                    rewind($stream);
+                    echo (string) stream_get_contents($stream);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReadBackFromATemporaryFile' => [
+                'code' => '<?php // --taint-analysis
+                    $stream = tmpfile();
+                    assert($stream !== false);
+                    fputs($stream, (string) $_GET["a"]);
+                    rewind($stream);
+                    echo (string) fgets($stream);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textCopiedToAMemoryStream' => [
+                'code' => '<?php // --taint-analysis
+                    $stream = fopen("php://memory", "w+");
+                    assert($stream !== false);
+                    $copy = fopen("php://memory", "w+");
+                    assert($copy !== false);
+                    fwrite($stream, (string) $_GET["a"]);
+                    stream_copy_to_stream($stream, $copy);
+                    echo (string) fread($copy, 10);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReadBackFromTheMemoryStreamOfAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    final class Buffer {
+                        /** @var resource */
+                        private $stream;
+
+                        public function __construct() {
+                            $stream = fopen("php://memory", "w+");
+                            assert($stream !== false);
+                            $this->stream = $stream;
+                        }
+
+                        public function write(string $text): void {
+                            fwrite($this->stream, $text);
+                        }
+
+                        public function read(): string {
+                            return (string) fread($this->stream, 10);
+                        }
+                    }
+
+                    function f(Buffer $buffer): void {
+                        $buffer->write((string) $_GET["a"]);
+                        echo $buffer->read();
                     }',
                 'error_message' => 'TaintedHtml',
             ],
