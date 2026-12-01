@@ -23,7 +23,6 @@ use function array_any;
 use function count;
 use function is_array;
 use function is_int;
-use function is_string;
 use function ksort;
 use function strtolower;
 
@@ -251,7 +250,7 @@ final class BuiltinCallArguments
                         static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\PropertyFetch
                             || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch,
                     ) !== null
-                        || self::takesAVariableOf($calls, $read))
+                        || self::mayWriteVariablesOf($calls, $read))
                 ) {
                     return true;
                 }
@@ -290,19 +289,17 @@ final class BuiltinCallArguments
     }
 
     /**
+     * Whether the calls may write a variable the argument reads: one given to them, or one that a closure given to
+     * them, or called, takes by reference
+     *
      * @param list<PhpParser\Node\Expr\CallLike> $calls
      */
-    private static function takesAVariableOf(array $calls, PhpParser\Node\Arg $read): bool
+    private static function mayWriteVariablesOf(array $calls, PhpParser\Node\Arg $read): bool
     {
         $finder = new NodeFinder();
-        $read_names = [];
 
-        foreach ($finder->findInstanceOf([$read->value], PhpParser\Node\Expr\Variable::class) as $variable) {
-            if (!is_string($variable->name)) {
-                return true;
-            }
-
-            $read_names[$variable->name] = true;
+        if ($finder->findFirstInstanceOf([$read->value], PhpParser\Node\Expr\Variable::class) === null) {
+            return false;
         }
 
         foreach ($calls as $call) {
@@ -310,30 +307,28 @@ final class BuiltinCallArguments
                 continue;
             }
 
-            // a closure may write the variables it takes by reference
-            if ($call instanceof PhpParser\Node\Expr\FuncCall
-                && !$call->name instanceof PhpParser\Node\Name
-                && $read_names !== []
-            ) {
-                return true;
-            }
-
-            $written = [];
+            $given = [];
 
             foreach ($call->getArgs() as $arg) {
-                $written[] = $arg->value;
+                $given[] = $arg->value;
             }
 
             if ($call instanceof PhpParser\Node\Expr\MethodCall
                 || $call instanceof PhpParser\Node\Expr\NullsafeMethodCall
             ) {
-                $written[] = $call->var;
+                $given[] = $call->var;
+            } elseif ($call instanceof PhpParser\Node\Expr\FuncCall
+                && $call->name instanceof PhpParser\Node\Expr
+            ) {
+                $given[] = $call->name;
             }
 
-            foreach ($finder->findInstanceOf($written, PhpParser\Node\Expr\Variable::class) as $variable) {
-                if (!is_string($variable->name) || isset($read_names[$variable->name])) {
-                    return true;
-                }
+            if ($finder->findFirst(
+                $given,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
+                    || $node instanceof PhpParser\Node\FunctionLike,
+            ) !== null) {
+                return true;
             }
         }
 

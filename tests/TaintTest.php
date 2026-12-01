@@ -12565,6 +12565,29 @@ final class TaintTest extends TestCase
                     echo str_replace(search: $holder->fill(), replace: "b", subject: $holder->text);',
                 'error_message' => 'TaintedHtml',
             ],
+            'namedArgumentReadAfterAClosureGivenToAFunctionWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(): string $callback */
+                    function run(callable $callback): string { return $callback(); }
+
+                    $subject = "x";
+                    $fill = function () use (&$subject): string {
+                        $subject = (string) $_GET["a"];
+                        return "a";
+                    };
+                    echo str_replace(search: run($fill), replace: "b", subject: $subject);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterCallUserFuncWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    $subject = "x";
+                    $fill = function () use (&$subject): string {
+                        $subject = (string) $_GET["a"];
+                        return "a";
+                    };
+                    echo str_replace(search: (string) call_user_func($fill), replace: "b", subject: $subject);',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {
