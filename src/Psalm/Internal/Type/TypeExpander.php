@@ -1260,7 +1260,7 @@ final class TypeExpander
                 ->addIntersectionType(new TNamedObject($static_class_type));
         } elseif ($self_class && $return_type_lc === 'self') {
             $return_type = $return_type->setValue($self_class);
-        } elseif ($parent_class && $return_type_lc === 'parent') {
+        } elseif ($parent_class !== null && $return_type_lc === 'parent') {
             $return_type = $return_type->setValue($parent_class);
         } else {
             $new_value = $codebase->classlikes->getUnAliasedName($return_type->value);
@@ -1770,7 +1770,7 @@ final class TypeExpander
                 $type_param = $type_param->replaceClassLike('self', $self_class);
             }
 
-            if ($parent_class) {
+            if ($parent_class !== null) {
                 $type_param = $type_param->replaceClassLike('parent', $parent_class);
             }
 
