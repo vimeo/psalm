@@ -3391,6 +3391,17 @@ final class TaintTest extends TestCase
                     strlen(first($tainted));
                     echo first("safe");',
             ],
+            'callableOfAFunctionWithAKeySinkGivenAnotherKey' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @psalm-taint-sink shell $options["command"]
+                     */
+                    function run(array $options): void {}
+
+                    function apply(callable $callback, array $options): void { $callback($options); }
+
+                    apply("run", ["label" => (string) $_GET["a"]]);',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -10767,6 +10778,30 @@ final class TaintTest extends TestCase
 
                     echo first(new Child());',
                 'error_message' => 'TaintedHtml',
+            ],
+            'callableOfAFunctionWithAKeySink' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @psalm-taint-sink shell $options["command"]
+                     */
+                    function run(array $options): void {}
+
+                    function apply(callable $callback, array $options): void { $callback($options); }
+
+                    apply("run", ["command" => (string) $_GET["a"]]);',
+                'error_message' => 'TaintedShell',
+            ],
+            'callableOfAFunctionWithASinkOfItsValues' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @psalm-taint-sink shell $options[*]
+                     */
+                    function run(array $options): void {}
+
+                    function apply(callable $callback, array $options): void { $callback($options); }
+
+                    apply("run", [(string) $_GET["a"]]);',
+                'error_message' => 'TaintedShell',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php

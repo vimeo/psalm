@@ -1055,6 +1055,12 @@ final class FunctionCallReturnTypeFetcher
                 $graph->addSink($param_node);
             }
 
+            if ($param->value_sinks) {
+                $graph->addArgumentValuesSink($param_node, $param->value_sinks);
+            }
+
+            $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+
             $graph->addPath($argument_node, $param_node, 'arg');
 
             // preg_replace_callback() passes the parts of the subject a pattern matches
