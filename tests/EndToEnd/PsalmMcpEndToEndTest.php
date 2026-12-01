@@ -518,6 +518,23 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Psalm is not installed in', self::string($result, 'content', 0, 'text'));
     }
 
+    public function testTheLauncherOfTheSkillDoesNotRunThePsalmOfASharedDirectory(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Windows has no sticky bit');
+        }
+
+        $shared = self::$tmpDir . '/src/shared';
+        $this->writeProject($shared, 'shared');
+        chmod($shared, 01777);
+
+        $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $shared]);
+
+        $result = $this->request('tools/call', ['name' => 'psalm_check', 'arguments' => (object) []]);
+        $this->assertTrue(self::at($result, 'isError'));
+        $this->assertStringContainsString('shared with other users', self::string($result, 'content', 0, 'text'));
+    }
+
     public function testTheLauncherOfTheSkillAsksWhichProjectOfARepository(): void
     {
         $repository = self::$tmpDir . '/src/repository';

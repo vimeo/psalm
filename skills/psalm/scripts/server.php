@@ -231,7 +231,11 @@ $projects = isProject($root) ? [] : findProjectsBelow($root);
 if (count($projects) === 1) {
     $root = $projects[0];
 }
-if (count($projects) > 1) {
+if (((int) fileperms($root) & 01002) === 01002) {
+    // the sticky bit, as of /tmp: every user can put a Psalm there
+    $command = null;
+    $problem = $root . ' is shared with other users. Start the agent in the directory of a project.';
+} elseif (count($projects) > 1) {
     $command = null;
     $problem = 'There are several projects in ' . $root . ': ' . implode(', ', $projects) . '. Set the environment'
         . ' variable PSALM_PROJECT_DIR to one of them, and restart the agent.';
