@@ -826,7 +826,7 @@ final class AssertionFinder
     /**
      * @psalm-pure
      */
-    private static function isNonNumericStringLiteral(Union $type): bool
+    public static function isNonNumericStringLiteral(Union $type): bool
     {
         return $type->isSingleStringLiteral() && !is_numeric($type->getSingleStringLiteral()->value);
     }

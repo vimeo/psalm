@@ -88,6 +88,20 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'groupedNumericStringCasesAreComparedAsNumbers' => [
+                'code' => '<?php
+                    /** @param "01"|"1"|"2"|"x" $a */
+                    function f(string $a): void {
+                        switch ($a) {
+                            case "1":
+                            case "2":
+                                /** @psalm-check-type-exact $a = "01"|"1"|"2" */;
+                                break;
+                            default:
+                                /** @psalm-check-type-exact $a = "x" */;
+                        }
+                    }',
+            ],
             'groupedCaseIsComparedWhereTheCaseBeforeItDidNotMatch' => [
                 'code' => '<?php
                     final class O {
@@ -2196,6 +2210,20 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'ParadoxicalCondition',
+            ],
+            'groupedNonNumericStringCasesAreComparedAsOneInArray' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $a */
+                    function f(string $a): void {
+                        switch ($a) {
+                            case "a":
+                            case "b":
+                            case "c":
+                                echo $a;
+                                break;
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
             'switchTrueCaseThatReassignsAVariableDropsTheEarlierNegations' => [
                 'code' => '<?php
