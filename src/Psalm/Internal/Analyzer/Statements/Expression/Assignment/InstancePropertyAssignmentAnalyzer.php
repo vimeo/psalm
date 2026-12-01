@@ -1481,8 +1481,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $lhs_type_part,
                     $prop_name,
                     // a foreach assigns an item of the expression, not its value
-                    $statements_analyzer->node_data->getType($assignment_value)?->getId()
-                        === $assignment_value_type->getId()
+                    $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
                         ? $assignment_value
                         : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
                 );
