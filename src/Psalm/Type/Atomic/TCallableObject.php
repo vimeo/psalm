@@ -39,7 +39,8 @@ final class TCallableObject extends TObject
     {
         $key = 'callable-object';
         if ($this->callable !== null) {
-            $key .= $this->callable->getParamString() . $this->callable->getReturnTypeString();
+            $key .= $this->callable->getTemplatesId() . $this->callable->getParamString()
+                . $this->callable->getReturnTypeString();
         }
         if ($include_extra && $this->extra_types) {
             // parenthesised so that the intersection doesn't read as part of the return type
@@ -53,7 +54,8 @@ final class TCallableObject extends TObject
     {
         $id = 'callable-object';
         if ($this->callable !== null) {
-            $id .= $this->callable->getParamString() . $this->callable->getReturnTypeString();
+            $id .= $this->callable->getTemplatesId() . $this->callable->getParamString()
+                . $this->callable->getReturnTypeString();
         }
         return $id . $this->getIntersectionTypesId($exact);
     }

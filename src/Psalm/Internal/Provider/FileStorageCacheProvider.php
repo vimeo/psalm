@@ -40,6 +40,10 @@ final class FileStorageCacheProvider
             $storage_dir . 'PropertyHookStorage.php',
             $storage_dir . 'EnumCaseStorage.php',
             $storage_dir . 'FunctionLikeParameter.php',
+            // the callable types the storage holds, with the templates they declare
+            dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Type' . DIRECTORY_SEPARATOR . 'Atomic'
+                . DIRECTORY_SEPARATOR . 'CallableTrait.php',
+            dirname(__DIR__) . DIRECTORY_SEPARATOR . 'Type' . DIRECTORY_SEPARATOR . 'CallableTemplates.php',
         ];
 
         // the scan records the string starts of the taint analysis only when it runs

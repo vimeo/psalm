@@ -32,6 +32,7 @@ use Psalm\Internal\Type\ParseTree\Value;
 use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor;
 use Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
@@ -90,6 +91,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TUnknownClassString;
 use Psalm\Type\Atomic\TValueOf;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
@@ -311,6 +313,8 @@ final class TypeParser
             [$if_type, $else_type] = [$else_type, $if_type];
         }
 
+        self::checkNoCallableTemplate($first_class, 'A conditional type');
+
         return new TConditional(
             $template_param_name,
             $first_class,
@@ -438,6 +442,22 @@ final class TypeParser
         }
 
         if ($parse_tree instanceof CallableWithReturnTypeTree) {
+            if (!isset($parse_tree->children[1])) {
+                throw new TypeParseTreeException('Invalid return type');
+            }
+
+            // the templates of the callable are in scope in its return type
+            if ($parse_tree->children[0] instanceof CallableTree && $parse_tree->children[0]->templates !== null) {
+                return self::getTypeFromCallableTree(
+                    $parse_tree->children[0],
+                    $codebase,
+                    $template_type_map,
+                    $type_aliases,
+                    $from_docblock,
+                    $parse_tree->children[1],
+                );
+            }
+
             $callable_type = self::getTypeFromTree(
                 $parse_tree->children[0],
                 $codebase,
@@ -449,10 +469,6 @@ final class TypeParser
 
             if (!$callable_type instanceof TCallable && !$callable_type instanceof TClosure) {
                 throw new InvalidArgumentException('Parsing callable tree node should return TCallable');
-            }
-
-            if (!isset($parse_tree->children[1])) {
-                throw new TypeParseTreeException('Invalid return type');
             }
 
             $return_type = self::getTypeFromTree(
@@ -489,6 +505,16 @@ final class TypeParser
 
             if (!isset($parse_tree->children[0])) {
                 throw new TypeParseTreeException('Empty parentheses');
+            }
+
+            // the type of an inline alias is written where the alias is defined, out of the scope of the templates
+            // of the callable types around it
+            if ($parse_tree->alias !== null) {
+                foreach ($template_type_map as $template_name => $bounds) {
+                    if (isset($bounds[CallableTemplates::OWNER])) {
+                        unset($template_type_map[$template_name]);
+                    }
+                }
             }
 
             return self::getTypeFromTree(
@@ -1233,6 +1259,8 @@ final class TypeParser
                         . ' with no intersection types.',
                     );
                 }
+
+                self::checkNoCallableTemplate($defining_class, $generic_type_value);
 
                 return new TTemplatePropertiesOf(
                     $param_name,
@@ -2777,7 +2805,99 @@ final class TypeParser
         array $template_type_map,
         array $type_aliases,
         bool $from_docblock,
+        ?ParseTree $return_tree = null,
     ): TCallable|TClosure {
+        // the purity is the enclosing scope's: `Closure[P]<P>(P): P` is pure as the purity template P
+        [$n, $purity] = self::getCallablePurity(
+            $parse_tree->value,
+            $parse_tree->purity,
+            $codebase,
+            $template_type_map,
+            $type_aliases,
+            $from_docblock,
+        );
+
+        $template_names = [];
+        $templates = [];
+
+        // a template the callable declares hides a template of the same name around it
+        foreach ($parse_tree->templates ?? [] as $template_tree) {
+            // an imported alias: the tokenizer splices in the type of an inline one, which ParseTreeCreator reports
+            if (isset($type_aliases[$template_tree->name])) {
+                throw new TypeParseTreeException(
+                    'The template ' . $template_tree->name . ' of a callable type has the name of a type alias',
+                );
+            }
+
+            if (isset($template_type_map[$template_tree->name])) {
+                $template_type_map[$template_tree->name] = [CallableTemplates::HIDDEN_OWNER => Type::getMixed()];
+            }
+        }
+
+        foreach ($parse_tree->templates ?? [] as $template_tree) {
+            $as = Type::getMixed(false, $from_docblock);
+
+            foreach ([$template_tree->as, $template_tree->super, $template_tree->default] as $tree) {
+                if ($tree) {
+                    self::unqualifyTemplateNames($tree, $template_names);
+                }
+            }
+
+            // the bound may only use the templates declared before it
+            foreach ([$template_tree->as, $template_tree->super] as $bound_tree) {
+                if ($bound_tree === null) {
+                    continue;
+                }
+
+                $bound = self::getTypeFromTree(
+                    $bound_tree,
+                    $codebase,
+                    null,
+                    $template_type_map,
+                    $type_aliases,
+                    $from_docblock,
+                );
+                $bound = $bound instanceof Union ? $bound : new Union([$bound], ['from_docblock' => $from_docblock]);
+                self::checkNoHiddenTemplate($bound);
+
+                // `super` reads as `of`, as for `@template T super Bound`, unless `of` gives the bound
+                if ($bound_tree === $template_tree->as || $template_tree->as === null) {
+                    $as = $bound;
+                }
+            }
+
+            $default = null;
+
+            if ($template_tree->default) {
+                $default = self::getTypeFromTree(
+                    $template_tree->default,
+                    $codebase,
+                    null,
+                    $template_type_map,
+                    $type_aliases,
+                    $from_docblock,
+                );
+                $default = $default instanceof Union
+                    ? $default
+                    : new Union([$default], ['from_docblock' => $from_docblock]);
+                self::checkNoHiddenTemplate($default);
+            }
+
+            $template_type_map[$template_tree->name] = [CallableTemplates::OWNER => $as];
+            $template_names[] = $template_tree->name;
+            $templates[] = new CallableTemplateParam($template_tree->name, $as, $default);
+        }
+
+        if ($template_names !== []) {
+            foreach ($parse_tree->children as $child_tree) {
+                self::unqualifyTemplateNames($child_tree, $template_names);
+            }
+
+            if ($return_tree) {
+                self::unqualifyTemplateNames($return_tree, $template_names);
+            }
+        }
+
         $params = [];
 
         foreach ($parse_tree->children as $child_tree) {
@@ -2843,20 +2963,105 @@ final class TypeParser
             $params[] = $param;
         }
 
-        [$n, $purity] = self::getCallablePurity(
-            $parse_tree->value,
-            $parse_tree->purity,
-            $codebase,
-            $template_type_map,
-            $type_aliases,
-            $from_docblock,
-        );
+        $return_type = null;
 
-        if (in_array(strtolower($n), ['closure', '\closure'], true)) {
-            return new TClosure($params, null, $purity, [], [], $from_docblock);
+        if ($return_tree) {
+            $return_type = self::getTypeFromTree(
+                $return_tree,
+                $codebase,
+                null,
+                $template_type_map,
+                $type_aliases,
+                $from_docblock,
+            );
+            $return_type = $return_type instanceof Union
+                ? $return_type
+                : new Union([$return_type], ['from_docblock' => $from_docblock]);
         }
 
-        return new TCallable($params, null, $purity, $from_docblock);
+        $callable = in_array(strtolower($n), ['closure', '\closure'], true)
+            ? new TClosure($params, $return_type, $purity, [], [], $from_docblock)
+            : new TCallable($params, $return_type, $purity, $from_docblock);
+
+        if ($templates === []) {
+            return $callable;
+        }
+
+        $callable = $callable->setTemplates($templates);
+
+        return CallableTemplates::distinct($codebase, $callable, $callable, true);
+    }
+
+    /**
+     * @throws TypeParseTreeException
+     * @psalm-pure
+     */
+    private static function checkNoHiddenTemplate(Union $type): void
+    {
+        $collector = new TemplateTypeCollector(true);
+        $collector->traverse($type);
+
+        foreach ($collector->getTemplateTypes() as $template_type) {
+            if ($template_type->defining_class === CallableTemplates::HIDDEN_OWNER) {
+                throw new TypeParseTreeException(
+                    'The header of a callable type that declares the template ' . $template_type->param_name
+                    . ' cannot use the template ' . $template_type->param_name . ' it hides',
+                );
+            }
+        }
+    }
+
+    /**
+     * @throws TypeParseTreeException
+     * @psalm-pure
+     */
+    private static function checkNoCallableTemplate(string $defining_class, string $type): void
+    {
+        if ($defining_class === CallableTemplates::OWNER) {
+            throw new TypeParseTreeException($type . ' cannot use the template of a callable type');
+        }
+    }
+
+    /**
+     * Reads a name a docblock qualified as a class name (`NS\T`) as the template of a callable type it is written as
+     *
+     * @param list<string> $template_names
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function unqualifyTemplateNames(ParseTree $parse_tree, array $template_names): void
+    {
+        if ($template_names === []) {
+            return;
+        }
+
+        // the type of an inline alias is written where the alias is defined, out of the scope of these templates
+        if ($parse_tree instanceof EncapsulationTree && $parse_tree->alias !== null) {
+            return;
+        }
+
+        // a name written fully qualified (`\T`) is the class
+        if ($parse_tree instanceof Value
+            && $parse_tree->text !== null
+            && (in_array($parse_tree->text, $template_names, true)
+                || ($parse_tree->text === '\\' . $parse_tree->value
+                    && in_array($parse_tree->value, $template_names, true)))
+        ) {
+            $parse_tree->value = $parse_tree->text;
+        }
+
+        if ($parse_tree instanceof CallableTree) {
+            foreach ($parse_tree->templates ?? [] as $template_tree) {
+                foreach ([$template_tree->as, $template_tree->super, $template_tree->default] as $tree) {
+                    if ($tree) {
+                        self::unqualifyTemplateNames($tree, $template_names);
+                    }
+                }
+            }
+        }
+
+        foreach ($parse_tree->children as $child_tree) {
+            self::unqualifyTemplateNames($child_tree, $template_names);
+        }
     }
 
     /**
@@ -2949,6 +3154,9 @@ final class TypeParser
         }
 
         $array_defining_class = array_keys($template_type_map[$array_param_name])[0];
+
+        self::checkNoCallableTemplate($array_defining_class, 'An indexed access');
+        self::checkNoCallableTemplate($offset_defining_class, 'An indexed access');
 
         if ($offset_defining_class !== $array_defining_class
             && !str_starts_with($offset_defining_class, 'fn-')
