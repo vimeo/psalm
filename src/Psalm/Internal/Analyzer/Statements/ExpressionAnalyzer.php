@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\EmptyAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\EncapsulatedStringAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\EvalAnalyzer;
@@ -335,7 +336,10 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticCall) {
-            return StaticCallAnalyzer::analyze($statements_analyzer, $stmt, $context, $template_result);
+            $was_analyzed = StaticCallAnalyzer::analyze($statements_analyzer, $stmt, $context, $template_result);
+            DestructorAnalyzer::recordCreation($statements_analyzer, $stmt);
+
+            return $was_analyzed;
         }
 
         if ($stmt instanceof PartialApplication) {
@@ -428,7 +432,10 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\New_) {
-            return NewAnalyzer::analyze($statements_analyzer, $stmt, $context, $template_result);
+            $was_analyzed = NewAnalyzer::analyze($statements_analyzer, $stmt, $context, $template_result);
+            DestructorAnalyzer::recordCreation($statements_analyzer, $stmt);
+
+            return $was_analyzed;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Array_) {
@@ -440,12 +447,15 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\FuncCall) {
-            return FunctionCallAnalyzer::analyze(
+            $was_analyzed = FunctionCallAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt,
                 $context,
                 $template_result,
             );
+            DestructorAnalyzer::recordCreation($statements_analyzer, $stmt);
+
+            return $was_analyzed;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Ternary) {
@@ -481,7 +491,10 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Clone_) {
-            return CloneAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            $was_analyzed = CloneAnalyzer::analyze($statements_analyzer, $stmt, $context);
+            DestructorAnalyzer::recordCreation($statements_analyzer, $stmt);
+
+            return $was_analyzed;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Instanceof_) {

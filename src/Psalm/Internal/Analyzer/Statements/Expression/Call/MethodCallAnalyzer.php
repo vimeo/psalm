@@ -79,6 +79,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $context->inside_call = true;
 
         NullsafeChainState::reset($stmt);
+        $stmt->setAttribute(NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE, null);
 
         $existing_stmt_var_type = null;
 
