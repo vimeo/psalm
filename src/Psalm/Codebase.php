@@ -45,6 +45,7 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\Scanner;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
@@ -745,7 +746,8 @@ final class Codebase
             $excluded_taints |= $taint;
         }
 
-        return TaintKind::ALL & ~$excluded_taints;
+        // a kind left out isn't given back by its shadow either, and the shadow of one that isn't stays with it
+        return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints));
     }
 
     private function reportTaintRegistrationError(string $err, ?CodeLocation $location): ?int
@@ -811,13 +813,18 @@ final class Codebase
     /**
      * Register an alias taint name based on one or more pre-existing taints.
      *
-     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints.
+     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints,
+     *  or taints internal to Psalm (see TaintShadows).
      * @psalm-external-mutation-free
      */
     public function registerTaintAlias(string $taint_type, int $alias): int
     {
         if (isset($this->taint_map[$taint_type])) {
             throw new AssertionError("A taint called $taint_type is already registered!");
+        }
+
+        if ($alias & TaintShadows::ALL) {
+            throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 
         if ($this->taint_count+1 !== (PHP_INT_SIZE * 8)) {
@@ -1972,7 +1979,7 @@ final class Codebase
             $symbol = (string) preg_replace('/:.*/', '', $reference->symbol);
             $symbol_parts = explode('-', $symbol);
 
-            if (!isset($symbol_parts[0]) || !isset($symbol_parts[1])) {
+            if (!isset($symbol_parts[1])) {
                 return null;
             }
 

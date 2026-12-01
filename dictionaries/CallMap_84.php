@@ -90483,7 +90483,6 @@ return array (
   ),
   'sqlite3result::columnname' => 
   array (
-    0 => 'string',
     -1 => 'false|string',
     'column' => 'int',
     -2 => 'tentative',
@@ -91276,13 +91275,14 @@ return array (
   ),
   'ssh2_auth_agent' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'session' => 'resource',
     'username' => 'string',
+    -2 => 'none',
   ),
   'ssh2_auth_hostbased_file' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'session' => 'resource',
     'username' => 'string',
     'hostname' => 'string',
@@ -91290,37 +91290,42 @@ return array (
     'privkeyfile' => 'string',
     'passphrase=' => 'null|string',
     'local_username=' => 'null|string',
+    -2 => 'none',
   ),
   'ssh2_auth_none' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'session' => 'resource',
     'username' => 'string',
+    -2 => 'none',
   ),
   'ssh2_auth_password' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'session' => 'resource',
     'username' => 'string',
     'password' => 'string',
+    -2 => 'none',
   ),
   'ssh2_auth_pubkey' => 
   array (
-    -1 => 'bool',
-    'session' => 'mixed',
+    0 => 'bool',
+    'session' => 'resource',
     'username' => 'string',
     'pubkey' => 'string',
     'privkey' => 'string',
     'passphrase=' => 'null|string',
+    -2 => 'none',
   ),
   'ssh2_auth_pubkey_file' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'session' => 'resource',
     'username' => 'string',
     'pubkeyfile' => 'string',
     'privkeyfile' => 'string',
     'passphrase=' => 'null|string',
+    -2 => 'none',
   ),
   'ssh2_connect' => 
   array (
@@ -91333,8 +91338,9 @@ return array (
   ),
   'ssh2_disconnect' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'session' => 'resource',
+    -2 => 'none',
   ),
   'ssh2_exec' => 
   array (
@@ -91364,10 +91370,10 @@ return array (
   ),
   'ssh2_forward_accept' => 
   array (
-    0 => 'mixed',
-    'listener' => 'mixed',
-    '&host=' => 'null|string',
-    '&port=' => 'int|null',
+    0 => 'false|resource',
+    'listener' => 'resource',
+    '&host=' => 'mixed',
+    'port=' => 'mixed',
     -2 => 'none',
   ),
   'ssh2_forward_listen' => 
@@ -91381,40 +91387,46 @@ return array (
   ),
   'ssh2_hostkey' => 
   array (
-    -1 => 'array<array-key, mixed>|false',
+    0 => 'mixed',
     'session' => 'mixed',
+    -2 => 'none',
   ),
   'ssh2_keepalive_config' => 
   array (
-    -1 => 'void',
+    0 => 'mixed',
     'session' => 'mixed',
-    'want_reply' => 'bool',
-    'interval' => 'int',
+    'want_reply' => 'mixed',
+    'interval' => 'mixed',
+    -2 => 'none',
   ),
   'ssh2_keepalive_send' => 
   array (
-    -1 => 'false|int',
+    0 => 'mixed',
     'session' => 'mixed',
+    -2 => 'none',
   ),
   'ssh2_methods_negotiated' => 
   array (
-    -1 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>',
     'session' => 'resource',
+    -2 => 'none',
   ),
   'ssh2_poll' => 
   array (
     0 => 'int',
     '&polldes' => 'array<array-key, mixed>',
     'timeout=' => 'int',
+    -2 => 'none',
   ),
   'ssh2_publickey_add' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'pkey' => 'resource',
     'algoname' => 'string',
     'blob' => 'string',
     'overwrite=' => 'bool',
     'attributes=' => 'array<array-key, mixed>|null',
+    -2 => 'none',
   ),
   'ssh2_publickey_init' => 
   array (
@@ -91430,43 +91442,49 @@ return array (
   ),
   'ssh2_publickey_remove' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'pkey' => 'resource',
     'algoname' => 'string',
     'blob' => 'string',
+    -2 => 'none',
   ),
   'ssh2_scp_recv' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'session' => 'resource',
     'remote_file' => 'string',
     'local_file' => 'string',
+    -2 => 'none',
   ),
   'ssh2_scp_send' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'session' => 'resource',
     'local_file' => 'string',
     'remote_file' => 'string',
     'create_mode=' => 'int',
+    -2 => 'none',
   ),
   'ssh2_send_eof' => 
   array (
-    -1 => 'bool',
-    'channel' => 'mixed',
+    0 => 'bool',
+    'channel' => 'resource',
+    -2 => 'none',
   ),
   'ssh2_send_signal' => 
   array (
-    -1 => 'bool',
+    0 => 'mixed',
     'channel' => 'mixed',
-    'signal' => 'string',
+    'signal' => 'mixed',
+    -2 => 'none',
   ),
   'ssh2_set_timeout' => 
   array (
-    -1 => 'void',
+    0 => 'mixed',
     'session' => 'mixed',
-    'seconds' => 'int',
-    'microseconds=' => 'int',
+    'seconds' => 'mixed',
+    'microseconds=' => 'mixed',
+    -2 => 'none',
   ),
   'ssh2_sftp' => 
   array (
@@ -91476,10 +91494,11 @@ return array (
   ),
   'ssh2_sftp_chmod' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'sftp' => 'resource',
     'filename' => 'string',
     'mode' => 'int',
+    -2 => 'none',
   ),
   'ssh2_sftp_lstat' => 
   array (
@@ -91490,11 +91509,12 @@ return array (
   ),
   'ssh2_sftp_mkdir' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'sftp' => 'resource',
     'dirname' => 'string',
     'mode=' => 'int',
     'recursive=' => 'bool',
+    -2 => 'none',
   ),
   'ssh2_sftp_readlink' => 
   array (
@@ -91512,16 +91532,18 @@ return array (
   ),
   'ssh2_sftp_rename' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'sftp' => 'resource',
     'from' => 'string',
     'to' => 'string',
+    -2 => 'none',
   ),
   'ssh2_sftp_rmdir' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'sftp' => 'resource',
     'dirname' => 'string',
+    -2 => 'none',
   ),
   'ssh2_sftp_stat' => 
   array (
@@ -91532,16 +91554,18 @@ return array (
   ),
   'ssh2_sftp_symlink' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'sftp' => 'resource',
     'target' => 'string',
     'link' => 'string',
+    -2 => 'none',
   ),
   'ssh2_sftp_unlink' => 
   array (
-    -1 => 'bool',
+    0 => 'bool',
     'sftp' => 'resource',
     'filename' => 'string',
+    -2 => 'none',
   ),
   'ssh2_shell' => 
   array (
@@ -91556,10 +91580,11 @@ return array (
   ),
   'ssh2_shell_resize' => 
   array (
-    -1 => 'bool',
-    'session' => 'mixed',
+    0 => 'bool',
+    'session' => 'resource',
     'width' => 'int',
     'height' => 'int',
+    -2 => 'none',
   ),
   'ssh2_tunnel' => 
   array (
