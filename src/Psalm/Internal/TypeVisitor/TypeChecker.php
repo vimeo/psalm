@@ -306,6 +306,11 @@ final class TypeChecker extends TypeVisitor
 
     private function markChecked(Atomic|Union|MutableUnion $type): void
     {
+        // each analysis of a file records the references of its types, and the types outlive it in server mode
+        if ($this->source->getCodebase()->collect_locations) {
+            return;
+        }
+
         /** @psalm-suppress InaccessibleProperty Doesn't affect anything else */
         $type->checked = true;
         $this->checked_types[] = $type;

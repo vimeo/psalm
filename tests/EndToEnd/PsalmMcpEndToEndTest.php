@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\EndToEnd;
 
+use FilesystemIterator;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 use RuntimeException;
+use SplFileInfo;
 use Symfony\Component\Process\Process;
 
 use function dirname;
@@ -32,6 +36,7 @@ use function rmdir;
 use function sprintf;
 use function str_replace;
 use function stream_select;
+use function time;
 use function touch;
 use function trim;
 use function uniqid;
@@ -81,6 +86,23 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
     private string $stderr = '';
 
     private int $id = 0;
+
+    /**
+     * The files of the dependencies get an older time: the server loads the project again if one of them was written in
+     * the second it started
+     */
+    #[Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        /** @var SplFileInfo $file */
+        foreach (new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator(self::$tmpDir . '/vendor', FilesystemIterator::SKIP_DOTS),
+        ) as $file) {
+            touch($file->getPathname(), time() - 60);
+        }
+    }
 
     #[Override]
     public function tearDown(): void
@@ -324,7 +346,38 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No references to Acme\SampleProject\User::getName found.', $output);
     }
 
-    public function testTheImportsOfAClassAreListedWithSeveralThreads(): void
+    public function testAClassThatIsDeletedIsUndefined(): void
+    {
+        $this->initPsalm();
+        $user = self::$tmpDir . '/src/User.php';
+        file_put_contents($user, "<?php\nnamespace Acme\\SampleProject;\nfinal class User {}\n");
+        file_put_contents(
+            self::$tmpDir . '/src/UsesUser.php',
+            "<?php\nnamespace Acme\\SampleProject;\nfunction same(User \$user): User { return \$user; }\n",
+        );
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/UsesUser.php']]);
+        $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+        unlink($user);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/UsesUser.php']]);
+        $this->assertStringContainsString('UndefinedClass - src/UsesUser.php:3:15', $output);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerThreads(): iterable
+    {
+        yield 'one thread' => ['--threads=1'];
+        yield 'several threads' => ['--threads=2'];
+    }
+
+    #[DataProvider('providerThreads')]
+    public function testTheReferencesOfAClassAreListedAgainAfterAChange(string $threads): void
     {
         for ($i = 0; $i < 10; $i++) {
             file_put_contents(
@@ -335,7 +388,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         }
         file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
         $this->initPsalm();
-        $this->startServer([__DIR__ . '/../../psalm-mcp', '--threads=2']);
+        $this->startServer([__DIR__ . '/../../psalm-mcp', $threads]);
 
         $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User']);
         $this->assertStringContainsString('32 references to Acme\SampleProject\User:', $output);
