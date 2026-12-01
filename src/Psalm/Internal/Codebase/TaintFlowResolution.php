@@ -31,7 +31,6 @@ use function is_array;
 use function ksort;
 use function max;
 use function min;
-use function preg_match;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -644,10 +643,11 @@ final class TaintFlowResolution
     private array $entry_nodes = [];
 
     /**
-     * Entry => the function-like whose body a specialized call entry enters, or the node entered: the entries of
-     * the parameters of one function-like walk the same nodes of its body, which each call has its own of
+     * Specialized call entry, not a filter of one => the function-like whose body it enters, or the node entered:
+     * the entries of the parameters of one function-like walk the same nodes of its body, which each call has its
+     * own of
      *
-     * @var list<string>
+     * @var array<int, string>
      */
     private array $entry_functions = [];
 
@@ -2765,6 +2765,10 @@ final class TaintFlowResolution
         $this->entry_ids[$entry_key] = $entry;
         $this->root_entries[count($this->state_nodes)] = $entry;
 
+        if ($kind === self::ENTRY_CALL) {
+            $this->entry_functions[$entry] = DataFlowNode::getFunctionLikeOfArgument($id) ?? $id;
+        }
+
         $this->reach($id, $entry, $open_assignments, self::ALL_TAINTS, 0, $caller, 0, -1);
 
         return $entry;
@@ -2830,11 +2834,6 @@ final class TaintFlowResolution
         }
 
         $this->entry_nodes[] = $id;
-        // a parameter of a function-like (`fn#1`, with the suffix of a body analyzed for an inheriting class)
-        $this->entry_functions[] = $kind === self::ENTRY_CALL
-            && preg_match('/^(.+)#\d+([^#]*)$/', $id, $matches) === 1
-                ? ($matches[1] ?? '') . ($matches[2] ?? '')
-                : $id;
         $this->entry_kinds[] = $kind;
         $this->entry_facts[] = $facts;
         $this->entry_filters[$entry] = [];
