@@ -134,6 +134,8 @@ final class Session
     /**
      * @param array<string,string|false|list<string|false>> $options
      * @param list<string> $setup_files
+     * @param int<1, max> $threads
+     * @param int<1, max> $scan_threads
      */
     public static function create(
         Config $config,
@@ -141,6 +143,8 @@ final class Session
         array $options,
         array $setup_files,
         int $started_at,
+        int $threads,
+        int $scan_threads,
     ): self {
         CliUtils::initCachePhpVersion($options, $config);
 
@@ -169,14 +173,13 @@ final class Session
             $codebase->reportUnusedCode();
         }
 
-        // one thread, like the language server: a worker forked while the server reads stdin would read it too
         $project_analyzer = new ProjectAnalyzer(
             $config,
             $providers,
             null,
             [],
-            1,
-            1,
+            $threads,
+            $scan_threads,
             $progress,
             $codebase,
         );
@@ -418,13 +421,22 @@ final class Session
                 . ' `App\foo` for a function.';
         }
 
-        $output = [];
-        foreach (array_slice($locations, 0, self::MAX_REFERENCES) as $location) {
-            $output[] = $location->file_name . ':' . $location->getLineNumber() . ':' . $location->getColumn()
-                . ' ' . trim(self::shorten($location->getSnippet()));
+        usort($locations, static fn(CodeLocation $a, CodeLocation $b): int =>
+            [$a->file_name, $a->getLineNumber(), $a->getColumn()]
+                <=> [$b->file_name, $b->getLineNumber(), $b->getColumn()]);
+
+        $positions = [];
+        foreach ($locations as $location) {
+            // a call and the name in it can start at the same place
+            $positions[$location->file_name . ':' . $location->getLineNumber() . ':' . $location->getColumn()]
+                = $location;
         }
 
-        $count = count($locations);
+        $count = count($positions);
+        $output = [];
+        foreach (array_slice($positions, 0, self::MAX_REFERENCES) as $position => $location) {
+            $output[] = $position . ' ' . trim(self::shorten($location->getSnippet()));
+        }
 
         return $count . ' reference' . ($count === 1 ? '' : 's') . ' to ' . $symbol . ':' . "\n"
             . implode("\n", $output)
