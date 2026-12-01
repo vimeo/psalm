@@ -58,6 +58,11 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         $arg_names = array_flip(['type', 'var_name', 'filter', 'options']);
         $call_args = [];
         foreach ($event->getCallArgs() as $idx => $arg) {
+            // which parameters it gives isn't known
+            if ($arg->unpack) {
+                return null;
+            }
+
             if (isset($arg->name)) {
                 $call_args[$arg_names[$arg->name->name]] = $arg;
             } else {

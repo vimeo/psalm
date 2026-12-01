@@ -58,6 +58,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
@@ -1230,6 +1231,16 @@ final class FunctionLikeDocblockScanner
                 $new_param_type->from_docblock = false;
             }
 
+            // what a shape or list adds to a native `array` is the docblock's (see Reconciler)
+            if (isset($storage_param_atomic_types['array'])
+                && $storage_param_atomic_types['array'] instanceof TArray
+                && ($docblock_array = $new_param_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
+            ) {
+                $new_param_type = $new_param_type->getBuilder()
+                    ->addType($docblock_array->setRefinesNativeArray(true))
+                    ->freeze();
+            }
+
             if ($existing_param_type_nullable && !$new_param_type->isNullable()) {
                 $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
             }
@@ -1353,11 +1364,10 @@ final class FunctionLikeDocblockScanner
                     && !$storage->return_type->hasConditional()
                 ) {
                     //don't add null to final type if signature type don't match the docblock type
-                    // however, we can't check for object types or type aliases (whose class may not be scanned yet)
+                    // however, we can't check for the types that depend on class-likes (which may not be scanned yet)
                     // at this point (#6931), so we'll assume it's ok
-                    if ($storage->return_type->hasObjectType()
-                        || $storage->return_type->hasTypeAlias() ||
-                        UnionTypeComparator::isContainedBy(
+                    if (self::dependsOnClassLikes($storage->return_type, $storage->signature_return_type)
+                        || UnionTypeComparator::isContainedBy(
                             $codebase,
                             $storage->return_type,
                             $storage->signature_return_type,
@@ -1430,6 +1440,50 @@ final class FunctionLikeDocblockScanner
         }
 
         $storage->return_type_description = $docblock_info->return_type_description;
+    }
+
+    /**
+     * Whether comparing a docblock type with a signature type takes the storage of class-likes (or the constants of
+     * files), which may not be scanned yet: the types in an array or an iterable don't, as any of them is contained
+     * by those of a signature type, but the keys of an array have to be array keys.
+     *
+     * @psalm-pure
+     */
+    private static function dependsOnClassLikes(Union $type, Union $signature_type): bool
+    {
+        if ($type->hasObjectType()) {
+            return true;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (TypeParser::hasUnresolvedReference($atomic_type)) {
+                return true;
+            }
+
+            // Traversable, compared with the class of the signature
+            if ($atomic_type instanceof TIterable && $signature_type->hasObjectType()) {
+                return true;
+            }
+
+            if (!$atomic_type instanceof TArray && !$atomic_type instanceof TKeyedArray) {
+                continue;
+            }
+
+            // the method of a class, or not
+            if ($signature_type->getCallableTypes() !== []) {
+                return true;
+            }
+
+            $key_type = $atomic_type instanceof TArray
+                ? $atomic_type->type_params[0]
+                : $atomic_type->fallback_params[0] ?? null;
+
+            if ($key_type !== null && self::dependsOnClassLikes($key_type, $signature_type)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function handleTaintFlow(

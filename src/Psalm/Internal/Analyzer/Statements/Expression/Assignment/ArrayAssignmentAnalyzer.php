@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\PropertyBagTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
@@ -274,20 +275,7 @@ final class ArrayAssignmentAnalyzer
             && ($key_type = $statements_analyzer->node_data->getType($current_dim))
             && !$root_is_string
         ) {
-            $string_literals = $key_type->getLiteralStrings();
-            $int_literals = $key_type->getLiteralInts();
-
-            $all_atomic_types = $key_type->getAtomicTypes();
-
-            if (count($string_literals) + count($int_literals) === count($all_atomic_types)) {
-                foreach ($string_literals as $string_literal) {
-                    $key_values[] = $string_literal;
-                }
-
-                foreach ($int_literals as $int_literal) {
-                    $key_values[] = $int_literal;
-                }
-            }
+            $key_values = self::getLiteralKeyValues($key_type);
         }
 
         if ($key_values) {
@@ -320,7 +308,8 @@ final class ArrayAssignmentAnalyzer
 
         if ($root_is_never) {
             $root_type = Type::getNever()->setParentNodes($new_child_type->parent_nodes);
-        } elseif (!$root_type->hasObjectType()) {
+        } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
+            // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
         }
 
@@ -356,6 +345,26 @@ final class ArrayAssignmentAnalyzer
 
                 if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->var, $context) === false) {
                     return false;
+                }
+
+                $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
+
+                if ($object_type !== null) {
+                    // the node of the array after the assignment (see taintArrayAssignment())
+                    $array_node = DataFlowNode::getForAssignment(
+                        $root_var_id ?? 'assignment',
+                        new CodeLocation($statements_analyzer->getSource(), $root_array_expr),
+                    );
+
+                    DynamicPropertyTaints::taintAssignment(
+                        $statements_analyzer,
+                        $root_array_expr,
+                        $root_array_expr->name,
+                        $object_type,
+                        null,
+                        $root_type->addParentNodes([$array_node->id => $array_node]),
+                        $context,
+                    );
                 }
             }
         } elseif ($assigns_root_property
@@ -745,17 +754,45 @@ final class ArrayAssignmentAnalyzer
             return [];
         }
 
-        $key_values = [];
-
-        foreach ($context->vars_in_scope[$offset]->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TLiteralInt && !$atomic_type instanceof TLiteralString) {
-                return [];
-            }
-
-            $key_values[] = $atomic_type;
-        }
+        $key_values = self::getLiteralKeyValues($context->vars_in_scope[$offset]);
 
         return count($key_values) <= self::MAX_KEY_VALUES ? $key_values : [];
+    }
+
+    /**
+     * The literal keys a key type can be: its literals, or the literal a template stands for when its bound is a
+     * single one (`@template T of 'a'`); none when the type can be another key
+     *
+     * @return list<TLiteralInt|TLiteralString>
+     * @psalm-pure
+     */
+    private static function getLiteralKeyValues(Union $key_type): array
+    {
+        $atomic_types = $key_type->getAtomicTypes();
+
+        if (count($atomic_types) === 1 && reset($atomic_types) instanceof TTemplateParam) {
+            $bound_types = self::getAtomicTypesOfBounds($key_type);
+
+            return count($bound_types) === 1
+                && ($bound_types[0] instanceof TLiteralInt || $bound_types[0] instanceof TLiteralString)
+                ? [$bound_types[0]]
+                : [];
+        }
+
+        $string_literals = [];
+        $int_literals = [];
+
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString) {
+                $string_literals[] = $atomic_type;
+            } elseif ($atomic_type instanceof TLiteralInt) {
+                $int_literals[] = $atomic_type;
+            } else {
+                return [];
+            }
+        }
+
+        return [...$string_literals, ...$int_literals];
     }
 
     /**
@@ -2559,20 +2596,7 @@ final class ArrayAssignmentAnalyzer
             $key_type = $statements_analyzer->node_data->getType($dim);
 
             if ($key_type) {
-                $string_literals = $key_type->getLiteralStrings();
-                $int_literals = $key_type->getLiteralInts();
-
-                $all_atomic_types = $key_type->getAtomicTypes();
-
-                if (count($string_literals) + count($int_literals) === count($all_atomic_types)) {
-                    foreach ($string_literals as $string_literal) {
-                        $key_values[] = $string_literal;
-                    }
-
-                    foreach ($int_literals as $int_literal) {
-                        $key_values[] = $int_literal;
-                    }
-                }
+                $key_values = self::getLiteralKeyValues($key_type);
             }
         }
 

@@ -37,6 +37,43 @@ final class CapabilitiesTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'readersOfTheClassicDomClassesOnlyReadTheirObject' => [ // #10281
+                'code' => '<?php
+                    final class D {
+                        public function __construct(
+                            private DOMDocument $doc,
+                            private DOMElement $el,
+                            private DOMNodeList $list,
+                            private DOMNamedNodeMap $map,
+                            private DOMText $text,
+                            private DOMAttr $attr,
+                        ) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function read(): string {
+                            $found = $this->doc->getElementsByTagName("a");
+                            $byId = $this->doc->getElementById("x");
+                            $s = $this->el->getAttribute("x") . $found->length;
+                            $s .= $this->el->hasAttribute("y") ? "y" : "n";
+                            $s .= $this->el->getAttributeNS("ns", "x");
+                            $s .= $this->el->hasChildNodes() ? "1" : "0";
+                            $s .= $this->el->isSameNode($this->el) ? "1" : "0";
+                            $s .= (string) $this->el->getNodePath() . $this->el->getLineNo();
+                            $s .= (string) $this->el->lookupPrefix("ns");
+                            $s .= count($this->list) . ($this->list->item(0)?->nodeName ?? "");
+                            $s .= count($this->map) . ($this->map->getNamedItem("a")?->nodeName ?? "");
+                            $s .= $this->text->isElementContentWhitespace() ? "1" : "0";
+                            $s .= $this->attr->isId() ? "1" : "0";
+                            $s .= $this->text->substringData(0, 1);
+                            $s .= (string) $this->doc->saveXML() . (string) $this->doc->saveHTML();
+
+                            return $s . ($byId?->nodeName ?? "") . $this->el->cloneNode(true)->nodeName;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableArrayOfMethodWritingItsObjectKeepsUnaffectedGetterOfThis' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3793,6 +3830,21 @@ final class CapabilitiesTest extends TestCase
                         return $copy;
                     }',
             ],
+            'aBuiltinMethodMayWriteAnyPropertyOfItsReceiver' => [
+                'code' => '<?php
+                    function appendTo(DOMElement $node, DOMElement $other, DOMText $child): void {
+                        if ($node->textContent !== "" || $other->textContent !== "") {
+                            throw new UnexpectedValueException("not empty");
+                        }
+
+                        $node->appendChild($child);
+
+                        $text = $node->textContent;
+                        /** @psalm-check-type-exact $text = string */;
+                        $otherText = $other->textContent;
+                        /** @psalm-check-type-exact $otherText = "" */;
+                    }',
+            ],
             'anElementOfAnArrayAccessPropertyIsWrittenByItsOffsetMethodsOnly' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, int> */
@@ -4116,6 +4168,20 @@ final class CapabilitiesTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'writersOfTheClassicDomClassesStayImpure' => [ // #10281
+                'code' => '<?php
+                    final class D {
+                        public function __construct(private DOMElement $el) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function write(): void {
+                            $this->el->setAttribute("a", "b");
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'parsingTheRequestBodyIsImpure' => [
                 'code' => '<?php
                     /** @psalm-pure */

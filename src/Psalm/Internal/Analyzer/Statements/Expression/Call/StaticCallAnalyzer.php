@@ -41,6 +41,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function assert;
@@ -431,9 +432,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $targets_if_true_assertions = [];
         $targets_if_false_assertions = [];
 
-        $several_targets = count($lhs_type_parts) * count($method_names) > 1;
+        $target_count = count($lhs_type_parts) * count($method_names);
+        $several_targets = $target_count > 1;
         // what a constructor's callees initialize is collected from any target, as the callee is analysed once
         $separate_targets = $several_targets && !$context->collect_initializations;
+
+        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $target_count);
 
         // each target is analysed from the context the call starts in: the arguments are evaluated once
         $call_vars = $context->vars_in_scope;
@@ -445,6 +449,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 if ($separate_targets && $target_index++ > 0) {
                     $context->vars_in_scope = $call_vars;
                 }
+
+                $union_receiver_assertions?->startReceiver();
 
                 $stmt->name = $method_name;
                 $had_existing_method = $has_existing_method;
@@ -470,6 +476,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $found_method = $has_existing_method;
                 $has_existing_method = $had_existing_method || $found_method;
 
+                // __callStatic() asserts nothing, and null has no method to call
+                if ($found_method || !$lhs_type_part instanceof TNull) {
+                    $union_receiver_assertions?->endReceiver();
+                }
+
                 if ($several_targets) {
                     // a class without the method never returns
                     if ($found_method && $separate_targets) {
@@ -492,6 +503,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
         if ($targets_vars) {
             $context->vars_in_scope = self::combineTargetVars($targets_vars, $statements_analyzer->getCodebase());
         }
+
+        $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
             $statements_analyzer->node_data->setIfTrueAssertions(

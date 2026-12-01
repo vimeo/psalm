@@ -192,6 +192,8 @@ final class LoopAnalyzer
             $loop_scope->vars_at_continues = null;
 
             $statements_analyzer->analyze($stmts, $continue_context);
+            // the conditions and the next pass don't run right after what the body assigned
+            $loop_scope->pass_assigned_types = [];
             self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $loop_parent_context);
 
             // a body that always breaks never gets to the condition
@@ -276,6 +278,8 @@ final class LoopAnalyzer
             $loop_scope->vars_at_continues = null;
 
             $statements_analyzer->analyze($stmts, $continue_context);
+            // the conditions and the next pass don't run right after what the body assigned
+            $loop_scope->pass_assigned_types = [];
 
             self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
 
@@ -563,6 +567,8 @@ final class LoopAnalyzer
                 $loop_scope->vars_at_continues = null;
 
                 $statements_analyzer->analyze($stmts, $continue_context);
+                // the conditions and the next pass don't run right after what the body assigned
+                $loop_scope->pass_assigned_types = [];
 
                 self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
 
@@ -1197,6 +1203,16 @@ final class LoopAnalyzer
                 $vars_possibly_in_scope_before_loop,
                 $while_true,
             );
+
+            // a variable defined on every way out of the loop (`while (true)` left by breaks) is assigned by it, as
+            // by a statement of the code around it (a try counts on that)
+            foreach ($context->vars_in_scope as $var_id => $type) {
+                if (!$type->possibly_undefined
+                    && (!isset($entry_vars_in_scope[$var_id]) || $entry_vars_in_scope[$var_id]->possibly_undefined)
+                ) {
+                    $context->assigned_var_ids[$var_id] ??= (int) $stmt->getAttribute('startFilePos');
+                }
+            }
         } elseif ($pre_context) {
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
         }

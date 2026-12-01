@@ -926,7 +926,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        self::taintNewObject($statements_analyzer, $stmt, $method_id, $fq_class_name, $storage);
+        self::taintNewObject($statements_analyzer, $stmt, $method_id, $fq_class_name, $storage, $context);
     }
 
     /**
@@ -1015,6 +1015,7 @@ final class NewAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         string $fq_class_name,
         ClassLikeStorage $storage,
+        Context $context,
     ): void {
         $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
@@ -1115,6 +1116,13 @@ final class NewAnalyzer extends CallAnalyzer
             $stmt_type->setParentNodes($parent_nodes),
             $code_location,
         );
+        FunctionCallReturnTypeFetcher::taintPhpInputSource(
+            $statements_analyzer,
+            $stmt,
+            (string) ($declaring_method_id ?? $method_id),
+            $stmt_type,
+            $context,
+        );
 
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
         if ($method_storage && !$stmt->isFirstClassCallable()) {
@@ -1186,6 +1194,11 @@ final class NewAnalyzer extends CallAnalyzer
                     $path_type,
                     $method_storage->added_taints,
                     $method_storage->removed_taints,
+                    0,
+                    FunctionCallReturnTypeFetcher::getRestoredTaints(
+                        ($method_storage->defining_fqcln ?? '') . '::__construct',
+                        $stmt->getArgs(),
+                    ),
                 );
             }
         }
