@@ -2730,6 +2730,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'constant of a define()' => ['echo PGSQL_CONNECT_FORCE_NEW;', ['pgsql'], []],
             'class a builtin function returns' => ['$db = mysqli_connect("localhost");', ['mysqli'], []],
             'parent class' => ['final class Db extends PDO {}', ['pdo'], []],
+            'class named as its extension in a string' => ['$class = "mysqli"; new $class();', ['mysqli'], []],
             'extension in a string' => ['$driver = "redis";', [], ['redis']],
             'class in a string' => ['$class = "Redis"; new $class();', ['redis'], ['mongodb']],
             'qualified class in a string' => ['$class = "\\\\MongoDB\\\\Driver\\\\Query";', ['mongodb'], ['redis']],

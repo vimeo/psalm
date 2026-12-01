@@ -39,6 +39,9 @@ use function substr;
  */
 final class ExtensionStubSymbols
 {
+    /** The only class whose name is spelled as that of its extension */
+    private const CLASS_NAMED_AS_ITS_EXTENSION = 'mysqli';
+
     /** A longer string is no name of a symbol */
     private const MAX_NAME_LENGTH = 100;
 
@@ -80,8 +83,8 @@ final class ExtensionStubSymbols
             strtolower(ltrim($end === false ? $value : substr($value, 0, $end), '\\')),
         );
 
-        // `'redis'` is the name of the extension or of a driver rather than of the class
-        return in_array($value, $extensions, true) ? [] : $extensions;
+        // `'redis'` is the name of the extension or of a driver rather than of the class `Redis`
+        return in_array($value, $extensions, true) && $value !== self::CLASS_NAMED_AS_ITS_EXTENSION ? [] : $extensions;
     }
 
     /**
