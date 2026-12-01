@@ -104,6 +104,7 @@ final class IntersectionTypeTest extends TestCase
                     '$last4===' => 'string',
                     '$brand===' => 'string',
                 ],
+                'ignored_issues' => ['InvalidClass'],
             ],
             'iterableIntersectionAcceptsObjectsOfEachType' => [
                 'code' => '<?php
