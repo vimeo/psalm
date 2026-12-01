@@ -454,6 +454,15 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
             $this->assertStringContainsString("inferred type ''baz''", $output);
 
+            // in a file that the editor has analysed with another text
+            file_put_contents($file, str_replace("return 'bar';", "\$_s = 'baz'; return \$_s;", $contents));
+            $output = $this->callTool('psalm_inspect', [
+                'file' => 'src/FileWithErrors.php',
+                'line' => 7,
+                'text' => '$_s',
+            ]);
+            $this->assertStringContainsString("type: 'baz'", $output);
+
             // the editor keeps its own text
             $this->sendToLanguageServer($pipes[0], ['id' => 2, 'method' => 'textDocument/hover', 'params' => [
                 'textDocument' => ['uri' => 'file://' . (string) realpath($file)],
