@@ -181,7 +181,7 @@ final class ClassConstAnalyzer
                 if ($fq_class_name === null) {
                     return !IssueBuffer::accepts(
                         new ParentNotFound(
-                            'Cannot check property fetch on parent as this class does not extend another',
+                            'Cannot fetch a class constant on parent as this class does not extend another',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -759,6 +759,7 @@ final class ClassConstAnalyzer
         $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
 
         if (!$context->collect_initializations
+            && strtolower($fq_class_name) !== strtolower($context->self ?? '')
             && !NamespaceAnalyzer::isWithinAny($caller_identifier, $const_class_storage->internal)
         ) {
             IssueBuffer::maybeAdd(

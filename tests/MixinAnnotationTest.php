@@ -1047,10 +1047,10 @@ final class MixinAnnotationTest extends TestCase
                         }
                     }
 
-                    // guards that the call goes to the mixin; the leaked `&static` is the same as on master
+                    // guards that the call goes to the mixin
                     $a = Http::withHeaders();',
                 'assertions' => [
-                    '$a===' => 'PendingRequest&static',
+                    '$a===' => 'PendingRequest',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1702,7 +1702,7 @@ final class MixinAnnotationTest extends TestCase
                         public object $otherObj;
 
                         public function __call(string $name, array $args) {
-                            if ($name === "test") {
+                            if ($name === "type") {
                                 return $this->obj->$name(...$args);
                             }
 
@@ -1710,7 +1710,7 @@ final class MixinAnnotationTest extends TestCase
                         }
 
                         public function __callStatic(string $name, array $args) {
-                            if ($name === "test") {
+                            if ($name === "type") {
                                 return (new static)->obj->$name(...$args);
                             }
 

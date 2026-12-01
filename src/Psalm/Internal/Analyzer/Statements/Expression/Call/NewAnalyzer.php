@@ -55,6 +55,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -605,6 +606,33 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The `@psalm-overload` of the constructor that the arguments select, null when it has none or the arguments
+     * are only accepted by the constructor's own signature
+     */
+    private static function getConstructorOverload(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+    ): ?FunctionLikeStorage {
+        $codebase = $statements_analyzer->getCodebase();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $declaring_storage = $declaring_method_id ? $codebase->methods->getStorage($declaring_method_id) : null;
+        $overloads = $declaring_storage ? $declaring_storage->overloads : [];
+
+        return $overloads !== []
+            ? OverloadSelector::selectOrReal(
+                $statements_analyzer,
+                $codebase,
+                $stmt->getArgs(),
+                $context,
+                $overloads,
+                $declaring_storage,
+            )
+            : null;
+    }
+
+    /**
      * Reports the instantiation of a class deprecated, internal to other code, or only running from the command line
      */
     private static function checkInstantiationProhibitions(
@@ -628,6 +656,7 @@ final class NewAnalyzer extends CallAnalyzer
         $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
 
         if (!$context->collect_initializations
+            && strtolower($fq_class_name) !== strtolower($context->self ?? '')
             && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
         ) {
             IssueBuffer::maybeAdd(
@@ -765,6 +794,8 @@ final class NewAnalyzer extends CallAnalyzer
                 $context,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
                 $statements_analyzer,
+                false,
+                self::getConstructorOverload($statements_analyzer, $method_id, $stmt, $context),
             ) !== false;
 
             if ($from_static) {
@@ -794,7 +825,9 @@ final class NewAnalyzer extends CallAnalyzer
                 $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
                 $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-                if (!NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)) {
+                if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
+                    && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
+                ) {
                     IssueBuffer::maybeAdd(
                         new InternalMethod(
                             'Constructor ' . $codebase->methods->getCasedMethodId($declaring_method_id)
@@ -1922,6 +1955,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             $bound_template_result->static_class_type = $template_result->static_class_type;
+            $bound_template_result->self_class = $template_result->self_class;
             $template_result = $bound_template_result;
         } else {
             return null;

@@ -332,7 +332,8 @@ final class ArgumentsAnalyzer
             $toggled_class_exists = false;
 
             if (in_array($method_id, ['class_exists', 'interface_exists', 'enum_exists', 'trait_exists'], true)
-                && $argument_offset === 0
+                && $param !== null
+                && $param === ($function_params[0] ?? null)
                 && !$context->inside_class_exists
             ) {
                 $context->inside_class_exists = true;
@@ -1029,7 +1030,10 @@ final class ArgumentsAnalyzer
                 $param_storage->type_inferred = true;
             }
 
-            if ($method_id === 'array_map' || in_array($method_id, self::ARRAY_FILTERLIKE, true)) {
+            // a call with only the callback is reported as too few arguments
+            if (($method_id === 'array_map' || in_array($method_id, self::ARRAY_FILTERLIKE, true))
+                && isset($args[1 - $argument_offset])
+            ) {
                 self::taintClosureParamWithArrayElements(
                     $statements_analyzer,
                     $args[1 - $argument_offset]->value,
@@ -1364,7 +1368,9 @@ final class ArgumentsAnalyzer
         $class_generic_params = [];
 
         // what replaces the templates in the types of the parameters: a template of the function itself that an
-        // argument outside its bound gave is not replaced, as the bound is compared with the argument then
+        // argument outside its bound gave is not replaced, as the bound is compared with the argument then. Nor is
+        // one that a type variable gave: the variable fits the bound only by taking it as an upper bound, which
+        // checking the argument records
         $param_class_generic_params = [];
 
         foreach ($template_result->lower_bounds as $template_name => $type_map) {
@@ -1380,7 +1386,7 @@ final class ArgumentsAnalyzer
                 $bound_comparison = new TypeComparisonResult();
 
                 if ($template_bound === null
-                    || UnionTypeComparator::isContainedBy(
+                    || (UnionTypeComparator::isContainedBy(
                         $codebase,
                         $lower_bound_type,
                         $template_bound,
@@ -1388,6 +1394,8 @@ final class ArgumentsAnalyzer
                         false,
                         $bound_comparison,
                     )
+                        && !$bound_comparison->type_variable_lower_bounds
+                        && !$bound_comparison->type_variable_upper_bounds)
                     || $bound_comparison->type_coerced
                 ) {
                     $param_class_generic_params[$template_name][$class] = $lower_bound_type;
@@ -1882,7 +1890,15 @@ final class ArgumentsAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
-            } elseif ($f && count($args) < 1) {
+            } elseif ($f
+                // the array is the first parameter: it is passed by any positional or unpacked argument, or by name
+                && !array_any(
+                    $args,
+                    static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack
+                        || $arg->name === null
+                        || $arg->name->name === 'array',
+                )
+            ) {
                 IssueBuffer::maybeAdd(
                     new TooFewArguments(
                         'Too few arguments for ' . $method_id,
@@ -2182,7 +2198,9 @@ final class ArgumentsAnalyzer
                         $template_result,
                         $codebase,
                         $statements_analyzer,
-                        $statements_analyzer->node_data->getType($arg->value),
+                        // a variable that is not defined yet is null in the function
+                        $statements_analyzer->node_data->getType($arg->value)
+                            ?? ($arg->value instanceof PhpParser\Node\Expr\Variable ? Type::getNull() : null),
                         $argument_offset,
                         $context->self,
                         $context->calling_method_id ?: $context->calling_function_id,
@@ -2415,6 +2433,50 @@ final class ArgumentsAnalyzer
         }
 
         return $analysed_inputs;
+    }
+
+    /**
+     * The arguments of a call to a function of the call map by the offset of their parameter, so that code reading
+     * them by position also finds named arguments given in another order
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return array<int, PhpParser\Node\Arg>
+     */
+    public static function getCallMapArgs(string $function_id, array $args): array
+    {
+        if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
+            return $args;
+        }
+
+        $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
+
+        return $callables !== null && $callables[0]->params !== null
+            ? self::getArgsByParam($args, $callables[0]->params)
+            : $args;
+    }
+
+    /**
+     * The arguments by the offset of the parameter each one is given to, by position or by name. A variadic parameter
+     * gets its first argument only.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<int, PhpParser\Node\Arg>
+     * @psalm-mutation-free
+     */
+    public static function getArgsByParam(array $args, array $function_params): array
+    {
+        $args_by_param = [];
+
+        foreach ($function_params as $offset => $param) {
+            $arg = self::getArgForParam($args, $function_params, $param->name);
+
+            if ($arg !== null) {
+                $args_by_param[$offset] = $arg;
+            }
+        }
+
+        return $args_by_param;
     }
 
     /**
@@ -3336,7 +3398,7 @@ final class ArgumentsAnalyzer
 
         if ($param_offset === 0
             && strtolower($function_id) === 'extract'
-            && NamedFunctionCallHandler::getExtractedArray($statements_analyzer, $args)
+            && NamedFunctionCallHandler::getExtractedArray($statements_analyzer, $args, $function_params)
         ) {
             return $sinks & ~TaintKind::INPUT_EXTRACT;
         }
