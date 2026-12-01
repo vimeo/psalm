@@ -13,6 +13,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
@@ -39,6 +40,27 @@ trait CallableTrait
      */
     public Union $purity;
 
+    /**
+     * The templates the callable declares, as `T` in `Closure<T>(T): T`, which each call infers anew: see
+     * {@see \Psalm\Internal\Type\CallableTemplates} for how the signature refers to them
+     *
+     * @var non-empty-list<CallableTemplateParam>|null
+     */
+    public ?array $templates = null;
+
+    /**
+     * @param non-empty-list<CallableTemplateParam>|null $templates
+     * @return static
+     */
+    public function setTemplates(?array $templates): self
+    {
+        if ($this->templates === $templates) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->templates = $templates;
+        return $cloned;
+    }
 
     /**
      * @param list<FunctionLikeParameter>|null $params
@@ -192,9 +214,28 @@ trait CallableTrait
             return $this->value;
         }
 
+        $header = '';
+
+        if ($this->templates !== null) {
+            $declarations = [];
+
+            foreach ($this->templates as $template) {
+                $declarations[] = $template->name
+                    . ($template->as->isMixed()
+                        ? ''
+                        : ' of ' . $template->as->toNamespacedString($namespace, $aliased_classes, $this_class, false))
+                    . ($template->default
+                        ? ' = '
+                            . $template->default->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                        : '');
+            }
+
+            $header = '<' . implode(', ', $declarations) . '>';
+        }
+
         $prefix = $this->getPurityString(
             $this->purity->toNamespacedString($namespace, $aliased_classes, $this_class, false),
-        );
+        ) . $header;
 
         $param_string = '';
         $return_type_string = '';
@@ -250,6 +291,26 @@ trait CallableTrait
         return $this->value;
     }
 
+    /**
+     * The templates the callable declares, as written after its purity: `<T of int = 5, U>`
+     */
+    private function getTemplatesId(bool $exact = true): string
+    {
+        if ($this->templates === null) {
+            return '';
+        }
+
+        $declarations = [];
+
+        foreach ($this->templates as $template) {
+            $declarations[] = $template->name
+                . ($template->as->isMixed() ? '' : ' of ' . $template->as->getId($exact))
+                . ($template->default ? ' = ' . $template->default->getId($exact) : '');
+        }
+
+        return '<' . implode(', ', $declarations) . '>';
+    }
+
     #[Override]
     public function getId(bool $exact = true): string
     {
@@ -276,7 +337,7 @@ trait CallableTrait
                 . $this->return_type->getId($exact) . ($return_type_multiple ? ')' : '');
         }
 
-        return $this->getPurityString() . $param_string . $return_type_string;
+        return $this->getPurityString() . $this->getTemplatesId($exact) . $param_string . $return_type_string;
     }
 
     /**
@@ -428,6 +489,6 @@ trait CallableTrait
      */
     protected function getCallableChildNodeKeys(): array
     {
-        return ['params', 'return_type', 'purity'];
+        return ['params', 'return_type', 'purity', 'templates'];
     }
 }

@@ -6,6 +6,7 @@ namespace Psalm\Type\Atomic;
 
 use Override;
 use Psalm\Codebase;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
@@ -83,6 +84,11 @@ final class TTemplateParam extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
+        // a template of a callable type is declared by the callable it is in, which prints it
+        if (CallableTemplates::isOwner($this->defining_class)) {
+            return $exact ? $this->param_name . $this->getIntersectionTypesId($exact) : $this->param_name;
+        }
+
         if (!$exact) {
             return $this->param_name;
         }
