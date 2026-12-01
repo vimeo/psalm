@@ -146,7 +146,7 @@ final class FunctionDocblockComment
     public int $taint_source_types = 0;
 
     /**
-     * `@psalm-no-taint-source`: a method that isn't a source of the taints the methods it overrides are sources of
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it overrides are sources of
      */
     public bool $no_taint_source = false;
 

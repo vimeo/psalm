@@ -315,7 +315,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public int $taint_source_types = 0;
 
     /**
-     * `@psalm-no-taint-source`: a method that isn't a source of the taints the methods it implements or overrides are
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it implements or overrides are
      * sources of, and neither are the methods overriding it that have no `@psalm-taint-source` of their own
      */
     public bool $no_taint_source = false;

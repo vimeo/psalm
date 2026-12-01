@@ -4,7 +4,7 @@
 
 See [Custom taint sources](custom_taint_sources.md#taint-source-annotation).
 
-## `@psalm-no-taint-source`
+## `@psalm-taint-source none`
 
 An override that isn't a source of what the method it overrides is a source of. See
 [Custom taint sources](custom_taint_sources.md#taint-source-annotation).

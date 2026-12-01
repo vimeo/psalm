@@ -535,7 +535,9 @@ final class FunctionLikeDocblockParser
                     throw new AssertionError(preg_last_error_msg());
                 }
 
-                if ($param_parts[0]) {
+                if ($param_parts[0] === 'none' && !str_starts_with($param_parts[1] ?? '', 'return[')) {
+                    $info->no_taint_source = true;
+                } elseif ($param_parts[0]) {
                     $t = self::registerTaint($codebase, $param_parts[0], $code_location, $info->scan_issues);
                     $keys = isset($param_parts[1]) && str_starts_with($param_parts[1], 'return[')
                         ? self::parseReturnKeys($param_parts[1])
@@ -563,6 +565,15 @@ final class FunctionLikeDocblockParser
                     );
                 }
             }
+
+            if ($info->no_taint_source && count($parsed_docblock->tags['psalm-taint-source']) > 1) {
+                $info->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source none can\'t be combined with another source in docblock for '
+                        . $cased_function_id,
+                    $code_location,
+                );
+                $info->no_taint_source = false;
+            }
         } elseif (isset($parsed_docblock->tags['return-taint'])) {
             // support for MediaWiki taint plugin
             foreach ($parsed_docblock->tags['return-taint'] as $param) {
@@ -579,18 +590,6 @@ final class FunctionLikeDocblockParser
                         }
                     }
                 }
-            }
-        }
-
-        if (isset($parsed_docblock->tags['psalm-no-taint-source'])) {
-            if (isset($parsed_docblock->tags['psalm-taint-source'])) {
-                $info->docblock_issues[] = new InvalidDocblock(
-                    '@psalm-no-taint-source can\'t be combined with @psalm-taint-source in docblock for '
-                        . $cased_function_id,
-                    $code_location,
-                );
-            } else {
-                $info->no_taint_source = true;
             }
         }
 
