@@ -831,7 +831,7 @@ final class Methods
                 && isset($args[0])
                 && $source_analyzer
                 && ($first_arg_type = $source_analyzer->getNodeTypeProvider()->getType($args[0]->value))
-                && $first_arg_type->isSingle()
+                && $first_arg_type->isSingleAtomic()
             ) {
                 foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
                     if ($atomic_type instanceof TCallable
@@ -903,7 +903,11 @@ final class Methods
 
             $overridden_storage = $this->getStorage($overridden_method_id);
 
-            if ($overridden_storage->return_type) {
+            // a method that only documents its params says nothing more of the return type than its signature, which
+            // the signature of the overriding method already fits
+            if ($overridden_storage->return_type
+                && ($overridden_storage->has_docblock_return_type || !$candidate_type)
+            ) {
                 // a docblock `@return null` stands for void, a native `null` return type is a type of its own
                 if ($overridden_storage->return_type->isNull()
                     && !$overridden_storage->signature_return_type?->isNull()
