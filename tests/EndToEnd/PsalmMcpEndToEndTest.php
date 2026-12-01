@@ -539,6 +539,19 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('shared with other users', self::string($result, 'content', 0, 'text'));
     }
 
+    public function testTheLauncherOfTheSkillRunsThePsalmOfATool(): void
+    {
+        $project = self::$tmpDir . '/src/project';
+        $this->writeProject($project . '/tools/clone', 'another repository');
+        mkdir($project . '/tools/clone/.git');
+        $this->writeProject($project . '/tools/psalm', 'tool');
+        file_put_contents($project . '/psalm.xml', '');
+
+        $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $project]);
+
+        $this->assertSame("tool\n", $this->readLine());
+    }
+
     public function testTheLauncherOfTheSkillDoesNotReadThePathOfTheRepositoryAsAPattern(): void
     {
         $repository = self::$tmpDir . '/src/repository[ab]';

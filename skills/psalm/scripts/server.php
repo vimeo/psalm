@@ -116,6 +116,16 @@ function isInGitRepository(string $dir): bool
 }
 
 /**
+ * Whether the path exists in the directory, also after following symlinks
+ */
+function isInside(string $path, string $dir): bool
+{
+    $path = realpath($path);
+
+    return $path !== false && str_starts_with(strtr($path, '\\', '/') . '/', strtr($dir, '\\', '/') . '/');
+}
+
+/**
  * @return list<string> the directories that may hold a Composer installation of Psalm, best first
  */
 function getVendorDirs(string $root): array
@@ -128,16 +138,15 @@ function getVendorDirs(string $root): array
         $vendor_dir = $composer['config']['vendor-dir'];
     }
 
-    // only inside the project
-    $project_vendor_dir = realpath($root . '/' . $vendor_dir);
-    $dirs = $project_vendor_dir !== false
-        && str_starts_with(strtr($project_vendor_dir, '\\', '/') . '/', strtr($root, '\\', '/') . '/')
-        ? [$project_vendor_dir]
-        : [];
+    $dirs = isInside($root . '/' . $vendor_dir, $root) ? [realpath($root . '/' . $vendor_dir)] : [];
     foreach ([...getDirectories($root . '/vendor-bin'), ...getDirectories($root . '/tools')] as $dir) {
-        $dirs[] = $dir . '/vendor';
+        if (isInside($dir . '/vendor', $root) && !file_exists($dir . '/.git')) {
+            $dirs[] = $dir . '/vendor';
+        }
     }
-    $dirs[] = $root . '/tools/vendor';
+    if (isInside($root . '/tools/vendor', $root)) {
+        $dirs[] = $root . '/tools/vendor';
+    }
 
     $home = getenv('COMPOSER_HOME');
     $user_home = getenv('HOME') ?: getenv('USERPROFILE');
