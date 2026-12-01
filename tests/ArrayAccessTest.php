@@ -1900,6 +1900,81 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'refinementOfAnOffsetOfAShapeIsKeptWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param array{foo: ?string, bar: int}|array{foo: string|false, bar: float} $u
+                     * @param list{?string, int} $l
+                     * @param "foo"|"bar" $k
+                     * @param 0|1 $i
+                     * @return list<mixed>
+                     */
+                    function f(array $a, array $u, array $l, string $k, int $i): array {
+                        $same_condition = $nested = $else = $union = $list = false;
+
+                        if ($a[$k] !== null && $k === "foo") {
+                            $same_condition = $a[$k];
+                        }
+
+                        if ($a[$k] !== null) {
+                            if ($k === "foo") {
+                                $nested = $a[$k];
+                            } else {
+                                $else = $a[$k];
+                            }
+                        }
+
+                        if ($u[$k] !== null && $k === "foo") {
+                            $union = $u[$k];
+                        }
+
+                        if ($l[$i] !== null && $i === 0) {
+                            $list = $l[$i];
+                        }
+
+                        /** @psalm-check-type-exact $same_condition = false|string */;
+                        /** @psalm-check-type-exact $nested = false|string */;
+                        /** @psalm-check-type-exact $else = false|int */;
+                        /** @psalm-check-type-exact $union = false|string */;
+                        /** @psalm-check-type-exact $list = false|string */;
+
+                        return [$same_condition, $nested, $else, $union, $list];
+                    }',
+            ],
+            'refinementOfAnOffsetOfAShapeIsDroppedWhenTheIndexOrTheShapeChanges' => [
+                'code' => '<?php
+                    /** @return "foo"|"bar" */
+                    function getKey(): string {
+                        return "foo";
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     * @return list<mixed>
+                     */
+                    function f(array $a, string $k): array {
+                        $reassigned = $written = "";
+
+                        if ($a[$k] !== null && ($k = getKey()) === "foo") {
+                            $reassigned = $a[$k];
+                        }
+
+                        if ($a[$k] !== null) {
+                            $a["foo"] = null;
+
+                            if ($k === "foo") {
+                                $written = $a[$k];
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $reassigned = null|string */;
+                        /** @psalm-check-type-exact $written = \'\'|null */;
+
+                        return [$reassigned, $written];
+                    }',
+            ],
             'offsetOfAShapeIsRecomputedWhenTheIndexIsNarrowed' => [
                 'code' => '<?php
                     function takesString(string $s): void {}

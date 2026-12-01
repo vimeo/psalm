@@ -168,7 +168,18 @@ final class IfAnalyzer
                                 $var_id,
                             )
                         ) {
-                            $if_context->removePossibleReference($var_id);
+                            $offset_type = Reconciler::getOffsetTypeAfterNarrowingIndex(
+                                $statements_analyzer->getCodebase(),
+                                $var_id,
+                                $changed_var_id,
+                                $if_context->vars_in_scope,
+                            );
+
+                            if ($offset_type !== null) {
+                                $if_context->vars_in_scope[$var_id] = $offset_type;
+                            } else {
+                                $if_context->removePossibleReference($var_id);
+                            }
                         }
                     }
                 }
