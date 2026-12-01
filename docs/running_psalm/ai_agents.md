@@ -10,6 +10,28 @@ composer require --dev vimeo/psalm
 vendor/bin/psalm --init
 ```
 
+## The skill of the installed Psalm
+
+[`llm/skills`](https://github.com/roxblnfk/skills) copies the skill of the installed Psalm to the agents of the project,
+and updates the copy when Composer updates Psalm:
+
+```bash
+composer require --dev llm/skills
+composer skills:init --quick --target=.agents/skills --alias=.claude/skills
+```
+
+Or link the skill, in the root of the project:
+
+```bash
+mkdir -p .agents/skills .claude/skills
+ln -s ../../vendor/vimeo/psalm/skills/psalm .agents/skills/psalm
+ln -s ../../vendor/vimeo/psalm/skills/psalm .claude/skills/psalm      # Claude Code
+```
+
+Claude Code loads `.claude/skills/psalm` as a plugin if you start it in the root of the project: it asks you to approve
+the MCP server, and also starts the language server. Other agents get the skill alone, so
+[add the MCP server](#other-agents) to them.
+
 ## Claude Code
 
 ```text
@@ -18,7 +40,29 @@ vendor/bin/psalm --init
 ```
 
 The plugin adds the MCP tools, the skill, and the language server, which shows Claude Psalm's errors after each edit.
-The `agent-plugins` branch gets each Psalm release, and `/plugin marketplace update psalm` fetches the latest.
+The `agent-plugins` branch gets each Psalm release, and `/plugin marketplace update psalm` fetches the latest. Claude
+Code then ignores the plugin in `.claude/skills`.
+
+To offer the plugin to everyone who opens the project, add this to `.claude/settings.json`:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "psalm": {
+      "source": {"source": "github", "repo": "vimeo/psalm", "ref": "agent-plugins"}
+    }
+  },
+  "enabledPlugins": {"psalm@psalm": true}
+}
+```
+
+The plugins run Psalm with `php`, in the project of the directory the agent starts in. Two environment variables change
+that:
+
+```bash
+PSALM_PHP=/usr/bin/php8.4              # the PHP binary that runs Psalm
+PSALM_PROJECT_DIR=/repo/backend        # the project, if several directories have a psalm.xml
+```
 
 ## OpenCode
 
@@ -35,8 +79,8 @@ Or load the plugin of the installed Psalm, in `opencode.json`:
 ```
 
 The plugin adds the MCP tools and the skill. OpenCode 1 takes the same path under `"plugin"`. It also starts the
-language server if `opencode.json` has an `"lsp"` section. OpenCode 1 doesn't load skills from plugins, so copy
-`vendor/vimeo/psalm/skills/psalm` to `.agents/skills/psalm` there.
+language server if `opencode.json` has an `"lsp"` section. OpenCode 1 doesn't load skills from plugins, so
+[install the skill](#the-skill-of-the-installed-psalm) there.
 
 ## Other agents
 
@@ -58,11 +102,14 @@ codex mcp add psalm -- php vendor/bin/psalm-mcp           # Codex
 }
 ```
 
-That is `.cursor/mcp.json` for Cursor and `.gemini/settings.json` for Gemini CLI. With the PHAR, the command is
-`php psalm.phar --mcp`. `psalm-mcp --help` lists the options: `--config`, `--use-baseline`, `--php-version`, ….
+If PHP runs in a container, start the server there:
 
-Agents that read skills find the skill in `vendor/vimeo/psalm/skills/psalm`; copy it to `.agents/skills/psalm` or
-`.claude/skills/psalm`.
+```bash
+claude mcp add psalm -- docker compose exec -T php vendor/bin/psalm-mcp
+```
+
+The file is `.cursor/mcp.json` for Cursor and `.gemini/settings.json` for Gemini CLI. With the PHAR, the command is
+`php psalm.phar --mcp`. `psalm-mcp --help` lists the options: `--config`, `--use-baseline`, `--php-version`, ….
 
 ## Project instructions
 
@@ -115,7 +162,7 @@ printf '%s\n' "$output" >&2
 ## Tools
 
 `psalm-mcp` keeps the codebase in memory, like the language server, and reloads the files that changed on disk before
-each call. Given `src/Greeter.php`:
+each call. When `psalm.xml`, the baseline or a dependency changed, it loads the whole project again. Given `src/Greeter.php`:
 
 ```php
 <?php

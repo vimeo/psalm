@@ -28,6 +28,7 @@ use function preg_replace;
 use function rtrim;
 use function str_contains;
 use function str_ends_with;
+use function str_word_count;
 use function sys_get_temp_dir;
 
 use const PHP_BINARY;
@@ -113,6 +114,20 @@ final class AgentSkillTest extends BaseTestCase
         $this->assertFalse(str_contains($gitattributes, '/skills '), 'skills/ must not be export-ignored');
         $composer = (string) file_get_contents(__DIR__ . '/../composer.json');
         $this->assertStringContainsString('"source": "skills"', $composer);
+        $this->assertStringContainsString('"llm/skills": "', $composer);
+
+        // without its manifest, Claude Code doesn't load the skill as a plugin
+        $this->assertStringNotContainsString('.claude-plugin', $gitattributes);
+        $this->assertFileExists(self::SKILL_DIR . '/.claude-plugin/plugin.json');
+    }
+
+    /**
+     * Claude's plugin directory refuses a plugin whose README has less than 40 words outside of its code blocks
+     */
+    public function testThePluginHasAReadme(): void
+    {
+        $readme = (string) file_get_contents(self::SKILL_DIR . '/README.md');
+        $this->assertGreaterThanOrEqual(40, str_word_count((string) preg_replace('/^```.*?^```$/ms', '', $readme)));
     }
 
     public function testThePluginsStartTheServersThroughTheLauncher(): void
@@ -161,6 +176,7 @@ final class AgentSkillTest extends BaseTestCase
             $this->assertIsArray($plugin);
             $this->assertSame('7.99.1', $plugin['version'] ?? null);
             $this->assertFileExists($dir . '/psalm/SKILL.md');
+            $this->assertFileExists($dir . '/psalm/README.md');
             $this->assertFileExists($dir . '/psalm/scripts/server.php');
 
             $package = json_decode((string) file_get_contents($dir . '/psalm/package.json'), true);
