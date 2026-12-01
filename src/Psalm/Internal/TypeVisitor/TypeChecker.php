@@ -9,6 +9,7 @@ use Override;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Context;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
@@ -480,7 +481,27 @@ final class TypeChecker extends TypeVisitor
       
         $param_variances = [];
         foreach ($atomic->type_params as $i => $type_param) {
-            $param_variances[] = $class_storage->getTemplateVariance($i);
+            $declared_variance = $class_storage->getTemplateVariance($i);
+            // a `covariant` or `contravariant` argument is in that position, whatever the template is declared as
+            $variance = match ($atomic->getProjection($i)) {
+                TypeArgumentProjection::Covariant => TemplateVariance::Covariant,
+                TypeArgumentProjection::Contravariant => TemplateVariance::Contravariant,
+                default => $declared_variance,
+            };
+
+            if ($variance !== $declared_variance && $declared_variance !== TemplateVariance::Invariant) {
+                IssueBuffer::maybeAdd(
+                    new InvalidTemplateParam(
+                        'The ' . strtolower($variance->name) . ' argument of ' . $atomic->getId()
+                            . ' conflicts with template param ' . ($expected_type_param_keys[$i] ?? $i)
+                            . ' of ' . $class_storage->name . ', which is ' . strtolower($declared_variance->name),
+                        $this->code_location,
+                    ),
+                    $this->suppressed_issues,
+                );
+            }
+
+            $param_variances[] = $variance;
 
             if (isset($expected_type_param_keys[$i])) {
                 $expected_template_name = $expected_type_param_keys[$i];
@@ -592,14 +613,19 @@ final class TypeChecker extends TypeVisitor
 
             $is_defined = true;
         } else {
-            $class_constant_type = $this->source->getCodebase()->classlikes->getClassConstantType(
-                $fq_classlike_name,
-                $atomic->const_name,
-                ReflectionProperty::IS_PRIVATE,
-                null,
-            );
+            try {
+                $class_constant_type = $this->source->getCodebase()->classlikes->getClassConstantType(
+                    $fq_classlike_name,
+                    $atomic->const_name,
+                    ReflectionProperty::IS_PRIVATE,
+                    null,
+                );
 
-            $is_defined = null !== $class_constant_type;
+                $is_defined = null !== $class_constant_type;
+            } catch (CircularReferenceException) {
+                // the constant is defined, and the circular reference is reported where it is declared
+                $is_defined = true;
+            }
         }
 
         if (!$is_defined) {
@@ -608,7 +634,7 @@ final class TypeChecker extends TypeVisitor
                     'Constant ' . $fq_classlike_name . '::' . $const_name . ' is not defined',
                     $this->code_location,
                 ),
-                $this->source->getSuppressedIssues(),
+                $this->source->getSuppressedIssues() + $this->suppressed_issues,
             );
         }
     }
@@ -705,7 +731,7 @@ final class TypeChecker extends TypeVisitor
                 'No constant matches ' . ($atomic->fallback_const_name ?? $atomic->const_name),
                 $this->code_location,
             ),
-            $this->source->getSuppressedIssues(),
+            $this->source->getSuppressedIssues() + $this->suppressed_issues,
         );
     }
 

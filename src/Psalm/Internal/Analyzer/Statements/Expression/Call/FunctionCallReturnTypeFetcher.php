@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -47,6 +48,7 @@ use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -605,6 +607,10 @@ final class FunctionCallReturnTypeFetcher
             $node_location,
         ) ? $node_location : null;
 
+        if ($specialization_location !== null) {
+            self::taintCallableReceiver($statements_analyzer, $graph, $stmt, $callable_id, $storage, $node_location);
+        }
+
         // Return value: taint sources (@psalm-taint-source), argument-to-return flows
         // (@psalm-flow), and the implicit param->return flow of an analyzed function body.
         // The body links its per-argument entry nodes (getForMethodArgument) to this return
@@ -670,6 +676,52 @@ final class FunctionCallReturnTypeFetcher
         );
 
         $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
+    }
+
+    /**
+     * The object a closure of a method holds (see MethodCallReturnTypeFetcher::fetch()), which the body of a method
+     * that takes its own `$this` (see FunctionLikeAnalyzer) is called on
+     */
+    private static function taintCallableReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $callable_id,
+        FunctionLikeStorage $storage,
+        CodeLocation $call_location,
+    ): void {
+        if (!$storage instanceof MethodStorage
+            || !$storage->specialize_call
+            || $storage->is_static
+            || $storage->location === null
+            || !$stmt->name instanceof PhpParser\Node\Expr
+            || !($callable_type = $statements_analyzer->node_data->getType($stmt->name))
+            || !$callable_type->parent_nodes
+        ) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $method_id = MethodIdentifier::wrap($callable_id);
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null) {
+            return;
+        }
+
+        $this_node = MethodCallReturnTypeFetcher::getThisInNode(
+            $statements_analyzer,
+            $method_id,
+            $declaring_method_id,
+            $storage->location,
+            DataFlowNode::getSpecializationKey($call_location),
+        );
+
+        $graph->addNode($this_node);
+
+        foreach ($callable_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $this_node, '=');
+        }
     }
 
     /**
@@ -1249,6 +1301,43 @@ final class FunctionCallReturnTypeFetcher
             // callmap-only builtins have no storage
             return null;
         }
+    }
+
+    /**
+     * The nodes of what the callables $callable_type holds leave in their by-reference parameters when they return
+     * (see FunctionLikeAnalyzer::taintByRefParamsOut()), by their ids
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function getCallableByRefOutNodes(
+        StatementsAnalyzer $statements_analyzer,
+        Union $callable_type,
+    ): array {
+        $nodes = [];
+        foreach ($callable_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TClosure || $atomic instanceof TCallable) {
+                $callable_ids = $atomic->callable_id === null ? [] : [$atomic->callable_id];
+            } else {
+                $callable_ids = self::getCallableIds($statements_analyzer->getCodebase(), $atomic, null);
+            }
+
+            foreach ($callable_ids as $callable_id) {
+                [$storage, $target_id] = self::getCallableTarget($statements_analyzer, $callable_id)
+                    ?? [self::getClosureStorage($statements_analyzer, $callable_id), $callable_id];
+                if ($storage === null) {
+                    continue;
+                }
+
+                foreach ($storage->params as $i => $param) {
+                    if ($param->by_ref) {
+                        $node = DataFlowNode::getForMethodArgumentOut($target_id, $i, $storage);
+                        $nodes[$node->id] = $node;
+                    }
+                }
+            }
+        }
+
+        return $nodes;
     }
 
     /**

@@ -33,6 +33,7 @@ use Psalm\Node\Expr\VirtualArray;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArrayItem;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
@@ -242,10 +243,11 @@ final class NamedFunctionCallHandler
 
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
 
-        $first_arg = $stmt->getArgs()[0] ?? null;
+        $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
+        $first_arg = $args[0] ?? null;
 
         if ($function_id === 'method_exists') {
-            $second_arg = $stmt->getArgs()[1] ?? null;
+            $second_arg = $args[1] ?? null;
 
             if ($first_arg
                 && $first_arg->value instanceof PhpParser\Node\Expr\Variable
@@ -261,7 +263,7 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'class_alias') {
-            $alias_name = self::getClassNameOfArgument($stmt->getArgs()[1] ?? null);
+            $alias_name = self::getClassNameOfArgument($args[1] ?? null);
             $alias_name_parts = explode('\\', (string) $alias_name);
             $alias_message = PhpDeprecations::getClassLikeNameMessage('an alias', array_pop($alias_name_parts), false);
 
@@ -282,7 +284,7 @@ final class NamedFunctionCallHandler
             || $function_id === 'interface_exists'
             || $function_id === 'enum_exists'
         ) {
-            self::handleClassLikeDeclarationCheck($codebase, $stmt, $function_id, $context);
+            self::handleClassLikeDeclarationCheck($codebase, $args, $function_id, $context);
 
             return;
         }
@@ -511,8 +513,8 @@ final class NamedFunctionCallHandler
                     );
                 }
 
-                if ($fq_const_name !== null && isset($stmt->getArgs()[1])) {
-                    $second_arg = $stmt->getArgs()[1];
+                if ($fq_const_name !== null && isset($args[1])) {
+                    $second_arg = $args[1];
                     $was_in_call = $context->inside_call;
                     $context->inside_call = true;
                     ExpressionAnalyzer::analyze($statements_analyzer, $second_arg->value, $context);
@@ -679,7 +681,7 @@ final class NamedFunctionCallHandler
                     'the array argument of ' . $function_id . '()',
                 );
 
-                if ($first_arg_type->isSingle()) {
+                if ($first_arg_type->isSingleAtomic()) {
                     IssueBuffer::maybeAdd(
                         new RawObjectIteration(
                             'Possibly undesired iteration over object properties',
@@ -705,7 +707,7 @@ final class NamedFunctionCallHandler
             $first_arg_type = $statements_analyzer->node_data->getType($first_arg->value);
 
             if ($first_arg_type && $first_arg_type->isString()) {
-                $third_arg = $stmt->getArgs()[2] ?? null;
+                $third_arg = $args[2] ?? null;
                 if ($third_arg) {
                     $third_arg_type = $statements_analyzer->node_data->getType($third_arg->value);
                 } else {
@@ -713,7 +715,7 @@ final class NamedFunctionCallHandler
                 }
 
                 if ($third_arg_type
-                    && $third_arg_type->isSingle()
+                    && $third_arg_type->isSingleAtomic()
                     && $third_arg_type->isFalse()
                 ) {
                     if ($first_arg_type->from_docblock) {
@@ -765,17 +767,21 @@ final class NamedFunctionCallHandler
      * keys, null otherwise.
      *
      * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params the parameters of extract()
      * @psalm-capabilities read-props
      */
-    public static function getExtractedArray(StatementsAnalyzer $statements_analyzer, array $args): ?TKeyedArray
-    {
+    public static function getExtractedArray(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $function_params,
+    ): ?TKeyedArray {
+        $args = ArgumentsAnalyzer::getArgsByParam($args, $function_params);
+
         if (!isset($args[0])
             || $args[0]->unpack
-            || ($args[0]->name !== null && $args[0]->name->name !== 'array')
-            || (isset($args[1]) && $args[1]->name !== null && $args[1]->name->name !== 'flags')
             || self::getExtractFlag($statements_analyzer, $args) === false
             || !($array_type = $statements_analyzer->node_data->getType($args[0]->value))
-            || !$array_type->isSingle()
+            || !$array_type->isSingleAtomic()
         ) {
             return null;
         }
@@ -793,7 +799,7 @@ final class NamedFunctionCallHandler
         PhpParser\Node\Expr\FuncCall $stmt,
         Context $context,
     ): void {
-        $args = $stmt->getArgs();
+        $args = ArgumentsAnalyzer::getCallMapArgs('extract', $stmt->getArgs());
         $flag_value = self::getExtractFlag($statements_analyzer, $args);
 
         $is_unsealed = true;
@@ -802,7 +808,7 @@ final class NamedFunctionCallHandler
             && isset($args[0])
             && !$args[0]->unpack
             && ($array_type_union = $statements_analyzer->node_data->getType($args[0]->value))
-            && $array_type_union->isSingle()
+            && $array_type_union->isSingleAtomic()
         ) {
             foreach ($array_type_union->getAtomicTypes() as $array_type) {
                 if ($array_type instanceof TKeyedArray) {
@@ -958,7 +964,7 @@ final class NamedFunctionCallHandler
                     if ($class_type instanceof TNamedObject) {
                         $class_string_types[] = new TClassString($class_type->value, $class_type);
                     } elseif ($class_type instanceof TTemplateParam
-                        && $class_type->as->isSingle()
+                        && $class_type->as->isSingleAtomic()
                     ) {
                         $as_atomic_type = $class_type->as->getSingleAtomic();
 
@@ -1021,15 +1027,16 @@ final class NamedFunctionCallHandler
      * A class_alias() declares its alias, a class_exists(), interface_exists() or enum_exists() of a missing class
      * makes it a phantom class
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @param 'class_alias'|'class_exists'|'interface_exists'|'enum_exists' $function_id
      */
     private static function handleClassLikeDeclarationCheck(
         Codebase $codebase,
-        PhpParser\Node\Expr\FuncCall $stmt,
+        array $args,
         string $function_id,
         Context $context,
     ): void {
-        $class_name = self::getClassNameOfArgument($stmt->getArgs()[0] ?? null);
+        $class_name = self::getClassNameOfArgument($args[0] ?? null);
 
         if ($class_name === null) {
             return;
@@ -1038,7 +1045,7 @@ final class NamedFunctionCallHandler
         if ($function_id === 'class_alias') {
             // the alias is declared from here on, whatever was checked about it before, unless the class it aliases
             // may not exist: then class_alias() fails
-            $alias_arg = $stmt->getArgs()[1] ?? null;
+            $alias_arg = $args[1] ?? null;
 
             if (($codebase->classlikes->classOrInterfaceOrEnumExists($class_name, null, $context)
                     || $codebase->classlikes->traitExists($class_name, null, $context))
@@ -1555,7 +1562,7 @@ final class NamedFunctionCallHandler
      */
     private static function lacksSessionIdMethods(StatementsAnalyzer $statements_analyzer, ?Union $type): bool
     {
-        if ($type === null || !$type->isSingle()) {
+        if ($type === null || !$type->isSingleAtomic()) {
             return false;
         }
 

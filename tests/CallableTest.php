@@ -155,6 +155,216 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callOfACallableArrayOrMethodStringReturnsWhatTheMethodReturns' => [
+                'code' => '<?php
+                    final class A {
+                        public function pub(int $i): int {
+                            return $i * 2;
+                        }
+                        public static function st(int $i): int {
+                            return $i * 2;
+                        }
+                    }
+                    $a = new A();
+                    $userFuncArray = call_user_func([$a, "pub"], 1);
+                    $userFuncString = call_user_func("A::st", 1);
+                    $userFuncArrayArgs = call_user_func_array([$a, "pub"], [1]);
+                    $arrayCall = [$a, "pub"](1);
+                    $classStringArrayCall = [A::class, "st"](1);
+                    $f = "A::st";
+                    $stringCall = $f(1);',
+                'assertions' => [
+                    '$userFuncArray===' => 'int',
+                    '$userFuncString===' => 'int',
+                    '$userFuncArrayArgs===' => 'int',
+                    '$arrayCall===' => 'int',
+                    '$classStringArrayCall===' => 'int',
+                    '$stringCall===' => 'int',
+                ],
+            ],
+            'callOfACallableArrayResolvesTheTemplatesAndStaticOfItsMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+                        /** @return T */
+                        public function get(): mixed {
+                            return $this->v;
+                        }
+                    }
+                    class Maker {
+                        final public function __construct() {}
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+                    final class Sub extends Maker {}
+                    $box = new Box(5);
+                    $value = [$box, "get"]();
+                    $made = call_user_func([Sub::class, "create"]);',
+                'assertions' => [
+                    '$value===' => '5',
+                    '$made===' => 'Sub',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAUnionWithACallablePartOfUnknownReturnTypeIsMixed' => [
+                'code' => '<?php
+                    interface Engine {
+                        public function render(string $f): string|Stringable;
+                    }
+                    function e(): Engine {
+                        throw new RuntimeException();
+                    }
+                    function c(): Closure {
+                        return fn(string $s): int => 1;
+                    }
+                    /** @return array{Engine, string} */
+                    function dyn(): array {
+                        return [e(), "render"];
+                    }
+                    $e = e();
+                    $c = c();
+                    $dyn = dyn();
+                    $b = rand(0, 1) === 1;
+                    $withClosureObject = ($b ? [$e, "render"] : $c)("x");
+                    $withDynamicMethod = ($b ? [$e, "render"] : $dyn)("x");',
+                'assertions' => [
+                    '$withClosureObject===' => 'mixed',
+                    '$withDynamicMethod===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'callOfAUnionWithACallableStringIsMixedUnlessAPartHasASignature' => [
+                'code' => '<?php
+                    interface Engine {
+                        public function render(string $f): string|Stringable;
+                    }
+                    function e(): Engine {
+                        throw new RuntimeException();
+                    }
+                    /** @return callable-string */
+                    function cs(): string {
+                        return "strlen";
+                    }
+                    $e = e();
+                    $cs = cs();
+                    $b = rand(0, 1) === 1;
+                    /** @var callable(string):int $typed */
+                    $typed = "strlen";
+                    $withString = ($b ? [$e, "render"] : $cs)("x");
+                    $withStringFirst = ($b ? $cs : [$e, "render"])("x");
+                    $withSignature = ($b ? $typed : $cs)("x");
+                    $withSignatureFirst = ($b ? $cs : $typed)("x");',
+                'assertions' => [
+                    '$withString===' => 'mixed',
+                    '$withStringFirst===' => 'mixed',
+                    '$withSignature===' => 'int',
+                    '$withSignatureFirst===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'callOfACallableArrayGivesTheMethodTemplatesTheirBounds' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @return T
+                         */
+                        public function id(mixed $x): mixed {
+                            return $x;
+                        }
+                        /**
+                         * @template T of int|string
+                         * @param T $x
+                         * @return list<T>
+                         */
+                        public function wrap(int|string $x): array {
+                            return [$x];
+                        }
+                    }
+                    $a = new A();
+                    $unbounded = [$a, "id"]("x");
+                    $bounded = [$a, "wrap"]("x");',
+                'assertions' => [
+                    '$unbounded===' => 'mixed',
+                    '$bounded===' => 'list<int|string>',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'callableObjectSignatureConstantIsResolved' => [
+                'code' => '<?php
+                    final class A {
+                        const FOO = 1;
+
+                        /** @return object&callable(): self::FOO */
+                        public function f(): object {
+                            return function (): int { return 1; };
+                        }
+                    }
+
+                    $y = (new A)->f()();
+                ',
+                'assertions' => [
+                    '$y===' => '1',
+                ],
+            ],
+            'callableObjectSignatureWithStaticConstant' => [
+                'code' => '<?php
+                    class A {
+                        const FOO = 1;
+
+                        /** @param object&callable(): static::FOO $o */
+                        public function f(object $o): void {}
+
+                        /** @param class-string<object&callable(): static::FOO> $c */
+                        public function g(string $c): void {}
+                    }
+                ',
+            ],
+            'isCallableOnAShapeWhoseOtherElementsAreOptionalKeepsTheCallableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0: string, 1: string, 2?: string} $sealed
+                     * @param array{a?: string, ...<int, string>} $unsealed
+                     */
+                    function f(array $sealed, array $unsealed): void {
+                        if (is_callable($sealed)) {
+                            /** @psalm-check-type-exact $sealed = callable-array{0: class-string, 1: non-empty-string} */
+                        }
+
+                        if (is_callable($unsealed)) {
+                            /** @psalm-check-type-exact $unsealed = callable-array{0: class-string, 1: non-empty-string} */
+                        }
+                    }',
+            ],
+            'isCallableOnAListOfStringsKeepsTheCallableArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $list
+                     * @param non-empty-list<scalar> $nonEmptyList
+                     * @param list<object|string> $objectOrStringList
+                     */
+                    function f(array $list, array $nonEmptyList, array $objectOrStringList): void {
+                        if (is_callable($list)) {
+                            /** @psalm-check-type-exact $list = callable-array{0: class-string, 1: non-empty-string} */
+                        }
+
+                        if (is_callable($nonEmptyList)) {
+                            /** @psalm-check-type-exact $nonEmptyList = callable-array{0: class-string, 1: non-empty-string} */
+                        }
+
+                        if (is_callable($objectOrStringList)) {
+                            /** @psalm-check-type-exact $objectOrStringList = callable-array{0: class-string|object, 1: non-empty-string} */
+                        }
+                    }',
+            ],
             'literalArraysOfAnExistingMethodAreCallableArrays' => [
                 'code' => '<?php
                     final class Foo {
@@ -591,6 +801,251 @@ final class CallableTest extends TestCase
                             $c();
                         }
                     }',
+            ],
+            'iterableFoundCallableIsACallable' => [
+                'code' => '<?php
+                    function setCallback(callable $c): void {}
+
+                    /** @param callable|iterable<string>|null $c */
+                    function f(callable|iterable|null $c): void {
+                        if (is_callable($c)) {
+                            setCallback($c);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowingThisInAConstructorKeepsWhatItsPropertiesAreInitialisedWith' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    final class Definition {
+                        public function add(): void {}
+                    }
+
+                    class Command {
+                        private Definition $definition;
+                        private ?int $code = null;
+
+                        public function __construct() {
+                            $this->definition = new Definition();
+
+                            if (is_callable($this) && rand(0, 1)) {
+                                $this->code = 1;
+                            }
+
+                            if ($this instanceof Marker && rand(0, 1)) {
+                                $this->code = 2;
+                            }
+
+                            $this->definition->add();
+                        }
+                    }',
+            ],
+            'narrowingAVariableToAnInterfaceKeepsWhatItsPropertiesAreAssigned' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Open {
+                        public ?string $p = null;
+                    }
+
+                    $x = new Open();
+                    $x->p = "set";
+
+                    if ($x instanceof Marker && rand(0, 1)) {
+                        echo "marked";
+                    }
+
+                    if (is_callable($x) && rand(0, 1)) {
+                        echo "callable";
+                    }
+
+                    $p = $x->p;',
+                'assertions' => [
+                    '$p===' => '\'set\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableReassignedInABranchOfANarrowingForgetsWhatItsPropertiesAreAssigned' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    class Open {
+                        public ?string $p = null;
+                    }
+
+                    function other(): Open {
+                        return new Open();
+                    }
+
+                    $x = new Open();
+                    $x->p = "set";
+
+                    if ($x instanceof Marker && rand(0, 1)) {
+                        $x = other();
+                    }
+
+                    $p = $x->p;',
+                'assertions' => [
+                    '$p===' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofAnInterfaceOfACallableInAUnionKeepsTheTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @param IteratorAggregate<int, string>|(callable(): Generator<int, string>) $source
+                     * @return Traversable<int, string>
+                     */
+                    function makeIterator($source): Traversable {
+                        if ($source instanceof IteratorAggregate) {
+                            return $source->getIterator();
+                        }
+
+                        return $source();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofAnInterfaceOnACallableIsPossible' => [
+                'code' => '<?php
+                    interface ShutdownInterface {
+                        public function reset(bool $s): void;
+                    }
+
+                    function f(callable $fn): void {
+                        if ($fn instanceof ShutdownInterface) {
+                            $fn->reset(true);
+                        }
+                    }
+
+                    /** @param callable(string):(?string) $resolver */
+                    function g($resolver): void {
+                        if ($resolver instanceof ShutdownInterface) {
+                            $resolver->reset(false);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableCheckOfThisInAConstructorKeepsThePropertiesForAChild' => [
+                'code' => '<?php
+                    class Definition {
+                        public function add(array $items): void {}
+                    }
+
+                    class Command {
+                        private Definition $definition;
+                        private ?Closure $code = null;
+
+                        public function __construct(?callable $code = null) {
+                            $this->definition = new Definition();
+
+                            if (is_callable($this) && $code === null) {
+                                $this->code = Closure::fromCallable($this);
+                            }
+
+                            $this->configure();
+                        }
+
+                        protected function configure(): void {}
+
+                        public function setDefinition(array|Definition $definition): void {
+                            if ($definition instanceof Definition) {
+                                $this->definition = $definition;
+                            } else {
+                                $this->definition->add($definition);
+                            }
+                        }
+                    }
+
+                    class DebugCommand extends Command {
+                        protected string $name;
+
+                        protected function configure(): void {
+                            $this->name = "debug";
+                            $this->setDefinition([]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableCanBeIdenticalToAnInterfaceOrANonFinalClass' => [
+                'code' => '<?php
+                    interface Handler {}
+
+                    class Command {}
+
+                    function handler(): Handler {
+                        return new class implements Handler {};
+                    }
+
+                    function command(): Command {
+                        return new Command();
+                    }
+
+                    function callback(): callable {
+                        return "strlen";
+                    }
+
+                    $handler = handler();
+                    $command = command();
+                    $callback = callback();
+                    $sameHandler = null;
+                    $sameCommand = null;
+
+                    if ($handler === $callback) {
+                        $sameHandler = $handler;
+                    }
+
+                    if ($callback === $command) {
+                        $sameCommand = $callback;
+                    }',
+                'assertions' => [
+                    '$sameHandler===' => 'Handler&callable-object|null',
+                    '$sameCommand===' => 'Command&callable-object|null',
+                ],
+            ],
+            'isCallableOfAnInterfaceAndOfANonFinalClassKeepsThemCallable' => [
+                'code' => '<?php
+                    interface Handler {}
+
+                    class Command {}
+
+                    function handler(): Handler {
+                        return new class implements Handler {};
+                    }
+
+                    function command(): Command {
+                        return new Command();
+                    }
+
+                    $handler = handler();
+                    $command = command();
+                    $narrowedHandler = null;
+                    $narrowedCommand = null;
+
+                    if (is_callable($handler)) {
+                        $handler();
+                        $narrowedHandler = $handler;
+                    }
+
+                    if (is_callable($command)) {
+                        $command();
+                        $narrowedCommand = $command;
+                    }',
+                'assertions' => [
+                    '$narrowedHandler===' => 'Handler&callable-object|null',
+                    '$narrowedCommand===' => 'Command&callable-object|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'callableArrayNamingAMagicMethodMatchesATypedCallable' => [
                 'code' => '<?php
@@ -4144,6 +4599,62 @@ final class CallableTest extends TestCase
 
                     foo("notACallable");',
             ],
+            'arrayAndStringCallablesWithAVariadicParam' => [
+                'code' => '<?php
+                    /** @param callable():string $function */
+                    function withoutArgs(callable $function): string { return $function(); }
+
+                    /**
+                     * @template R
+                     * @param callable(...): R $function
+                     * @return R
+                     */
+                    function withAnyArgs(callable $function) { return $function(); }
+
+                    /** @param callable(int, int...):string $function */
+                    function withOneOrMoreArgs(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function variadic(int ...$_rest): string { return "a"; }
+                        public static function none(): string { return "a"; }
+                        public static function one(int $_a): string { return "a"; }
+                        public function instance(): string { return "a"; }
+                    }
+
+                    function variadic(int ...$_rest): string { return "a"; }
+
+                    withoutArgs([C::class, "variadic"]);
+                    withoutArgs("C::variadic");
+                    withoutArgs("variadic");
+                    $a = withAnyArgs([C::class, "none"]);
+                    $b = withAnyArgs([new C, "instance"]);
+                    $c = withAnyArgs("C::none");
+                    withOneOrMoreArgs([C::class, "one"]);',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'string',
+                    '$c===' => 'string',
+                ],
+            ],
+            'arrayAndStringCallablesWithoutTheOptionalParamsBeforeAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int=, int...):string $function */
+                    function withOptionalThenVariadic(callable $function): string { return $function(); }
+
+                    /** @param callable(int, int=, int...):string $function */
+                    function withRequiredOptionalThenVariadic(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function none(): string { return "a"; }
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    function none(): string { return "a"; }
+
+                    withOptionalThenVariadic([C::class, "none"]);
+                    withOptionalThenVariadic("none");
+                    withRequiredOptionalThenVariadic([C::class, "one"]);',
+            ],
             'callableOptionalOrAdditionalOptional' => [
                 'code' => '<?php
                     /**
@@ -4523,6 +5034,134 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callableParamInReturnNamedLikeFunctionParam' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure(int ...$values): int
+                     */
+                    function makeSum(int ...$values): Closure {
+                        return fn (int ...$values): int => array_sum($values);
+                    }
+
+                    /**
+                     * @return Closure(int &$count): void
+                     */
+                    function makeIncrement(int $count): Closure {
+                        return function (int &$count): void {
+                            $count++;
+                        };
+                    }
+
+                    /**
+                     * @return Closure(int &...$counts): void
+                     */
+                    function makeIncrementAll(int $counts): Closure {
+                        return function (int &...$counts): void {};
+                    }
+
+                    /**
+                     * @return callable[pure](int ...$values): int
+                     */
+                    function makePureSum(int ...$values): callable {
+                        return static fn (int ...$values): int => array_sum($values);
+                    }
+
+                    $sum = makeSum();
+                    $increment = makeIncrement(0);
+                    $increment_all = makeIncrementAll(0);
+                    $pure_sum = makePureSum();',
+                'assertions' => [
+                    '$sum===' => 'Closure[impure](int...):int',
+                    '$increment===' => 'Closure[impure](int &$_):void',
+                    '$increment_all===' => 'Closure[impure](int &...$_):void',
+                    '$pure_sum===' => 'callable[pure](int...):int',
+                ],
+            ],
+            'conditionalReturnOnAParamNamedLikeACallableParam' => [
+                'code' => '<?php
+                    /**
+                     * @return ($strict is true ? Closure(int $strict): int : Closure(mixed $strict): int)
+                     */
+                    function makeParser(bool $strict): Closure {
+                        return $strict
+                            ? fn (int $strict): int => $strict
+                            : fn (mixed $strict): int => (int) $strict;
+                    }
+
+                    $strict_parser = makeParser(true);
+                    $loose_parser = makeParser(false);',
+                'assertions' => [
+                    '$strict_parser===' => 'Closure[impure](int):int',
+                    '$loose_parser===' => 'Closure[impure](mixed):int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableParamNamedLikeFunctionParamWithDefaultNestedOrAlias' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Handler = callable(int ...$values): void
+                     */
+                    final class Registry {
+                        /**
+                         * @return Handler
+                         */
+                        public static function handler(int ...$values): callable {
+                            return static function (int ...$values): void {};
+                        }
+                    }
+
+                    /**
+                     * @return Closure(int $step=): int
+                     */
+                    function makeCounter(int $step): Closure {
+                        return fn (int $step = 1): int => $step;
+                    }
+
+                    /**
+                     * @return Closure(Closure(int &$item): void $each): void
+                     */
+                    function makeWalker(int $item, Closure $each): Closure {
+                        return function (Closure $each): void {};
+                    }
+
+                    $handler = Registry::handler();
+                    $counter = makeCounter(2);
+                    $walker = makeWalker(1, fn (int &$item): null => null);',
+                'assertions' => [
+                    '$handler===' => 'callable[impure](int...):void',
+                    '$counter===' => 'Closure[impure](int=):int',
+                    '$walker===' => 'Closure[impure](Closure[impure](int &$_):void):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'functionParamReferenceInsideCallableParamsAfterAnOperator' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure(int | $name): void
+                     */
+                    function makeGreeter(string $name): Closure {
+                        return function (int|string $value): void {};
+                    }
+
+                    /**
+                     * @return Closure(Closure(): $name): void
+                     */
+                    function makeRunner(string $name): Closure {
+                        return function (Closure $producer): void {};
+                    }
+
+                    $greet = makeGreeter("Ann");
+                    $greet("Ann");
+                    $run = makeRunner("Ann");',
+                'assertions' => [
+                    '$greet===' => 'Closure[impure](\'Ann\'|int):void',
+                    '$run===' => 'Closure[impure](Closure[impure]():\'Ann\'):void',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -4533,6 +5172,87 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'untypedFunctionParamNamedLikeACallableParam' => [
+                'code' => '<?php
+                    /**
+                     * @return array<int, callable(int $signal): void>|null
+                     */
+                    function initializeSignal($signal) {
+                        return null;
+                    }',
+                'error_message' => 'MissingParamType',
+            ],
+            'untypedFunctionParamNamedLikeAnOptionalCallableParam' => [
+                'code' => '<?php
+                    /**
+                     * @return Closure(int=$count): void
+                     */
+                    function makeCounter($count): Closure {
+                        return function (int $count = 0): void {};
+                    }',
+                'error_message' => 'MissingParamType',
+            ],
+            'callableObjectWithUndefinedParamClass' => [
+                'code' => '<?php
+                    /** @param object&callable(Missing): void $o */
+                    function f(object $o): void {}
+                ',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'callableObjectWithUndefinedReturnClass' => [
+                'code' => '<?php
+                    /** @param object&callable(): Missing $o */
+                    function f(object $o): void {}
+                ',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'classStringOfCallableObjectWithUndefinedParamClass' => [
+                'code' => '<?php
+                    /** @param class-string<object&callable(Missing): void> $c */
+                    function f(string $c): void {}
+                ',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
+            'isCallableOnAListOfIntsIsNeverTrue' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        if (is_callable($list)) {
+                            echo "callable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'isCallableOnAListOfThreeElementsIsNeverTrue' => [
+                'code' => '<?php
+                    /** @param list{string, string, string} $a */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            echo "callable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'isCallableOnAListWhoseFirstElementIsAnIntIsNeverTrue' => [
+                'code' => '<?php
+                    /** @param list{int, ...<string>} $a */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            echo "callable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'isCallableOnAShapeWithAnotherRequiredKeyIsNeverTrue' => [
+                'code' => '<?php
+                    /** @param array{0: string, a: string, ...<int, string>} $a */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            echo "callable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
             'literalArrayOfAnUnknownClassIsNotACallableArray' => [
                 'code' => '<?php
                     /** @return callable-array{string, string} */
@@ -4654,6 +5374,28 @@ final class CallableTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'callableCannotBeIdenticalToAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Command {}
+
+                    function run(Command $command, callable $callback): void {
+                        if ($command === $callback) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'isCallableOfAFinalClassWithoutInvokeIsNeverTrue' => [
+                'code' => '<?php
+                    final class Command {}
+
+                    function run(Command $command): void {
+                        if (is_callable($command)) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'callableArrayNamingAMagicMethodMismatchesATypedCallable' => [
                 'code' => '<?php
@@ -5045,6 +5787,8 @@ final class CallableTest extends TestCase
                         protected static function runLoop(): void {}
                     }',
                 'error_message' => 'expects a public static callable',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'undefinedCallableMethodArray' => [
                 'code' => '<?php
@@ -5257,6 +6001,54 @@ final class CallableTest extends TestCase
 
                     foo([Bar::class, "baz", 1231233]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamBeforeTheVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable():string $function */
+                    function withoutArgs(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function oneAndVariadic(int $_a, int ...$_rest): string { return "a"; }
+                    }
+
+                    withoutArgs([C::class, "oneAndVariadic"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayCallableWithoutTheParamBeforeTheVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int, int...):string $function */
+                    function withOneOrMoreArgs(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function none(): string { return "a"; }
+                    }
+
+                    withOneOrMoreArgs([C::class, "none"]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamForAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(...):string $function */
+                    function withAnyArgs(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    withAnyArgs([C::class, "one"]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamForAnOptionalOneBeforeAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int=, int...):string $function */
+                    function withOptionalThenVariadic(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    withOptionalThenVariadic([C::class, "one"]);',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'callableMissingOptional' => [
                 'code' => '<?php
@@ -6373,6 +7165,8 @@ final class CallableTest extends TestCase
                         protected function runLoop(): void {}
                     }',
                 'error_message' => 'expects a public callable',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'emptyStringIsNotCallable' => [
                 'code' => '<?php
@@ -6514,6 +7308,12 @@ final class CallableTest extends TestCase
                         takesIntToString($c);
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'callableParamWithDefaultValueIsInvalidDocblock' => [
+                'code' => '<?php
+                    /** @param callable(array $a = []): void $cb */
+                    function f(callable $cb): void {}',
+                'error_message' => 'InvalidDocblock',
             ],
         ];
     }
