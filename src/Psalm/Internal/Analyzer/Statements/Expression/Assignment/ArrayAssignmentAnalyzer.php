@@ -23,6 +23,7 @@ use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\PropertyBagTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -244,6 +245,8 @@ final class ArrayAssignmentAnalyzer
 
         $offset_already_existed = false;
 
+        $root_is_from_type_variable = $root_type->isFromTypeVariable();
+
         self::analyzeNestedArrayAssignment(
             $statements_analyzer,
             $codebase,
@@ -311,6 +314,11 @@ final class ArrayAssignmentAnalyzer
         } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
             // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
+        }
+
+        // what else the array may hold stays in it
+        if ($root_is_from_type_variable) {
+            $root_type = $root_type->setFromTypeVariable(true);
         }
 
         $statements_analyzer->node_data->setType($root_array_expr, $root_type);
@@ -919,6 +927,14 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
     ): Union {
+        foreach ($key_values as $key_value) {
+            // the key written may be another one, and so may be what is there
+            if ($key_value->from_type_variable) {
+                $current_type = $current_type->setFromTypeVariable(true);
+                break;
+            }
+        }
+
         $has_matching_objectlike_property = false;
         $has_matching_string = false;
 
@@ -1244,6 +1260,40 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The nodes of what reading $expr, which is assigned, gives before the assignment
+     *
+     * @return array<string, DataFlowNode>
+     */
+    private static function getReadNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): array {
+        $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+        $record_edges = $code_use_graph->record_edges;
+        // writing the property doesn't use it
+        $code_use_graph->record_edges = false;
+
+        $read_expr = clone $expr;
+        $old_node_data = $statements_analyzer->node_data;
+        $statements_analyzer->node_data = clone $old_node_data;
+
+        // the assignment reports what is wrong with the property
+        IssueBuffer::startRecording();
+
+        try {
+            ExpressionAnalyzer::analyze($statements_analyzer, $read_expr, clone $context);
+
+            return $statements_analyzer->node_data->getType($read_expr)->parent_nodes ?? [];
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data = $old_node_data;
+            $code_use_graph->record_edges = $record_edges;
+        }
+    }
+
+    /**
      * @param list<TLiteralInt|TLiteralString> $key_values $key_values
      * @param ?Context $assignment_context the context of the assignment if $child_stmt_type is the type of
      *                                     the value it assigns, $assign_value: not of an operand of it
@@ -1287,6 +1337,13 @@ final class ArrayAssignmentAnalyzer
 
             $old_parent_nodes = $stmt_type->parent_nodes;
 
+            foreach ($key_values as $key_value) {
+                if ($key_value->from_type_variable) {
+                    $key_values = [];
+                    break;
+                }
+            }
+
             // what the array held under the key assigned, if only one, is replaced
             $copy_path_type = count($key_values) === 1 && !$stmt_type->by_ref
                 ? self::getOverwritePathType($stmt_type, $key_values[0])
@@ -1307,11 +1364,23 @@ final class ArrayAssignmentAnalyzer
                 );
             }
 
+            // a character of a string overwritten may be one of a URL start (see TaintShadows)
+            $restored_taints = ArrayFetchAnalyzer::mayBeCharacterOffset(
+                $stmt_type,
+                $key_values === [] ? Type::getArrayKey() : new Union($key_values),
+            )
+                ? TaintShadows::ALL
+                : 0;
+
             foreach ($old_parent_nodes as $old_parent_node) {
                 $graph->addPath(
                     $old_parent_node,
                     $parent_node,
                     $copy_path_type,
+                    0,
+                    0,
+                    0,
+                    $restored_taints,
                 );
 
                 if ($stmt_type->by_ref) {
@@ -1320,6 +1389,23 @@ final class ArrayAssignmentAnalyzer
                         $old_parent_node,
                         '=',
                     );
+                }
+            }
+
+            // a property fetched to be assigned has the node of the assignment: what it holds flows from a read of it
+            if ($restored_taints !== 0
+                && !$graph instanceof VariableUseGraph
+                && $assignment_context !== null
+                && isset($old_parent_nodes[$parent_node->id])
+                && ($expr->var instanceof PhpParser\Node\Expr\PropertyFetch
+                    || $expr->var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+            ) {
+                $string_node = DataFlowNode::getForAssignment('string with a character written', $var_location);
+                $graph->addNode($string_node);
+                $graph->addPath($string_node, $parent_node, '=');
+
+                foreach (self::getReadNodes($statements_analyzer, $expr->var, $assignment_context) as $read_node) {
+                    $graph->addPath($read_node, $string_node, '=', 0, 0, 0, $restored_taints);
                 }
             }
 
@@ -1447,6 +1533,10 @@ final class ArrayAssignmentAnalyzer
      */
     public static function getOverwritePathType(Union $array_type, TLiteralInt|TLiteralString $key): string
     {
+        if ($array_type->isFromTypeVariable() || $key->from_type_variable) {
+            return '=';
+        }
+
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TArray
                 && !$atomic_type instanceof TKeyedArray
