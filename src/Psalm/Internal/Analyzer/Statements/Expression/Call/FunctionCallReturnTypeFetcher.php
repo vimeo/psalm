@@ -2962,8 +2962,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * Whether str_replace() only replaces whitespace, which the scheme and the host of a URL start have none of, with
-     * text that can't follow the `/` of a root-relative URL start as the one of another server does (`//`, `/\`): it
-     * is neither empty nor begins with a slash, or with what browsers skip
+     * text that can't choose a server: none that is empty, which would join what is around the whitespace (`/ /`), nor
+     * a slash, nor what browsers skip
      *
      * @param list<PhpParser\Node\Arg> $args the arguments given to str_replace()
      * @psalm-mutation-free
@@ -2982,7 +2982,7 @@ final class FunctionCallReturnTypeFetcher
 
         return self::areLiteralStrings($args[0]->value, '/\A\s+\z/')
             && $args[1]->value instanceof PhpParser\Node\Scalar\String_
-            && preg_match('/\A[A-Za-z0-9%+_-]/', $args[1]->value->value) === 1;
+            && preg_match('/\A[A-Za-z0-9%+_-]+\z/', $args[1]->value->value) === 1;
     }
 
     /**
