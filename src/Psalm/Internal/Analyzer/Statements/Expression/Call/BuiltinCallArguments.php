@@ -16,12 +16,15 @@ use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function count;
-use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
@@ -249,6 +252,7 @@ final class BuiltinCallArguments
                 || $node instanceof PhpParser\Node\Expr\Eval_
                 || $node instanceof PhpParser\Node\Expr\Yield_
                 || $node instanceof PhpParser\Node\Expr\YieldFrom
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\Pipe
                 || ($node instanceof PhpParser\Node\Expr\CallLike
                     && !$node->isFirstClassCallable()
                     && !self::onlyReads($statements_analyzer, $node))
@@ -261,7 +265,8 @@ final class BuiltinCallArguments
     }
 
     /**
-     * Whether a call is of a builtin function that writes no variable and calls no callable
+     * Whether a call is of a builtin function that writes no variable and is only given scalars, so runs no code of the
+     * project
      */
     private static function onlyReads(
         StatementsAnalyzer $statements_analyzer,
@@ -277,7 +282,13 @@ final class BuiltinCallArguments
 
         foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
             foreach ($callable->params ?? [] as $param) {
-                if ($param->by_ref || $param->type === null || $param->type->hasCallableType()) {
+                if ($param->by_ref
+                    || $param->type === null
+                    || !array_all(
+                        $param->type->getAtomicTypes(),
+                        static fn(Atomic $atomic): bool => $atomic instanceof Scalar || $atomic instanceof TNull,
+                    )
+                ) {
                     return false;
                 }
             }
@@ -287,36 +298,47 @@ final class BuiltinCallArguments
     }
 
     /**
-     * Whether evaluating an expression reads a variable or a property, of a closure those it captures by value
+     * Whether evaluating an expression reads a variable or a property, or is a closure that captures one or reads one
+     * of its object or a class
      */
     private static function readsState(PhpParser\Node $node): bool
     {
-        if ($node instanceof PhpParser\Node\Expr\Closure) {
-            return array_any($node->uses, static fn(PhpParser\Node\ClosureUse $use): bool => !$use->byRef);
+        if (!$node instanceof PhpParser\Node\FunctionLike) {
+            return self::isRead($node) || array_any(self::getSubNodes($node), self::readsState(...));
         }
 
-        if ($node instanceof PhpParser\Node\Expr\ArrowFunction) {
-            $param_names = [];
+        if ($node instanceof PhpParser\Node\Expr\Closure && $node->uses !== []) {
+            return true;
+        }
 
-            foreach ($node->params as $param) {
-                if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
-                    $param_names[] = $param->var->name;
-                }
+        $param_names = ['this' => false];
+
+        foreach ($node->getParams() as $param) {
+            if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
+                $param_names[$param->var->name] = true;
             }
-
-            // an arrow function captures the variables of its body that aren't its parameters
-            return (new NodeFinder())->findFirst(
-                [$node->expr],
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
-                    && !in_array($node->name, $param_names, true),
-            ) !== null;
         }
 
+        // an arrow function captures the variables of its body that aren't its parameters
+        $captures = $node instanceof PhpParser\Node\Expr\ArrowFunction;
+
+        return (new NodeFinder())->findFirst(
+            self::getSubNodes($node),
+            static fn(PhpParser\Node $sub_node): bool => $sub_node instanceof PhpParser\Node\Expr\Variable
+                ? (is_string($sub_node->name) ? ($param_names[$sub_node->name] ?? !$captures) === false : true)
+                : self::isRead($sub_node) || $sub_node instanceof PhpParser\Node\Stmt\Global_,
+        ) !== null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isRead(PhpParser\Node $node): bool
+    {
         return $node instanceof PhpParser\Node\Expr\Variable
             || $node instanceof PhpParser\Node\Expr\PropertyFetch
             || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-            || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            || array_any(self::getSubNodes($node), self::readsState(...));
+            || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch;
     }
 
     /**
