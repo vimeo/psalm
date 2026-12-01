@@ -51,6 +51,7 @@ use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\HasArrayKey;
 use Psalm\Storage\Assertion\HasIntOrStringArrayAccess;
 use Psalm\Storage\Assertion\HasStringArrayAccess;
+use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsEqualIsset;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
@@ -58,6 +59,7 @@ use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
+use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
@@ -604,7 +606,25 @@ class Reconciler
             // a value narrowed to a type holding no input (a literal-string a validation asserts) can't carry taints.
             // An int or a bool can't either: following their taints through every number costs too much memory
             $input_taints = $codebase->getInputTaints();
-            $taints_to_remove = $result_type->getTaintsToRemove($input_taints);
+
+            // what narrowing left of a type that isn't all the value can be isn't either, but for what the checks tell
+            $taints_removed_by_checks = 0;
+
+            if ($before_adjustment?->isFromTypeVariable() === true || self::checksTypeVariable($new_type_parts)) {
+                $taints_removed_by_checks = self::getTaintsRemovedByChecks($new_type_parts, $input_taints);
+                $result_type = $result_type->setFromTypeVariable(false);
+                $removed_before = $before_adjustment?->getTaintsToRemove($input_taints) ?? 0;
+
+                if ($taints_removed_by_checks === 0
+                    || $result_type->isNever()
+                    || ($result_type->getTaintsToRemove($input_taints)
+                        & ~($taints_removed_by_checks | $removed_before)) !== 0
+                ) {
+                    $result_type = $result_type->setFromTypeVariable(true);
+                }
+            }
+
+            $taints_to_remove = $result_type->getTaintsToRemove($input_taints) | $taints_removed_by_checks;
             $can_carry_taints = $taints_to_remove !== $input_taints
                 && ($result_type->hasArray()
                     || ($taints_to_remove | TaintKind::NUMERIC_ONLY | TaintKind::BOOL_ONLY) !== $input_taints);
@@ -1833,7 +1853,18 @@ class Reconciler
                             if (($has_isset || $has_inverted_isset || $has_inverted_key_exists || $has_empty)
                                 && isset($new_assertions[$new_base_key])
                             ) {
-                                if (($has_inverted_isset || $has_empty) && $new_base_key === $key) {
+                                if ($has_inverted_isset && !$has_empty && $new_base_key === $key) {
+                                    // an offset of a generic array that is not set has no value, whatever the
+                                    // value type: unlike an optional key of an array shape, it cannot hold a null
+                                    if ($new_base_type_candidate->isNull()) {
+                                        $new_base_type_candidate = Type::getNever();
+                                    } else {
+                                        $new_base_type_candidate = $new_base_type_candidate->getBuilder();
+                                        $new_base_type_candidate->removeType('null');
+                                        $new_base_type_candidate = $new_base_type_candidate->freeze();
+                                    }
+                                    $new_base_type_candidate = $new_base_type_candidate->setPossiblyUndefined(true);
+                                } elseif (($has_inverted_isset || $has_empty) && $new_base_key === $key) {
                                     $new_base_type_candidate = $new_base_type_candidate->getBuilder();
                                     $new_base_type_candidate->addType(new TNull);
                                     $new_base_type_candidate->possibly_undefined = true;
@@ -2519,9 +2550,17 @@ class Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
+        $existing_array_type = $existing_var_atomic_types['array'] ?? null;
+
         $from_docblock = $existing_var_type->from_docblock
             || (isset($existing_var_atomic_types[$assertion_string])
-                && $existing_var_atomic_types[$assertion_string]->from_docblock);
+                && $existing_var_atomic_types[$assertion_string]->from_docblock)
+            // that the array is a list is only the docblock's: a check of it is a guard of the docblock
+            || (($asserted_list = $assertion->getAtomicType()) instanceof TKeyedArray
+                && $asserted_list->is_list
+                && $existing_array_type instanceof TKeyedArray
+                && $existing_array_type->is_list
+                && $existing_array_type->refines_native_array);
 
         if ($redundant) {
             if ($existing_var_type->from_property
@@ -3351,6 +3390,79 @@ class Reconciler
     protected static function refineArrayKey(Union $key_type): Union
     {
         return ArrayType::refineKeyType($key_type);
+    }
+
+    /**
+     * The taints a value can't hold once the checks of $new_type_parts passed, whatever it was before
+     *
+     * @param array<array<Assertion>> $new_type_parts
+     * @psalm-capabilities read-props
+     */
+    private static function getTaintsRemovedByChecks(array $new_type_parts, int $input_taints): int
+    {
+        $removed_taints = 0;
+
+        foreach ($new_type_parts as $alternatives) {
+            $removed_by_alternatives = $input_taints;
+
+            foreach ($alternatives as $alternative) {
+                $removed_by_alternatives &= self::getTaintsRemovedByCheck($alternative, $input_taints);
+            }
+
+            $removed_taints |= $alternatives === [] ? 0 : $removed_by_alternatives;
+        }
+
+        return $removed_taints;
+    }
+
+    /**
+     * Whether a check compares the value with one that may be something else than its type says
+     *
+     * @param array<array<Assertion>> $new_type_parts
+     * @psalm-pure
+     */
+    private static function checksTypeVariable(array $new_type_parts): bool
+    {
+        foreach ($new_type_parts as $alternatives) {
+            foreach ($alternatives as $alternative) {
+                if ($alternative instanceof InArray
+                    ? $alternative->type->isFromTypeVariable()
+                    : $alternative->getAtomicType()?->isFromTypeVariable() === true
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getTaintsRemovedByCheck(Assertion $assertion, int $input_taints): int
+    {
+        if ($assertion instanceof InArray) {
+            $checked_type = $assertion->type;
+        } elseif ($assertion instanceof IsType
+            || $assertion instanceof IsIdentical
+            || $assertion instanceof IsLooselyEqual
+        ) {
+            $checked_type = new Union([$assertion->type]);
+        } else {
+            return 0;
+        }
+
+        // a numeric string, such as one ending with spaces, can loosely equal another one or a number
+        if (!$assertion instanceof IsType && !$assertion instanceof IsIdentical) {
+            foreach ($checked_type->getAtomicTypes() as $atomic_type) {
+                if (!$atomic_type instanceof TLiteralString || is_numeric($atomic_type->value)) {
+                    return 0;
+                }
+            }
+        }
+
+        return $checked_type->getTaintsToRemove($input_taints);
     }
 
     /**

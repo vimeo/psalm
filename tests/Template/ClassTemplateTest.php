@@ -90,6 +90,45 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'resourceIsAValidTemplateDefaultOfAClass' => [
+                'code' => '<?php
+                    /** @template T = resource */
+                    class A {}
+
+                    final class B extends A {}
+
+                    /** @template T = array<string, resource> */
+                    final class C {}',
+            ],
+            'resourceIsAValidTemplateBoundOfAClassInterfaceAndTrait' => [
+                'code' => '<?php
+                    /** @template T of resource */
+                    class A {}
+
+                    final class B extends A {}
+
+                    /** @template T of array<string, resource> */
+                    interface I {}
+
+                    final class C implements I {}
+
+                    /** @template T of resource */
+                    trait Tr {}
+
+                    final class D {
+                        use Tr;
+                    }
+
+                    /**
+                     * @template T of array<TK, resource>
+                     * @template TK of array-key
+                     */
+                    class E {}
+
+                    final class F extends E {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
             'literalClassStringArgumentForTheClassStringOfATemplate' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */
@@ -2778,7 +2817,7 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
-            'SKIPPED-templatedInterfaceIntersectionFirst' => [ // #13930
+            'templatedInterfaceIntersectionFirst' => [
                 'code' => '<?php
                     /** @psalm-template T */
                     interface IParent {
@@ -2786,6 +2825,7 @@ final class ClassTemplateTest extends TestCase
                         function foo();
                     }
 
+                    /** @psalm-suppress MissingTemplateParam */
                     interface IChild extends IParent {}
 
                     class C {}
@@ -2803,6 +2843,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$a' => 'C',
                 ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
             'templatedInterfaceIntersectionSecond' => [
                 'code' => '<?php
@@ -2830,6 +2871,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$a' => 'C',
                 ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
             'returnTemplateIntersectionGenericObjectAndTemplate' => [
                 'code' => '<?php

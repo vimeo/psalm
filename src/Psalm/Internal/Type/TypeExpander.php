@@ -462,6 +462,12 @@ final class TypeExpander
                     $self_class,
                 );
             }
+            if ($parent_class !== null) {
+                $return_type = $return_type->replaceClassLike(
+                    'parent',
+                    $parent_class,
+                );
+            }
             $static_class = $static_class_type instanceof TNamedObject
                 ? $static_class_type->value
                 : $static_class_type;
@@ -1769,6 +1775,10 @@ final class TypeExpander
 
             if ($self_class) {
                 $type_param = $type_param->replaceClassLike('self', $self_class);
+            }
+
+            if ($parent_class !== null) {
+                $type_param = $type_param->replaceClassLike('parent', $parent_class);
             }
 
             if ($throw_on_unresolvable_constant
