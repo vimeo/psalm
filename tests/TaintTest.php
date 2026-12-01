@@ -2755,6 +2755,92 @@ final class TaintTest extends TestCase
                 $wrapped = fn(string $default): string
                     => (string) filter_var("a", FILTER_VALIDATE_INT, ["options" => ["default" => $default]]);
                 shell_exec($wrapped($default)); // TaintedShell',
+            // the variables the server sets don't take from the arrays whose keys are followed
+            'serverFilterKeys' => '<?php
+                $values = (array) filter_input_array(INPUT_SERVER, [
+                    "DOCUMENT_ROOT" => FILTER_DEFAULT,
+                    "SERVER_NAME" => FILTER_DEFAULT,
+                    "SERVER_ADDR" => FILTER_DEFAULT,
+                    "SERVER_PORT" => FILTER_DEFAULT,
+                    "SERVER_ADMIN" => FILTER_DEFAULT,
+                    "SERVER_SOFTWARE" => FILTER_DEFAULT,
+                    "SERVER_PROTOCOL" => FILTER_DEFAULT,
+                    "REMOTE_ADDR" => FILTER_DEFAULT,
+                    "REMOTE_PORT" => FILTER_DEFAULT,
+                    "REQUEST_TIME" => FILTER_DEFAULT,
+                    "HTTPS" => FILTER_DEFAULT,
+                    "GATEWAY_INTERFACE" => FILTER_DEFAULT,
+                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                shell_exec((string) $values["DOCUMENT_ROOT"]);
+                foreach ((array) $values["argv"] as $name => $inner) {
+                    shell_exec((string) $name); // TaintedShell
+                    foreach ((array) $inner as $inner_name => $value) {
+                        shell_exec((string) $inner_name); // TaintedShell
+                        shell_exec((string) $value);
+                    }
+                }',
+            'filterVarArrayDefaults' => '<?php
+                $values = (array) filter_var_array(["a" => "x", "b" => "y"], [
+                    "a" => ["filter" => FILTER_VALIDATE_INT, "options" => ["default" => (string) $_GET["default"]]],
+                    "b" => FILTER_VALIDATE_INT,
+                ]);
+                shell_exec((string) $values["a"]); // TaintedShell
+                shell_exec((string) $values["b"]);
+                /** @param array<string, array> $filters */
+                function filtered(array $filters): void {
+                    $values = (array) filter_var_array(["a" => "x"], $filters);
+                    shell_exec((string) $values["a"]); // TaintedShell
+                }
+                filtered(["a" => ["options" => ["default" => (string) $_GET["default"]]]]);',
+            'filterCallbacks' => '<?php
+                function runNamed(string $value): string {
+                    shell_exec($value); // TaintedShell
+                    return "a";
+                }
+                final class Runner {
+                    public static function run(string $value): string {
+                        shell_exec($value); // TaintedShell
+                        return "a";
+                    }
+                    public function __invoke(string $value): string {
+                        shell_exec($value); // TaintedShell
+                        return "a";
+                    }
+                }
+                filter_input(INPUT_GET, "a", FILTER_CALLBACK, ["options" => "runNamed"]);
+                filter_input(INPUT_GET, "a", FILTER_CALLBACK, ["options" => ["Runner", "run"]]);
+                filter_input(INPUT_GET, "a", FILTER_CALLBACK, ["options" => new Runner()]);
+                filter_var((string) $_GET["a"], FILTER_CALLBACK, ["options" => function (string $value): string {
+                    shell_exec($value); // TaintedShell
+                    return "a";
+                }]);
+                filter_var([(string) $_GET["a"]], FILTER_CALLBACK, [
+                    "flags" => FILTER_REQUIRE_ARRAY,
+                    "options" => function (string $value): string {
+                        shell_exec($value); // TaintedShell
+                        return "a";
+                    },
+                ]);
+                filter_input_array(INPUT_GET, ["a" => ["filter" => FILTER_CALLBACK, "options" => function (string $value): string {
+                    shell_exec($value); // TaintedShell
+                    return "a";
+                }]]);
+                filter_var_array(["a" => (string) $_GET["a"], "b" => "b"], [
+                    "a" => ["filter" => FILTER_CALLBACK, "options" => function (string $value): string {
+                        shell_exec($value); // TaintedShell
+                        return "a";
+                    }],
+                    "b" => ["filter" => FILTER_CALLBACK, "options" => function (string $value): string {
+                        shell_exec($value);
+                        return "a";
+                    }],
+                ]);
+                $given = fn(string $value): string => $value . (string) $_GET["a"];
+                shell_exec((string) filter_var("a", FILTER_CALLBACK, ["options" => $given])); // TaintedShell
+                shell_exec((string) filter_var("a", FILTER_CALLBACK, ["options" => fn(string $value): string => $value]));
+                $values = (array) filter_var_array(["a" => "a"], ["a" => ["filter" => FILTER_CALLBACK, "options" => $given]]);
+                shell_exec((string) $values["a"]); // TaintedShell',
             'suppressed' => '<?php
                 /** @psalm-suppress TaintedInput */
                 function run(): void { shell_exec((string) filter_input(INPUT_GET, "a")); shell_exec(getallheaders()["X-A"]); }',

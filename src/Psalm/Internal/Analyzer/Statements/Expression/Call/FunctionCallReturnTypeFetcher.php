@@ -863,6 +863,48 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * The callables $callables holds, called at $location with what is in $value_node: what they return
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function taintCallablesGiven(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        string $id,
+        Union $callables,
+        DataFlowNode $value_node,
+        CodeLocation $location,
+    ): array {
+        // a function with a parameter for the callable and one for the value, of this call alone
+        $storage = new FunctionStorage();
+        $storage->params = [
+            new FunctionLikeParameter('callback', false, new Union([new TCallable()])),
+            new FunctionLikeParameter('value', false),
+        ];
+        $storage->callable_param_argument_sources = [0 => [1 => '=']];
+        $id = strtolower($id) . ' ' . $location->getHash();
+
+        $argument_node = DataFlowNode::getForMethodArgument($id, 1, $storage);
+        $graph->addNode($argument_node);
+        $graph->addPath($value_node, $argument_node, 'arg');
+
+        self::taintCallablePassedToParam(
+            $statements_analyzer,
+            $graph,
+            $id,
+            0,
+            $storage,
+            null,
+            $callables,
+            $location,
+        );
+
+        $return_node = DataFlowNode::getForCallableParamReturn($id, 0, $storage);
+
+        return [$return_node->id => $return_node];
+    }
+
+    /**
      * @param non-empty-lowercase-string $callable_id
      */
     private static function taintCallableIdPassedToParam(
