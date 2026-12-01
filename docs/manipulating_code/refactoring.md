@@ -49,3 +49,20 @@ vendor/bin/psalm-refactor --rename "Ns1\Foo::bar" --to "Ns2\Baz::bat"
 ```
 
 This tells Psalm to move method `Ns1\Foo::bar` into the class `Ns2\Baz` and rename it to `bat`, so any reference to `Ns1\Foo::bar` becomes `Ns2\Baz::bat`).
+
+## Renaming methods
+
+```
+vendor/bin/psalm-refactor --rename "Ns1\Foo::bar" --to "Ns1\Foo::bat"
+```
+
+This also renames the methods that `Ns1\Foo::bar` overrides or implements, and those that override or implement them:
+
+```php
+<?php
+interface Fooable { public function bar(): void; }                                    // renamed
+class Foo implements Fooable { public function bar(): void {} }                       // renamed
+class Child extends Foo { public function bar(): void {} }                            // renamed
+
+class Items implements Countable { public function count(): int { return 0; } }       // refused: Countable isn't yours
+```
