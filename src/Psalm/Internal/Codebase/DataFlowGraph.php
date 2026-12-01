@@ -48,6 +48,14 @@ abstract class DataFlowGraph
      */
     public const DECODING_PATH_TYPE = 'decoding';
 
+    /**
+     * The same for what decodes any byte from digits too: chr(), pack('C', ...), base64_decode(), gzinflate(), ...
+     */
+    public const BINARY_DECODING_PATH_TYPE = 'binary-decoding';
+
+    /** The same for what decodes the bytes 0x00 to 0x99 from digits: hex2bin(), quotes but no `<` */
+    public const HEX_DECODING_PATH_TYPE = 'hex-decoding';
+
     /** The same for what only decodes the special characters of HTML: htmlspecialchars_decode() */
     public const HTML_DECODING_PATH_TYPE = 'html-decoding';
 
@@ -69,6 +77,8 @@ abstract class DataFlowGraph
         self::UNSERIALIZATION_PATH_TYPE => TaintKind::ARRAY_ONLY,
         self::TEXT_UNSERIALIZATION_PATH_TYPE => TaintKind::ALL,
         self::DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
+        self::BINARY_DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
+        self::HEX_DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
         // html_entity_decode() decodes any other character (&#10;)
         self::DECODING_WITHOUT_QUOTES_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY ^ TaintKind::INPUT_HAS_QUOTES,
         // < > & " and '
@@ -89,6 +99,16 @@ abstract class DataFlowGraph
             | TaintKind::INPUT_SQL_UNQUOTED
             | TaintKind::INPUT_SHELL
             | TaintKind::INPUT_EVAL,
+    ];
+
+    /**
+     * What the edges of these types give back to a flow of user input that only has the taints any number has
+     * (TaintKind::NUMERIC_ONLY): the characters they decode from the digits of a number, or from the number itself.
+     * The bytes 0x00 to 0x99 hex2bin() decodes from digits hold quotes, `&`, `$`, `(`, a line feed, but no `<`.
+     */
+    public const NUMBER_DECODED_TAINTS = [
+        self::BINARY_DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
+        self::HEX_DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY ^ TaintKind::INPUT_HTML,
     ];
 
     /**

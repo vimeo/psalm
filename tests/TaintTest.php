@@ -9552,6 +9552,32 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
+            'dontTaintTheLetterOfANumberInARange' => [
+                'code' => '<?php
+                    $x = (int) $_GET["x"];
+                    if ($x >= 65 && $x <= 90) {
+                        echo chr($x);
+                    }',
+            ],
+            'dontTaintANumberFormattedAsANumber' => [
+                'code' => '<?php
+                    echo sprintf("%d%c", (int) $_GET["x"], 65);
+                    printf("%d", (int) $_GET["x"]);',
+            ],
+            'dontTaintTheHtmlOfHexadecimalDigits' => [
+                'code' => '<?php
+                    echo strip_tags("a") . dechex((int) $_GET["x"]);',
+            ],
+            'dontTaintANumberInDecodedText' => [
+                'code' => '<?php
+                    echo html_entity_decode((string) (int) $_GET["x"]);
+                    echo urldecode((string) (int) $_GET["x"]);
+                    echo pack("a*", (string) (int) $_GET["x"]);',
+            ],
+            'dontTaintANumberOfTheServer' => [
+                'code' => '<?php
+                    echo chr(rand(0, 255));',
+            ],
             'taintFreeByRefParamOverwrittenBeforeReturning' => [
                 'code' => '<?php
                     function fill(string &$out): void {
@@ -11187,6 +11213,56 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedCharacterOfANumber' => [
+                'code' => '<?php
+                    echo chr((int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedMultibyteCharacterOfANumber' => [
+                'code' => '<?php
+                    echo mb_chr((int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharactersOfNumbersOfACallback' => [
+                'code' => '<?php
+                    echo implode("", array_map("chr", [(int) $_GET["x"]]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfANumberPacked' => [
+                'code' => '<?php
+                    echo pack("C*", (int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfANumberFormatted' => [
+                'code' => '<?php
+                    echo sprintf("%1\$s: %2\$c", "a", (int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfANumberPrinted' => [
+                'code' => '<?php
+                    printf("%c", (int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedQuoteOfHexadecimalDigits' => [
+                'code' => '<?php
+                    echo hex2bin((string) (int) $_GET["x"]);',
+                'error_message' => 'TaintedTextWithQuotes',
+            ],
+            'taintedNumberInflated' => [
+                'code' => '<?php
+                    echo (string) gzinflate((string) (int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfANumberThroughAPureFunction' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function character(int $code): string {
+                        return chr($code);
+                    }
+
+                    echo character((int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
                     interface P {

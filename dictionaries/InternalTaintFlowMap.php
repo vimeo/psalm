@@ -16,6 +16,7 @@ declare(strict_types=1);
  */
 return [
     // standard: strings
+    'chr' => ['codepoint'],
     'count_chars' => ['string'],
     'hebrev' => ['string'],
     'number_format' => ['decimal_separator', 'thousands_separator'],
@@ -96,6 +97,7 @@ return [
     // filter
     'filter_var_array' => ['array', 'options'],
     // mbstring
+    'mb_chr' => ['codepoint'],
     'mb_convert_case' => ['string'],
     'mb_convert_kana' => ['string'],
     'mb_decode_mimeheader' => ['string'],
@@ -169,6 +171,8 @@ return [
     'transliterator_transliterate' => ['string'],
     'uconverter::convert' => ['str'],
     'uconverter::transcode' => ['str'],
+    // gmp
+    'gmp_export' => ['num'],
     // random
     'random\randomizer::getbytesfromstring' => ['string'],
     'random\randomizer::pickarraykeys' => ['array'],

@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -1799,6 +1800,19 @@ final class ArgumentsAnalyzer
                 $function_params,
             );
 
+            // a character printed from a number (`%c`) is any byte
+            $lowercase_method_id = strtolower($cased_method_id);
+            $format_arg = $lowercase_method_id === 'printf' || $lowercase_method_id === 'vprintf'
+                ? self::getArgForParam($args, $function_params, 'format')
+                : null;
+            $character_args = $format_arg
+                ? FunctionCallReturnTypeFetcher::getSprintfCharacterArgs(
+                    $statements_analyzer->node_data->getType($format_arg->value),
+                    $args,
+                    $lowercase_method_id === 'vprintf',
+                )
+                : [];
+
             foreach ($args as $argument_offset => $_) {
                 if (!isset($arg_function_params[$argument_offset])) {
                     continue;
@@ -1887,6 +1901,17 @@ final class ArgumentsAnalyzer
                         }
 
                         $statements_analyzer->taint_flow_graph->addSink($sink);
+
+                        if (in_array($argument_offset, $character_args, true)) {
+                            $arg_type = $statements_analyzer->node_data->getType($args[$argument_offset]->value);
+                            foreach ($arg_type?->parent_nodes ?? [] as $parent_node) {
+                                $statements_analyzer->taint_flow_graph->addPath(
+                                    $parent_node,
+                                    $sink,
+                                    DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+                                );
+                            }
+                        }
                     }
                 }
             }

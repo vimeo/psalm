@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -65,6 +66,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_keys;
 use function array_values;
 use function count;
 use function explode;
@@ -2308,6 +2310,20 @@ final class FunctionCallReturnTypeFetcher
                     : [],
                 DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
             );
+
+            if ($function_id === 'sprintf' || $function_id === 'vsprintf') {
+                // a character formatted from a number (`%c`) is any byte
+                foreach (self::getSprintfCharacterArgs($format_type, $args, $function_id === 'vsprintf') as $i) {
+                    $arg_type = $statements_analyzer->node_data->getType($args[$i]->value);
+                    foreach ($arg_type?->parent_nodes ?? [] as $parent_node) {
+                        $taint_flow_graph->addPath(
+                            $parent_node,
+                            $function_call_node,
+                            DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+                        );
+                    }
+                }
+            }
         }
 
         if (!$stmt->isFirstClassCallable()) {
@@ -2437,10 +2453,10 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The positions (from 1) of the values any of $formats formats as strings (`%s`, `%c`), or null when they can't
-     * be told (a `*` width or precision, an invalid conversion)
+     * be told (a `*` width or precision, an invalid conversion): whether one of them formats it as a character (`%c`)
      *
      * @param list<string> $formats
-     * @return array<int, true>|null
+     * @return array<int, bool>|null
      * @psalm-pure
      */
     public static function getArgsSprintfFormatsAsStrings(array $formats): ?array
@@ -2473,12 +2489,52 @@ final class FunctionCallReturnTypeFetcher
                 $arg = $position === '' ? $next_arg++ : (int) $position;
 
                 if ($specifier === 'c' || $specifier === 's') {
-                    $string_args[$arg] = true;
+                    $string_args[$arg] = ($string_args[$arg] ?? false) || $specifier === 'c';
                 }
             }
         }
 
         return $string_args;
+    }
+
+    /**
+     * The offsets in $args, starting at the format, of the values any of the literal formats of $format_type formats
+     * as a character (`%c`): it prints the byte of the number given, which the user can choose (see
+     * DataFlowGraph::BINARY_DECODING_PATH_TYPE). With $values_in_array, $args are the format and the array of the
+     * values (vsprintf(), vprintf()), which holds those of every conversion.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return list<int>
+     * @psalm-mutation-free
+     */
+    public static function getSprintfCharacterArgs(?Union $format_type, array $args, bool $values_in_array): array
+    {
+        if ($format_type === null || !$format_type->allStringLiterals() || $format_type->isFromTypeVariable()) {
+            return [];
+        }
+
+        $string_args = self::getArgsSprintfFormatsAsStrings(ConcatAnalyzer::getLiteralValues($format_type));
+
+        if ($string_args === null || !in_array(true, $string_args, true)) {
+            return [];
+        }
+
+        $character_args = [];
+
+        foreach (array_values($args) as $i => $arg) {
+            if ($arg->unpack || ($arg->name && !$values_in_array)) {
+                return [];
+            }
+
+            if ($values_in_array
+                ? ($arg->name ? $arg->name->name === 'values' : $i === 1)
+                : ($i !== 0 && ($string_args[$i] ?? false))
+            ) {
+                $character_args[] = array_keys($args)[$i];
+            }
+        }
+
+        return $character_args;
     }
 
     /**

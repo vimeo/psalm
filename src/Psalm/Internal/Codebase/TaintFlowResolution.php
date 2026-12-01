@@ -39,6 +39,7 @@ use function strpos;
 use function substr;
 
 use const PHP_INT_MAX;
+use const PHP_INT_MIN;
 use const SORT_STRING;
 
 /**
@@ -72,6 +73,12 @@ use const SORT_STRING;
  */
 final class TaintFlowResolution
 {
+    /**
+     * Added to a flow with the taints a decoder of numbers gives back (see walkEdges()): the highest bit, which
+     * Codebase never gives a taint
+     */
+    private const NUMBER_DECODED = PHP_INT_MIN;
+
     /**
      * The expression types whose assignments and fetches shouldIgnoreFetch() matches, in the order
      * appendPathType() matches a fetch against them. The assignments and fetches of array keys are those of
@@ -343,6 +350,14 @@ final class TaintFlowResolution
      * @var array<int, int>
      */
     private array $decoded_taints = [];
+
+    /**
+     * Path type => what its edges give back to a flow of a number the user chose (see
+     * DataFlowGraph::NUMBER_DECODED_TAINTS)
+     *
+     * @var array<int, int>
+     */
+    private array $number_decoded_taints = [];
 
     /**
      * The path types converting to a scalar a value that may be an array (see
@@ -1000,7 +1015,7 @@ final class TaintFlowResolution
 
         // a shadow isn't a taint a sink takes (see TaintShadows)
         foreach ($sinks as $id => $row) {
-            $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::ALL;
+            $this->sink_taints[$id] = $table->getTaints($row) & ~(TaintShadows::ALL | self::NUMBER_DECODED);
         }
     }
 
@@ -1395,6 +1410,10 @@ final class TaintFlowResolution
 
         if (isset(DataFlowGraph::DECODED_TAINTS[$path_type])) {
             $this->decoded_taints[$id] = DataFlowGraph::DECODED_TAINTS[$path_type];
+        }
+
+        if (isset(DataFlowGraph::NUMBER_DECODED_TAINTS[$path_type])) {
+            $this->number_decoded_taints[$id] = DataFlowGraph::NUMBER_DECODED_TAINTS[$path_type];
         }
 
         if (str_ends_with($path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)) {
@@ -2440,12 +2459,22 @@ final class TaintFlowResolution
             // the string removed again, but those the call itself removes. It can be an array or an object again,
             // whatever the string's type took away. In the walk of an entry, the taints the calls keep aren't known:
             // any of them may be user input.
-            if (isset($this->decoded_taints[$path_type])
-                && (($next_kept | $next_added) & ~$removed_taints & $input_taints & ~TaintKind::NUMERIC_ONLY) !== 0
-            ) {
+            $flow_input_taints = ($next_kept | $next_added) & ~$removed_taints & $input_taints;
+            if (isset($this->decoded_taints[$path_type]) && ($flow_input_taints & ~TaintKind::NUMERIC_ONLY) !== 0) {
                 $decoded_taints = $this->decoded_taints[$path_type] & $input_taints;
                 $next_added |= ($decoded_taints | TaintShadows::of($decoded_taints))
                     & (~$removed_taints | TaintKind::ARRAY_ONLY);
+            }
+
+            // Some decode characters from a number too (chr(), hex2bin()), which the user chose if the flow has the
+            // taints any number has. What the edge removes is what the number can't hold, as the type of the
+            // argument of chr() says, not what it decodes. In the walk of an entry, NUMBER_DECODED marks what they
+            // give back: the calls passing only a number get it too (see getTaintsAddedTo()).
+            if (isset($this->number_decoded_taints[$path_type])
+                && ($flow_input_taints & TaintKind::NUMERIC_ONLY) !== 0
+            ) {
+                $decoded_taints = $this->number_decoded_taints[$path_type] & $input_taints;
+                $next_added |= $decoded_taints | TaintShadows::of($decoded_taints) | self::NUMBER_DECODED;
             }
 
             $this->takeEdge(
@@ -3957,7 +3986,8 @@ final class TaintFlowResolution
 
     /**
      * What a walk adding $added adds to flows with the taints $taints: only what isn't user input if they have none
-     * that a path adds user input to (see walkEdges()), which the walk doesn't know
+     * that a path adds user input to (see walkEdges()), which the walk doesn't know. A number the user chose is
+     * enough if the walk decoded characters from one (NUMBER_DECODED).
      *
      * @psalm-mutation-free
      */
@@ -3966,7 +3996,13 @@ final class TaintFlowResolution
         $input_taints = $this->codebase->getInputTaints();
         $input_taints |= TaintShadows::of($input_taints);
 
-        return ($taints & $input_taints & ~TaintKind::NUMERIC_ONLY) === 0 ? $added & ~$input_taints : $added;
+        if (($taints & $input_taints & ~TaintKind::NUMERIC_ONLY) !== 0
+            || (($added & self::NUMBER_DECODED) !== 0 && ($taints & TaintKind::NUMERIC_ONLY) !== 0)
+        ) {
+            return $added;
+        }
+
+        return $added & ~$input_taints;
     }
 
     /**

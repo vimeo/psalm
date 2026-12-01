@@ -9,6 +9,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function array_any;
@@ -26,64 +27,69 @@ use const ENT_QUOTES;
 final class DecodingCalls
 {
     /**
-     * The builtins decoding the string they are given, whatever the stub declaring them says of the path it takes
+     * The builtins decoding the string they are given, whatever the stub declaring them says of the path it takes,
+     * and those decoding a character from the number they are given (chr())
      */
     private const DECODERS = [
-        'base64_decode' => DataFlowGraph::DECODING_PATH_TYPE,
-        'bzdecompress' => DataFlowGraph::DECODING_PATH_TYPE,
-        'convert_uudecode' => DataFlowGraph::DECODING_PATH_TYPE,
+        'base64_decode' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'bzdecompress' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'chr' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'convert_uudecode' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'curl_unescape' => DataFlowGraph::DECODING_PATH_TYPE,
-        'gzdecode' => DataFlowGraph::DECODING_PATH_TYPE,
-        'gzinflate' => DataFlowGraph::DECODING_PATH_TYPE,
-        'gzuncompress' => DataFlowGraph::DECODING_PATH_TYPE,
-        'hex2bin' => DataFlowGraph::DECODING_PATH_TYPE,
+        'gmp_export' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'gzdecode' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'gzinflate' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'gzuncompress' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'hex2bin' => DataFlowGraph::HEX_DECODING_PATH_TYPE,
         'html_entity_decode' => DataFlowGraph::DECODING_PATH_TYPE,
         'htmlspecialchars_decode' => DataFlowGraph::HTML_DECODING_PATH_TYPE,
-        'iconv' => DataFlowGraph::DECODING_PATH_TYPE,
+        'iconv' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'iconv_mime_decode' => DataFlowGraph::DECODING_PATH_TYPE,
         'iconv_mime_decode_headers' => DataFlowGraph::DECODING_PATH_TYPE,
         'idn_to_ascii' => DataFlowGraph::DECODING_PATH_TYPE,
         'idn_to_utf8' => DataFlowGraph::DECODING_PATH_TYPE,
-        'imap_base64' => DataFlowGraph::DECODING_PATH_TYPE,
+        'imap_base64' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'imap_mime_header_decode' => DataFlowGraph::DECODING_PATH_TYPE,
         'imap_mutf7_to_utf8' => DataFlowGraph::DECODING_PATH_TYPE,
         'imap_qprint' => DataFlowGraph::DECODING_PATH_TYPE,
         'imap_rfc822_parse_adrlist' => DataFlowGraph::UNSLASHING_PATH_TYPE,
         'imap_utf7_decode' => DataFlowGraph::DECODING_PATH_TYPE,
         'imap_utf8' => DataFlowGraph::DECODING_PATH_TYPE,
-        'inflate_add' => DataFlowGraph::DECODING_PATH_TYPE,
+        'inflate_add' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'intlchar::chr' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'json_decode' => DataFlowGraph::DECODING_PATH_TYPE,
         'mailparse_rfc822_parse_addresses' => DataFlowGraph::UNSLASHING_PATH_TYPE,
-        'mb_convert_encoding' => DataFlowGraph::DECODING_PATH_TYPE,
+        'mb_chr' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'mb_convert_encoding' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'mb_convert_kana' => DataFlowGraph::DECODING_PATH_TYPE,
         'mb_decode_mimeheader' => DataFlowGraph::DECODING_PATH_TYPE,
         'mb_decode_numericentity' => DataFlowGraph::DECODING_PATH_TYPE,
         'mb_parse_str' => DataFlowGraph::DECODING_PATH_TYPE,
         'normalizer::normalize' => DataFlowGraph::DECODING_PATH_TYPE,
         'normalizer_normalize' => DataFlowGraph::DECODING_PATH_TYPE,
-        'openssl_open' => DataFlowGraph::DECODING_PATH_TYPE,
-        'openssl_private_decrypt' => DataFlowGraph::DECODING_PATH_TYPE,
-        'openssl_public_decrypt' => DataFlowGraph::DECODING_PATH_TYPE,
-        'pack' => DataFlowGraph::DECODING_PATH_TYPE,
+        'openssl_open' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'openssl_private_decrypt' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'openssl_public_decrypt' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'pack' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'parse_ini_string' => DataFlowGraph::DECODING_PATH_TYPE,
         'parse_str' => DataFlowGraph::DECODING_PATH_TYPE,
         'pg_unescape_bytea' => DataFlowGraph::DECODING_PATH_TYPE,
         'quoted_printable_decode' => DataFlowGraph::DECODING_PATH_TYPE,
         'rawurldecode' => DataFlowGraph::DECODING_PATH_TYPE,
-        'sapi_windows_cp_conv' => DataFlowGraph::DECODING_PATH_TYPE,
+        'sapi_windows_cp_conv' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'simplexml_load_string' => DataFlowGraph::DECODING_PATH_TYPE,
-        'sodium_base642bin' => DataFlowGraph::DECODING_PATH_TYPE,
-        'sodium_hex2bin' => DataFlowGraph::DECODING_PATH_TYPE,
+        'sodium_base642bin' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'sodium_hex2bin' => DataFlowGraph::HEX_DECODING_PATH_TYPE,
         'stripcslashes' => DataFlowGraph::DECODING_PATH_TYPE,
         'stripslashes' => DataFlowGraph::UNSLASHING_PATH_TYPE,
         'transliterator::transliterate' => DataFlowGraph::DECODING_PATH_TYPE,
         'transliterator_transliterate' => DataFlowGraph::DECODING_PATH_TYPE,
-        'uconverter::convert' => DataFlowGraph::DECODING_PATH_TYPE,
-        'uconverter::transcode' => DataFlowGraph::DECODING_PATH_TYPE,
+        'uconverter::convert' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
+        'uconverter::transcode' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'urldecode' => DataFlowGraph::DECODING_PATH_TYPE,
         'xml_parse_into_struct' => DataFlowGraph::DECODING_PATH_TYPE,
         'yaml_parse' => DataFlowGraph::DECODING_PATH_TYPE,
-        'zlib_decode' => DataFlowGraph::DECODING_PATH_TYPE,
+        'zlib_decode' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
     ];
 
     /** The parameters deciding what a call of these decoders decodes, as the newest PHP version names them */
@@ -168,15 +174,35 @@ final class DecodingCalls
         }
 
         if ($function_id === 'pack') {
-            $patterns = ['format' => '~^(?:[aAZxX@](?:\*|\d*))*$~D'];
-        } elseif ($function_id === 'iconv' || $function_id === 'mb_convert_encoding') {
-            $patterns = [
-                'from_encoding' => '~^(?:' . self::ASCII_SUPERSET . ')$~iD',
-                'to_encoding' => '~^(?:' . self::ASCII_SUPERSET . ')(?://ignore)?$~iD',
-            ];
-        } else {
+            // what only packs strings as they are, or hexadecimal digits
+            $formats = isset($types['format']) && $types['format']->allStringLiterals()
+                ? $types['format']->getLiteralStrings()
+                : [];
+
+            if ($formats === [] || array_any(
+                $formats,
+                static fn(TLiteralString $format): bool
+                    => !preg_match('~^(?:[aAZxX@hH](?:\*|\d*))*$~D', $format->value),
+            )) {
+                return null;
+            }
+
+            return array_any(
+                $formats,
+                static fn(TLiteralString $format): bool => preg_match('~[hH]~', $format->value) === 1,
+            )
+                ? DataFlowGraph::HEX_DECODING_PATH_TYPE
+                : 'arg';
+        }
+
+        if ($function_id !== 'iconv' && $function_id !== 'mb_convert_encoding') {
             return null;
         }
+
+        $patterns = [
+            'from_encoding' => '~^(?:' . self::ASCII_SUPERSET . ')$~iD',
+            'to_encoding' => '~^(?:' . self::ASCII_SUPERSET . ')(?://ignore)?$~iD',
+        ];
 
         foreach ($patterns as $name => $pattern) {
             if (!isset($types[$name]) || !$types[$name]->allStringLiterals()) {
