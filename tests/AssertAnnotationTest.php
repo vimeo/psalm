@@ -1097,7 +1097,7 @@ final class AssertAnnotationTest extends TestCase
                     assertA($b);
                     assertB($b);',
                 'assertions' => [
-                    '$b===' => 'object{a:int}&object{b:string}',
+                    '$b===' => 'object{a:int, b:string}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -2128,6 +2128,9 @@ final class AssertAnnotationTest extends TestCase
                         $owner->assertKnownType();
                         /** @psalm-check-type-exact $owner->type = \'organization\'|\'prof\' */;
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'implicitAssertInstanceOfB' => [
                 'code' => '<?php
@@ -4503,6 +4506,9 @@ final class AssertAnnotationTest extends TestCase
                         }
                         public function getA(): a { return $this->a; }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'assertWithEmptyStringOnKeyedArray' => [
                 'code' => '<?php
@@ -6187,6 +6193,50 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodCallOnANullableTypeAssertsWhatItAsserts' => [
+                'code' => '<?php
+                    class Model {
+                        public ?int $id = null;
+                        public ?string $name = null;
+
+                        /** @psalm-assert !null $this->id */
+                        public function assertId(): void {
+                            if ($this->id === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        /**
+                         * @psalm-assert !null $this->id
+                         * @psalm-assert !null $this->name
+                         */
+                        public function assertIdAndName(): void {
+                            if ($this->id === null || $this->name === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        public function forget(): void {
+                            $this->id = null;
+                        }
+                    }
+
+                    final class A extends Model {}
+                    final class B extends Model {}
+
+                    function f(?A $model): int {
+                        $model->assertId();
+                        return $model->id;
+                    }
+
+                    function g(A|B|null $model): int {
+                        $model->assertId();
+                        return $model->id;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
             'methodCallOnSeveralTypesAssertsOnlyWhatEachOfThemAsserts' => [
                 'code' => '<?php
                     final class A {
@@ -6345,6 +6395,18 @@ final class AssertAnnotationTest extends TestCase
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:33',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'assertNonEmptyArrayOnAnEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert non-empty-array $x
+                     */
+                    function assertNonEmpty($x): void {}
+
+                    $a = [];
+                    assertNonEmpty($a);',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'assertIfTrueOfAMemoizedMethodComparedWithFalseThenTheMethodIsNeverTrue' => [
                 'code' => '<?php

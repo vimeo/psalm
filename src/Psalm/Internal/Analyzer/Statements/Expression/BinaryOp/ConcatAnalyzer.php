@@ -55,6 +55,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function count;
 use function in_array;
 use function preg_match;
@@ -62,6 +63,7 @@ use function reset;
 use function strlen;
 use function strpbrk;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -80,19 +82,27 @@ final class ConcatAnalyzer
      * a `..` segment of the path either (`url_path` taint).
      *
      * A path from the root (`/` followed by anything but another `/` or a backslash) is resolved against the server of
-     * the base URL it is sent with, or is a local file: what follows it can't choose a server either.
+     * the base URL it is sent with, or is a local file: what follows it can't choose a server either. After a `/` put
+     * before that path, its first segment is a host: a value continuing that segment chooses where a client is
+     * redirected to again, so it keeps the shadow of that (see TaintShadows), which one after the host of a URL or the
+     * first segment doesn't.
      *
      * @psalm-pure
      */
     public static function getTaintsRemovedAfterUrlOrigin(string $prefix): int
     {
         if (preg_match('~^/[^/\\\\]~', $prefix) === 1) {
-            $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT;
+            $removed_taints = strpbrk(substr($prefix, 1), '/?#') === false
+                ? TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT
+                : TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
             $after_origin = $prefix;
         } elseif (preg_match('~^(?:(https?|ftps?):)?//[^/?#]+([/?#].*)~is', $prefix, $matches) === 1) {
-            $removed_taints = ($matches[1] ?? '') === ''
-                ? TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT
-                : TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::INPUT_FILE;
+            $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
+
+            if (($matches[1] ?? '') !== '') {
+                $removed_taints |= TaintKind::INPUT_FILE;
+            }
+
             // from the `/`, `?` or `#` ending the host
             $after_origin = $matches[2] ?? '';
         } else {
@@ -586,30 +596,19 @@ final class ConcatAnalyzer
      */
     private static function getResultTypeFromKnownOperand(Union $known_operand): ?Union
     {
-        if (!$known_operand->isSingle()) {
+        if ($known_operand->isUnionEmpty()) {
             return null;
         }
 
-        $known_operands_atomic = $known_operand->getSingleAtomic();
-        $result_type = null;
-
-        if ($known_operand->isNonEmptyString()) {
-            $result_type = Type::getNonEmptyString();
+        if (array_all(
+            $known_operand->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TNonFalsyString
+                || ($atomic instanceof TLiteralString && $atomic->value),
+        )) {
+            return Type::getNonFalsyString();
         }
 
-        if ($known_operands_atomic instanceof TNonFalsyString) {
-            $result_type = Type::getNonFalsyString();
-        }
-
-        if ($known_operands_atomic instanceof TLiteralString) {
-            if ($known_operands_atomic->value) {
-                $result_type = Type::getNonFalsyString();
-            } elseif ($known_operands_atomic->value !== '') {
-                $result_type = Type::getNonEmptyString();
-            }
-        }
-
-        return $result_type;
+        return $known_operand->isNonEmptyString() ? Type::getNonEmptyString() : null;
     }
 
     private static function analyzeOperand(

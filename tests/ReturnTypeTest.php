@@ -823,6 +823,29 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'voidNeverDeclaredWithAnExitPathAndAnExplicitReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        if (rand(0, 10) > 5) {
+                            exit;
+                        }
+
+                        return;
+                    }',
+            ],
+            'voidNeverDeclaredOnAFunctionThatAlwaysExits' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        echo "bye";
+                        exit;
+                    }',
+            ],
             'nullableDocblockReturnWithoutReturnStatements' => [
                 'code' => '<?php
                     /**
@@ -2613,6 +2636,34 @@ final class ReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'mixedAndShapeIntersection' => [
+                'code' => '<?php
+                    /** @return mixed&array{a: int} */
+                    function shape(): array {
+                        throw new RuntimeException();
+                    }
+
+                    $a = shape();',
+                'assertions' => [
+                    '$a===' => 'array{a: int, ...<array-key, mixed>}',
+                ],
+            ],
+            'genericArrayAndClassConstantShapeIntersection' => [
+                'code' => '<?php
+                    /** @return array<string, int>&Shapes::USER */
+                    function user(): array {
+                        throw new RuntimeException();
+                    }
+
+                    final class Shapes {
+                        const USER = ["id" => 1];
+                    }
+
+                    $a = user();',
+                'assertions' => [
+                    '$a===' => 'array{id: 1, ...<string, int>}',
+                ],
+            ],
             'invalidClassConstantIntersectionIsIgnored' => [
                 'code' => '<?php
                     /** @return Names::FOO&class-string */
@@ -3397,6 +3448,18 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'MoreSpecificReturnType',
             ],
+            'voidNeverDeclaredWithOnlyAnExplicitReturn' => [
+                'code' => '<?php
+                    /**
+                     * @return void|never
+                     */
+                    function foo() {
+                        if (rand(0, 10) > 5) {
+                            return;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType',
+            ],
             'nativeArrayReturnTypeMustRespectTheInheritedIterableDocblock' => [
                 'code' => '<?php
                     abstract class Base {
@@ -3476,6 +3539,18 @@ final class ReturnTypeTest extends TestCase
                     function f(string $s): void {}
                     f("0");',
                 'error_message' => 'InvalidArgument',
+            ],
+            'emptyGenericArrayAndClassConstantShapeIntersection' => [
+                'code' => '<?php
+                    /** @return array<int, int>&Shapes::USER */
+                    function user(): array {
+                        throw new RuntimeException();
+                    }
+
+                    final class Shapes {
+                        const USER = ["id" => 1];
+                    }',
+                'error_message' => 'No value has all the types of the intersection',
             ],
             'emptyClassConstantIntersection' => [
                 'code' => '<?php
