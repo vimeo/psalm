@@ -10699,6 +10699,80 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public function id($value);
+                    }
+
+                    final class Q implements P {
+                        /**
+                         * @template T
+                         * @return T
+                         */
+                        #[Override]
+                        public function id($value) {
+                            return $value;
+                        }
+                    }
+
+                    echo (new Q())->id((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.3',
+            ],
+            'overrideWritingToAByReferenceParameterOfAnInheritedTemplateType' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param-out mixed $value
+                         */
+                        public function set(&$value, string $new): void;
+                    }
+
+                    final class Q implements P {
+                        /** @return void */
+                        #[Override]
+                        public function set(&$value, string $new): void {
+                            $value = $new;
+                        }
+                    }
+
+                    $value = "a";
+                    (new Q())->set($value, (string) $_GET["a"]);
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.3',
+            ],
+            'overrideTakingACallableOfATemplateOfAnInheritedParameterType' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T
+                         * @param callable(): T $callback
+                         * @return T
+                         */
+                        public function run(callable $callback);
+                    }
+
+                    final class Q implements P {
+                        /** @return mixed */
+                        #[Override]
+                        public function run(callable $callback) {
+                            return $callback();
+                        }
+                    }
+
+                    echo (new Q())->run(fn(): string => (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.3',
+            ],
             'unpackedListOfTaintedListsTaintsWhatTheCallReturns' => [
                 'code' => '<?php
                     /**
