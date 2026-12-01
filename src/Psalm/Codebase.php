@@ -36,6 +36,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\Methods;
@@ -45,6 +46,7 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\Scanner;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
@@ -745,7 +747,8 @@ final class Codebase
             $excluded_taints |= $taint;
         }
 
-        return TaintKind::ALL & ~$excluded_taints;
+        // a kind left out isn't given back by its shadow either, and the shadow of one that isn't stays with it
+        return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints));
     }
 
     private function reportTaintRegistrationError(string $err, ?CodeLocation $location): ?int
@@ -811,13 +814,18 @@ final class Codebase
     /**
      * Register an alias taint name based on one or more pre-existing taints.
      *
-     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints.
+     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints,
+     *  or taints internal to Psalm (see TaintShadows).
      * @psalm-external-mutation-free
      */
     public function registerTaintAlias(string $taint_type, int $alias): int
     {
         if (isset($this->taint_map[$taint_type])) {
             throw new AssertionError("A taint called $taint_type is already registered!");
+        }
+
+        if ($alias & TaintShadows::ALL) {
+            throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 
         if ($this->taint_count+1 !== (PHP_INT_SIZE * 8)) {
@@ -3539,6 +3547,50 @@ final class Codebase
 
         $graph->addNode($read_node);
         TaintStore::addRead($graph, $store, $names, $read_node, $path_type);
+    }
+
+    /**
+     * Adds a path from $write_node into the column of the table, in the database the queries Psalm reads store in and
+     * read from (see DatabaseTaints): what flows into $write_node is then what the queries selecting that column read,
+     * wherever they are. The table is named without its schema; a null table or column is any, as for a query whose
+     * table or column the analysis doesn't know. See addTaintStoreWrite() for the graph the path goes into.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public function addTaintDatabaseWrite(
+        StatementsSource $source,
+        DataFlowNode $write_node,
+        ?string $table,
+        ?string $column,
+    ): void {
+        $graph = $this->getTaintFlowGraphOf($source);
+        if ($graph === null) {
+            return;
+        }
+
+        $graph->addNode($write_node);
+        DatabaseTaints::addWrite($graph, $table === null ? null : strtolower($table), $column, $write_node);
+    }
+
+    /**
+     * Adds a path to $read_node from the column of the table, as a query selecting it reads it: what the queries and
+     * the other writes store in that column flows into $read_node (see addTaintDatabaseWrite())
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public function addTaintDatabaseRead(
+        StatementsSource $source,
+        ?string $table,
+        ?string $column,
+        DataFlowNode $read_node,
+    ): void {
+        $graph = $this->getTaintFlowGraphOf($source);
+        if ($graph === null) {
+            return;
+        }
+
+        $graph->addNode($read_node);
+        DatabaseTaints::addRead($graph, $table === null ? null : strtolower($table), $column, $read_node);
     }
 
     /**

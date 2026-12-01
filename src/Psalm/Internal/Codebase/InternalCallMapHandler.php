@@ -473,17 +473,22 @@ final class InternalCallMapHandler
 
     /**
      * The extensions declaring a builtin function (`mb_strlen`) or class (`PDO`) in the PHP versions from the lowest
-     * composer.json allows to the analysed one, as reflection names them (`mbstring`, `zend opcache`), each with the
+     * composer.json allows ($lowest_composer_php_version_id, see Config::getLowestComposerPhpVersionIdOf()) to the
+     * analysed one, as reflection names them (`mbstring`, `zend opcache`), each with the
      * lowest of these versions (as an id) it is part of. A symbol can move: `random_int()` is part of `standard` until
      * PHP 8.1, of `random` from 8.2. A class belongs to the extension of most of its methods: some come from others
      * (`PDO::sqliteCreateFunction()` from `pdo_sqlite`). The stub image of the analysed version may not build an
      * extension yet (zmq for PHP 8.6): its symbols then take their extension from the nearest version whose image
-     * builds it.
+     * builds it. A symbol no callmap has (`zstd_compress()`) takes the extension of the stub of stubs/extensions
+     * declaring it.
      *
      * @return array<string, int>
      */
-    public static function getExtensions(string $function_or_class, bool $is_class): array
-    {
+    public static function getExtensions(
+        string $function_or_class,
+        bool $is_class,
+        ?int $lowest_composer_php_version_id,
+    ): array {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         $analysis_version = self::getCallMapVersion(
             $codebase->getMajorAnalysisPhpVersion(),
@@ -491,7 +496,7 @@ final class InternalCallMapHandler
         );
         $lowest_version_id = min(
             $codebase->analysis_php_version_id,
-            $codebase->config->lowest_composer_php_version_id ?? $codebase->analysis_php_version_id,
+            $lowest_composer_php_version_id ?? $codebase->analysis_php_version_id,
         );
         $lowest_version = self::getCallMapVersion(
             intdiv($lowest_version_id, 10_000),
@@ -522,6 +527,18 @@ final class InternalCallMapHandler
 
             if ($extension !== null && !isset($extensions[$extension])) {
                 $extensions[$extension] = intdiv($version, 10) * 10_000 + $version % 10 * 100;
+            }
+        }
+
+        if ($extensions === []) {
+            $location = $is_class
+                ? ($codebase->classlike_storage_provider->has($key)
+                    ? $codebase->classlike_storage_provider->get($key)->location
+                    : null)
+                : ($codebase->functions->getAllStubbedFunctions()[$key] ?? null)?->location;
+            $extension = $location !== null ? $codebase->config->getExtensionOfStub($location->file_path) : null;
+            if ($extension !== null) {
+                $extensions[$extension] = $lowest_version_id;
             }
         }
 
@@ -663,7 +680,7 @@ final class InternalCallMapHandler
 
             foreach ($params as $offset => $param) {
                 if ($param->name === $param_name) {
-                    $flows[$offset] = $path_type;
+                    $flows[$offset] = DecodingCalls::getDeclaredPathType($function_id, $path_type);
                 }
             }
         }

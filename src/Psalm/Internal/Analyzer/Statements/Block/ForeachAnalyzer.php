@@ -1298,6 +1298,34 @@ final class ForeachAnalyzer
     }
 
     /**
+     * The nodes of the values iterating over the objects of type $type gives
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function getIterationValueNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Union $type,
+        Context $context,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+
+        [$key_type, $value_type] = self::taintObjectIteration($statements_analyzer, $expr, $type, null, null);
+
+        [, $value_type] = self::taintAggregateIteration(
+            $statements_analyzer,
+            $expr,
+            $type,
+            $codebase,
+            $context,
+            $key_type,
+            $value_type,
+        );
+
+        return $value_type->parent_nodes ?? [];
+    }
+
+    /**
      * The keys and values iterating over the IteratorAggregate objects of $aggregate_type gives come from the iterator
      * their getIterator() returns: what that iterator gives, and if it is an IteratorAggregate in turn, what its own
      * getIterator() returns.

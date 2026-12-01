@@ -19,7 +19,6 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
-use function array_diff_key;
 use function array_filter;
 use function array_map;
 use function array_reverse;
@@ -166,40 +165,6 @@ final class TypeVariableTracker
             ],
             $this->bounds,
         );
-    }
-
-    /**
-     * The lower bounds recorded since a call to snapshotBounds() for what may be put in an object handed over
-     *
-     * @param array<string, array{int, int}> $from
-     * @return array<string, non-empty-array<int, TemplateBound>> by variable and offset
-     * @psalm-mutation-free
-     */
-    public function getHandedObjectBounds(array $from): array
-    {
-        $handed_bounds = [];
-
-        foreach ($this->bounds as $name => $bounds) {
-            for ($i = $from[$name][0] ?? 0; $i < count($bounds->lower_bounds); $i++) {
-                if ($bounds->lower_bounds[$i]->from_handed_object) {
-                    $handed_bounds[$name][$i] = $bounds->lower_bounds[$i];
-                }
-            }
-        }
-
-        return $handed_bounds;
-    }
-
-    /**
-     * @param array<string, array<int, TemplateBound>> $handed_bounds from getHandedObjectBounds()
-     */
-    public function dropHandedObjectBounds(array $handed_bounds): void
-    {
-        foreach ($handed_bounds as $name => $bounds) {
-            $this->bounds[$name]->lower_bounds = array_values(
-                array_diff_key($this->bounds[$name]->lower_bounds, $bounds),
-            );
-        }
     }
 
     /**
@@ -367,11 +332,7 @@ final class TypeVariableTracker
 
             self::reconcileLowerBoundsWithUpperBounds(
                 $codebase,
-                // what an object handed over may hold is no value given to it
-                array_values(array_filter(
-                    [...$bounds->lower_bounds, ...$nested_lower_bounds[$name] ?? []],
-                    static fn(TemplateBound $bound): bool => !$bound->from_handed_object,
-                )),
+                [...$bounds->lower_bounds, ...$nested_lower_bounds[$name] ?? []],
                 [...$bounds->upper_bounds, ...$nested_upper_bounds[$name] ?? []],
                 $fallback_location,
                 $suppressed_issues,

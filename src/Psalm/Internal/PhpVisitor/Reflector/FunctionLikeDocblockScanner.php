@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
+use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
 use Psalm\Internal\Codebase\TaintStore;
@@ -90,6 +91,8 @@ use function strtolower;
 use function substr;
 use function substr_replace;
 use function trim;
+
+use const PREG_UNMATCHED_AS_NULL;
 
 /**
  * @internal
@@ -457,9 +460,18 @@ final class FunctionLikeDocblockScanner
         foreach ($docblock_info->taint_sink_params as $taint_sink_param) {
             $param_name = substr($taint_sink_param['name'], 1);
             $values_only = str_ends_with($param_name, '[*]');
+            $key = null;
 
             if ($values_only) {
                 $param_name = substr($param_name, 0, -3);
+            } elseif (preg_match(
+                '/^(\w+)\[(?:\'([^\']*)\'|"([^"]*)"|(-?\d+))\]$/',
+                $param_name,
+                $matches,
+                PREG_UNMATCHED_AS_NULL,
+            ) === 1) {
+                $param_name = $matches[1] ?? $param_name;
+                $key = $matches[2] ?? $matches[3] ?? $matches[4] ?? null;
             }
 
             if (!isset($param_names[$param_name])) {
@@ -476,6 +488,11 @@ final class FunctionLikeDocblockScanner
 
                 if ($values_only) {
                     $param_storage->value_sinks |= $taint_sink_param['taint'];
+                } elseif ($key !== null) {
+                    if ($taint_sink_param['taint'] !== 0) {
+                        $param_storage->key_sinks[$key] = ($param_storage->key_sinks[$key] ?? 0)
+                            | $taint_sink_param['taint'];
+                    }
                 } else {
                     $param_storage->sinks |= $taint_sink_param['taint'];
                 }
@@ -1530,7 +1547,10 @@ final class FunctionLikeDocblockScanner
 
                     foreach ($storage->params as $i => $param_storage) {
                         if ($param_storage->name === $source_param) {
-                            $storage->return_source_params[$i] = $flow->path_type;
+                            $storage->return_source_params[$i] = DecodingCalls::getDeclaredPathType(
+                                ($classlike_storage ? $classlike_storage->name . '::' : '') . $storage->cased_name,
+                                $flow->path_type,
+                            );
                         }
                     }
                 }
