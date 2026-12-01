@@ -455,7 +455,12 @@ final class RekeyedArrayTaints
             || !$type->isSingleAtomic()
             || $type->containsFromTypeVariable()
             || !($array = $type->getSingleAtomic()) instanceof TKeyedArray
-            || (!$array->is_list && !$arg->value instanceof PhpParser\Node\Expr\Array_)
+            || (!$array->is_list
+                && (!$arg->value instanceof PhpParser\Node\Expr\Array_
+                    || array_any(
+                        $arg->value->items,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => $item->unpack,
+                    )))
             || $array->fallback_params !== null
             || array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
         ) {

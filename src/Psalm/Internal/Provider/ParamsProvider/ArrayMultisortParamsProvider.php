@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
@@ -119,7 +120,7 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
             $sorted_types[] = $atomic_type->isNonEmpty() ? new TNonEmptyArray($type_params) : new TArray($type_params);
         }
 
-        return new Union($sorted_types);
+        return TypeCombiner::combine($sorted_types)->setParentNodes($type->parent_nodes);
     }
 
     /**

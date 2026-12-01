@@ -12265,6 +12265,33 @@ final class TaintTest extends TestCase
                     echo array_values($map)[1];',
                 'error_message' => 'TaintedHtml',
             ],
+            'arrayValuesOfASpreadArrayInAnyOrderRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $map = rand(0, 1) ? ["a" => $input, "b" => "c"] : ["b" => "c", "a" => $input];
+                    echo array_values([...$map])[1];',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'arrayMultisortKeepsTheTaintsOfAnElement' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $arrays = ["l" => ["m" => $input, "n" => "x"]];
+                    array_multisort($arrays["l"]);
+                    echo $arrays["l"]["m"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMultisortKeepsTheTaintsOfAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    final class Holder { public array $list = []; }
+
+                    $input = (string) $_GET["a"];
+                    $holder = new Holder();
+                    $holder->list = ["m" => $input];
+                    array_multisort($holder->list);
+                    echo (string) $holder->list["m"];',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {
