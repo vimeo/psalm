@@ -87,7 +87,7 @@ abstract class DataFlowGraph
         self::HTML_DECODING_WITHOUT_QUOTES_PATH_TYPE => TaintKind::INPUT_HTML
             | TaintKind::INPUT_HTML_ATTRIBUTE
             | TaintKind::INPUT_XPATH,
-        // " and ', but for has_quotes and html_attribute: text that had typographic quotes is seldom put in an attribute
+        // " and ', but for has_quotes and html_attribute: text with typographic quotes is seldom put in an attribute
         self::QUOTE_DECODING_PATH_TYPE => TaintKind::INPUT_SQL
             | TaintKind::INPUT_SQL_UNQUOTED
             | TaintKind::INPUT_SHELL

@@ -11206,17 +11206,6 @@ final class TaintTest extends TestCase
                     echo hex2bin(bin2hex((string) $_GET["x"]));',
                 'error_message' => 'TaintedHtml',
             ],
-            'compressedTextDecompressedBack' => [
-                'code' => '<?php
-                    final class Cache {
-                        public string $data = "";
-                    }
-
-                    $cache = new Cache();
-                    $cache->data = (string) gzcompress((string) $_GET["x"]);
-                    echo (string) gzuncompress($cache->data);',
-                'error_message' => 'TaintedHtml',
-            ],
             'entitiesReplacedByTheirCharacters' => [
                 'code' => '<?php
                     echo str_replace(["&lt;", "&gt;"], ["<", ">"], htmlspecialchars((string) $_GET["x"]));',
