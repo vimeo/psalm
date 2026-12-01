@@ -3070,7 +3070,7 @@ final class MethodSignatureTest extends TestCase
                             return $s;
                         }
                     }',
-                'error_message' => 'Argument 1 of B::foo has wrong type \'string\', expecting \'null|string\' as',
+                'error_message' => 'Argument 1 of B::foo has wrong type \'string\', expecting \'?string\' as',
             ],
             'misplacedRequiredParam' => [
                 'code' => '<?php
