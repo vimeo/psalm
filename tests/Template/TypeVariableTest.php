@@ -567,6 +567,124 @@ final class TypeVariableTest extends TestCase
                     '$value' => 'null|string',
                 ],
             ],
+            'readOfAnObjectBuiltEmptyMayGiveWhatWasAddedWhereItIsPassed' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var array<string, T> */
+                        protected array $items;
+
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) {
+                            $this->items = $items;
+                        }
+
+                        /** @param T $item */
+                        public function add(string $key, $item): void {
+                            $this->items[$key] = $item;
+                        }
+
+                        /** @return T */
+                        public function get(string $key) {
+                            return $this->items[$key];
+                        }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void {
+                            foreach ($this->items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->add("k", "x");
+                    }
+
+                    $box = new Box([]);
+                    fill($box);
+                    $value = $box->get("k");
+
+                    $outer = new Box(["a" => new Box([])]);
+                    fill($outer->get("a"));
+                    $nested_value = $outer->get("a")->get("k");
+
+                    $clone = clone $box;
+                    $clone_value = $clone->get("k");',
+                'assertions' => [
+                    '$value' => 'mixed',
+                    '$nested_value' => 'mixed',
+                    '$clone_value' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'readOfAnObjectBuiltEmptyGivesWhatWasAddedToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var array<string, T> */
+                        protected array $items;
+
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) {
+                            $this->items = $items;
+                        }
+
+                        /** @param T $item */
+                        public function add(string $key, $item): void {
+                            $this->items[$key] = $item;
+                        }
+
+                        /** @return T */
+                        public function get(string $key) {
+                            return $this->items[$key];
+                        }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void {
+                            foreach ($this->items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->add("k", "x");
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class Child extends Box {
+                    }
+
+                    /**
+                     * @template U
+                     * @param U $value
+                     * @return U
+                     */
+                    function id($value) {
+                        return $value;
+                    }
+
+                    $outer = new Box(["a" => new Box([])]);
+                    $outer->get("a")->add("k", "x");
+                    $nested_value = $outer->get("a")->get("k");
+
+                    $box = new Box([]);
+                    id($box)->add("k", "x");
+                    $value = $box->get("k");
+
+                    $child = new Child([]);
+                    $child->add("k", "x");
+                    $child_value = $child->get("k");',
+                'assertions' => [
+                    '$nested_value' => 'string',
+                    '$value' => 'string',
+                    '$child_value' => 'string',
+                ],
+            ],
             'constructorClassStringOrTemplateParamIsBoundToTheTemplateOfAClassString' => [
                 'code' => '<?php
                     /** @template TModel */
@@ -3494,6 +3612,257 @@ final class TypeVariableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'codeAfterAReadOfAnObjectBuiltEmptyIsAnalyzed' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var array<string, T> */
+                        protected array $items;
+
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) {
+                            $this->items = $items;
+                        }
+
+                        /** @param T $item */
+                        public function add(string $key, $item): void {
+                            $this->items[$key] = $item;
+                        }
+
+                        /** @return T */
+                        public function get(string $key) {
+                            return $this->items[$key];
+                        }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void {
+                            foreach ($this->items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->add("k", "x");
+                    }
+
+                    function takesInt(int $int): void {
+                        echo $int;
+                    }
+
+                    $box = new Box([]);
+                    fill($box);
+                    $box->get("k");
+                    takesInt("x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'codeAfterAReadOfAnObjectBuiltEmptyByAnInheritedConstructorIsAnalyzed' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var array<string, T> */
+                        protected array $items;
+
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) {
+                            $this->items = $items;
+                        }
+
+                        /** @param T $item */
+                        public function add(string $key, $item): void {
+                            $this->items[$key] = $item;
+                        }
+
+                        /** @return T */
+                        public function get(string $key) {
+                            return $this->items[$key];
+                        }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void {
+                            foreach ($this->items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->add("k", "x");
+                    }
+
+                    function takesInt(int $int): void {
+                        echo $int;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class Child extends Box {
+                    }
+
+                    $child = new Child([]);
+                    fill($child);
+                    $child->get("k");
+                    takesInt("x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'codeAfterAReadOfAnObjectBuiltEmptyByAFunctionIsAnalyzed' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var array<string, T> */
+                        protected array $items;
+
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) {
+                            $this->items = $items;
+                        }
+
+                        /** @param T $item */
+                        public function add(string $key, $item): void {
+                            $this->items[$key] = $item;
+                        }
+
+                        /** @return T */
+                        public function get(string $key) {
+                            return $this->items[$key];
+                        }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void {
+                            foreach ($this->items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->add("k", "x");
+                    }
+
+                    function takesInt(int $int): void {
+                        echo $int;
+                    }
+
+                    /**
+                     * @template U
+                     * @param Box<U> $box
+                     * @return U
+                     */
+                    function read(Box $box) {
+                        return $box->get("k");
+                    }
+
+                    $box = new Box([]);
+                    fill($box);
+                    read($box);
+                    takesInt("x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'codeAfterAReadOfAnObjectAClosureBuiltEmptyIsAnalyzed' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var array<string, T> */
+                        protected array $items;
+
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) {
+                            $this->items = $items;
+                        }
+
+                        /** @param T $item */
+                        public function add(string $key, $item): void {
+                            $this->items[$key] = $item;
+                        }
+
+                        /** @return T */
+                        public function get(string $key) {
+                            return $this->items[$key];
+                        }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void {
+                            foreach ($this->items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->add("k", "x");
+                    }
+
+                    function takesInt(int $int): void {
+                        echo $int;
+                    }
+
+                    /** @psalm-suppress MissingClosureReturnType */
+                    $make = function () {
+                        return new Box([]);
+                    };
+                    $box = $make();
+                    fill($box);
+                    $box->get("k");
+                    takesInt("x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'codeAfterAnItemOfAnObjectBuiltEmptyIsGivenToAFunctionIsAnalyzed' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @var array<string, T> */
+                        protected array $items;
+
+                        /** @param array<string, T> $items */
+                        public function __construct(array $items) {
+                            $this->items = $items;
+                        }
+
+                        /** @param T $item */
+                        public function add(string $key, $item): void {
+                            $this->items[$key] = $item;
+                        }
+
+                        /** @return T */
+                        public function get(string $key) {
+                            return $this->items[$key];
+                        }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void {
+                            foreach ($this->items as $item) {
+                                $callback($item);
+                            }
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->add("k", "x");
+                    }
+
+                    function takesInt(int $int): void {
+                        echo $int;
+                    }
+
+                    /**
+                     * @template U
+                     * @param U $value
+                     * @return U
+                     */
+                    function id($value) {
+                        return $value;
+                    }
+
+                    $box = new Box([]);
+                    fill($box);
+                    $box->each(function ($item): void {
+                        id($item);
+                        takesInt("x");
+                    });',
+                'error_message' => 'InvalidScalarArgument',
+            ],
             'constructionOfATemplateOnlyATemplateOfAnInheritedMethodNamesLikeIt' => [
                 'code' => '<?php
                     class Collection {
