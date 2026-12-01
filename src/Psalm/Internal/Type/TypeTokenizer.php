@@ -22,6 +22,7 @@ use function preg_match;
 use function preg_replace;
 use function str_contains;
 use function str_split;
+use function strcspn;
 use function strlen;
 use function strpos;
 use function strtolower;
@@ -33,6 +34,9 @@ use function substr;
  */
 final class TypeTokenizer
 {
+    private const SINGLE_BYTE_DELIMITERS = ' <>|?,{}[]()&=';
+    private const NAME_DELIMITERS = self::SINGLE_BYTE_DELIMITERS . ":.\"'";
+
     /**
      * @var array<string, bool>
      */
@@ -242,21 +246,7 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($char === '<'
-                || $char === '>'
-                || $char === '|'
-                || $char === '?'
-                || $char === ','
-                || $char === '{'
-                || $char === '}'
-                || $char === '['
-                || $char === ']'
-                || $char === '('
-                || $char === ')'
-                || $char === ' '
-                || $char === '&'
-                || $char === '='
-            ) {
+            if (str_contains(self::SINGLE_BYTE_DELIMITERS, $char)) {
                 if ($char === '('
                     && $type_tokens[$rtc][0] === 'func_num_args'
                     && isset($chars[$i + 1])
@@ -321,7 +311,7 @@ final class TypeTokenizer
                     continue;
                 }
 
-                if ($i + 2 > $c || $chars[$i + 1] !== '.' || $chars[$i + 2] !== '.') {
+                if ($i + 2 >= $c || $chars[$i + 1] !== '.' || $chars[$i + 2] !== '.') {
                     throw new TypeParseTreeException('Unexpected token ' . $char);
                 }
 
@@ -343,7 +333,10 @@ final class TypeTokenizer
                 self::assertNoSpaceInName($type_tokens, $char);
             }
 
-            $type_tokens[$rtc][0] .= $char;
+            // Stop at the next byte that needs its own token or changes lexer state.
+            $name_length = 1 + strcspn($string_type, self::NAME_DELIMITERS, $i + 1);
+            $type_tokens[$rtc][0] .= substr($string_type, $i, $name_length);
+            $i += $name_length - 1;
             $was_char = false;
             $was_space = false;
         }
@@ -473,7 +466,7 @@ final class TypeTokenizer
                     'is not', 'covariant', 'contravariant',
                 ],
                 true,
-            ) || self::isTemplateBoundOf($type_tokens, $i)) {
+            ) || ($string_type_token[0] === 'of' && self::isTemplateBoundOf($type_tokens, $i))) {
                 continue;
             }
 
@@ -487,14 +480,14 @@ final class TypeTokenizer
                 throw new TypeParseTreeException("Backslash \"\\\" has to be part of class name.");
             }
 
-            if ($string_type_token[0][0] === '"'
-                || $string_type_token[0][0] === '\''
-                || preg_match('/[0-9]/', $string_type_token[0][0])
+            $first_byte = $string_type_token[0][0];
+            if ($first_byte === '"' || $first_byte === '\''
+                || ($first_byte >= '0' && $first_byte <= '9')
             ) {
                 continue;
             }
 
-            if ($string_type_token[0][0] === '-' && is_numeric($string_type_token[0])) {
+            if ($first_byte === '-' && is_numeric($string_type_token[0])) {
                 continue;
             }
 
@@ -522,8 +515,14 @@ final class TypeTokenizer
                 ? self::fixScalarTerms($string_type_token[0])
                 : $string_type_token[0];
 
-            $type_tokens[$i][0] = $fixed_token;
-            $string_type_token[0] = $fixed_token;
+            // A write copies the memoized token and the list holding it.
+            if ($fixed_token !== $type_tokens[$i][0]) {
+                $type_tokens[$i][0] = $fixed_token;
+            }
+
+            if ($fixed_token !== $string_type_token[0]) {
+                $string_type_token[0] = $fixed_token;
+            }
 
             if ($string_type_token[0] === 'self' && $self_fqcln) {
                 $type_tokens[$i][0] = $self_fqcln;
