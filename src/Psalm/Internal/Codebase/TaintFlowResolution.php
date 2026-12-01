@@ -1748,6 +1748,16 @@ final class TaintFlowResolution
         }
 
         if ($added_family !== -1) {
+            if ($this->path_types[$path_type] === 'arraykey-assignment') {
+                // A key is no array or object: the flow is in none but the one it's a key of. Forgetting the open
+                // assignments it had, as forgetOpenAssignments() does, makes one state of the flows into a key.
+                $made = [[], []];
+                $closed = array_map(
+                    static fn(int $depth): int => $depth === self::NO_CALL ? $depth : self::FORGOTTEN,
+                    $closed,
+                );
+            }
+
             if ($foreach_marker !== null
                 && !$fetches_elements
                 && $slot >= 0

@@ -29,14 +29,6 @@ final class FileStorage
     public array $referenced_classlikes = [];
 
     /**
-     * The class-likes the parameters of the builtins the code calls take, which it doesn't reference by calling them
-     * with another value: count() takes a SimpleXMLElement
-     *
-     * @var array<lowercase-string, string>
-     */
-    public array $builtin_param_classlikes = [];
-
-    /**
      * The extensions whose stubs declare the functions the code calls, the constants it fetches and the symbols its
      * strings name
      *
