@@ -66,6 +66,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -623,7 +624,10 @@ final class ProjectAnalyzer
             $source_parts = explode('::', $source);
             $destination_parts = explode('::', $destination);
 
-            if (!$this->codebase->classlikes->hasFullyQualifiedClassName($source_parts[0])) {
+            if (count($source_parts) === 1
+                ? !$this->codebase->classlikes->hasFullyQualifiedClassName($source_parts[0])
+                : !$this->codebase->classlike_storage_provider->has($source_parts[0])
+            ) {
                 throw new RefactorException(
                     'Source class ' . $source_parts[0] . ' doesn’t exist',
                 );
@@ -678,7 +682,9 @@ final class ProjectAnalyzer
                     );
                 }
 
-                if (!$this->codebase->classlikes->classExists($destination_parts[0])) {
+                if (strtolower($source_parts[0]) !== strtolower($destination_parts[0])
+                    && !$this->codebase->classlikes->classExists($destination_parts[0])
+                ) {
                     throw new RefactorException(
                         'Destination class ' . $destination_parts[0] . ' doesn’t exist',
                     );
@@ -703,7 +709,12 @@ final class ProjectAnalyzer
 
                     $this->codebase->methods_to_move[$source_lc]= $destination;
                 } else {
-                    $this->codebase->methods_to_rename[$source_lc] = $destination_parts[1];
+                    foreach ($this->getMethodsToRenameWith($source_method_id, $destination_parts[1]) as $method_id) {
+                        $method_id_lc = strtolower((string) $method_id);
+                        $this->codebase->methods_to_rename[$method_id_lc] = $destination_parts[1];
+                        $this->codebase->call_transforms[$method_id_lc . '\((.*\))']
+                            = $method_id->fq_class_name . '::' . $destination_parts[1] . '($1)';
+                    }
                 }
 
                 $this->codebase->call_transforms[$source_lc . '\((.*\))'] = $destination . '($1)';
@@ -767,7 +778,9 @@ final class ProjectAnalyzer
                     );
                 }
 
-                if (!$this->codebase->classlikes->hasFullyQualifiedClassName($destination_parts[0])) {
+                if (strtolower($source_parts[0]) !== strtolower($destination_parts[0])
+                    && !$this->codebase->classlikes->hasFullyQualifiedClassName($destination_parts[0])
+                ) {
                     throw new RefactorException(
                         'Destination class ' . $destination_parts[0] . ' doesn’t exist',
                     );
@@ -800,6 +813,71 @@ final class ProjectAnalyzer
                 'Psalm cannot locate ' . $source,
             );
         }
+    }
+
+    /**
+     * The methods that the method overrides, and those that override one of them: renaming only one would leave
+     * methods that no longer override or implement it
+     *
+     * @return array<lowercase-string, MethodIdentifier>
+     */
+    private function getMethodsToRenameWith(MethodIdentifier $method_id, string $new_name): array
+    {
+        $method_name = $method_id->method_name;
+
+        /** @var array<lowercase-string, array<lowercase-string, MethodIdentifier>> $related */
+        $related = [];
+
+        foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id === null) {
+                continue;
+            }
+
+            $declaring_class = strtolower($declaring_method_id->fq_class_name);
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+                $overridden_class = strtolower($overridden_method_id->fq_class_name);
+                $related[$declaring_class][$overridden_class] = $overridden_method_id;
+                $related[$overridden_class][$declaring_class] = $declaring_method_id;
+            }
+        }
+
+        $method_ids = [strtolower($method_id->fq_class_name) => $method_id];
+        $pending = [strtolower($method_id->fq_class_name)];
+
+        while ($pending) {
+            $class_name = array_pop($pending);
+
+            foreach ($related[$class_name] ?? [] as $related_class => $related_method_id) {
+                if (isset($method_ids[$related_class])) {
+                    continue;
+                }
+
+                $class_storage = $this->codebase->classlike_storage_provider->get($related_class);
+
+                if ($class_storage->location === null
+                    || !$this->config->isInProjectDirs($class_storage->location->file_path)
+                ) {
+                    throw new RefactorException(
+                        'Cannot rename ' . (string) $method_id . ': ' . $class_storage->name . '::' . $method_name
+                            . ', which is not in the project files, has to be renamed with it',
+                    );
+                }
+
+                if (isset($class_storage->methods[strtolower($new_name)])) {
+                    throw new RefactorException(
+                        'Destination method ' . $class_storage->name . '::' . $new_name . ' already exists',
+                    );
+                }
+
+                $method_ids[$related_class] = $related_method_id;
+                $pending[] = $related_class;
+            }
+        }
+
+        return $method_ids;
     }
 
     public function prepareMigration(): void
