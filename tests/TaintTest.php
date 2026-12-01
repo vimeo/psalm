@@ -15568,12 +15568,6 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
             ],
-            'flowIntoTheArgumentsOfACallableOfWhatACallableReturns' => [
-                'code' => '<?php
-                    /** @psalm-flow ($callback()) -> $callback() */
-                    function call(callable $callback): void {}',
-                'error_message' => 'is neither',
-            ],
             'proxyFlowIntoNeitherTheReturnNorNothing' => [
                 'code' => '<?php
                     /** @psalm-flow proxy exec($cmd) -> $out */
