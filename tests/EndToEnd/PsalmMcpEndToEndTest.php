@@ -5,13 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Tests\EndToEnd;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
-use function count;
 use function dirname;
-use function escapeshellarg;
-use function exec;
 use function extension_loaded;
 use function fclose;
 use function fgets;
@@ -21,17 +19,15 @@ use function filemtime;
 use function fileperms;
 use function fwrite;
 use function getenv;
-use function implode;
 use function is_resource;
 use function json_decode;
 use function json_encode;
-use function microtime;
 use function mkdir;
+use function posix_kill;
 use function preg_match;
 use function proc_close;
 use function proc_open;
 use function proc_terminate;
-use function realpath;
 use function rmdir;
 use function sprintf;
 use function str_replace;
@@ -40,6 +36,7 @@ use function touch;
 use function trim;
 use function uniqid;
 use function unlink;
+use function usleep;
 
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
@@ -406,15 +403,30 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertDirectoryDoesNotExist(dirname($report));
     }
 
-    public function testASignalStopsTheCheckThatRuns(): void
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerStops(): iterable
     {
-        if (!extension_loaded('pcntl')) {
-            $this->markTestSkipped('Needs pcntl');
+        yield 'a signal' => ['signal'];
+        yield 'the end of the input' => ['end'];
+        yield 'a cancellation' => ['cancellation'];
+    }
+
+    #[DataProvider('providerStops')]
+    public function testNoProcessOfAStoppedCheckIsLeft(string $stop): void
+    {
+        if (!extension_loaded('pcntl') || !extension_loaded('posix')) {
+            $this->markTestSkipped('Needs pcntl and posix');
         }
 
         $this->initPsalm();
-        // it would take longer than the test waits for
-        file_put_contents(self::$tmpDir . '/src/Slow.php', "<?php\nsleep(60);\n");
+        // loaded after Psalm restarted itself without Xdebug
+        file_put_contents(
+            self::$tmpDir . '/src/Slow.php',
+            '<?php file_put_contents(__DIR__ . "/slow.pid", (string) getmypid()); sleep(60);',
+        );
         $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
         file_put_contents(
             self::$tmpDir . '/psalm.xml',
@@ -426,19 +438,34 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             'name' => 'psalm_check',
             'arguments' => (object) [],
         ]]);
-        $this->send(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'ping']);
-        $this->assertSame(2, self::at($this->readResponse(), 'id'));
 
-        $start = microtime(true);
-        if (is_resource($this->process)) {
+        $pid = 0;
+        $this->waitFor(static function () use (&$pid): bool {
+            $pid = (int) @file_get_contents(self::$tmpDir . '/src/slow.pid');
+            return $pid > 0;
+        });
+        $this->assertTrue(posix_kill($pid, 0));
+
+        if ($stop === 'signal' && is_resource($this->process)) {
             proc_terminate($this->process);
+        } elseif ($stop === 'end' && is_resource($this->stdin)) {
+            fclose($this->stdin);
+        } else {
+            $this->send(['jsonrpc' => '2.0', 'method' => 'notifications/cancelled', 'params' => ['requestId' => 1]]);
         }
-        $this->assertNull($this->readLine());
-        $this->assertLessThan(30, microtime(true) - $start);
 
-        exec('pgrep -f ' . escapeshellarg('psalm .*--root=' . (string) realpath(self::$tmpDir)), $processes);
-        // the shell that runs pgrep can match too
-        $this->assertLessThanOrEqual(1, count($processes), implode("\n", $processes));
+        $this->waitFor(static fn(): bool => !posix_kill($pid, 0));
+        $this->assertFalse(posix_kill($pid, 0));
+    }
+
+    /**
+     * @param callable(): bool $condition
+     */
+    private function waitFor(callable $condition): void
+    {
+        for ($i = 0; $i < 200 && !$condition(); $i++) {
+            usleep(50_000);
+        }
     }
 
     public function testAPingIsAnsweredWhileTheWholeProjectIsChecked(): void

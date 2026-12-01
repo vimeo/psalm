@@ -209,7 +209,7 @@ final class WorkerTools implements Tools
     private function startWorker(): void
     {
         try {
-            $worker = Process::start($this->worker_command);
+            $worker = ProcessGroup::start($this->worker_command);
         } catch (ProcessException $e) {
             throw new ToolError('Could not run ' . implode(' ', $this->worker_command) . ': ' . $e->getMessage());
         }
@@ -221,7 +221,10 @@ final class WorkerTools implements Tools
         // all of it, so that a full pipe can't block the worker
         $this->stderr_read = async(function () use ($worker): void {
             while (($chunk = $worker->getStderr()->read()) !== null) {
-                $this->stderr = substr($this->stderr . $chunk, -self::MAX_STDERR);
+                // not that of a worker that another one replaced
+                if ($this->worker === $worker) {
+                    $this->stderr = substr($this->stderr . $chunk, -self::MAX_STDERR);
+                }
             }
         });
         $this->stderr_read->ignore();
@@ -229,9 +232,12 @@ final class WorkerTools implements Tools
 
     private function stopWorker(): void
     {
-        // its input is closed too, so that it also stops where a signal only reaches the shell that started it
-        $this->worker?->getStdin()->close();
-        $this->worker?->kill();
+        if ($this->worker !== null) {
+            // without process groups, the worker stops because its input ends
+            $this->worker->getStdin()->close();
+            ProcessGroup::kill($this->worker);
+        }
+
         $this->worker = null;
         $this->worker_output = null;
         $this->stderr_read = null;
@@ -286,7 +292,7 @@ final class WorkerTools implements Tools
         $command[] = '--report-show-info=' . ($show_info ? 'true' : 'false');
 
         try {
-            $process = Process::start($command, $this->base_dir);
+            $process = ProcessGroup::start($command, $this->base_dir);
         } catch (ProcessException $e) {
             throw new ToolError('Could not run ' . implode(' ', $command) . ': ' . $e->getMessage());
         }
@@ -300,7 +306,7 @@ final class WorkerTools implements Tools
         try {
             $exit_code = $process->join($cancellation);
         } catch (CancelledException $e) {
-            $process->kill();
+            ProcessGroup::kill($process);
             $stdout->ignore();
             $stderr->ignore();
 
