@@ -138,7 +138,16 @@ final class UnionReceiverAssertions
     public static function neverReturn(Codebase $codebase, array $method_ids): bool
     {
         foreach ($method_ids as $method_id) {
-            $declaring_method_id = $codebase->methods->getDeclaringMethodId(MethodIdentifier::wrap($method_id));
+            $method_id = MethodIdentifier::wrap($method_id);
+
+            // the method of a callable object (`object::__invoke`) has no class
+            if (!$codebase->classlike_storage_provider->has(
+                $codebase->classlikes->getUnAliasedName($method_id->fq_class_name),
+            )) {
+                return false;
+            }
+
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
             if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
                 return false;
