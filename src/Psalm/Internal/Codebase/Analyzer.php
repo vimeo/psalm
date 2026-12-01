@@ -622,6 +622,8 @@ final class Analyzer
             }
         }
 
+        $inheritors = $changed_members ? self::getInheritors($codebase, $changed_members) : [];
+
         foreach ($changed_members as $file_changed_members) {
             foreach ($file_changed_members as $member_id => $_) {
                 $newly_invalidated_methods[$member_id] = true;
@@ -631,6 +633,18 @@ final class Analyzer
                         $all_referencing_methods[$member_id],
                         $newly_invalidated_methods,
                     );
+                }
+
+                // a use of the member through a class inheriting it, like `self::C` in a subclass, references the
+                // member of that class
+                $member_parts = explode('::', $member_id, 2);
+                if (isset($member_parts[1])) {
+                    foreach ($inheritors[$member_parts[0]] ?? [] as $inheritor) {
+                        $newly_invalidated_methods = array_merge(
+                            $all_referencing_methods[$inheritor . '::' . $member_parts[1]] ?? [],
+                            $newly_invalidated_methods,
+                        );
+                    }
                 }
 
                 unset(
@@ -803,6 +817,36 @@ final class Analyzer
         foreach ($file_storage->functions as $function_id => $_) {
             $code_use_graph->removeReferencesFrom(CodeUseGraph::functionLikeNode(strtolower($function_id)));
         }
+    }
+
+    /**
+     * @param array<string, array<string, bool>> $changed_members
+     * @return array<string, list<string>> the class-likes that extend, implement or use each class-like with changed
+     *                                    members
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getInheritors(Codebase $codebase, array $changed_members): array
+    {
+        $changed_classes = [];
+        foreach ($changed_members as $file_changed_members) {
+            foreach ($file_changed_members as $member_id => $_) {
+                $changed_classes[explode('::', $member_id, 2)[0]] = true;
+            }
+        }
+
+        $inheritors = [];
+        foreach ($codebase->classlike_storage_provider::getAll() as $fq_class_name_lc => $storage) {
+            $ancestors = $storage->parent_classes
+                + $storage->class_implements
+                + $storage->parent_interfaces
+                + $storage->used_traits;
+
+            foreach (array_intersect_key($ancestors, $changed_classes) as $ancestor => $_) {
+                $inheritors[$ancestor][] = $fq_class_name_lc;
+            }
+        }
+
+        return $inheritors;
     }
 
     public function shiftFileOffsets(StatementsProvider $statements_provider): void

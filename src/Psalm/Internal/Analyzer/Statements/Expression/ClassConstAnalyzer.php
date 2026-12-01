@@ -754,6 +754,15 @@ final class ClassConstAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
             } elseif ($context->check_consts) {
+                if ($context->calling_method_id !== null) {
+                    $codebase->addReferenceToMissingClassConstant(
+                        $fq_class_name_lc,
+                        $const_name,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        $context,
+                    );
+                }
+
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
                         'Constant ' . $const_id . ' is not defined',
