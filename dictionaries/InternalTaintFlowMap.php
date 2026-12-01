@@ -18,6 +18,9 @@ return [
     // standard: strings
     'chr' => ['codepoint'],
     'count_chars' => ['string'],
+    'decbin' => ['num'],
+    'dechex' => ['num'],
+    'decoct' => ['num'],
     'hebrev' => ['string'],
     'number_format' => ['decimal_separator', 'thousands_separator'],
     'strtok' => ['string'],

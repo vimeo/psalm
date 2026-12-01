@@ -2313,7 +2313,16 @@ final class FunctionCallReturnTypeFetcher
 
             if ($function_id === 'sprintf' || $function_id === 'vsprintf') {
                 // a character formatted from a number (`%c`) is any byte
-                foreach (self::getSprintfCharacterArgs($format_type, $args, $function_id === 'vsprintf') as $i) {
+                $first_arg = $args[0] ?? null;
+                $character_format_type = $format_arg === null && $first_arg && !$first_arg->unpack && !$first_arg->name
+                    ? $statements_analyzer->node_data->getType($first_arg->value)
+                    : $format_type;
+
+                foreach (self::getSprintfCharacterArgs(
+                    $character_format_type,
+                    $args,
+                    $function_id === 'vsprintf',
+                ) as $i) {
                     $arg_type = $statements_analyzer->node_data->getType($args[$i]->value);
                     foreach ($arg_type?->parent_nodes ?? [] as $parent_node) {
                         $taint_flow_graph->addPath(
@@ -2513,24 +2522,32 @@ final class FunctionCallReturnTypeFetcher
             return [];
         }
 
-        $string_args = self::getArgsSprintfFormatsAsStrings(ConcatAnalyzer::getLiteralValues($format_type));
+        $formats = ConcatAnalyzer::getLiteralValues($format_type);
+        $string_args = self::getArgsSprintfFormatsAsStrings($formats);
+        // one whose arguments can't be told may take any of them as a character
+        $takes_any = $string_args === null && array_any(
+            $formats,
+            static fn(string $format): bool => preg_match('~%(?:[-+ 0-9.*$]|\'.)*c~s', $format) === 1,
+        );
 
-        if ($string_args === null || !in_array(true, $string_args, true)) {
+        if (!$takes_any && !in_array(true, $string_args ?? [], true)) {
             return [];
         }
 
         $character_args = [];
+        $offsets = array_keys($args);
 
         foreach (array_values($args) as $i => $arg) {
-            if ($arg->unpack || ($arg->name && !$values_in_array)) {
-                return [];
+            if ($values_in_array) {
+                $takes_character = $arg->name ? $arg->name->name === 'values' : $i === 1;
+            } else {
+                // the positions of the values after unpacked ones aren't known
+                $takes_any = $takes_any || $arg->unpack;
+                $takes_character = $i !== 0 && ($takes_any || ($string_args[$i] ?? false));
             }
 
-            if ($values_in_array
-                ? ($arg->name ? $arg->name->name === 'values' : $i === 1)
-                : ($i !== 0 && ($string_args[$i] ?? false))
-            ) {
-                $character_args[] = array_keys($args)[$i];
+            if ($takes_character) {
+                $character_args[] = $offsets[$i];
             }
         }
 

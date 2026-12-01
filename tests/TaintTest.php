@@ -11243,10 +11243,26 @@ final class TaintTest extends TestCase
                     printf("%c", (int) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintedQuoteOfHexadecimalDigits' => [
+            'taintedCharacterOfANumberFormattedAfterUnpackedValues' => [
+                'code' => '<?php
+                    $values = [(int) $_GET["x"]];
+                    printf("%c", ...$values);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfANumberFormattedWithAWidthOfAnArgument' => [
+                'code' => '<?php
+                    echo sprintf("%*c", 1, (int) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfTheHexadecimalDigitsOfANumber' => [
+                'code' => '<?php
+                    echo hex2bin(dechex((int) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedCharacterOfDecimalDigitsReadAsHexadecimalOnes' => [
                 'code' => '<?php
                     echo hex2bin((string) (int) $_GET["x"]);',
-                'error_message' => 'TaintedTextWithQuotes',
+                'error_message' => 'TaintedHtml',
             ],
             'taintedNumberInflated' => [
                 'code' => '<?php

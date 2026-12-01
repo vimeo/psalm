@@ -40,7 +40,7 @@ final class DecodingCalls
         'gzdecode' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'gzinflate' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'gzuncompress' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
-        'hex2bin' => DataFlowGraph::HEX_DECODING_PATH_TYPE,
+        'hex2bin' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'html_entity_decode' => DataFlowGraph::DECODING_PATH_TYPE,
         'htmlspecialchars_decode' => DataFlowGraph::HTML_DECODING_PATH_TYPE,
         'iconv' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
@@ -79,7 +79,7 @@ final class DecodingCalls
         'sapi_windows_cp_conv' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'simplexml_load_string' => DataFlowGraph::DECODING_PATH_TYPE,
         'sodium_base642bin' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
-        'sodium_hex2bin' => DataFlowGraph::HEX_DECODING_PATH_TYPE,
+        'sodium_hex2bin' => DataFlowGraph::BINARY_DECODING_PATH_TYPE,
         'stripcslashes' => DataFlowGraph::DECODING_PATH_TYPE,
         'stripslashes' => DataFlowGraph::UNSLASHING_PATH_TYPE,
         'transliterator::transliterate' => DataFlowGraph::DECODING_PATH_TYPE,
@@ -191,7 +191,7 @@ final class DecodingCalls
                 $formats,
                 static fn(TLiteralString $format): bool => preg_match('~[hH]~', $format->value) === 1,
             )
-                ? DataFlowGraph::HEX_DECODING_PATH_TYPE
+                ? DataFlowGraph::BINARY_DECODING_PATH_TYPE
                 : 'arg';
         }
 
