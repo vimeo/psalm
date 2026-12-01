@@ -3290,6 +3290,25 @@ final class TaintTest extends TestCase
                     'TaintedSleep on line 10',
                 ],
             ],
+        ];
+
+        $data = [];
+
+        foreach ($cases as $name => [$code, $expected_issues]) {
+            $data[$name] = [$code, $expected_issues, false];
+            $data[$name . ' tracking unused variables'] = [$code, $expected_issues, true];
+        }
+
+        return $data;
+    }
+
+    /**
+     * @return array<string, array{code: string, php_version?: string}>
+     * @psalm-pure
+     */
+    public static function providerValidCodeParse(): array
+    {
+        return [
             'arrayObjectUksortOfTaintedValuesPassesSafeKeys' => [
                 'code' => '<?php
                     $values = new ArrayObject(["key" => (string) $_GET["a"]]);
@@ -3333,25 +3352,6 @@ final class TaintTest extends TestCase
                     echo (string) $fiber->getReturn();',
                 'php_version' => '8.1',
             ],
-        ];
-
-        $data = [];
-
-        foreach ($cases as $name => [$code, $expected_issues]) {
-            $data[$name] = [$code, $expected_issues, false];
-            $data[$name . ' tracking unused variables'] = [$code, $expected_issues, true];
-        }
-
-        return $data;
-    }
-
-    /**
-     * @return array<string, array{code: string, php_version?: string}>
-     * @psalm-pure
-     */
-    public static function providerValidCodeParse(): array
-    {
-        return [
             'unpackedVariableGivesEachParameterTheElementUnderItsKey' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
