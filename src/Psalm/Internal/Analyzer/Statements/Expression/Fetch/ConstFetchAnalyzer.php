@@ -110,14 +110,11 @@ final class ConstFetchAnalyzer
 
                 $codebase = $statements_analyzer->getCodebase();
 
-                $aliased_constants = $statements_analyzer->getAliases()->constants;
-                if (isset($aliased_constants[$const_name])) {
-                    $fq_const_name = $aliased_constants[$const_name];
-                } elseif ($is_fully_qualified) {
-                    $fq_const_name = $const_name;
-                } else {
-                    $fq_const_name = Type::getFQCLNFromString($const_name, $statements_analyzer->getAliases());
-                }
+                [$fq_const_name, $is_unqualified] = self::resolveConstName(
+                    $statements_analyzer,
+                    $const_name,
+                    $is_fully_qualified,
+                );
 
                 $codebase->analyzer->addNodeReference(
                     $statements_analyzer->getFilePath(),
@@ -132,7 +129,7 @@ final class ConstFetchAnalyzer
                 );
 
                 // an unqualified name falls back to the global constant
-                $global_const_name = isset($aliased_constants[$const_name]) ? $fq_const_name : $const_name;
+                $global_const_name = $is_unqualified ? $const_name : $fq_const_name;
                 $deprecation_message = $const_type && !str_contains($global_const_name, '\\')
                     ? PhpDeprecations::getConstantMessage($global_const_name)
                     : null;
@@ -141,7 +138,7 @@ final class ConstFetchAnalyzer
                     ? self::getDeprecatedName(
                         $statements_analyzer,
                         $fq_const_name,
-                        !$is_fully_qualified && !str_contains($const_name, '\\'),
+                        $is_unqualified,
                     )
                     : null;
                 if ($deprecated_name !== null) {
@@ -448,22 +445,44 @@ final class ConstFetchAnalyzer
         return $types;
     }
 
+    /**
+     * The resolved constant name, and whether it may fall back to the global constant
+     *
+     * @return array{string, bool}
+     */
+    private static function resolveConstName(
+        StatementsAnalyzer $statements_analyzer,
+        string $const_name,
+        bool $is_fully_qualified,
+    ): array {
+        $is_unqualified = !$is_fully_qualified && !str_contains($const_name, '\\');
+        $aliased_constants = $statements_analyzer->getAliases()->constants;
+
+        if ($is_unqualified && isset($aliased_constants[$const_name])) {
+            return [$aliased_constants[$const_name], false];
+        }
+
+        if ($is_fully_qualified) {
+            return [$const_name, false];
+        }
+
+        return [
+            Type::getFQCLNFromString($const_name, $statements_analyzer->getAliases()),
+            $is_unqualified,
+        ];
+    }
+
     public static function getConstType(
         StatementsAnalyzer $statements_analyzer,
         string $const_name,
         bool $is_fully_qualified,
         ?Context $context,
     ): ?Union {
-        $aliased_constants = $statements_analyzer->getAliases()->constants;
-        $is_unqualified = !$is_fully_qualified && !str_contains($const_name, '\\');
-
-        if (isset($aliased_constants[$const_name])) {
-            $fq_const_name = $aliased_constants[$const_name];
-        } elseif ($is_fully_qualified) {
-            $fq_const_name = $const_name;
-        } else {
-            $fq_const_name = Type::getFQCLNFromString($const_name, $statements_analyzer->getAliases());
-        }
+        [$fq_const_name, $is_unqualified] = self::resolveConstName(
+            $statements_analyzer,
+            $const_name,
+            $is_fully_qualified,
+        );
 
         $short_const_name = $const_name;
 
