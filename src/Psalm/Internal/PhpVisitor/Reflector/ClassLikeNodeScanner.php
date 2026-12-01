@@ -1866,10 +1866,12 @@ final class ClassLikeNodeScanner
                 ),
             );
 
+            // a docblock type is declared too: an override is checked against it
             if ($this->codebase->analysis_php_version_id >= 8_03_00
                 && !$storage->final
                 && !$stmt->isFinal()
                 && $stmt->type === null
+                && !($var_comment && $var_comment->type !== null)
             ) {
                 $missing_type_issue = new MissingClassConstType(
                     sprintf(
