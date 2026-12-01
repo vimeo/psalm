@@ -17,6 +17,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\LanguageServer\ClientConfiguration;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\LanguageServer\Message;
@@ -478,10 +479,14 @@ final class DiagnosticTest extends AsyncTestCase
             $this->didOpen('a.php', 1),
             $this->didChange('a.php', 2),
             $this->didClose('a.php'),
-        ], 2);
+        ], Snapshot::isSupported() ? 1 : 2);
 
-        // the didClose notification clears the diagnostics, without a version
-        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        // the didClose notification clears the diagnostics, without a version, and comes during the analysis of the
+        // opened file if that does not block
+        $this->assertSame(
+            Snapshot::isSupported() ? [['a.php', null]] : [['a.php', 1], ['a.php', null]],
+            $published,
+        );
     }
 
     public function testASaveAfterAChangeOverTheLineLimitPublishesNoVersion(): void
@@ -517,9 +522,15 @@ final class DiagnosticTest extends AsyncTestCase
             $this->didOpen('a.php', 1, "\nclass A { public function m(): void {} }"),
             $this->didOpen('b.php', 1, "\nclass B extends A {}\n(new B)->m();"),
             $this->didSave('a.php', 2, "\nclass A {}"),
-        ], 4, null, $times, issue_types: $issue_types);
+        ], Snapshot::isSupported() ? 2 : 4, null, $times, issue_types: $issue_types);
 
-        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
+        // the save comes during the analysis of the first file if that does not block
+        $this->assertSame(
+            Snapshot::isSupported()
+                ? [['b.php', 1], ['a.php', null]]
+                : [['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]],
+            $published,
+        );
         $this->assertSame(['UndefinedMethod'], $issue_types['b.php'] ?? null);
     }
 

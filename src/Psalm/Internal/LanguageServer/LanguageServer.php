@@ -882,9 +882,8 @@ final class LanguageServer extends Dispatcher
                 in_copy: EventLoop::getDriver()->isRunning(),
             );
 
-            // a file that changed meanwhile is analyzed again
-            $current = array_diff_key($this->analyzedFiles, $this->pendingAnalysis);
-            $this->emitVersionedIssues($current, $versions);
+            // without those of a file that was closed or saved meanwhile
+            $this->emitVersionedIssues($this->analyzedFiles, $versions);
         } catch (Throwable $e) {
             $this->logError((string) $e);
         } finally {

@@ -658,7 +658,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
                 'textDocument' => ['uri' => $slow_uri],
                 'position' => ['line' => 3, 'character' => 3],
             ]]);
-            // a change of the file is analysed afterwards, and the diagnostics of the old text are not published
+            // a change of the file is analysed afterwards
             $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didChange', 'params' => [
                 'textDocument' => ['uri' => $slow_uri, 'version' => 2],
                 'contentChanges' => [['text' => $slow . "undefined_function_2();\n"]],
@@ -672,8 +672,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             file_put_contents(self::$tmpDir . '/go.txt', '');
             $output = $this->readFromLanguageServer($pipes[1], 'undefined_function_2');
             $this->assertStringContainsString('"id":3', $output);
-            $this->assertStringContainsString('undefined_function_2', $output);
-            $this->assertStringNotContainsString('undefined_function_1', $output);
+            $this->assertMatchesRegularExpression('/undefined_function_1.*"version":1.*undefined_function_2/s', $output);
             $this->waitForTheEndOf($pid);
         } finally {
             proc_terminate($language_server);
