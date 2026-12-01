@@ -7,6 +7,7 @@ namespace Psalm\Tests\EndToEnd;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
+use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 use function array_column;
@@ -15,13 +16,17 @@ use function basename;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function getmypid;
 use function json_decode;
+use function json_encode;
+use function ltrim;
 use function mkdir;
 use function preg_replace;
 use function realpath;
 use function sort;
 use function str_contains;
 use function str_replace;
+use function strlen;
 use function substr_count;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -77,6 +82,70 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame($long->getOutput(), $language_server->getOutput());
         $this->assertSame(1, $analysis->getExitCode());
         $this->assertStringContainsString('Could not find any composer autoloaders', $analysis->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string|null, string}>
+     * @psalm-pure
+     */
+    public static function providerPhpVersions(): iterable
+    {
+        yield 'of composer.json' => [null, 'ParseError'];
+        yield 'of the config' => ['8.1', '"diagnostics":[]'];
+    }
+
+    #[DataProvider('providerPhpVersions')]
+    public function testTheLanguageServerUsesThePhpVersionOfTheProject(?string $php_version, string $expected): void
+    {
+        $this->runPsalmInit(1);
+        if ($php_version !== null) {
+            $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+            file_put_contents(
+                self::$tmpDir . '/psalm.xml',
+                str_replace('<psalm', '<psalm phpVersion="' . $php_version . '"', $config),
+            );
+        }
+
+        $root = (string) realpath(self::$tmpDir);
+        $code = "<?php\nnamespace Acme\\SampleProject;\nenum Suit: string { case Hearts = 'h'; }\n";
+        file_put_contents($root . '/src/Suit.php', $code);
+
+        // the three slashes of a Windows path too
+        $uri = 'file:///' . ltrim(str_replace('\\', '/', $root), '/');
+        $input = new InputStream();
+        foreach ([
+            ['id' => 1, 'method' => 'initialize', 'params' => [
+                'processId' => getmypid(),
+                'rootUri' => $uri,
+                'capabilities' => (object) [],
+            ]],
+            ['method' => 'initialized', 'params' => (object) []],
+            ['method' => 'textDocument/didOpen', 'params' => ['textDocument' => [
+                'uri' => $uri . '/src/Suit.php',
+                'languageId' => 'php',
+                'version' => 1,
+                'text' => $code,
+            ]]],
+        ] as $message) {
+            $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
+            $input->write('Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+        }
+
+        $server = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
+            $root,
+            self::agentEnvVarsToUnset(),
+        );
+        $server->setInput($input);
+        $server->start();
+        $output = '';
+        $server->waitUntil(static function (string $_, string $text) use (&$output): bool {
+            $output .= $text;
+            return str_contains($output, '"diagnostics":');
+        });
+        $server->stop(0);
+
+        $this->assertStringContainsString($expected, $output, $server->getErrorOutput());
     }
 
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void

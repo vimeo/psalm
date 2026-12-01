@@ -255,6 +255,8 @@ final class LanguageServer extends Dispatcher
 
         $progress = new Progress();
 
+        CliUtils::initCachePhpVersion([], $config);
+
         if ($inMemory) {
             $providers = new Providers(
                 new FileProvider,
@@ -301,6 +303,8 @@ final class LanguageServer extends Dispatcher
             $progress,
             $codebase,
         );
+
+        CliUtils::initPhpVersion([], $config, $project_analyzer);
 
         if ($clientConfiguration->onchangeLineLimit) {
             $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
