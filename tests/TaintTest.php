@@ -10278,6 +10278,112 @@ final class TaintTest extends TestCase
                     echo (new SubMagic())->pickFromParent();',
                 'error_message' => 'TaintedHtml',
             ],
+            'magicCallRunsTheOverrideATraitOfASubclassDeclares' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string $a) */
+                    class Magic {
+                        public function __call(string $name, array $arguments): string { return "safe"; }
+                    }
+
+                    trait PicksFirst {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    final class SubMagic extends Magic {
+                        use PicksFirst;
+                    }
+
+                    function pick(Magic $magic): string {
+                        return $magic->pick((string) $_GET["a"]);
+                    }
+
+                    echo pick(new SubMagic());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallReturnsWhatTheSpecializedObjectHolds' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @psalm-taint-specialize
+                     * @method string pick()
+                     */
+                    final class Magic {
+                        public function __construct(private string $value) {}
+
+                        public function __call(string $name, array $arguments): string {
+                            return $this->value;
+                        }
+                    }
+
+                    $magic = new Magic((string) $_GET["a"]);
+                    echo $magic->pick();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallOfAnIntersection' => [
+                'code' => '<?php // --taint-analysis
+                    interface Named {}
+
+                    /**
+                     * @method string pick(string $a)
+                     */
+                    class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    /** @param Named&Magic $magic */
+                    function pick(object $magic): string {
+                        return $magic->pick((string) $_GET["a"]);
+                    }
+
+                    final class NamedMagic extends Magic implements Named {}
+
+                    echo pick(new NamedMagic());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallOfTheOtherPartOfAnIntersection' => [
+                'code' => '<?php // --taint-analysis
+                    interface Named {}
+
+                    /**
+                     * @method string pick(string $a)
+                     */
+                    class Magic {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    /** @param Magic&Named $magic */
+                    function pick(object $magic): string {
+                        return $magic->pick((string) $_GET["a"]);
+                    }
+
+                    final class NamedMagic extends Magic implements Named {}
+
+                    echo pick(new NamedMagic());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallOfAnInterfaceRunsTheClassesImplementingIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @method string pick(string $a) */
+                    interface Picker {}
+
+                    final class Magic implements Picker {
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $arguments[0];
+                        }
+                    }
+
+                    function pick(Picker $picker): string {
+                        return $picker->pick((string) $_GET["a"]);
+                    }
+
+                    echo pick(new Magic());',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {

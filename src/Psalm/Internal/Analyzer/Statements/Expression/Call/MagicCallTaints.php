@@ -12,6 +12,9 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_values;
+use function strtolower;
+
 /**
  * A call that __call() or __callStatic() implements, which is analyzed as a call of something else (a `@method`, a
  * method the caller can't access, a method nothing declares): its arguments are elements of the array given to
@@ -25,6 +28,7 @@ final class MagicCallTaints
      * $type with the taints of what the call returns
      *
      * @param lowercase-string $magic_method_name
+     * @param array<string, DataFlowNode> $receiver_nodes the nodes of the object the call is made on
      */
     public static function taintCall(
         StatementsAnalyzer $statements_analyzer,
@@ -32,6 +36,7 @@ final class MagicCallTaints
         string $fq_class_name,
         string $magic_method_name,
         ?Union $type,
+        array $receiver_nodes,
     ): ?Union {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
@@ -78,8 +83,20 @@ final class MagicCallTaints
         $name_type = $stmt->name instanceof PhpParser\Node\Identifier ? Type::getString($stmt->name->name) : null;
 
         foreach (self::getClasses($statements_analyzer, $fq_class_name, $magic_method_name) as $class_name) {
+            $magic_method_id = $class_name . '::' . $magic_method_name;
+
+            $receiver_node = $codebase->getTaintReceiverNode($statements_analyzer, $magic_method_id, $location);
+
+            if ($receiver_node !== null) {
+                $graph->addNode($receiver_node);
+
+                foreach ($receiver_nodes as $node) {
+                    $graph->addPath($node, $receiver_node, '=');
+                }
+            }
+
             $node = $codebase->addTaintedCall(
-                $class_name . '::' . $magic_method_name,
+                $magic_method_id,
                 [[], [$arguments_node]],
                 $name_type ? [0 => $name_type] : [],
                 $location,
@@ -95,11 +112,12 @@ final class MagicCallTaints
     }
 
     /**
-     * The class the magic method is called on, and those extending it that override it, which the object may be one of
+     * The classes whose magic method the call may run: the one it is called on, and those extending or implementing
+     * it, which the object may be one of, that have another one
      *
      * @param lowercase-string $magic_method_name
      * @return list<string>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getClasses(
         StatementsAnalyzer $statements_analyzer,
@@ -108,24 +126,25 @@ final class MagicCallTaints
     ): array {
         $codebase = $statements_analyzer->getCodebase();
 
-        if (!$codebase->classlike_storage_provider->has($fq_class_name)
-            || !$codebase->methods->getDeclaringMethodId(new MethodIdentifier($fq_class_name, $magic_method_name))
-        ) {
+        if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return [];
         }
 
-        $class_names = [$fq_class_name];
+        $class_names = [];
+        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        foreach ($codebase->classlike_storage_provider->get($fq_class_name)->dependent_classlikes as $name_lc => $_) {
-            $storage = $codebase->classlike_storage_provider->has($name_lc)
-                ? $codebase->classlike_storage_provider->get($name_lc)
-                : null;
+        foreach ([strtolower($fq_class_name) => true] + $class_storage->dependent_classlikes as $name_lc => $_) {
+            $appearing_method_id = $codebase->methods->getAppearingMethodId(
+                new MethodIdentifier($name_lc, $magic_method_name),
+            );
 
-            if ($storage && isset($storage->methods[$magic_method_name])) {
-                $class_names[] = $storage->name;
+            if ($appearing_method_id !== null && $codebase->classlike_storage_provider->has($name_lc)) {
+                $class_names[(string) $appearing_method_id] ??= $codebase->classlike_storage_provider
+                    ->get($name_lc)
+                    ->name;
             }
         }
 
-        return $class_names;
+        return array_values($class_names);
     }
 }

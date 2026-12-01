@@ -744,6 +744,8 @@ final class MissingMethodCallHandler
                 return;
             }
 
+            $result->magic_call_classes[(string) $method_id] = $fq_class_name;
+
             if (!$context->isSuppressingExceptions($statements_analyzer)) {
                 $context->mergeFunctionExceptions(
                     $pseudo_method_storage,

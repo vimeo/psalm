@@ -1040,7 +1040,14 @@ final class AtomicStaticCallAnalyzer
                 || $statements_analyzer->getCodebase()->classExtends($context->self, $fq_class_name));
 
         foreach ($forwards_this ? ['__call', '__callstatic'] : ['__callstatic'] as $magic_method_name) {
-            $type = MagicCallTaints::taintCall($statements_analyzer, $stmt, $fq_class_name, $magic_method_name, $type);
+            $type = MagicCallTaints::taintCall(
+                $statements_analyzer,
+                $stmt,
+                $fq_class_name,
+                $magic_method_name,
+                $type,
+                $forwards_this ? $context->vars_in_scope['$this']->parent_nodes ?? [] : [],
+            );
         }
 
         if ($type !== null) {
