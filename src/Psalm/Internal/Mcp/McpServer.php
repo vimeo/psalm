@@ -378,6 +378,12 @@ final class McpServer
                             'description' => 'Files or directories, relative to the project root. Omit to check'
                                 . ' the whole project.',
                         ],
+                        'types' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'description' => 'Only report these issue types, such as `PossiblyNullReference`. Use it to'
+                                . ' see the issues that a long result left out.',
+                        ],
                         'show_info' => [
                             'type' => 'boolean',
                             'description' => 'Also report the issues that the config downgrades to info',

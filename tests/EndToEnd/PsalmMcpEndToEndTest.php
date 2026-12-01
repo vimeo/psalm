@@ -20,6 +20,7 @@ use function is_resource;
 use function json_decode;
 use function json_encode;
 use function mkdir;
+use function preg_match;
 use function proc_close;
 use function proc_open;
 use function proc_terminate;
@@ -27,6 +28,7 @@ use function rmdir;
 use function str_replace;
 use function stream_select;
 use function touch;
+use function trim;
 use function uniqid;
 use function unlink;
 
@@ -325,6 +327,51 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('InvalidReturnType', $output);
         $this->assertStringContainsString('2 errors found', $output);
         $this->assertStringContainsString('Exit code 2: issues found.', $output);
+    }
+
+    public function testALongResultIsCutAndWrittenToAReport(): void
+    {
+        $code = "<?php\nnamespace Acme\\SampleProject;\n";
+        for ($i = 0; $i < 300; $i++) {
+            $code .= "undefined_function_with_a_long_name_$i('a long argument, so that the snippet is long');\n";
+        }
+        file_put_contents(self::$tmpDir . '/src/Long.php', $code);
+        $this->initPsalm();
+        $this->startServer();
+
+        // in the worker, and in a run on the whole project
+        $reports = [];
+        foreach ([['paths' => ['src']], []] as $arguments) {
+            $output = $this->callTool('psalm_check', $arguments);
+            $this->assertStringContainsString('302 issues' . "\n", $output);
+            $this->assertStringContainsString('UndefinedFunction 300', $output);
+            $this->assertSame(1, preg_match('/Showing (\d+) of 302: (\d+) issues NOT shown/', $output, $matches));
+            $this->assertSame(302, (int) $matches[1] + (int) $matches[2]);
+
+            $this->assertSame(1, preg_match('/with their taint traces: (.+)$/m', $output, $matches));
+            $report = trim($matches[1]);
+            $this->assertFileExists($report);
+            /** @var mixed $issues */
+            $issues = json_decode((string) file_get_contents($report), true);
+            $this->assertIsArray($issues);
+            $this->assertCount(302, $issues);
+            $reports[] = $report;
+
+            $output = $this->callTool('psalm_check', $arguments + ['types' => ['InvalidReturnType']]);
+            $this->assertStringContainsString('1 issue of type InvalidReturnType', $output);
+            $this->assertStringNotContainsString('UndefinedFunction', $output);
+        }
+
+        if (is_resource($this->stdin)) {
+            fclose($this->stdin);
+        }
+        $this->assertNull($this->readLine());
+        if (is_resource($this->process)) {
+            proc_close($this->process);
+        }
+        foreach ($reports as $report) {
+            $this->assertFileDoesNotExist($report);
+        }
     }
 
     public function testAPingIsAnsweredWhileTheWholeProjectIsChecked(): void

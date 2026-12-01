@@ -21,16 +21,25 @@ use Psalm\Config;
 
 use function Amp\ByteStream\buffer;
 use function Amp\async;
+use function bin2hex;
+use function file_get_contents;
 use function implode;
 use function is_array;
+use function is_file;
 use function is_string;
 use function json_decode;
 use function json_encode;
+use function mkdir;
+use function random_bytes;
+use function rmdir;
 use function str_starts_with;
 use function strlen;
 use function substr;
+use function sys_get_temp_dir;
 use function trim;
+use function unlink;
 
+use const DIRECTORY_SEPARATOR;
 use const JSON_INVALID_UTF8_SUBSTITUTE;
 use const JSON_THROW_ON_ERROR;
 
@@ -49,6 +58,11 @@ final class WorkerTools implements Tools
     private ?Process $worker = null;
 
     private ?BufferedReader $worker_output = null;
+
+    /** Where the results that are too long to return are written, removed when the server stops */
+    private ?string $report_dir = null;
+
+    private int $report_count = 0;
 
     /** The end of what the worker wrote on stderr */
     private string $stderr = '';
@@ -90,11 +104,12 @@ final class WorkerTools implements Tools
 
         if ($name === 'psalm_check' && Arguments::getPaths($arguments) === []) {
             $show_info = Arguments::getBool($arguments, 'show_info') ?? false;
+            $types = Arguments::getStrings($arguments, 'types');
 
             return self::exclusive(
                 $this->project_mutex,
                 $cancellation,
-                fn(): string => $this->checkProject($show_info, $cancellation),
+                fn(): string => $this->checkProject($show_info, $types, $cancellation),
             );
         }
 
@@ -109,6 +124,37 @@ final class WorkerTools implements Tools
     public function close(): void
     {
         $this->stopWorker();
+
+        if ($this->report_dir !== null) {
+            for ($i = 1; $i <= $this->report_count; $i++) {
+                @unlink(self::getReportPathOf($this->report_dir, $i));
+            }
+            @rmdir($this->report_dir);
+        }
+    }
+
+    /**
+     * A new path in a directory that only this user can read
+     */
+    private function getReportPath(): string
+    {
+        if ($this->report_dir === null) {
+            $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-mcp-' . bin2hex(random_bytes(8));
+
+            if (!mkdir($dir, 0700)) {
+                throw new ToolError('Could not create ' . $dir);
+            }
+
+            $this->report_dir = $dir;
+        }
+
+        return self::getReportPathOf($this->report_dir, ++$this->report_count);
+    }
+
+    /** @psalm-pure */
+    private static function getReportPathOf(string $dir, int $number): string
+    {
+        return $dir . DIRECTORY_SEPARATOR . 'check-' . $number . '.json';
     }
 
     /**
@@ -136,7 +182,7 @@ final class WorkerTools implements Tools
     private function callWorker(string $name, array $arguments): string
     {
         $request = json_encode(
-            ['name' => $name, 'arguments' => $arguments],
+            ['name' => $name, 'arguments' => $arguments, 'report_path' => $this->getReportPath()],
             JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
         ) . "\n";
 
@@ -235,11 +281,17 @@ final class WorkerTools implements Tools
     /**
      * Runs `psalm` on the whole project, so that the result is the one CI gets: with unused code, taint paths
      * between files and the project's cache
+     *
+     * @param list<string> $types
      */
-    private function checkProject(bool $show_info, Cancellation $cancellation): string
+    private function checkProject(bool $show_info, array $types, Cancellation $cancellation): string
     {
+        $report_path = $this->getReportPath();
+
         $command = $this->psalm_command;
         $command[] = '--show-info=' . ($show_info ? 'true' : 'false');
+        $command[] = '--report=' . $report_path;
+        $command[] = '--report-show-info=' . ($show_info ? 'true' : 'false');
 
         try {
             $process = Process::start($command, $this->base_dir);
@@ -270,7 +322,16 @@ final class WorkerTools implements Tools
                 . "\n" . $output);
         }
 
-        return ($output === '' ? 'No issues found.' : $output) . "\n\n" . 'Exit code ' . $exit_code
-            . ($exit_code === 0 ? ': no issues.' : ': issues found.');
+        $summary = "\n\n" . 'Exit code ' . $exit_code . ($exit_code === 0 ? ': no issues.' : ': issues found.');
+
+        if (strlen($output) <= CheckReport::MAX_LENGTH && $types === []) {
+            @unlink($report_path);
+
+            return ($output === '' ? 'No issues found.' : $output) . $summary;
+        }
+
+        $json = is_file($report_path) ? (string) file_get_contents($report_path) : '[]';
+
+        return CheckReport::create($output, $json, $types, $report_path) . $summary;
     }
 }
