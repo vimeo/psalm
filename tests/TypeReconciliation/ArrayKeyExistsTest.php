@@ -1286,6 +1286,18 @@ final class ArrayKeyExistsTest extends TestCase
                         return $a["x"];
                     }',
             ],
+            'issetOfAnOffsetOfAGenericArrayOfANullableTemplateKeepsNoNullInTheOtherBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ?int
+                     * @param array<string, T> $a
+                     * @return T|null
+                     */
+                    function f(array $a) {
+                        if (isset($a["x"])) {}
+                        return $a["x"];
+                    }',
+            ],
         ];
     }
 
