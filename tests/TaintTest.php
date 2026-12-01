@@ -2551,6 +2551,28 @@ final class TaintTest extends TestCase
                 shell_exec((string) $files["a"]["name"]); // TaintedShell',
             'terminal' => '<?php
                 shell_exec((string) readline("> ")); // TaintedShell',
+            'terminalCallback' => '<?php
+                function onLine(?string $line): void {
+                    shell_exec((string) $line); // TaintedShell
+                }
+                readline_callback_handler_install("> ", "onLine");
+                readline_callback_handler_install("> ", function (?string $line): void {
+                    shell_exec((string) $line); // TaintedShell
+                });
+                readline_callback_handler_install(prompt: "> ", callback: function (?string $line): void {
+                    shell_exec((string) $line); // TaintedShell
+                });
+                shell_exec((string) readline_info("line_buffer")); // TaintedShell',
+            'fileObject' => '<?php
+                final class Lines extends SplFileObject {}
+                shell_exec((string) (new SplFileObject("php://stdin"))->fgets()); // TaintedShell
+                shell_exec((string) (new SplFileObject("php://input"))->fread(9)); // TaintedShell
+                shell_exec((string) (new SplFileObject(filename: "https://example.com/"))->fgets()); // TaintedShell
+                shell_exec((string) (new Lines("php://stdin"))->fgets()); // TaintedShell
+                foreach (new SplFileObject("php://stdin") as $line) {
+                    shell_exec((string) $line); // TaintedShell
+                }
+                shell_exec((string) (new SplFileObject("/etc/hosts"))->fgets());',
             'filterInput' => '<?php
                 shell_exec((string) filter_input(INPUT_GET, "a")); // TaintedShell
                 shell_exec((string) filter_input(INPUT_POST, "a", FILTER_DEFAULT)); // TaintedShell
