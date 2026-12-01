@@ -3097,7 +3097,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         if ($inherited_type === null
             || !array_any(
                 $inherited_type->getTemplateTypes(),
-                static fn(TTemplateParam $template_type): bool => str_starts_with($template_type->defining_class, 'fn-'),
+                static fn(TTemplateParam $template): bool => str_starts_with($template->defining_class, 'fn-'),
             )
         ) {
             return null;

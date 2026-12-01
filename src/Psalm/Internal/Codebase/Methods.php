@@ -403,36 +403,11 @@ final class Methods
                     continue;
                 }
 
-                /** @var array<string, array{MethodIdentifier, FunctionLikeParameter}> $documenting_params */
-                $documenting_params = [];
-
-                // the documenting method if it documents the parameter, else every overridden method that does
-                $candidate_lists = $documenting_method_id
-                    ? [[$documenting_method_id], $overridden_method_ids]
-                    : [$overridden_method_ids];
-
-                $is_from_documenting_method = false;
-
-                foreach ($candidate_lists as $candidate_ids) {
-                    $is_from_documenting_method = $documenting_method_id && $candidate_ids === [$documenting_method_id];
-
-                    foreach ($candidate_ids as $method_id) {
-                        $overridden_param = $this->getStorage($method_id)->params[$i] ?? null;
-
-                        if ($overridden_param !== null
-                            && $overridden_param->type
-                            && $overridden_param->has_docblock_type
-                        ) {
-                            $documenting_params[$method_id->fq_class_name] = [$method_id, $overridden_param];
-                        }
-                    }
-
-                    if ($documenting_params) {
-                        break;
-                    }
-                }
-
-                $documenting_params = $this->removeOverriddenParams($documenting_params);
+                [$documenting_params, $is_from_documenting_method] = $this->getDocumentingParams(
+                    $i,
+                    $documenting_method_id,
+                    $overridden_method_ids,
+                );
 
                 $inherited_type = null;
                 $type_location = null;
@@ -580,14 +555,47 @@ final class Methods
     }
 
     /**
-     * An ancestor of another method documenting a parameter is overridden by that one's docblock
+     * The parameters a parameter inherits its type from, by the class declaring them, and whether it is the one of the
+     * documenting method
      *
-     * @param array<string, array{MethodIdentifier, FunctionLikeParameter}> $documenting_params
-     * @return array<string, array{MethodIdentifier, FunctionLikeParameter}>
+     * @param list<MethodIdentifier> $overridden_method_ids
+     * @return array{array<string, array{MethodIdentifier, FunctionLikeParameter}>, bool}
      * @psalm-capabilities read-props
      */
-    private function removeOverriddenParams(array $documenting_params): array
-    {
+    private function getDocumentingParams(
+        int $i,
+        ?MethodIdentifier $documenting_method_id,
+        array $overridden_method_ids,
+    ): array {
+        $documenting_params = [];
+
+        // the documenting method if it documents the parameter, else every overridden method that does
+        $candidate_lists = $documenting_method_id
+            ? [[$documenting_method_id], $overridden_method_ids]
+            : [$overridden_method_ids];
+
+        $is_from_documenting_method = false;
+
+        foreach ($candidate_lists as $candidate_ids) {
+            $is_from_documenting_method = $documenting_method_id && $candidate_ids === [$documenting_method_id];
+
+            foreach ($candidate_ids as $method_id) {
+                $overridden_param = $this->getStorage($method_id)->params[$i] ?? null;
+
+                if ($overridden_param !== null
+                    && $overridden_param->type
+                    && $overridden_param->has_docblock_type
+                ) {
+                    $documenting_params[$method_id->fq_class_name] = [$method_id, $overridden_param];
+                }
+            }
+
+            if ($documenting_params) {
+                break;
+            }
+        }
+
+        // an ancestor of another method documenting the parameter is overridden by that one's docblock
         foreach ($documenting_params as $fq_class_name => $_) {
             foreach ($documenting_params as $other_fq_class_name => $_) {
                 if ($other_fq_class_name !== $fq_class_name
@@ -599,7 +607,7 @@ final class Methods
             }
         }
 
-        return $documenting_params;
+        return [$documenting_params, $is_from_documenting_method];
     }
 
     /**
