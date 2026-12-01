@@ -53,7 +53,11 @@ use function array_filter;
 use function array_intersect_key;
 use function array_key_last;
 use function array_values;
+use function count;
+use function implode;
 use function in_array;
+use function reset;
+use function serialize;
 use function str_starts_with;
 use function strlen;
 use function strtolower;
@@ -612,6 +616,26 @@ final class MethodComparator
             $binding_classlike_storage,
         );
 
+        $for_some_arguments = '';
+
+        if ($guide_method_storage->conditional_capabilities !== []
+            && Capabilities::allowsAnyOf($guide_capabilities, $implementer_capabilities)
+        ) {
+            $conditional_guide_capabilities = self::getConditionalGuideCapabilities(
+                $codebase,
+                $guide_classlike_storage,
+                $binding_classlike_storage,
+                $guide_method_storage,
+                $implementer_method_storage,
+                $guide_capabilities & ~$guide_method_storage->capabilities,
+            );
+
+            if (!Capabilities::allowsAnyOf($conditional_guide_capabilities, $implementer_capabilities)) {
+                $guide_capabilities = $conditional_guide_capabilities;
+                $for_some_arguments = ' for some arguments';
+            }
+        }
+
         if (Capabilities::allowsAnyOf($guide_capabilities, $implementer_capabilities)) {
             $guide_capabilities = $guide_method_storage->getWorstCaseCapabilities(
                 $guide_classlike_storage->template_types ?? [],
@@ -627,7 +651,8 @@ final class MethodComparator
         ) {
             IssueBuffer::maybeAdd(
                 new ImmutableDependency(
-                    $cased_guide_method_id . ' is ' . Capabilities::toString($guide_capabilities) . ', but '
+                    $cased_guide_method_id . ' is ' . Capabilities::toString($guide_capabilities)
+                        . $for_some_arguments . ', but '
                         . $implementer_classlike_storage->name . '::'
                         . ($guide_method_storage->cased_name ?: '')
                         . ' additionally requires '
@@ -638,6 +663,257 @@ final class MethodComparator
                 $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
             );
         }
+    }
+
+    /**
+     * What an override of a method with conditional capabilities may need for any arguments: the least the overridden
+     * method needs, plus the branches of its conditionals that the override has too, under the same condition
+     *
+     * @param CapabilitySet $bound_capabilities
+     * @return CapabilitySet
+     */
+    private static function getConditionalGuideCapabilities(
+        Codebase $codebase,
+        ClassLikeStorage $guide_classlike_storage,
+        ClassLikeStorage $binding_classlike_storage,
+        MethodStorage $guide_method_storage,
+        MethodStorage $implementer_method_storage,
+        int $bound_capabilities,
+    ): int {
+        $unconditional = $bound_capabilities | $guide_method_storage->unconditional_capabilities;
+        $guide_conditionals = [];
+
+        $bound_templates = $binding_classlike_storage->template_extended_params[$guide_classlike_storage->name] ?? [];
+
+        foreach ($guide_method_storage->conditional_capabilities as $conditional) {
+            $conditional = self::decideClassTemplateConditions(
+                $codebase,
+                $conditional,
+                $guide_classlike_storage->name,
+                $bound_templates,
+            );
+            $guide_conditionals[] = $conditional;
+            $unconditional |= self::getLeastCapabilities($conditional);
+        }
+
+        if (!Capabilities::allowsAnyOf($unconditional, $implementer_method_storage->unconditional_capabilities)) {
+            return $unconditional;
+        }
+
+        foreach ($implementer_method_storage->conditional_capabilities as $implementer_conditional) {
+            if (!array_any(
+                $guide_conditionals,
+                static fn(Union $guide_conditional): bool => self::conditionalFits(
+                    $codebase,
+                    $implementer_conditional,
+                    $guide_conditional,
+                    $implementer_method_storage,
+                    $guide_method_storage,
+                    $bound_templates,
+                    $unconditional,
+                ),
+            )) {
+                return $unconditional;
+            }
+        }
+
+        return $implementer_method_storage->conditional_capabilities === []
+            ? $unconditional
+            : $unconditional | $guide_method_storage->capabilities;
+    }
+
+    /**
+     * @param array<string, Union> $bound_templates
+     * @param CapabilitySet $unconditional
+     */
+    private static function conditionalFits(
+        Codebase $codebase,
+        Union $implementer,
+        Union $guide,
+        MethodStorage $implementer_method_storage,
+        MethodStorage $guide_method_storage,
+        array $bound_templates,
+        int $unconditional,
+    ): bool {
+        $implementer_conditional = self::getConditional($implementer);
+        $guide_conditional = self::getConditional($guide);
+
+        if ($implementer_conditional !== null
+            && $guide_conditional !== null
+            && ($subject = self::getConditionalSubject($implementer_conditional, $implementer_method_storage, []))
+                !== null
+            && $subject === self::getConditionalSubject($guide_conditional, $guide_method_storage, $bound_templates)
+        ) {
+            $fits = static fn(Union $implementer_branch, Union $guide_branch): bool => self::conditionalFits(
+                $codebase,
+                $implementer_branch,
+                $guide_branch,
+                $implementer_method_storage,
+                $guide_method_storage,
+                $bound_templates,
+                $unconditional,
+            );
+            $implementer_condition = $implementer_conditional->conditional_type;
+            $guide_condition = $guide_conditional->conditional_type;
+            $is_same = $implementer_condition->getId() === $guide_condition->getId();
+
+            // the arguments in the if branch of the overridden method are all in that of the override
+            $is_wider = $is_same
+                || UnionTypeComparator::isContainedBy($codebase, $guide_condition, $implementer_condition);
+            // those in the else branch are all in that of the override
+            $is_narrower = $is_same
+                || UnionTypeComparator::isContainedBy($codebase, $implementer_condition, $guide_condition);
+
+            return $fits($implementer_conditional->if_type, $guide_conditional->if_type)
+                && $fits($implementer_conditional->else_type, $guide_conditional->else_type)
+                && ($is_wider || $fits($implementer_conditional->else_type, $guide_conditional->if_type))
+                && ($is_narrower || $fits($implementer_conditional->if_type, $guide_conditional->else_type));
+        }
+
+        return Capabilities::allowsAnyOf(
+            $unconditional | self::getLeastCapabilities($guide),
+            Capabilities::fromType($implementer),
+        );
+    }
+
+    /**
+     * The branches that the class of the override selects by binding the class templates of the overridden method
+     *
+     * @param array<string, Union> $bound_templates
+     */
+    private static function decideClassTemplateConditions(
+        Codebase $codebase,
+        Union $type,
+        string $guide_class_name,
+        array $bound_templates,
+    ): Union {
+        $conditional = self::getConditional($type);
+
+        if ($conditional === null) {
+            return $type;
+        }
+
+        $branches = [
+            self::decideClassTemplateConditions(
+                $codebase,
+                $conditional->if_type,
+                $guide_class_name,
+                $bound_templates,
+            ),
+            self::decideClassTemplateConditions(
+                $codebase,
+                $conditional->else_type,
+                $guide_class_name,
+                $bound_templates,
+            ),
+        ];
+
+        $bound_template = $conditional->defining_class === $guide_class_name
+            ? $bound_templates[$conditional->param_name] ?? null
+            : null;
+
+        if ($bound_template !== null && !$bound_template->hasTemplateOrStatic()) {
+            $decided = TemplateInferredTypeReplacer::replace(
+                new Union([$conditional->setTypes(
+                    $conditional->as_type,
+                    $conditional->conditional_type,
+                    Type::getTrue(),
+                    Type::getFalse(),
+                )]),
+                new TemplateResult([], [$conditional->param_name => [$guide_class_name => $bound_template]]),
+                $codebase,
+            );
+
+            if ($decided->isTrue()) {
+                return $branches[0];
+            }
+
+            if ($decided->isFalse()) {
+                return $branches[1];
+            }
+        }
+
+        return new Union([$conditional->setTypes(
+            $conditional->as_type,
+            $conditional->conditional_type,
+            ...$branches,
+        )]);
+    }
+
+    /** @psalm-pure */
+    private static function getConditional(Union $type): ?TConditional
+    {
+        $conditional = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        return $conditional instanceof TConditional && $conditional->subject_type === null ? $conditional : null;
+    }
+
+    /**
+     * What a condition is about, the same for the methods whose conditions are about the same arguments: null when
+     * unknown
+     *
+     * @param array<string, Union> $bound_templates
+     */
+    private static function getConditionalSubject(
+        TConditional $conditional,
+        MethodStorage $method_storage,
+        array $bound_templates,
+    ): ?string {
+        if (!isset($method_storage->template_types[$conditional->param_name][$conditional->defining_class])) {
+            $bound_template = ($bound_templates[$conditional->param_name] ?? null)?->getAtomicTypes() ?? [];
+            $bound_template = count($bound_template) === 1 ? reset($bound_template) : null;
+
+            return $bound_template instanceof TTemplateParam
+                ? $bound_template->param_name . ':' . $bound_template->defining_class
+                : $conditional->param_name . ':' . $conditional->defining_class;
+        }
+
+        $subject = [];
+
+        foreach ($method_storage->params as $offset => $param) {
+            $is_subject = false;
+
+            foreach ($param->type?->getTemplateTypes() ?? [] as $template_type) {
+                $is_subject = $is_subject
+                    || ($template_type->param_name === $conditional->param_name
+                        && $template_type->defining_class === $conditional->defining_class);
+            }
+
+            if ($is_subject) {
+                $subject[] = $offset
+                    . ($param->type?->isSingleAtomic() === true
+                        && $param->type->getSingleAtomic() instanceof TTemplateParam
+                        ? ''
+                        : ' in ' . ($param->type?->getId() ?? ''))
+                    . ($param->is_variadic ? '...' : '')
+                    // the argument of a call leaving it out
+                    . ($param->default_type instanceof Union
+                        ? '=' . $param->default_type->getId()
+                        : ($param->default_type !== null ? '=' . serialize($param->default_type) : ''));
+            }
+        }
+
+        return $subject === [] ? null : implode(',', $subject);
+    }
+
+    /**
+     * What a purity type requires whatever its conditions select
+     *
+     * @return CapabilitySet
+     * @psalm-pure
+     */
+    private static function getLeastCapabilities(Union $type): int
+    {
+        $capabilities = Capabilities::NONE;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $capabilities |= $atomic_type instanceof TConditional
+                ? self::getLeastCapabilities($atomic_type->if_type)
+                    & self::getLeastCapabilities($atomic_type->else_type)
+                : Capabilities::fromType(new Union([$atomic_type]));
+        }
+
+        return $capabilities;
     }
 
     /**

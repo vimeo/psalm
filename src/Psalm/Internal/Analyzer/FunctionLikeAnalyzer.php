@@ -130,6 +130,7 @@ use function strtolower;
 use function strval;
 use function substr;
 
+use const ARRAY_FILTER_USE_KEY;
 use const SORT_NUMERIC;
 
 /**
@@ -3895,6 +3896,30 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $this->getParentFQCLN(),
                     ))
                     : $param;
+            }
+
+            // a closure type has no templates: those generated for the parameters that conditional types are about
+            $generated_templates = array_filter(
+                $storage->template_types ?? [],
+                static fn(string $template_name): bool => str_starts_with($template_name, 'TGeneratedFromParam'),
+                ARRAY_FILTER_USE_KEY,
+            );
+
+            if ($generated_templates !== []) {
+                $template_result = new TemplateResult([], $generated_templates);
+                $closure_return_type = TemplateInferredTypeReplacer::replace(
+                    $closure_return_type,
+                    $template_result,
+                    $codebase,
+                );
+                $closure_params = array_map(
+                    static fn(FunctionLikeParameter $param): FunctionLikeParameter => $param->type !== null
+                        ? $param->setType(
+                            TemplateInferredTypeReplacer::replace($param->type, $template_result, $codebase),
+                        )
+                        : $param,
+                    $closure_params,
+                );
             }
 
             $byref_uses = $storage instanceof FunctionStorage ? $storage->byref_uses : [];

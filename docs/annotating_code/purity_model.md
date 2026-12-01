@@ -201,6 +201,13 @@ function fresh(): int {
 }
 ```
 
+The condition may be about a parameter or a template. About a variadic parameter, it is about each
+of its arguments, and holds when there are none. An argument that may be left out, like those of an
+unpacked list that may be empty, may be the default value too.
+
+An override must require no more than the overridden method for any arguments: it may have the
+same conditions, with branches requiring no more, or fit every branch.
+
 The constructor of `MongoDB\BSON\ObjectId` is stubbed this way: without an id it generates one
 from the clock and a counter of the process, while given an id it only validates it.
 
