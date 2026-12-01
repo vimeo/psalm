@@ -50,6 +50,7 @@ use Psalm\Issue\PossiblyNullPropertyAssignment;
 use Psalm\Issue\PropertyTypeCoercion;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
@@ -1479,7 +1480,11 @@ final class InstancePropertyAssignmentAnalyzer
                     $stmt,
                     $lhs_type_part,
                     $prop_name,
-                    $assignment_value,
+                    // a foreach assigns an item of the expression, not its value
+                    $statements_analyzer->node_data->getType($assignment_value)?->getId()
+                        === $assignment_value_type->getId()
+                        ? $assignment_value
+                        : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
                 );
             } elseif ($assignment_value === null
                 && isset($class_storage->declaring_method_ids['__set'])

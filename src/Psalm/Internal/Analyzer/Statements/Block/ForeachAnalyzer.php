@@ -74,7 +74,6 @@ use Psalm\Issue\UndefinedClass;
 use Psalm\Issue\UnnecessaryVarAnnotation;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
-use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Capabilities;
@@ -432,7 +431,7 @@ final class ForeachAnalyzer
             AssignmentAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt->valueVar,
-                self::getAssignedExpr($stmt, $value_type),
+                $stmt->expr,
                 $value_type,
                 $foreach_context,
                 $doc_comment,
@@ -2673,20 +2672,5 @@ final class ForeachAnalyzer
         }
 
         return null;
-    }
-
-    /**
-     * The expression assigned to the value variable: a magic `__set` is called with the value, not with what is
-     * iterated over
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getAssignedExpr(
-        PhpParser\Node\Stmt\Foreach_ $stmt,
-        Union $value_type,
-    ): PhpParser\Node\Expr {
-        return $stmt->valueVar instanceof PhpParser\Node\Expr\PropertyFetch
-            ? new VirtualPipeValue($value_type, $stmt->expr->getAttributes())
-            : $stmt->expr;
     }
 }
