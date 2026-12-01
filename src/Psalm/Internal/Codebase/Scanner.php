@@ -90,6 +90,7 @@ use const SORT_STRING;
  *     taint_data: ?TaintFlowGraph,
  *     global_constants: array<string, Union>,
  *     unresolved_global_constants: array<string, UnresolvedConstantComponent>,
+ *     deprecated_global_constants: array<string, true>,
  *     global_functions: array<lowercase-string, FunctionStorage>,
  *     perf?: WorkerPerf,
  * }
@@ -642,6 +643,7 @@ final class Scanner
 
                 $this->codebase->addGlobalConstantTypes($pool_data['global_constants']);
                 $this->codebase->addUnresolvedGlobalConstants($pool_data['unresolved_global_constants']);
+                $this->codebase->addDeprecatedGlobalConstants($pool_data['deprecated_global_constants']);
                 $this->codebase->functions->addGlobalFunctions($pool_data['global_functions']);
 
                 Perf\Collector::mergeDone();
@@ -865,6 +867,10 @@ final class Scanner
                 }
 
                 $this->codebase->addGlobalConstantType($name, $type);
+
+                if (isset($file_storage->deprecated_constants[$name])) {
+                    $this->codebase->addDeprecatedGlobalConstant($name);
+                }
 
                 if (isset($file_storage->unresolved_constants[$name])) {
                     $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);

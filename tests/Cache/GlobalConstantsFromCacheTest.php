@@ -108,6 +108,8 @@ final class GlobalConstantsFromCacheTest extends TestCase
 
         /** @return 'd' */
         function byDefine(): string { return DEFINED; }
+
+        function readOld(): int { return OLD; }
         PHP;
 
     private const DECLARES_NAMESPACED_CONSTANTS = <<<'PHP'
@@ -117,6 +119,9 @@ final class GlobalConstantsFromCacheTest extends TestCase
         const JSON_THROW_ON_ERROR = 7;
 
         define('Lib\DEFINED', 'd');
+
+        /** @deprecated */
+        const OLD = 1;
         PHP;
 
     private const READS_GLOBAL_CONSTANT = <<<'PHP'
@@ -221,13 +226,13 @@ final class GlobalConstantsFromCacheTest extends TestCase
 
     /**
      * The constants of a namespace are known in a file analysed before the file declaring them, in place of the
-     * global constants of the same name.
+     * global constants of the same name, and so is their deprecation.
      */
     public function testNamespacedConstantsOfAFileAnalysedLater(): void
     {
         $this->assertWarmScanMatchesColdScan(
             ['a.php' => self::READS_NAMESPACED_CONSTANTS, 'b.php' => self::DECLARES_NAMESPACED_CONSTANTS],
-            [],
+            ['a.php:DeprecatedConstant'],
             false,
         );
     }
