@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeStorage;
@@ -93,7 +94,7 @@ final class ExpressionScanner
             $function_id = $node->name->toString();
 
             foreach (self::getFunctionIds($node->name, $aliases) as $id) {
-                $file_storage->referenced_functions_and_constants[$id] = true;
+                self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensions($id));
             }
 
             if (InternalCallMapHandler::inCallMap($function_id)) {
@@ -110,8 +111,21 @@ final class ExpressionScanner
             }
         } elseif ($node instanceof PhpParser\Node\Expr\ConstFetch) {
             foreach (self::getFunctionIds($node->name, $aliases, true) as $id) {
-                $file_storage->referenced_functions_and_constants[$id] = true;
+                self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensions($id));
             }
+        } elseif ($node instanceof PhpParser\Node\Scalar\String_) {
+            self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensionsOfString($node->value));
+        }
+    }
+
+    /**
+     * @param list<string> $extensions
+     * @psalm-external-mutation-free
+     */
+    private static function addReferencedExtensions(FileStorage $file_storage, array $extensions): void
+    {
+        foreach ($extensions as $extension) {
+            $file_storage->referenced_extensions[$extension] = true;
         }
     }
 

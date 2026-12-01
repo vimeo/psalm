@@ -8,10 +8,13 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function dirname;
 use function getcwd;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -332,6 +335,26 @@ final class MissingExtensionRequirementTest extends TestCase
         $this->expectExceptionMessage('DOMDocument is part of the ext-dom extension');
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * Run bin/stubs/extension-symbols.php after changing a stub of stubs/extensions
+     */
+    public function testSymbolsOfTheExtensionStubs(): void
+    {
+        $symbols = ExtensionStubSymbols::readFromStubs(dirname(__DIR__) . '/stubs/extensions');
+
+        $this->assertNotEmpty($symbols);
+        $this->assertSame($symbols, require dirname(__DIR__) . '/dictionaries/ExtensionStubSymbols.php');
+    }
+
+    public function testExtensionsOfAString(): void
+    {
+        $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('\\PDO'));
+        $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('PDO::query'));
+        $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString('a PDO query'));
+        $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString(''));
+        $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString(str_repeat('PDO', 100)));
     }
 
     /**

@@ -20,12 +20,7 @@ use InvalidArgumentException;
 use JsonException;
 use LogicException;
 use OutOfBoundsException;
-use PhpParser\Node\Arg;
-use PhpParser\Node\Expr\FuncCall;
-use PhpParser\Node\Name;
-use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\ClassLike;
-use PhpParser\Node\Stmt\Const_;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
@@ -51,6 +46,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\ZstdSerializer;
 use Psalm\Issue\ArgumentIssue;
@@ -528,9 +524,6 @@ final class Config
      *     directory, with their class-likes and functions
      */
     private static array $library_stubs = [];
-
-    /** @var array<string, list<lowercase-string>> */
-    private static array $extension_stub_symbols = [];
 
     public bool $resolve_from_config_file = true;
 
@@ -1508,7 +1501,6 @@ final class Config
                 }
             }
         }
-
 
         if (isset($config_xml['phpVersion'])) {
             $config->configured_php_version = (string) $config_xml['phpVersion'];
@@ -3299,18 +3291,15 @@ final class Config
         // symbols: MissingExtensionRequirement reports that use. The language server visits the stubs once, before
         // the code it later sees changing, so it loads all of them.
         $ext_stubs_dir = $dir_lvl_2 . DIRECTORY_SEPARATOR . "stubs" . DIRECTORY_SEPARATOR . "extensions";
-        $referenced_symbols = null;
+        $referenced_extensions = null;
         $extension_stubs = [];
         foreach ($this->php_extensions as $ext => $enabled) {
             $stub_path = $ext_stubs_dir . DIRECTORY_SEPARATOR . "$ext.phpstub";
             if ($enabled === null && $codebase->language_server) {
                 $enabled = true;
             } elseif ($enabled === null) {
-                $referenced_symbols ??= self::getReferencedSymbols();
-                $enabled = array_any(
-                    self::getExtensionStubSymbols($stub_path),
-                    static fn(string $symbol): bool => isset($referenced_symbols[$symbol]),
-                );
+                $referenced_extensions ??= self::getReferencedExtensions();
+                $enabled = isset($referenced_extensions[$ext]);
             }
             if ($enabled) {
                 $extension_stubs[$stub_path] = $ext;
@@ -3402,66 +3391,31 @@ final class Config
     }
 
     /**
-     * The class-likes, functions and constants the scanned files reference, lowercase: also the parents, interfaces
-     * and traits of their class-likes
+     * The extensions whose stubs declare a class-like, function or constant the scanned files reference: also the
+     * parents, interfaces and traits of their class-likes
      *
-     * @return array<lowercase-string, true>
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @return array<string, true>
      */
-    private static function getReferencedSymbols(): array
+    private static function getReferencedExtensions(): array
     {
-        $symbols = [];
+        $extensions = [];
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            $symbols += $file_storage->referenced_functions_and_constants;
-            foreach ($file_storage->referenced_classlikes
-                + $file_storage->required_classes
-                + $file_storage->required_interfaces as $classlike_lc => $_) {
-                $symbols[$classlike_lc] = true;
+            $extensions += $file_storage->referenced_extensions;
+
+            foreach ([
+                $file_storage->referenced_classlikes,
+                $file_storage->required_classes,
+                $file_storage->required_interfaces,
+            ] as $classlikes) {
+                foreach ($classlikes as $classlike_lc => $_) {
+                    foreach (ExtensionStubSymbols::getExtensions($classlike_lc) as $extension) {
+                        $extensions[$extension] = true;
+                    }
+                }
             }
         }
 
-        return $symbols;
-    }
-
-    /**
-     * The class-likes, functions and constants the stub of an extension declares, lowercase
-     *
-     * @return list<lowercase-string>
-     */
-    private static function getExtensionStubSymbols(string $stub_path): array
-    {
-        if (isset(self::$extension_stub_symbols[$stub_path])) {
-            return self::$extension_stub_symbols[$stub_path];
-        }
-
-        $stmts = (new NodeTraverser(new NameResolver()))->traverse(
-            (new ParserFactory())->createForHostVersion()->parse((string) file_get_contents($stub_path)) ?? [],
-        );
-
-        $symbols = [];
-        $finder = new NodeFinder();
-        $declarations = [
-            ...$finder->findInstanceOf($stmts, ClassLike::class),
-            ...$finder->findInstanceOf($stmts, Function_::class),
-        ];
-        foreach ($finder->findInstanceOf($stmts, Const_::class) as $const_stmt) {
-            $declarations = [...$declarations, ...$const_stmt->consts];
-        }
-        foreach ($declarations as $declaration) {
-            if ($declaration->namespacedName !== null) {
-                $symbols[] = strtolower($declaration->namespacedName->toString());
-            }
-        }
-        foreach ($finder->findInstanceOf($stmts, FuncCall::class) as $call) {
-            $name = $call->args[0] ?? null;
-            if ($call->name instanceof Name && $call->name->toLowerString() === 'define'
-                && $name instanceof Arg && $name->value instanceof String_
-            ) {
-                $symbols[] = strtolower($name->value->value);
-            }
-        }
-
-        return self::$extension_stub_symbols[$stub_path] = $symbols;
+        return $extensions;
     }
 
     /**
