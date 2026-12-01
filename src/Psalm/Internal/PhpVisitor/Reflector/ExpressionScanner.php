@@ -238,9 +238,11 @@ final class ExpressionScanner
             return;
         }
 
+        $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $node->getArgs());
+
         if ($function_id === 'define') {
-            $first_arg_value = isset($node->getArgs()[0]) ? $node->getArgs()[0]->value : null;
-            $second_arg_value = isset($node->getArgs()[1]) ? $node->getArgs()[1]->value : null;
+            $first_arg_value = isset($args[0]) ? $args[0]->value : null;
+            $second_arg_value = isset($args[1]) ? $args[1]->value : null;
             if ($first_arg_value && $second_arg_value) {
                 $type_provider = new NodeDataProvider();
                 $const_name = ConstFetchAnalyzer::getConstName(
@@ -315,10 +317,12 @@ final class ExpressionScanner
 
         $mapping_function_ids = [];
 
-        if (($function_id === 'array_map' && isset($node->getArgs()[0]))
-            || (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true) && isset($node->getArgs()[1]))
-        ) {
-            $node_arg_value = $function_id === 'array_map' ? $node->getArgs()[0]->value : $node->getArgs()[1]->value;
+        $callback_arg = $function_id === 'array_map'
+            ? $args[0] ?? null
+            : (in_array($function_id, ArgumentsAnalyzer::ARRAY_FILTERLIKE, true) ? $args[1] ?? null : null);
+
+        if ($callback_arg !== null) {
+            $node_arg_value = $callback_arg->value;
 
             if ($node_arg_value instanceof PhpParser\Node\Scalar\String_
                 || $node_arg_value instanceof PhpParser\Node\Expr\Array_
@@ -355,7 +359,7 @@ final class ExpressionScanner
         }
 
         if ($function_id === 'is_a' || $function_id === 'is_subclass_of') {
-            $second_arg = $node->getArgs()[1]->value ?? null;
+            $second_arg = $args[1]->value ?? null;
 
             if ($second_arg instanceof PhpParser\Node\Scalar\String_) {
                 $codebase->scanner->queueClassLikeForScanning(
@@ -365,8 +369,8 @@ final class ExpressionScanner
         }
 
         if ($function_id === 'class_alias' && !$skip_if_descendants) {
-            $first_arg = $node->getArgs()[0]->value ?? null;
-            $second_arg = $node->getArgs()[1]->value ?? null;
+            $first_arg = $args[0]->value ?? null;
+            $second_arg = $args[1]->value ?? null;
 
             if ($first_arg instanceof PhpParser\Node\Scalar\String_) {
                 $first_arg_value = $first_arg->value;
@@ -427,44 +431,62 @@ final class ExpressionScanner
             );
         }
 
-        if ($stmt->expr instanceof PhpParser\Node\Scalar\String_) {
-            $path_to_file = $stmt->expr->value;
+        foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
+            if ($path_expr instanceof PhpParser\Node\Scalar\String_) {
+                $path_to_file = $path_expr->value;
 
-            // attempts to resolve using get_include_path dirs
-            $include_path = IncludeAnalyzer::resolveIncludePath($path_to_file, dirname($file_storage->file_path));
-            $path_to_file = $include_path ?: $path_to_file;
+                // attempts to resolve using get_include_path dirs
+                $include_path = IncludeAnalyzer::resolveIncludePath($path_to_file, dirname($file_storage->file_path));
+                $path_to_file = $include_path ?: $path_to_file;
 
-            if (Path::isRelative($path_to_file)) {
-                $path_to_file = $config->base_dir . DIRECTORY_SEPARATOR . $path_to_file;
+                if (Path::isRelative($path_to_file)) {
+                    $path_to_file = $config->base_dir . DIRECTORY_SEPARATOR . $path_to_file;
+                }
+            } else {
+                $path_to_file = IncludeAnalyzer::getPathTo(
+                    $path_expr,
+                    null,
+                    null,
+                    $file_storage->file_path,
+                    $config,
+                );
             }
-        } else {
-            $path_to_file = IncludeAnalyzer::getPathTo(
-                $stmt->expr,
-                null,
-                null,
-                $file_storage->file_path,
-                $config,
-            );
-        }
 
-        if ($path_to_file) {
+            if ($path_to_file === null || $path_to_file === '') {
+                continue;
+            }
+
             $path_to_file = IncludeAnalyzer::normalizeFilePath($path_to_file);
 
-            if ($file_storage->file_path === $path_to_file) {
-                return;
+            if ($file_storage->file_path === $path_to_file || !$codebase->fileExists($path_to_file)) {
+                continue;
             }
 
-            if ($codebase->fileExists($path_to_file)) {
-                if ($scan_deep) {
-                    $codebase->scanner->addFileToDeepScan($path_to_file);
-                } else {
-                    $codebase->scanner->addFileToShallowScan($path_to_file);
-                }
-
-                $file_storage->required_file_paths[strtolower($path_to_file)] = $path_to_file;
-
-                return;
+            if ($scan_deep) {
+                $codebase->scanner->addFileToDeepScan($path_to_file);
+            } else {
+                $codebase->scanner->addFileToShallowScan($path_to_file);
             }
+
+            $file_storage->required_file_paths[strtolower($path_to_file)] = $path_to_file;
         }
+    }
+
+    /**
+     * Each branch of a ternary may be the included path, depending on runtime values
+     *
+     * @return list<PhpParser\Node\Expr>
+     * @psalm-mutation-free
+     */
+    private static function getIncludablePathExprs(PhpParser\Node\Expr $expr): array
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Ternary) {
+            return [
+                ...self::getIncludablePathExprs($expr->if ?? $expr->cond),
+                ...self::getIncludablePathExprs($expr->else),
+            ];
+        }
+
+        return [$expr];
     }
 }

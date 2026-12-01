@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -73,6 +74,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -107,6 +109,17 @@ final class ArgumentAnalyzer
 {
     /** Set on an argument PHP never passes, whose type isn't checked against its parameter */
     public const NOT_PASSED = 'not_passed';
+
+    /**
+     * Builtins converting objects that their parameter types don't say they convert, whose result holds what
+     * __toString returns: true for those converting the values of their array arguments, or the offset of the
+     * argument they convert
+     */
+    private const TO_STRING_RESULT_BUILTINS = [
+        'strval' => 0,
+        'implode' => true,
+        'join' => true,
+    ];
 
     // callable $this
     // some PHP-internal functions (e.g. array_filter) will call the callback within the current context
@@ -877,7 +890,7 @@ final class ArgumentAnalyzer
             // the template a conditional return type reads a parameter through stands for the argument itself:
             // an argument that does not fit the parameter is still what the condition is about
             $is_param_itself = str_starts_with($template_type->param_name, 'TGeneratedFromParam')
-                && $declared_param_type->isSingle()
+                && $declared_param_type->isSingleAtomic()
                 && ($declared_atomic = $declared_param_type->getSingleAtomic()) instanceof TTemplateParam
                 && $declared_atomic->param_name === $template_type->param_name
                 && !$arg_type->hasMixed();
@@ -1182,7 +1195,7 @@ final class ArgumentAnalyzer
             $param_type = self::resolveTypeVariablesInCallables($param_type, $input_type, $codebase);
         }
 
-        if ($param_type->hasCallableType() && $param_type->isSingle()) {
+        if ($param_type->hasCallableType() && $param_type->isSingleAtomic()) {
             // we do this replacement early because later we don't have access to the
             // $statements_analyzer, which is necessary to understand string function names
             $input_type = $input_type->getBuilder();
@@ -1618,7 +1631,7 @@ final class ArgumentAnalyzer
                 $method_storage = $codebase->methods->getStorage($potential_method_id);
 
                 $lhs_atomic = $lhs->getSingleAtomic();
-                if ($lhs->isSingle()
+                if ($lhs->isSingleAtomic()
                     && $lhs->hasNamedObjectType()
                     && ($lhs->isStaticObject()
                         || ($lhs_atomic instanceof TNamedObject
@@ -1650,7 +1663,7 @@ final class ArgumentAnalyzer
                             return false;
                         }
                     }
-                } elseif ($lhs->isSingle()) {
+                } elseif ($lhs->isSingleAtomic()) {
                     // a function calling the callback from the class of its method reaches the non-public ones
                     $non_public_reachable = !self::isCalledOutsideOfTheClassScope(
                         $potential_method_id,
@@ -1739,7 +1752,7 @@ final class ArgumentAnalyzer
         foreach ($param_type->getAtomicTypes() as $param_type_part) {
             if ($param_type_part instanceof TClassString
                 && $input_expr instanceof PhpParser\Node\Scalar\String_
-                && $param_type->isSingle()
+                && $param_type->isSingleAtomic()
             ) {
                 if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                     $statements_analyzer,
@@ -2119,28 +2132,23 @@ final class ArgumentAnalyzer
         return false;
     }
 
-    private static function processTaintedness(
+    /**
+     * The argument with the objects its parameter converts to strings converted: their __toString calls are signalled,
+     * and what they return goes into the argument. A builtin (named by $builtin_id) without a string parameter that
+     * takes an array of strings (vsprintf, str_replace) converts the objects among its values, and one in
+     * TO_STRING_RESULT_BUILTINS, whose parameter types don't say so, converts them too.
+     */
+    private static function convertArgumentObjects(
         StatementsAnalyzer $statements_analyzer,
-        string $cased_method_id,
-        ?MethodIdentifier $method_id,
+        Context $context,
+        ?string $builtin_id,
         int $argument_offset,
-        CodeLocation $arg_location,
-        CodeLocation $function_call_location,
-        ?FunctionLikeStorage $function_storage,
-        FunctionLikeParameter $function_param,
         Union $input_type,
         PhpParser\Node\Expr $expr,
-        Context $context,
-        bool $specialize_taint,
-        bool $in_call_map,
-        ?string $argument_name = null,
-        ?int $unpacked_argument_offset = null,
-        bool $converts_to_string = false,
-    ): void {
-        $codebase = $statements_analyzer->getCodebase();
-
-        $string_param = $function_param->type && $function_param->type->isString();
-
+        bool $string_param,
+        bool $converts_to_string,
+        bool $is_unpacked,
+    ): Union {
         if (!$input_type->isString() && ($string_param || ($converts_to_string && $input_type->hasObjectType()))) {
             // the argument check reports a bad argument itself, but the implicit __toString call is signalled
             // whether or not a data-flow graph is built
@@ -2164,18 +2172,115 @@ final class ArgumentAnalyzer
             }
         }
 
-        // a builtin taking an array of strings (vsprintf, str_replace) converts the objects among its values
-        if ($converts_to_string && $in_call_map && !$string_param) {
+        if ($builtin_id === null || $string_param) {
+            return $input_type;
+        }
+
+        if ($converts_to_string) {
             $value_type = CastAnalyzer::getArrayValueType($input_type);
 
             if ($value_type && $value_type->hasObjectType()) {
-                CastAnalyzer::castStringAttempt($statements_analyzer, $context, $value_type, $expr, false, false);
+                $string_type = CastAnalyzer::castStringAttempt(
+                    $statements_analyzer,
+                    $context,
+                    $value_type,
+                    $expr,
+                    false,
+                    false,
+                );
+
+                if (!$is_unpacked) {
+                    $input_type = $input_type->setParentNodes([
+                        ...$input_type->parent_nodes,
+                        ...$string_type->parent_nodes,
+                    ]);
+                }
             }
         }
+
+        $to_string_result = self::TO_STRING_RESULT_BUILTINS[strtolower($builtin_id)] ?? null;
+
+        if ($to_string_result === null || $is_unpacked || !$statements_analyzer->data_flow_graph) {
+            return $input_type;
+        }
+
+        $converted_type = $to_string_result === true
+            ? CastAnalyzer::getArrayValueType($input_type)
+            : ($to_string_result === $argument_offset ? $input_type : null);
+
+        if (!$converted_type || !$converted_type->hasObjectType()) {
+            return $input_type;
+        }
+
+        return $input_type->setParentNodes([
+            ...$input_type->parent_nodes,
+            ...CastAnalyzer::getStringConversionParentNodes($statements_analyzer, $context, $expr, $converted_type),
+        ]);
+    }
+
+    private static function processTaintedness(
+        StatementsAnalyzer $statements_analyzer,
+        string $cased_method_id,
+        ?MethodIdentifier $method_id,
+        int $argument_offset,
+        CodeLocation $arg_location,
+        CodeLocation $function_call_location,
+        ?FunctionLikeStorage $function_storage,
+        FunctionLikeParameter $function_param,
+        Union $input_type,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+        bool $specialize_taint,
+        bool $in_call_map,
+        ?string $argument_name = null,
+        ?int $unpacked_argument_offset = null,
+        bool $converts_to_string = false,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        // an element of an unpacked array whose elements aren't known one by one has no flow of its own from it:
+        // it gets a fetch of any element of the array
+        if ($unpacked_argument_offset !== null
+            && !$input_type->parent_nodes
+            && $statements_analyzer->data_flow_graph
+            && ($unpacked_type = $statements_analyzer->node_data->getType($expr))
+            && $unpacked_type->parent_nodes
+        ) {
+            foreach ($unpacked_type->getAtomicTypes() as $unpacked_atomic) {
+                if ($unpacked_atomic instanceof TArray
+                    || ($unpacked_atomic instanceof TKeyedArray && $unpacked_atomic->fallback_params)
+                ) {
+                    $fetched_key = Type::getArrayKey();
+                    ArrayFetchAnalyzer::taintArrayFetch(
+                        $statements_analyzer,
+                        $expr,
+                        'unpacked #' . ($unpacked_argument_offset + 1),
+                        $input_type,
+                        $fetched_key,
+                        null,
+                        $unpacked_type,
+                    );
+                    break;
+                }
+            }
+        }
+
+        $input_type = self::convertArgumentObjects(
+            $statements_analyzer,
+            $context,
+            $in_call_map ? $cased_method_id : null,
+            $argument_offset,
+            $input_type,
+            $expr,
+            $function_param->type && $function_param->type->isString(),
+            $converts_to_string,
+            $unpacked_argument_offset !== null,
+        );
 
         if (!$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             return;
         }
+
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
         [$added_taints, $removed_taints] = self::getArgumentTaints(
@@ -2419,6 +2524,12 @@ final class ArgumentAnalyzer
             }
         }
 
+        // an object, a closure of a method included, gives the class of what is called, not its name
+        $argument_removed_taints = ($function_param->sinks & TaintKind::INPUT_CALLABLE) !== 0
+            && FunctionCallAnalyzer::isOnlyObjects($input_type)
+                ? $removed_taints | TaintKind::INPUT_CALLABLE
+                : $removed_taints;
+
         foreach ($input_type->parent_nodes as $parent_node) {
             $graph->addNode($method_node);
             $graph->addPath(
@@ -2426,7 +2537,7 @@ final class ArgumentAnalyzer
                 $argument_value_node,
                 'arg',
                 $added_taints,
-                $removed_taints,
+                $argument_removed_taints,
             );
         }
 
@@ -2623,7 +2734,9 @@ final class ArgumentAnalyzer
 
         if ($unpacked_argument_offset !== null && $function_param->is_variadic) {
             $unpacked_type = $statements_analyzer->node_data->getType($expr);
-            $unpacked_array = $unpacked_type && $unpacked_type->isSingle() ? $unpacked_type->getSingleAtomic() : null;
+            $unpacked_array = $unpacked_type && $unpacked_type->isSingleAtomic()
+                ? $unpacked_type->getSingleAtomic()
+                : null;
 
             if (!$unpacked_array instanceof TKeyedArray || $unpacked_array->fallback_params !== null) {
                 $arguments = [[$param_offset, null, true, null]];

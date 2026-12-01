@@ -39,6 +39,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -147,7 +148,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 } elseif ($context->self) {
                     if ($stmt->class->getFirst() === 'static' && isset($context->vars_in_scope['$this'])) {
                         $lhs_type = $context->vars_in_scope['$this'];
-                        $this_atomic = $lhs_type->isSingle() ? $lhs_type->getSingleAtomic() : null;
+                        $this_atomic = $lhs_type->isSingleAtomic() ? $lhs_type->getSingleAtomic() : null;
                         $fq_class_name = $this_atomic instanceof TNamedObject ? $this_atomic->value : $context->self;
                     } else {
                         $fq_class_name = $context->self;
@@ -163,6 +164,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
 
                 if ($context->isPhantomClass($fq_class_name)) {
+                    self::analyzeMethodName($statements_analyzer, $stmt, $context);
+
                     return true;
                 }
             } else {
@@ -184,6 +187,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
 
                 if ($context->isPhantomClass($fq_class_name)) {
+                    self::analyzeMethodName($statements_analyzer, $stmt, $context);
+
                     ArgumentsAnalyzer::analyze(
                         $statements_analyzer,
                         $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
@@ -238,6 +243,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
 
                 if (!$does_class_exist) {
+                    self::analyzeMethodName($statements_analyzer, $stmt, $context);
+
                     // PHP resolves the class first: the arguments of a call of a class that is missing are never
                     // evaluated, but where the classes aren't checked the call may well run
                     if (!$context->check_classes) {
@@ -321,6 +328,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
             );
         }
 
+        self::analyzeMethodName($statements_analyzer, $stmt, $context);
+
         if (!$lhs_type) {
             if (ArgumentsAnalyzer::analyze(
                 $statements_analyzer,
@@ -345,45 +354,18 @@ final class StaticCallAnalyzer extends CallAnalyzer
             ? NullsafeChainState::of($stmt->class)
             : NullsafeChainState::None;
 
-        $lhs_type_parts = $lhs_type->getAtomicTypes();
-
-        // a call to one of several classes asserts only what each of them asserts
-        $targets_if_true_assertions = [];
-        $targets_if_false_assertions = [];
-
-        foreach ($lhs_type_parts as $lhs_type_part) {
-            AtomicStaticCallAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $lhs_type_part,
-                $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit(),
-                $moved_call,
-                $has_mock,
-                $has_existing_method,
-                $args_analyzed,
-                $template_result,
-            );
-
-            if (count($lhs_type_parts) > 1) {
-                $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt) ?? [];
-                $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt) ?? [];
-
-                $statements_analyzer->node_data->setIfTrueAssertions($stmt, []);
-                $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
-            }
-        }
-
-        if ($targets_if_true_assertions && $targets_if_false_assertions) {
-            $statements_analyzer->node_data->setIfTrueAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_true_assertions),
-            );
-            $statements_analyzer->node_data->setIfFalseAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_false_assertions),
-            );
-        }
+        self::analyzeAtomicCalls(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $lhs_type->getAtomicTypes(),
+            $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit(),
+            $moved_call,
+            $has_mock,
+            $has_existing_method,
+            $args_analyzed,
+            $template_result,
+        );
 
         if ($class_state !== NullsafeChainState::None) {
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -425,6 +407,84 @@ final class StaticCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * Analyses the call on each class it can be made on, with each method its name can be
+     *
+     * @param array<Atomic> $lhs_type_parts
+     */
+    private static function analyzeAtomicCalls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+        array $lhs_type_parts,
+        bool $ignore_nullable_issues,
+        bool &$moved_call,
+        bool &$has_mock,
+        bool &$has_existing_method,
+        bool &$args_analyzed,
+        ?TemplateResult $template_result,
+    ): void {
+        // `A::$name()` with `$name` one of known strings calls each of those methods
+        $name = $stmt->name;
+        $method_names = self::getLiteralMethodNames($statements_analyzer, $stmt) ?? [$name];
+
+        // a call to one of several methods asserts only what each method it can run asserts
+        $targets_if_true_assertions = [];
+        $targets_if_false_assertions = [];
+
+        foreach ($lhs_type_parts as $lhs_type_part) {
+            foreach ($method_names as $method_name) {
+                $stmt->name = $method_name;
+                $had_existing_method = $has_existing_method;
+                $has_existing_method = false;
+
+                try {
+                    AtomicStaticCallAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $ignore_nullable_issues,
+                        $moved_call,
+                        $has_mock,
+                        $has_existing_method,
+                        $args_analyzed,
+                        $template_result,
+                    );
+                } finally {
+                    $stmt->name = $name;
+                }
+
+                $found_method = $has_existing_method;
+                $has_existing_method = $had_existing_method || $found_method;
+
+                if (count($lhs_type_parts) * count($method_names) > 1) {
+                    // a class without the method never returns
+                    if ($found_method) {
+                        $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
+                            ?? [];
+                        $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
+                            ?? [];
+                    }
+
+                    $statements_analyzer->node_data->setIfTrueAssertions($stmt, []);
+                    $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
+                }
+            }
+        }
+
+        if ($targets_if_true_assertions && $targets_if_false_assertions) {
+            $statements_analyzer->node_data->setIfTrueAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_true_assertions),
+            );
+            $statements_analyzer->node_data->setIfFalseAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_false_assertions),
+            );
+        }
+    }
+
+    /**
      * `parent::$property::get()` and `parent::$property::set($value)`, in a hook of that property, run the hook
      * of the parent class, or read and write the property where it has none.
      */
@@ -444,7 +504,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         foreach ($construct_class_storage->properties as $property_name => $property_storage) {
             if ($property_storage->is_promoted
                 && isset($context->vars_in_scope['$this->' . $property_name])
-                && self::isPropertyOf($self_storage, $property_name, $construct_fq_class_name)
+                && self::isPropertyOf($self_storage, $property_name, $construct_class_storage)
             ) {
                 $context_type = $context->vars_in_scope['$this->' . $property_name];
                 $context->vars_in_scope['$this->' . $property_name] = $context_type->setProperties(
@@ -465,7 +525,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
                 if (!$property_storage->is_static
                     && (!$context_type || !$context_type->initialized)
-                    && self::isPropertyOf($self_storage, $property_name, $stubbed_class_storage->name)
+                    && self::isPropertyOf($self_storage, $property_name, $stubbed_class_storage)
                 ) {
                     $context->vars_in_scope['$this->' . $property_name]
                         = ($property_storage->type ?? Type::getMixed())->setProperties([
@@ -484,16 +544,50 @@ final class StaticCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Whether `$this->$property_name` of the class is the property $fq_class_name declares, not one of the class
-     * that shadows it (a private property of an ancestor isn't inherited)
+     * Whether `$this->$property_name` of the class is the property $ancestor_storage declares: a redeclaration of a
+     * public or protected property is that same property, but one shadowing a private property is another
      *
      * @psalm-mutation-free
      */
-    private static function isPropertyOf(ClassLikeStorage $storage, string $property_name, string $fq_class_name): bool
-    {
+    private static function isPropertyOf(
+        ClassLikeStorage $storage,
+        string $property_name,
+        ClassLikeStorage $ancestor_storage,
+    ): bool {
         $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
 
-        return $declaring_class !== null && strtolower($declaring_class) === strtolower($fq_class_name);
+        if ($declaring_class === null) {
+            return false;
+        }
+
+        return strtolower($declaring_class) === strtolower($ancestor_storage->name)
+            || $ancestor_storage->properties[$property_name]->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+    }
+
+    /**
+     * A dynamic method name is analysed whatever the class is: a string, mixed or phantom class included.
+     */
+    private static function analyzeMethodName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+    ): void {
+        if (!$stmt->name instanceof PhpParser\Node\Expr) {
+            return;
+        }
+
+        $was_inside_general_use = $context->inside_general_use;
+        $context->inside_general_use = true;
+        // the name is read even in isset mode
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context);
+
+        $context->inside_general_use = $was_inside_general_use;
+        $context->inside_isset = $was_inside_isset;
+
+        self::addMethodNameSink($statements_analyzer, $stmt, $stmt->name, $context);
     }
 
     private static function analyzeParentPropertyHookCall(
