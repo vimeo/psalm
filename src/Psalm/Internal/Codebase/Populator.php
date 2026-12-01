@@ -139,17 +139,27 @@ final class Populator
         Perf\Collector::step('populate.dependents');
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
-            // `+=` on the typed property would copy the whole array on every merge
-            $dependents = $class_storage->dependent_classlikes;
+            $dependents = [];
+            $pending = array_keys($class_storage->dependent_classlikes);
 
-            foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
+            while (($dependent_classlike_lc = array_pop($pending)) !== null) {
+                if (isset($dependents[$dependent_classlike_lc])) {
+                    continue;
+                }
+
+                $dependents[$dependent_classlike_lc] = true;
+
                 try {
                     $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
                 } catch (InvalidArgumentException) {
                     continue;
                 }
 
-                $dependents += $dependee_storage->dependent_classlikes;
+                foreach ($dependee_storage->dependent_classlikes as $indirect_dependent_classlike_lc => $_) {
+                    if (!isset($dependents[$indirect_dependent_classlike_lc])) {
+                        $pending[] = $indirect_dependent_classlike_lc;
+                    }
+                }
             }
 
             $class_storage->dependent_classlikes = $dependents;

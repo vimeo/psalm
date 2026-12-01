@@ -14380,6 +14380,33 @@ final class TaintTest extends TestCase
                     echo $model->getTitle();',
                 'error_message' => 'TaintedHtml',
             ],
+            'propertySetByNameThroughAParentClassIsThePropertyOfADistantSubclass' => [
+                'code' => '<?php
+                    abstract class Model {
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    abstract class A extends Model {}
+
+                    abstract class B extends A {}
+
+                    abstract class C extends B {}
+
+                    /** @property string $title */
+                    abstract class D extends C {}
+
+                    function save(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(D $model): void {
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'propertyBagElementUnderANestedIntKey' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
