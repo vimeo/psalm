@@ -482,6 +482,47 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
     }
 
+    public function testAClassThatIsDeletedIsUndefinedInTheLanguageServer(): void
+    {
+        if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Needs posix');
+        }
+
+        $this->initPsalm();
+        $user = self::$tmpDir . '/src/User.php';
+        file_put_contents($user, "<?php\nnamespace Acme\\SampleProject;\nfinal class User {}\n");
+        $file = self::$tmpDir . '/src/UsesUser.php';
+        $code = "<?php\nnamespace Acme\\SampleProject;\nfunction same(User \$user): User { return \$user; }\n";
+        file_put_contents($file, $code);
+        [$language_server, $pipes] = $this->startLanguageServer($file, $code);
+
+        try {
+            $this->startServer();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesUser.php']]);
+            $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+            unlink($user);
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesUser.php']]);
+            $this->assertStringContainsString('UndefinedClass - src/UsesUser.php:3:15', $output);
+            $this->assertSame(0, $this->countWorkers());
+
+            // for the editor too
+            $this->readDiagnostics($pipes[1], 1);
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didSave', 'params' => [
+                'textDocument' => ['uri' => 'file://' . (string) realpath($file)],
+                'text' => $code,
+            ]]);
+            $this->assertStringContainsString('UndefinedClass', $this->readDiagnostics($pipes[1]));
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
     public function testAClientThatDoesNotReadDoesNotBlockTheLanguageServer(): void
     {
         if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
@@ -580,13 +621,13 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
      *
      * @param resource $output
      */
-    private function readDiagnostics(mixed $output): string
+    private function readDiagnostics(mixed $output, int $seconds = 60): string
     {
         $messages = '';
         $this->waitFor(static function () use ($output, &$messages): bool {
             $messages .= (string) fread($output, 65_536);
             return str_contains($messages, '"diagnostics":');
-        }, 60);
+        }, $seconds);
 
         return substr($messages, (int) strrpos($messages, 'publishDiagnostics'));
     }
