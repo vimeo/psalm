@@ -29,7 +29,7 @@ ln -s ../../vendor/vimeo/psalm/skills/psalm .claude/skills/psalm      # Claude C
 ```
 
 Claude Code loads `.claude/skills/psalm` as a plugin if you start it in the root of the project: it asks you to approve
-the MCP server, and also starts the language server. Other agents get the skill alone, so
+the MCP server, `vendor/bin/psalm-mcp`, and also starts the language server. Other agents get the skill alone, so
 [add the MCP server](#other-agents) to them.
 
 ## Claude Code
@@ -39,9 +39,9 @@ the MCP server, and also starts the language server. Other agents get the skill 
 /plugin install psalm@psalm
 ```
 
-The plugin adds the MCP tools, the skill, and the language server, which shows Claude Psalm's errors after each edit.
-[psalm/agent-plugins](https://github.com/psalm/agent-plugins) gets each Psalm release, and
-`/plugin marketplace update psalm` fetches the latest. Claude Code then ignores the plugin in `.claude/skills`.
+The plugin adds the MCP tools, the skill of the installed Psalm, and the language server, which shows Claude Psalm's
+errors after each edit. Claude Code then ignores the plugin in `.claude/skills`. The plugin also finds a Psalm in
+`vendor-bin`, `tools` or a subdirectory of the repository, the PHAR, and a global Psalm.
 
 To offer the plugin to everyone who opens the project, add this to `.claude/settings.json`:
 
@@ -56,8 +56,8 @@ To offer the plugin to everyone who opens the project, add this to `.claude/sett
 }
 ```
 
-The plugins run Psalm with `php`, in the project of the directory the agent starts in. Two environment variables change
-that:
+The plugins of [psalm/agent-plugins](https://github.com/psalm/agent-plugins) run Psalm with `php`, in the project of
+the directory the agent starts in. Two environment variables change that:
 
 ```bash
 PSALM_PHP=/usr/bin/php8.4              # the PHP binary that runs Psalm
@@ -70,17 +70,8 @@ PSALM_PROJECT_DIR=/repo/backend        # the project, if several directories hav
 opencode plugin add github:psalm/agent-plugins
 ```
 
-Or load the plugin of the installed Psalm, in `opencode.json`:
-
-```json
-{
-  "plugins": ["./vendor/vimeo/psalm/skills/psalm/opencode"]
-}
-```
-
-The plugin adds the MCP tools and the skill. OpenCode 1 takes the same path under `"plugin"`. It also starts the
-language server if `opencode.json` has an `"lsp"` section. OpenCode 1 doesn't load skills from plugins, so
-[install the skill](#the-skill-of-the-installed-psalm) there.
+The plugin adds the MCP tools and the skill. In OpenCode 1, it also starts the language server if `opencode.json` has an
+`"lsp"` section, and doesn't add the skill, so [install it](#the-skill-of-the-installed-psalm).
 
 ## Gemini CLI
 

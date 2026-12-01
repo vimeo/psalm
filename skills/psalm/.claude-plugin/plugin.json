@@ -13,13 +13,13 @@
   "mcpServers": {
     "psalm": {
       "command": "php",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/server.php", "mcp", "${CLAUDE_PROJECT_DIR}"]
+      "args": ["${CLAUDE_PROJECT_DIR}/vendor/bin/psalm-mcp", "--root=${CLAUDE_PROJECT_DIR}"]
     }
   },
   "lspServers": {
     "psalm": {
       "command": "php",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/server.php", "lsp", "${CLAUDE_PROJECT_DIR}"],
+      "args": ["${CLAUDE_PROJECT_DIR}/vendor/bin/psalm-language-server", "--root=${CLAUDE_PROJECT_DIR}"],
       "extensionToLanguage": {
         ".php": "php"
       },
