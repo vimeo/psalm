@@ -1432,7 +1432,7 @@ final class TypeParser
             throw new TypeParseTreeException('Cannot create generic object with reserved word');
         }
 
-        if (str_contains($generic_type_value, '-') && !str_starts_with($generic_type_value, 'OCI-')) {
+        if (TypeTokenizer::hasInvalidHyphen($generic_type_value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
         }
 
@@ -1559,7 +1559,7 @@ final class TypeParser
             );
         }
 
-        if (str_contains($generic_type_value, '-') && !str_starts_with($generic_type_value, 'OCI-')) {
+        if (TypeTokenizer::hasInvalidHyphen($generic_type_value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
         }
 
