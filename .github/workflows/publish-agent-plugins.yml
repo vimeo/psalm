@@ -18,8 +18,10 @@ concurrency:
 jobs:
   repository:
     # off until the repository variable PUBLISH_AGENT_PLUGINS is true, which needs the psalm/agent-plugins repository and
-    # the private part of a deploy key that can write to it in the secret AGENT_PLUGINS_DEPLOY_KEY
-    if: github.repository == 'vimeo/psalm' && vars.PUBLISH_AGENT_PLUGINS == 'true'
+    # the private part of a deploy key that can write to it in the secret AGENT_PLUGINS_DEPLOY_KEY of the environment
+    # agent-plugins, which only tags can be deployed to, so that a branch that changes this file can't read the key
+    if: github.repository == 'vimeo/psalm' && github.ref_type == 'tag' && vars.PUBLISH_AGENT_PLUGINS == 'true'
+    environment: agent-plugins
     runs-on: ubuntu-latest
     steps:
       - name: Set up PHP
@@ -44,7 +46,7 @@ jobs:
   npm:
     # off until the repository variable PUBLISH_OPENCODE_NPM is true, which needs the opencode-psalm package on npmjs.com
     # with this workflow as its trusted publisher
-    if: github.repository == 'vimeo/psalm' && vars.PUBLISH_OPENCODE_NPM == 'true'
+    if: github.repository == 'vimeo/psalm' && github.ref_type == 'tag' && vars.PUBLISH_OPENCODE_NPM == 'true'
     permissions:
       contents: read
       id-token: write # for npm trusted publishing
