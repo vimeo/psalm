@@ -2551,6 +2551,24 @@ final class TaintTest extends TestCase
                 shell_exec((string) $files["a"]["name"]); // TaintedShell',
             'terminal' => '<?php
                 shell_exec((string) readline("> ")); // TaintedShell',
+            'closuresOfMethods' => '<?php
+                /** @psalm-taint-specialize */
+                final class Holder {
+                    public function __construct(private string $value) {}
+                    public function get(): string { return $this->value; }
+                    public function __invoke(): string { return $this->value; }
+                }
+                $get = Closure::fromCallable([new Holder((string) $_GET["a"]), "get"]); // TaintedCallable
+                shell_exec($get()); // TaintedShell
+                $invoke = Closure::fromCallable(new Holder((string) $_GET["a"])); // TaintedCallable
+                shell_exec($invoke()); // TaintedShell
+                $safe = Closure::fromCallable([new Holder("a"), "get"]);
+                shell_exec($safe());',
+            'closuresOfSinks' => '<?php
+                /** @return list<string> */
+                function strings(): array { return $_GET["a"]; }
+                $copy = copy(...);
+                $copy(...strings()); // TaintedFile, TaintedFile, TaintedSSRF',
             'filterInput' => '<?php
                 shell_exec((string) filter_input(INPUT_GET, "a")); // TaintedShell
                 shell_exec((string) filter_input(INPUT_POST, "a", FILTER_DEFAULT)); // TaintedShell

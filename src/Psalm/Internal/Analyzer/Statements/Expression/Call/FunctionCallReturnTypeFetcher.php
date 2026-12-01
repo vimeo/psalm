@@ -717,7 +717,7 @@ final class FunctionCallReturnTypeFetcher
             foreach (self::callableArgIndices($params, $stmt->getArgs(), $i) as $arg_index) {
                 $arg = $stmt->getArgs()[$arg_index]->value;
                 $sink_node = DataFlowNode::getForAssignment(
-                    'call to ' . $callable_id . '#' . ($arg_index + 1),
+                    'call to ' . $callable_id . '#' . ($i + 1),
                     new CodeLocation($statements_analyzer->getSource(), $arg),
                 )->setTaints($param->sinks);
                 $graph->addSink($sink_node);
