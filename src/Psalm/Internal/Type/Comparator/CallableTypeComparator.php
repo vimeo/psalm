@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -36,6 +37,8 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_flip;
+use function array_intersect_key;
 use function array_slice;
 use function assert;
 use function count;
@@ -43,6 +46,7 @@ use function end;
 use function in_array;
 use function is_numeric;
 use function ltrim;
+use function range;
 use function str_contains;
 use function str_starts_with;
 use function strpos;
@@ -55,6 +59,12 @@ use function substr;
  */
 final class CallableTypeComparator
 {
+    /**
+     * Above this many groups of optional parameters that a named call may leave out, a generic callable is not
+     * compared call by call and fits no generic callable expected
+     */
+    private const MAX_ARGUMENT_GROUPS = 8;
+
     /**
      * @param  TCallable|TClosure   $container_type_part
      */
@@ -82,6 +92,15 @@ final class CallableTypeComparator
             return true;
         }
         assert($input_type_part instanceof TClosure || $input_type_part instanceof TCallable);
+
+        if ($input_type_part->templates !== null || $container_type_part->templates !== null) {
+            return self::isGenericCallableContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $atomic_comparison_result,
+            );
+        }
 
         // a callable needing fewer capabilities fits where more are allowed, never the reverse
         if (!UnionTypeComparator::isContainedBy(
@@ -215,6 +234,180 @@ final class CallableTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether a callable fits where another is expected, when either declares templates: it has to fit each call
+     * the expected callable allows, with each number of arguments from the required ones to all. The templates of the
+     * expected callable are rigid, as the callable given must work for any type they allow; if the callable given is
+     * generic, those the arguments of the call don't choose stand for their defaults or bounds. The templates of the
+     * callable given are inferred from what the expected one passes it, as in a call.
+     */
+    private static function isGenericCallableContainedBy(
+        Codebase $codebase,
+        TClosure|TCallable $input_type_part,
+        TClosure|TCallable $container_type_part,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $required_count = 0;
+
+        foreach ($container_type_part->params ?? [] as $offset => $container_param) {
+            $input_param = $input_type_part->params[$offset] ?? null;
+
+            // a call may leave out an optional or variadic parameter, which the callable given must allow
+            if (($container_param->is_optional || $container_param->is_variadic)
+                && $input_param !== null
+                && !$input_param->is_optional
+                && !$input_param->is_variadic
+            ) {
+                return false;
+            }
+
+            if ($offset === $required_count && !$container_param->is_optional && !$container_param->is_variadic) {
+                $required_count++;
+            }
+        }
+
+        // a callable given without templates is compared once: all templates of the expected one are rigid for it
+        if ($input_type_part->templates === null) {
+            return self::isContainedBy(
+                $codebase,
+                $input_type_part,
+                CallableTemplates::rigid($codebase, $container_type_part, $input_type_part),
+                $atomic_comparison_result,
+            );
+        }
+
+        // one differing at most in the names of its templates fits whatever the call
+        if ($container_type_part->templates !== null
+            && CallableTemplates::getAlphaKey($codebase, new Union([$input_type_part]))
+                === CallableTemplates::getAlphaKey($codebase, new Union([$container_type_part]))
+        ) {
+            return true;
+        }
+
+        $calls = self::getCallOffsets($codebase, $input_type_part, $container_type_part, $required_count);
+
+        // too many calls that may infer the templates differently to check each
+        if ($calls === null) {
+            return false;
+        }
+
+        // each set of arguments may infer the templates differently
+        foreach ($calls as $offsets) {
+            $expected = CallableTemplates::rigid($codebase, $container_type_part, $input_type_part, $offsets);
+            $given = CallableTemplates::instantiateFor(
+                $codebase,
+                $input_type_part,
+                array_intersect_key($expected->params ?? [], array_flip($offsets)),
+            );
+
+            if (!self::isContainedBy($codebase, $given, $expected, $atomic_comparison_result)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The offsets of the parameters of the expected callable that a call passes, for each call that may infer the
+     * templates differently: the required parameters and a prefix of the optional ones, or, where a named argument
+     * can leave out any optional parameter, the subsets of those whose type uses a template of either callable.
+     * Passing some of the parameters of the same expected and given types infers what passing all of them does,
+     * so a subset takes such a group whole. Null if there are more than MAX_ARGUMENT_GROUPS groups. The callable
+     * given is generic.
+     *
+     * @return list<list<int>>|null
+     */
+    private static function getCallOffsets(
+        Codebase $codebase,
+        TClosure|TCallable $input_type_part,
+        TClosure|TCallable $container_type_part,
+        int $required_count,
+    ): ?array {
+        $param_total = count($container_type_part->params ?? []);
+        $named = false;
+
+        for ($offset = $required_count; $offset < $param_total; $offset++) {
+            $named = $named || ($container_type_part->params[$offset]->name ?? '') !== '';
+        }
+
+        $calls = [$required_count === 0 ? [] : range(0, $required_count - 1)];
+
+        if (!$named) {
+            for ($offset = $required_count; $offset < $param_total; $offset++) {
+                $calls[] = range(0, $offset);
+            }
+
+            return $calls;
+        }
+
+        $expected_params = CallableTemplates::rigid($codebase, $container_type_part, $input_type_part)->params ?? [];
+        $given_params = CallableTemplates::open($codebase, $input_type_part, CallableTemplates::OPEN_OWNER)[0]->params
+            ?? [];
+
+        $passed = $calls[0];
+        $groups_by_types = [];
+
+        for ($offset = $required_count; $offset < $param_total; $offset++) {
+            $expected_param = $expected_params[$offset] ?? null;
+            $given_param = CallableTemplates::getParamAt($given_params, $offset);
+
+            if (self::usesTemplateOf($expected_param, CallableTemplates::RIGID_OWNER)
+                || self::usesTemplateOf($given_param, CallableTemplates::OPEN_OWNER)
+            ) {
+                $expected_key = $expected_param?->type
+                    ? CallableTemplates::getAlphaKey($codebase, $expected_param->type)
+                    : '';
+                $given_key = $given_param?->type ? CallableTemplates::getAlphaKey($codebase, $given_param->type) : '';
+                $groups_by_types[$expected_key][$given_key][] = $offset;
+            } else {
+                $passed[] = $offset;
+            }
+        }
+
+        $groups = [];
+
+        foreach ($groups_by_types as $groups_by_given_type) {
+            foreach ($groups_by_given_type as $group) {
+                $groups[] = $group;
+            }
+        }
+
+        if (count($groups) > self::MAX_ARGUMENT_GROUPS) {
+            return null;
+        }
+
+        $calls = [];
+
+        for ($mask = 0; $mask < 1 << count($groups); $mask++) {
+            $offsets = $passed;
+
+            foreach ($groups as $i => $group) {
+                if ($mask & 1 << $i) {
+                    $offsets = [...$offsets, ...$group];
+                }
+            }
+
+            $calls[] = $offsets;
+        }
+
+        return $calls;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function usesTemplateOf(?FunctionLikeParameter $param, string $owner): bool
+    {
+        foreach ($param?->type?->getTemplateTypes() ?? [] as $template) {
+            if ($template->defining_class === $owner) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
