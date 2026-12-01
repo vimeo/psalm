@@ -31,6 +31,7 @@ use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\GenericTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -1088,6 +1089,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         // therefore invariance is not a problem, if the parent type contains the child type
                     } elseif ($property_storage->location
                         && !$property_type->equals($guide_property_type, false)
+                        // callables differing only in the names of their templates are the same
+                        && !CallableTemplates::areAlphaEquivalent($codebase, $property_type, $guide_property_type)
                         && $guide_class_storage->user_defined
                     ) {
                         IssueBuffer::maybeAdd(

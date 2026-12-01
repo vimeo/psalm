@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -48,6 +49,7 @@ use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
@@ -83,7 +85,46 @@ final class AtomicTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
+        // a rigid template of a callable type stands for any type its bound allows: it is contained by what contains
+        // its whole bound or a type it is intersected with, and contains only itself (see ObjectComparator) and what
+        // any type contains
+        if ($input_type_part instanceof TTemplateParam
+            && $input_type_part->defining_class === CallableTemplates::RIGID_OWNER
+            && !$container_type_part instanceof TTemplateParam
+        ) {
+            foreach ($input_type_part->extra_types as $extra_type) {
+                if (self::isContainedBy($codebase, $extra_type, $container_type_part)) {
+                    return true;
+                }
+            }
 
+            return UnionTypeComparator::isContainedBy(
+                $codebase,
+                $input_type_part->as,
+                new Union([$container_type_part]),
+            );
+        }
+
+        if ((($container_type_part instanceof TTemplateParam
+                    && !$input_type_part instanceof TTemplateParam)
+                || ($container_type_part instanceof TTemplateParamClass
+                    && !$input_type_part instanceof TTemplateParamClass))
+            && $container_type_part->defining_class === CallableTemplates::RIGID_OWNER
+            && !$input_type_part instanceof TMixed
+            && !$input_type_part instanceof TNever
+        ) {
+            return false;
+        }
+
+        // a rigid template is itself only: the class-string of another template of the same bound is another type
+        if ($container_type_part instanceof TTemplateParamClass
+            && $input_type_part instanceof TTemplateParamClass
+            && ($container_type_part->defining_class === CallableTemplates::RIGID_OWNER
+                || $input_type_part->defining_class === CallableTemplates::RIGID_OWNER)
+        ) {
+            return $container_type_part->param_name === $input_type_part->param_name
+                && $container_type_part->defining_class === $input_type_part->defining_class;
+        }
 
         if (($container_type_part instanceof TTemplateParam
                 || ($container_type_part instanceof TNamedObject

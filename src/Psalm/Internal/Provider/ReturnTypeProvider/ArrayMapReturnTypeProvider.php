@@ -25,6 +25,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\IssueBuffer;
@@ -230,6 +231,10 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $closure_atomic_type = reset($closure_types);
                 assert($closure_atomic_type !== false);
 
+                $closure_atomic_type = CallableTemplates::atBounds(
+                    $statements_source->getCodebase(),
+                    $closure_atomic_type,
+                );
                 $closure_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
 
                 if ($closure_return_type->isVoid()) {
