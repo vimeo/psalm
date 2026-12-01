@@ -88,7 +88,9 @@ final class AtomicTypeComparator
                 || ($container_type_part instanceof TNamedObject
                     && $container_type_part->extra_types))
             && ($input_type_part instanceof TTemplateParam
-                || ($input_type_part instanceof TNamedObject
+                || (($input_type_part instanceof TNamedObject
+                        || $input_type_part instanceof TObjectWithProperties
+                        || $input_type_part instanceof TIterable)
                     && $input_type_part->extra_types))
         ) {
             return ObjectComparator::isShallowlyContainedBy(
@@ -522,6 +524,7 @@ final class AtomicTypeComparator
         if ($input_type_part instanceof TObjectWithProperties
             && $input_type_part->extra_types
             && $container_type_part instanceof TNamedObject
+            && !$container_type_part->extra_types
         ) {
             foreach ($input_type_part->extra_types as $extra_type) {
                 if ($extra_type instanceof TNamedObject
@@ -549,11 +552,15 @@ final class AtomicTypeComparator
         if (($input_type_part instanceof TNamedObject
                 || ($input_type_part instanceof TTemplateParam
                     && $input_type_part->as->hasObjectType())
-                || $input_type_part instanceof TIterable)
+                || $input_type_part instanceof TIterable
+                || ($input_type_part instanceof TObjectWithProperties
+                    && $input_type_part->extra_types))
             && ($container_type_part instanceof TNamedObject
                 || ($container_type_part instanceof TTemplateParam
                     && $container_type_part->isObjectType())
                 || $container_type_part instanceof TIterable)
+            && !($input_type_part instanceof TObjectWithProperties
+                && $container_type_part instanceof TEnumCase)
             && ObjectComparator::isShallowlyContainedBy(
                 $codebase,
                 $input_type_part,
@@ -1572,7 +1579,7 @@ final class AtomicTypeComparator
     /**
      * Each generic part of the container, an intersection or not, holds the type params of a part of the input
      *
-     * @param TNamedObject|TTemplateParam|TIterable $input_type_part
+     * @param TNamedObject|TTemplateParam|TIterable|TObjectWithProperties $input_type_part
      * @param TNamedObject|TTemplateParam|TIterable $container_type_part
      */
     private static function areTypeParamsContainedBy(
@@ -1590,7 +1597,7 @@ final class AtomicTypeComparator
                 return true;
             }
 
-            if (!$input_type_part->extra_types) {
+            if (!$input_type_part->extra_types && !$input_type_part instanceof TObjectWithProperties) {
                 return GenericTypeComparator::isContainedBy(
                     $codebase,
                     $input_type_part,
@@ -1614,6 +1621,29 @@ final class AtomicTypeComparator
         $failed_result = null;
 
         foreach ($container_type_parts as $container_part) {
+            if ($container_part instanceof TObjectWithProperties) {
+                $part_failed_result = self::checkObjectPropertiesContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    $input_type_parts,
+                    $container_part,
+                    $allow_interface_equality,
+                    $atomic_comparison_result,
+                );
+
+                if ($part_failed_result === null) {
+                    continue;
+                }
+
+                if ($failed_result) {
+                    $failed_result->mergeFailedPart($part_failed_result);
+                } else {
+                    $failed_result = $part_failed_result;
+                }
+
+                continue;
+            }
+
             if (!$container_part instanceof TGenericObject && !$container_part instanceof TIterable) {
                 continue;
             }
@@ -1708,6 +1738,95 @@ final class AtomicTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Checks whether the input intersection contains the properties of an intersected object shape,
+     * returning null when contained or the comparison failure otherwise.
+     *
+     * @param TNamedObject|TTemplateParam|TIterable|TObjectWithProperties $input_type_part
+     * @param non-empty-list<Atomic> $input_type_parts
+     */
+    private static function checkObjectPropertiesContainedBy(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        array $input_type_parts,
+        TObjectWithProperties $container_part,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): ?TypeComparisonResult {
+        $part_comparison_result = new TypeComparisonResult();
+
+        foreach ($input_type_parts as $input_part) {
+            if ($input_part instanceof TTemplateParam
+                && UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_part->as,
+                    new Union([$container_part]),
+                    false,
+                    false,
+                    $part_comparison_result,
+                    $allow_interface_equality,
+                )
+            ) {
+                $atomic_comparison_result?->addTypeVariableBounds($part_comparison_result);
+
+                return null;
+            }
+        }
+
+        $object_input = null;
+
+        if ($input_type_part instanceof TNamedObject || $input_type_part instanceof TObjectWithProperties) {
+            $object_input = $input_type_part;
+        } else {
+            $object_parts = [];
+
+            foreach ($input_type_parts as $input_part) {
+                if ($input_part instanceof TNamedObject || $input_part instanceof TObjectWithProperties) {
+                    $object_parts[] = $input_part;
+                }
+            }
+
+            if ($object_parts !== []) {
+                $first_object = array_shift($object_parts);
+                $extra_objects = [];
+
+                foreach ($object_parts as $object_part) {
+                    $extra_objects[$object_part->getKey()] = $object_part;
+                }
+
+                $object_input = $first_object->setIntersectionTypes($extra_objects);
+            }
+        }
+
+        if ($object_input === null) {
+            return $part_comparison_result;
+        }
+
+        if ($object_input instanceof TNamedObject
+            && $object_input->value === 'stdClass'
+            && !array_any(
+                $object_input->extra_types,
+                static fn(Atomic $extra): bool => $extra instanceof TObjectWithProperties,
+            )
+        ) {
+            return null;
+        }
+
+        if (KeyedArrayComparator::isContainedByObjectWithProperties(
+            $codebase,
+            $object_input,
+            $container_part,
+            $allow_interface_equality,
+            $part_comparison_result,
+        )) {
+            $atomic_comparison_result?->addTypeVariableBounds($part_comparison_result);
+
+            return null;
+        }
+
+        return $part_comparison_result;
     }
 
     /**

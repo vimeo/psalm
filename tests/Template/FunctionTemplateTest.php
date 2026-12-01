@@ -4679,8 +4679,8 @@ final class FunctionTemplateTest extends TestCase
                     $a = pair(ba());
                     $b = markedPair(mba());',
                 'assertions' => [
-                    '$a===' => 'array{int, string}',
-                    '$b===' => 'array{float, bool}',
+                    '$a===' => 'list{int, string}',
+                    '$b===' => 'list{float, bool}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -4712,12 +4712,12 @@ final class FunctionTemplateTest extends TestCase
                     }
 
                     /**
-                     * @template T
+                     * @template T of object
                      * @template TV
                      * @param T&Box<TV> $x
-                     * @return array{T, TV}
+                     * @return list{T, TV}
                      */
-                    function withBox($x): array {
+                    function withBox(object $x): array {
                         return [$x, $x->get()];
                     }
 
@@ -4746,7 +4746,7 @@ final class FunctionTemplateTest extends TestCase
                     $b = getProp(mo());
                     $c = withBox(mb())[1];',
                 'assertions' => [
-                    '$a===' => 'array{string, int}',
+                    '$a===' => 'list{string, int}',
                     '$b===' => 'bool',
                     '$c===' => 'int',
                 ],
@@ -4755,7 +4755,7 @@ final class FunctionTemplateTest extends TestCase
             ],
             'nestedUnionAndBoundedIntersectionsInferTemplate' => [
                 'code' => '<?php
-                    /** @template T */
+                    /** @template-covariant T */
                     interface Box {
                         /** @return T */
                         public function get(): mixed;
@@ -6293,6 +6293,29 @@ final class FunctionTemplateTest extends TestCase
                     }
 
                     unwrapInt(stringBox());',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nonFirstObjectShapeIntersectionPropertyMismatch' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /**
+                     * @template TV of int
+                     * @param Marker&object{value: TV} $x
+                     * @return TV
+                     */
+                    function getIntProp(object $x): int {
+                        return $x->value;
+                    }
+
+                    /** @return Marker&object{value: string} */
+                    function stringPropObj(): object {
+                        throw new RuntimeException();
+                    }
+
+                    getIntProp(stringPropObj());',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',

@@ -780,6 +780,7 @@ final class TemplateStandinTypeReplacer
 
     /**
      * @psalm-assert-if-true TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $atomic
+     * @psalm-pure
      */
     private static function isIntersectionMember(Atomic $atomic): bool
     {
