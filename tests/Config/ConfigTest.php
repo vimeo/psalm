@@ -2711,7 +2711,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * @return array<string, array{0: string, 1: list<string>, 2: list<string>, 3?: string}>
+     * @return array<string, array{string, list<string>, list<string>}>
      * @psalm-pure
      */
     public static function providerStubsOfTheExtensionsTheCodeUses(): array
@@ -2730,19 +2730,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'constant of a define()' => ['echo PGSQL_CONNECT_FORCE_NEW;', ['pgsql'], []],
             'class a builtin function returns' => ['$db = mysqli_connect("localhost");', ['mysqli'], []],
             'parent class' => ['final class Db extends PDO {}', ['pdo'], []],
-            'parameter of a builtin' => ['echo count([]);', [], ['simplexml'], '7.4'],
-            'class also given to a builtin' => [
-                'function f(SimpleXMLElement $x): void { echo count($x); }',
-                ['simplexml'],
-                [],
-                '7.4',
-            ],
-            'class given to a builtin first' => [
-                'echo count([]); function f(SimpleXMLElement $x): void {}',
-                ['simplexml'],
-                [],
-                '7.4',
-            ],
             'extension in a string' => ['$driver = "redis";', [], ['redis']],
             'class in a string' => ['$class = "Redis"; new $class();', ['redis'], ['mongodb']],
             'qualified class in a string' => ['$class = "\\\\MongoDB\\\\Driver\\\\Query";', ['mongodb'], ['redis']],
@@ -2760,16 +2747,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
      * @param list<string> $not_loaded
      */
     #[DataProvider('providerStubsOfTheExtensionsTheCodeUses')]
-    public function testStubsOfTheExtensionsTheCodeUses(
-        string $code,
-        array $loaded,
-        array $not_loaded,
-        string $php_version = '8.4',
-    ): void {
-        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository($php_version);
+    public function testStubsOfTheExtensionsTheCodeUses(string $code, array $loaded, array $not_loaded): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
         $config = $this->project_analyzer->getConfig();
-        // composer.json requires it
-        $config->php_extensions['simplexml'] = null;
         $codebase = $this->project_analyzer->getCodebase();
 
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
@@ -2784,6 +2765,35 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         foreach ($not_loaded as $extension) {
             $this->assertNotContains(self::getExtensionStubPath($extension), $config->internal_stubs);
         }
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerClassLikesOfBuiltinParametersAreNoReferences(): array
+    {
+        return [
+            'count()' => ['echo count([]);', false],
+            'count() of it' => ['function f(SimpleXMLElement $x): void { echo count($x); }', true],
+            'count() before it' => ['echo count([]); function f(SimpleXMLElement $x): void {}', true],
+            'returned by a builtin' => ['simplexml_load_string("<a/>");', true],
+        ];
+    }
+
+    #[DataProvider('providerClassLikesOfBuiltinParametersAreNoReferences')]
+    public function testClassLikesOfBuiltinParametersAreNoReferences(string $code, bool $referenced): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('7.4');
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php ' . $code);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $file_storage = $codebase->file_storage_provider->get($file_path);
+        $this->assertSame($referenced, isset($file_storage->referenced_classlikes['simplexmlelement']));
     }
 
     /**
