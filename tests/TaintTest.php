@@ -12411,6 +12411,13 @@ final class TaintTest extends TestCase
                     echo array_reverse(preserve_keys: false, array: ["a", $input])[0];',
                 'error_message' => 'TaintedHtml',
             ],
+            'arrayMergeOfSeveralUnpackedArraysRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $none = [["b"]];
+                    $lists = [["a"], [(string) $_GET["a"]]];
+                    echo array_merge(...$none, ...$lists)[2];',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {

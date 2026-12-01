@@ -108,18 +108,22 @@ final class RekeyedArrayTaints
             return $stmt_type;
         }
 
-        $args = self::getArgsByParam($function_id, $stmt->getArgs());
+        $args = $stmt->getArgs();
         $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
         if (isset(self::RETURNS[$function_id])
-            && !self::keepsKeys($statements_analyzer, $function_id, $stmt->getArgs())
+            && !self::keepsKeys($statements_analyzer, $function_id, $args)
         ) {
-            $positions = self::getPositions($statements_analyzer, $function_id, $args);
+            $args_by_param = self::getArgsByParam($function_id, $args);
+            $positions = $args_by_param === null
+                ? null
+                : self::getPositions($statements_analyzer, $function_id, $args_by_param);
             $stmt_type = $stmt_type->addParentNodes(
-                $positions === null
+                $positions === null || $args_by_param === null
                     ? self::getNodes(
                         $statements_analyzer,
                         $graph,
+                        $function_id,
                         $function_id,
                         self::RETURNS[$function_id],
                         $args,
@@ -130,7 +134,7 @@ final class RekeyedArrayTaints
                         $graph,
                         $function_id,
                         $positions,
-                        $args,
+                        $args_by_param,
                         $location,
                     ),
             );
@@ -139,7 +143,9 @@ final class RekeyedArrayTaints
         if (isset(self::CHANGES[$function_id])) {
             // array_multisort() sorts all of its arguments
             foreach ($args as $i => $arg) {
-                if ($arg->unpack || ($i > 0 && $function_id !== 'array_multisort')) {
+                $offset = self::getParamOffset($function_id, $i, $arg);
+
+                if ($arg->unpack || ($offset !== 0 && $function_id !== 'array_multisort')) {
                     continue;
                 }
 
@@ -149,9 +155,10 @@ final class RekeyedArrayTaints
                     self::getNodes(
                         $statements_analyzer,
                         $graph,
+                        $function_id,
                         $function_id . '(&' . $i . ')',
                         self::CHANGES[$function_id],
-                        $i === 0 ? $args : [$arg],
+                        $function_id === 'array_multisort' ? [$arg] : $args,
                         $location,
                     ),
                     $context,
@@ -163,28 +170,21 @@ final class RekeyedArrayTaints
     }
 
     /**
-     * The arguments by the offset of the parameter each is given to
+     * The arguments by the offset of the parameter each is given to, or null if it isn't known for one that is unpacked
      *
      * @param array<int, PhpParser\Node\Arg> $args
-     * @return array<int, PhpParser\Node\Arg>
+     * @return array<int, PhpParser\Node\Arg>|null
      */
-    private static function getArgsByParam(string $function_id, array $args): array
+    private static function getArgsByParam(string $function_id, array $args): ?array
     {
-        if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
-            return $args;
-        }
-
-        $params = InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params ?? [];
         $args_by_param = [];
 
         foreach ($args as $i => $arg) {
-            $offset = $arg->name === null ? $i : null;
-
-            foreach ($offset === null ? $params : [] as $param_offset => $param) {
-                if ($arg->name !== null && $param->name === $arg->name->name) {
-                    $offset = $param_offset;
-                }
+            if ($arg->unpack) {
+                return null;
             }
+
+            $offset = self::getParamOffset($function_id, $i, $arg);
 
             if ($offset !== null) {
                 $args_by_param[$offset] = $arg;
@@ -194,6 +194,24 @@ final class RekeyedArrayTaints
         ksort($args_by_param);
 
         return $args_by_param;
+    }
+
+    /**
+     * The offset of the parameter the argument at $position is given to, if the function has it
+     */
+    private static function getParamOffset(string $function_id, int $position, PhpParser\Node\Arg $arg): ?int
+    {
+        if ($arg->name === null) {
+            return $position;
+        }
+
+        foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params ?? [] as $offset => $param) {
+            if ($param->name === $arg->name->name) {
+                return $offset;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -246,6 +264,7 @@ final class RekeyedArrayTaints
         return self::getNodes(
             $statements_analyzer,
             $graph,
+            'array_map',
             'array_map',
             [
                 [0, null, ['=']],
@@ -316,6 +335,7 @@ final class RekeyedArrayTaints
     private static function getNodes(
         StatementsAnalyzer $statements_analyzer,
         TaintFlowGraph $graph,
+        string $function_id,
         string $label,
         array $rules,
         array $args,
@@ -327,11 +347,21 @@ final class RekeyedArrayTaints
             $parent_nodes = [];
             $unpacked_parent_nodes = [];
 
+            $unpacked_from = null;
+
             foreach ($args as $position => $arg) {
-                // an unpacked array may give the parameters from its position on
-                if (($position < $offset && !$arg->unpack)
-                    || ($length !== null && $position >= $offset + $length)
-                ) {
+                if ($arg->unpack) {
+                    // it may give any parameter from the first unpacked argument on, as those may be empty
+                    $unpacked_from ??= $position;
+                    $is_given = $length === null || $unpacked_from < $offset + $length;
+                } else {
+                    $param_offset = self::getParamOffset($function_id, $position, $arg);
+                    $is_given = $param_offset !== null
+                        && $param_offset >= $offset
+                        && ($length === null || $param_offset < $offset + $length);
+                }
+
+                if (!$is_given) {
                     continue;
                 }
 
@@ -547,6 +577,7 @@ final class RekeyedArrayTaints
             $nodes += self::getNodes(
                 $statements_analyzer,
                 $graph,
+                $function_id,
                 $function_id,
                 array_slice(self::RETURNS[$function_id], 0, 1),
                 $args,
