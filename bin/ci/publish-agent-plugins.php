@@ -203,7 +203,8 @@ try {
             echo $run(['git', 'show', '--stat', '--format=%s', 'HEAD'], $clone);
             echo "Would push this to $url" . PHP_EOL;
         } else {
-            $run(['git', 'push', '--quiet', '--atomic', 'origin', "HEAD:refs/heads/$branch", "refs/tags/$version"], $clone);
+            $refs = ["HEAD:refs/heads/$branch", "refs/tags/$version"];
+            $run(['git', 'push', '--quiet', '--atomic', 'origin', ...$refs], $clone);
             echo "Published Psalm $version" . PHP_EOL;
         }
     }
