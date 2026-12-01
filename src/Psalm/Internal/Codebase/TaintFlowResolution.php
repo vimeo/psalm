@@ -3299,7 +3299,9 @@ final class TaintFlowResolution
         if (($index < 0 && ($closed[$family] === self::NO_CALL || $closed[$family] === self::FORGOTTEN))
             || $call_depth > self::MAX_CALL_OPEN_ASSIGNMENT_DEPTH
         ) {
-            return false;
+            // It doesn't know it anymore (see reach()), but the call it copies may, and leave it to its copies then: it
+            // enters the filters as a call that any fetch passes.
+            return true;
         }
 
         $position = self::getPosition($family, $call_depth);
