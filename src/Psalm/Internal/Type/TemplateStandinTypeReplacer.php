@@ -22,6 +22,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDependentGetClass;
@@ -548,6 +549,64 @@ final class TemplateStandinTypeReplacer
             return [$atomic_type->setTypes($intersected_types)];
         }
 
+        if (self::isIntersectionMember($atomic_type)
+            && $atomic_type->getIntersectionTypes() !== []
+        ) {
+            return self::handleIntersectedAtomicStandin(
+                $atomic_type,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_type,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $bound_equality_classlike,
+                $depth,
+                $was_single,
+                $had_template,
+            );
+        }
+
+        return self::replacePlainAtomicStandin(
+            $atomic_type,
+            $key,
+            $template_result,
+            $codebase,
+            $statements_analyzer,
+            $input_type,
+            $input_arg_offset,
+            $calling_class,
+            $calling_function,
+            $replace,
+            $add_lower_bound,
+            $depth,
+            $was_single,
+            $had_template,
+        );
+    }
+
+    /**
+     * @return non-empty-list<Atomic>
+     */
+    private static function replacePlainAtomicStandin(
+        Atomic $atomic_type,
+        string $key,
+        TemplateResult $template_result,
+        Codebase $codebase,
+        ?StatementsAnalyzer $statements_analyzer,
+        ?Union $input_type,
+        ?int $input_arg_offset,
+        ?string $calling_class,
+        ?string $calling_function,
+        bool $replace,
+        bool $add_lower_bound,
+        int $depth,
+        bool $was_single,
+        bool &$had_template,
+    ): array {
         $matching_atomic_types = [];
 
         if ($input_type && !$input_type->hasMixed()) {
@@ -600,8 +659,172 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * @param TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $atomic_type
+     * @return non-empty-list<Atomic>
+     */
+    private static function handleIntersectedAtomicStandin(
+        Atomic $atomic_type,
+        TemplateResult $template_result,
+        Codebase $codebase,
+        ?StatementsAnalyzer $statements_analyzer,
+        ?Union $input_type,
+        ?int $input_arg_offset,
+        ?string $calling_class,
+        ?string $calling_function,
+        bool $replace,
+        bool $add_lower_bound,
+        ?string $bound_equality_classlike,
+        int $depth,
+        bool $was_single,
+        bool &$had_template,
+    ): array {
+        $extra_types = $atomic_type->getIntersectionTypes();
+        $base_atomic = $atomic_type->setIntersectionTypes([]);
+        $base_key = $base_atomic->getKey(false);
+        $base_key = substr($base_key, 0, strcspn($base_key, '<['));
+
+        $results = self::replacePlainAtomicStandin(
+            $base_atomic,
+            $base_key,
+            $template_result,
+            $codebase,
+            $statements_analyzer,
+            $input_type,
+            $input_arg_offset,
+            $calling_class,
+            $calling_function,
+            $replace,
+            $add_lower_bound,
+            $depth,
+            $was_single,
+            $had_template,
+        );
+
+        $changed = $results !== [$base_atomic];
+
+        foreach ($extra_types as $extra_type) {
+            $replaced_extra_union = self::replace(
+                new Union([$extra_type]),
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_type,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $bound_equality_classlike,
+                $depth,
+            );
+
+            if ($was_single && $replaced_extra_union->had_template) {
+                $had_template = true;
+            }
+
+            if (!$replace) {
+                continue;
+            }
+
+            $branches = [];
+            foreach ($replaced_extra_union->getAtomicTypes() as $extra_atomic) {
+                if ($extra_atomic !== $extra_type) {
+                    $changed = true;
+                }
+
+                if (self::isIntersectionMember($extra_atomic)) {
+                    $branches[] = self::flattenIntersectionMember($extra_atomic);
+                } elseif ($extra_atomic instanceof TObject) {
+                    $branches[] = [];
+                    $changed = true;
+                }
+            }
+
+            if ($branches === []) {
+                $branches = [[$extra_type]];
+            }
+
+            $next_results = [];
+            foreach ($results as $result) {
+                if (!self::isIntersectionMember($result)) {
+                    $next_results[] = $result;
+                    continue;
+                }
+
+                $base_result = $result->getIntersectionTypes() === []
+                    ? $result
+                    : $result->setIntersectionTypes([]);
+                foreach ($branches as $branch) {
+                    $combined_extra_types = $result->getIntersectionTypes();
+                    foreach ($branch as $part) {
+                        if (!$part->equals($base_result, false)) {
+                            $combined_extra_types[$part->getKey()] = $part;
+                        }
+                    }
+
+                    $next_results[] = $result->setIntersectionTypes($combined_extra_types);
+                }
+            }
+
+            if ($next_results !== []) {
+                $results = $next_results;
+            }
+        }
+
+        if (!$replace || !$changed) {
+            return [$atomic_type];
+        }
+
+        return $results;
+    }
+
+    /**
+     * @psalm-assert-if-true TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $atomic
+     */
+    private static function isIntersectionMember(Atomic $atomic): bool
+    {
+        return $atomic instanceof TNamedObject
+            || $atomic instanceof TTemplateParam
+            || $atomic instanceof TIterable
+            || $atomic instanceof TObjectWithProperties
+            || $atomic instanceof TCallableObject;
+    }
+
+    /**
+     * @param TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $atomic
+     * @return non-empty-list<TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     */
+    private static function flattenIntersectionMember(Atomic $atomic): array
+    {
+        $extra_types = $atomic->getIntersectionTypes();
+        if ($extra_types === []) {
+            return [$atomic];
+        }
+
+        $parts = [$atomic->setIntersectionTypes([])];
+
+        foreach ($extra_types as $extra_type) {
+            foreach (self::flattenIntersectionMember($extra_type) as $extra_part) {
+                $parts[] = $extra_part;
+            }
+        }
+
+        return $parts;
+    }
+
+    /**
+     * @return non-empty-list<Atomic>
+     */
+    private static function getIntersectionAtomics(Atomic $atomic): array
+    {
+        return self::isIntersectionMember($atomic)
+            ? self::flattenIntersectionMember($atomic)
+            : [$atomic];
+    }
+
+    /**
      * @param non-empty-list<Atomic> $matching_atomic_types
-     * @return list<Atomic>
+     * @return non-empty-list<Atomic>
      */
     private static function replaceMatchingAtomicTypes(
         Atomic $atomic_type,
@@ -708,130 +931,136 @@ final class TemplateStandinTypeReplacer
     ): array {
         $matching_atomic_types = [];
 
-        foreach ($input_type->getAtomicTypes() as $input_key => $atomic_input_type) {
-            $input_key = substr($input_key, 0, strcspn($input_key, '<['));
+        foreach ($input_type->getAtomicTypes() as $atomic_input_type) {
+            foreach (self::getIntersectionAtomics($atomic_input_type) as $part) {
+                $part_key = $part->getKey(false);
+                $part_key = substr($part_key, 0, strcspn($part_key, '<['));
 
-            if ($input_key === $key) {
-                $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
-                continue;
-            }
+                if ($part_key === $key) {
+                    $matching_atomic_types[$part->getId()] = $part;
+                    continue;
+                }
 
-            if ($atomic_input_type instanceof TClosure && $base_type instanceof TClosure) {
-                $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
-                continue;
-            }
+                if ($part instanceof TClosure && $base_type instanceof TClosure) {
+                    $matching_atomic_types[$part->getId()] = $part;
+                    continue;
+                }
 
-            if ($atomic_input_type instanceof TCallable
-                && $base_type instanceof TCallable
-            ) {
-                $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
-                continue;
-            }
+                if ($part instanceof TCallable
+                    && $base_type instanceof TCallable
+                ) {
+                    $matching_atomic_types[$part->getId()] = $part;
+                    continue;
+                }
 
-            if ($atomic_input_type instanceof TClosure && $base_type instanceof TCallable) {
-                $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
-                continue;
-            }
+                if ($part instanceof TClosure && $base_type instanceof TCallable) {
+                    $matching_atomic_types[$part->getId()] = $part;
+                    continue;
+                }
 
-            if (($atomic_input_type instanceof TArray
-                    || $atomic_input_type instanceof TKeyedArray)
-                && $key === 'iterable'
-            ) {
-                $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
-                continue;
-            }
+                if (($part instanceof TArray
+                        || $part instanceof TKeyedArray)
+                    && $key === 'iterable'
+                ) {
+                    $matching_atomic_types[$part->getId()] = $part;
+                    continue;
+                }
 
-            if (str_starts_with($input_key, $key . '&')) {
-                $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
-                continue;
-            }
+                if (str_starts_with($part_key, $key . '&')) {
+                    $matching_atomic_types[$part->getId()] = $part;
+                    continue;
+                }
 
-            if ($atomic_input_type instanceof TLiteralClassString
-                && $base_type instanceof TClassString
-                && $base_type->as_type
-            ) {
-                try {
-                    $classlike_storage =
-                        $codebase->classlike_storage_provider->get($atomic_input_type->value);
+                if ($part instanceof TLiteralClassString
+                    && $base_type instanceof TClassString
+                    && $base_type->as_type
+                ) {
+                    try {
+                        $classlike_storage =
+                            $codebase->classlike_storage_provider->get($part->value);
 
-                    if (!empty($classlike_storage->template_extended_params[$base_type->as_type->value])) {
-                        $atomic_input_type = new TClassString(
-                            $base_type->as_type->value,
-                            new TGenericObject(
+                        if (!empty($classlike_storage->template_extended_params[$base_type->as_type->value])) {
+                            $matched_class_string = new TClassString(
                                 $base_type->as_type->value,
-                                array_values($classlike_storage->template_extended_params[$base_type->as_type->value]),
-                            ),
-                        );
+                                new TGenericObject(
+                                    $base_type->as_type->value,
+                                    array_values(
+                                        $classlike_storage->template_extended_params[$base_type->as_type->value],
+                                    ),
+                                ),
+                            );
 
-                        $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
-                        continue;
+                            $matching_atomic_types[$matched_class_string->getId()] = $matched_class_string;
+                            continue;
+                        }
+                    } catch (InvalidArgumentException) {
+                        // do nothing
                     }
-                } catch (InvalidArgumentException) {
-                    // do nothing
-                }
-            }
-
-            if ($base_type instanceof TCallable) {
-                $matching_atomic_type = CallableTypeComparator::getCallableFromAtomic(
-                    $codebase,
-                    $atomic_input_type,
-                    null,
-                    $statements_analyzer,
-                );
-
-                if ($matching_atomic_type) {
-                    $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;
-                    continue;
-                }
-            }
-
-            if ($atomic_input_type instanceof TNamedObject
-                && ($base_type instanceof TNamedObject
-                    || $base_type instanceof TIterable)
-            ) {
-                if ($base_type instanceof TIterable) {
-                    if ($atomic_input_type->value === 'Traversable') {
-                        $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
-                        continue;
-                    }
-
-                    $base_type = new TGenericObject(
-                        'Traversable',
-                        $base_type->type_params,
-                    );
                 }
 
-                $matching_object = self::getObjectMatchingBase($codebase, $atomic_input_type, $base_type);
-
-                if ($matching_object) {
-                    $matching_atomic_types[$matching_object->getId()] = $matching_object;
-                    continue;
-                }
-            }
-
-            if ($atomic_input_type instanceof TNamedObject
-                && $base_type instanceof TObjectWithProperties
-            ) {
-                $matching_atomic_types = [
-                    ...$matching_atomic_types,
-                    ...self::getObjectWithPropertiesMatch($codebase, $atomic_input_type, $base_type),
-                ];
-
-                continue;
-            }
-
-            if ($atomic_input_type instanceof TTemplateParam) {
-                $matching_atomic_types = array_merge(
-                    $matching_atomic_types,
-                    self::findMatchingAtomicTypesForTemplate(
-                        $base_type,
-                        $key,
+                if ($base_type instanceof TCallable) {
+                    $matching_atomic_type = CallableTypeComparator::getCallableFromAtomic(
                         $codebase,
+                        $part,
+                        null,
                         $statements_analyzer,
-                        $atomic_input_type->as,
-                    ),
-                );
-                continue;
+                    );
+
+                    if ($matching_atomic_type) {
+                        $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;
+                        continue;
+                    }
+                }
+
+                if ($part instanceof TNamedObject
+                    && ($base_type instanceof TNamedObject
+                        || $base_type instanceof TIterable)
+                ) {
+                    $matching_base = $base_type;
+                    if ($matching_base instanceof TIterable) {
+                        if ($part->value === 'Traversable') {
+                            $matching_atomic_types[$part->getId()] = $part;
+                            continue;
+                        }
+
+                        $matching_base = new TGenericObject(
+                            'Traversable',
+                            $matching_base->type_params,
+                        );
+                    }
+
+                    $matching_object = self::getObjectMatchingBase($codebase, $part, $matching_base);
+
+                    if ($matching_object) {
+                        $matching_atomic_types[$matching_object->getId()] = $matching_object;
+                        continue;
+                    }
+                }
+
+                if ($part instanceof TNamedObject
+                    && $base_type instanceof TObjectWithProperties
+                ) {
+                    $matching_atomic_types = [
+                        ...$matching_atomic_types,
+                        ...self::getObjectWithPropertiesMatch($codebase, $part, $base_type),
+                    ];
+
+                    continue;
+                }
+
+                if ($part instanceof TTemplateParam) {
+                    $matching_atomic_types = array_merge(
+                        $matching_atomic_types,
+                        self::findMatchingAtomicTypesForTemplate(
+                            $base_type,
+                            $key,
+                            $codebase,
+                            $statements_analyzer,
+                            $part->as,
+                        ),
+                    );
+                    continue;
+                }
             }
         }
 
