@@ -190,6 +190,29 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'namedAndUnpackedArguments' => [
+                'code' => '<?php
+                    /** @param list<int> $ints */
+                    function f(string $s, array $ints): void {
+                        $combined = array_combine(...[["k"], [$s]]);
+                        $combinedNamed = array_combine(values: ["x"], keys: [$s]);
+                        $padded = array_pad(array: ["a"], value: $s, length: 3);
+                        $args = [["a", $s]];
+                        $reversed = array_reverse(...$args);
+                        $named = ["separator" => ",", "array" => [$s]];
+                        $imploded = implode(...$named);
+                        $mapped = array_map(array: $ints, callback: fn($int) => $int . "a");
+                        /** @psalm-check-type-exact $combined = array{k: string} */;
+                        /** @psalm-check-type-exact $combinedNamed = non-empty-array<string, "x"> */;
+                        /** @psalm-check-type-exact $padded = non-empty-list<string> */;
+                        /** @psalm-check-type-exact $reversed = list{string, "a"} */;
+                        /** @psalm-check-type-exact $imploded = string */;
+                        /** @psalm-check-type-exact $mapped = list<non-empty-lowercase-string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayMultisortMovesTheValuesOfAllItsArrays' => [
                 'code' => '<?php
                     $a = ["b", rand()];

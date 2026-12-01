@@ -203,6 +203,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $real_stmt = $stmt;
 
+        if ($function_name instanceof PhpParser\Node\Name) {
+            $stmt = BuiltinCallArguments::getPositionalCall($statements_analyzer, $stmt, $function_name, $context);
+        }
+
         $args = $is_first_class_callable ? [] : $stmt->getArgs();
 
         if ($function_name instanceof PhpParser\Node\Name
@@ -264,6 +268,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info = self::handleNamedFunction(
                         $statements_analyzer,
                         $stmt,
+                        $real_stmt,
                         $function_name,
                         $context,
                         $code_location,
@@ -289,6 +294,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info = self::handleNamedFunction(
                 $statements_analyzer,
                 $stmt,
+                $real_stmt,
                 $function_name,
                 $context,
                 $code_location,
@@ -1176,6 +1182,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private static function handleNamedFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node\Name $function_name,
         Context $context,
         CodeLocation $code_location,
@@ -1236,7 +1243,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         ) {
             ArgumentMapPopulator::recordArgumentPositions(
                 $statements_analyzer,
-                $stmt,
+                // the written arguments
+                $stmt->name === $real_stmt->name ? $real_stmt : $stmt,
                 $codebase,
                 $function_call_info->function_id,
             );

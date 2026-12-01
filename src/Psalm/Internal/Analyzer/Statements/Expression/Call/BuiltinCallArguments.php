@@ -1,0 +1,292 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
+
+use PhpParser;
+use PhpParser\NodeFinder;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Node\Expr\VirtualArrayDimFetch;
+use Psalm\Node\Expr\VirtualFuncCall;
+use Psalm\Node\Scalar\VirtualInt;
+use Psalm\Node\Scalar\VirtualString;
+use Psalm\Node\VirtualArg;
+use Psalm\Node\VirtualIdentifier;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Union;
+
+use function array_any;
+use function count;
+use function is_int;
+use function ksort;
+use function strtolower;
+
+/**
+ * The arguments of the calls of builtin functions by the position of their parameters: what is known of the builtins
+ * (types, taints, the callables they call) is known by position.
+ *
+ * @internal
+ */
+final class BuiltinCallArguments
+{
+    /** The arguments an unpacked array is taken for */
+    private const MAX_UNPACKED_ARGS = 20;
+
+    /**
+     * The call with the arguments it names, and those of the arrays of known elements it unpacks, given by position, or
+     * the call itself if there are none or their positions aren't known
+     */
+    public static function getPositionalCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Name $function_name,
+        Context $context,
+    ): PhpParser\Node\Expr\FuncCall {
+        if ($stmt->isFirstClassCallable() || $stmt->isPartialFunctionApplication()) {
+            return $stmt;
+        }
+
+        $args = $stmt->getArgs();
+
+        if (!array_any(
+            $args,
+            static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack || $arg->name !== null,
+        )) {
+            return $stmt;
+        }
+
+        $function_id = self::getFunctionId($statements_analyzer, $function_name);
+        $positional_args = $function_id === null
+            ? null
+            : self::getPositionalArgs($statements_analyzer, $function_id, $args, $context);
+
+        return $positional_args === null
+            ? $stmt
+            : new VirtualFuncCall($stmt->name, $positional_args, $stmt->getAttributes());
+    }
+
+    /**
+     * @return lowercase-string|null
+     */
+    private static function getFunctionId(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $function_name,
+    ): ?string {
+        $functions = $statements_analyzer->getCodebase()->functions;
+        $function_id = strtolower($function_name->toString());
+
+        if (!$function_name instanceof PhpParser\Node\Name\FullyQualified) {
+            $qualified_id = strtolower(
+                $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
+            );
+
+            if ($functions->functionExists($statements_analyzer, $qualified_id)) {
+                $function_id = $qualified_id;
+            }
+        }
+
+        return InternalCallMapHandler::inCallMap($function_id) ? $function_id : null;
+    }
+
+    /**
+     * @param lowercase-string $function_id
+     * @param list<PhpParser\Node\Arg> $args
+     * @return list<PhpParser\Node\Arg>|null
+     */
+    private static function getPositionalArgs(
+        StatementsAnalyzer $statements_analyzer,
+        string $function_id,
+        array $args,
+        Context $context,
+    ): ?array {
+        $unpacked_args = [];
+
+        foreach ($args as $arg) {
+            $elements = $arg->unpack ? self::getUnpackedArgs($statements_analyzer, $arg, $context) : [$arg];
+
+            if ($elements === null) {
+                return null;
+            }
+
+            $unpacked_args = [...$unpacked_args, ...$elements];
+        }
+
+        if (!array_any($unpacked_args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
+            return $unpacked_args;
+        }
+
+        if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_00_00
+            // the arguments are analysed, and evaluated, in their order
+            || self::hasEffectsOnOthers($unpacked_args)
+        ) {
+            return null;
+        }
+
+        $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
+
+        if ($callables === null || count($callables) !== 1) {
+            return null;
+        }
+
+        $positional_args = [];
+
+        foreach ($unpacked_args as $i => $arg) {
+            $position = $arg->name === null ? $i : null;
+
+            foreach ($arg->name === null ? [] : $callables[0]->params ?? [] as $offset => $param) {
+                if (!$param->is_variadic && $param->name === $arg->name?->name) {
+                    $position = $offset;
+                }
+            }
+
+            if ($position === null || isset($positional_args[$position])) {
+                return null;
+            }
+
+            $positional_args[$position] = $arg->name === null
+                ? $arg
+                : new VirtualArg($arg->value, $arg->byRef, false, $arg->getAttributes());
+        }
+
+        ksort($positional_args);
+        $given_args = [];
+
+        foreach ($positional_args as $position => $arg) {
+            if ($position !== count($given_args)) {
+                // the parameter before it takes its default value
+                return null;
+            }
+
+            $given_args[] = $arg;
+        }
+
+        return $given_args;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function hasEffectsOnOthers(array $args): bool
+    {
+        return (new NodeFinder())->findFirst(
+            $args,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
+                || $node instanceof PhpParser\Node\Expr\AssignRef
+                || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec,
+        ) !== null;
+    }
+
+    /**
+     * The arguments an unpacked array gives, if its elements are known
+     *
+     * @return list<PhpParser\Node\Arg>|null
+     */
+    private static function getUnpackedArgs(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $arg,
+        Context $context,
+    ): ?array {
+        $keys = $arg->value instanceof PhpParser\Node\Expr\Array_
+            ? self::getElementsOfLiteral($arg->value)
+            : self::getElementsOfVariable($statements_analyzer, $arg, $context);
+
+        if ($keys === null || count($keys) > self::MAX_UNPACKED_ARGS) {
+            return null;
+        }
+
+        $args = [];
+
+        foreach ($keys as $key => $value) {
+            $args[] = new VirtualArg(
+                $value,
+                false,
+                false,
+                $arg->getAttributes(),
+                is_int($key) ? null : new VirtualIdentifier($key, $arg->getAttributes()),
+            );
+        }
+
+        return $args;
+    }
+
+    /**
+     * @return array<array-key, PhpParser\Node\Expr>|null
+     * @psalm-capabilities read-props
+     */
+    private static function getElementsOfLiteral(PhpParser\Node\Expr\Array_ $array): ?array
+    {
+        $elements = [];
+
+        foreach ($array->items as $item) {
+            if ($item->unpack || $item->byRef) {
+                return null;
+            }
+
+            if ($item->key === null) {
+                $elements[] = $item->value;
+            } elseif ($item->key instanceof PhpParser\Node\Scalar\String_ && !isset($elements[$item->key->value])) {
+                $elements[$item->key->value] = $item->value;
+            } else {
+                return null;
+            }
+        }
+
+        return $elements;
+    }
+
+    /**
+     * @return array<array-key, PhpParser\Node\Expr>|null
+     */
+    private static function getElementsOfVariable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $arg,
+        Context $context,
+    ): ?array {
+        $var_id = $arg->value instanceof PhpParser\Node\Expr\Variable
+            ? ExpressionIdentifier::getExtendedVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            )
+            : null;
+        $type = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
+
+        if ($type === null
+            || !$type->isSingleAtomic()
+            || $type->possibly_undefined
+            || $type->containsFromTypeVariable()
+            || !($array = $type->getSingleAtomic()) instanceof TKeyedArray
+            || $array->fallback_params !== null
+            || array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
+        ) {
+            return null;
+        }
+
+        $elements = [];
+
+        foreach ($array->properties as $key => $_) {
+            if (is_int($key) && !$array->is_list) {
+                // their order isn't known
+                return null;
+            }
+
+            $elements[$key] = new VirtualArrayDimFetch(
+                $arg->value,
+                is_int($key)
+                    ? new VirtualInt($key, $arg->value->getAttributes())
+                    : new VirtualString($key, $arg->value->getAttributes()),
+                $arg->value->getAttributes(),
+            );
+        }
+
+        return $elements;
+    }
+}

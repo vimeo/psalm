@@ -12418,6 +12418,93 @@ final class TaintTest extends TestCase
                     echo array_merge(...$none, ...$lists)[2];',
                 'error_message' => 'TaintedHtml',
             ],
+            'arrayMapGivenNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    echo implode("", array_map(array: strings(), callback: "same"));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapGivenAllItsArgumentsUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $args = ["same", strings()];
+                    echo implode("", array_map(...$args));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapGivenAClosureUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $args = [fn(string $s): string => $s, strings()];
+                    echo implode("", array_map(...$args));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayReduceGivenNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    echo (string) array_reduce(callback: fn(?string $carry, string $s): string => $s, array: strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'callUserFuncGivenAllItsArgumentsUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $args = ["same", strings()[0]];
+                    echo (string) call_user_func(...$args);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayCombineGivenItsArgumentsUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    foreach (array_combine(...[["k"], strings()]) as $value) {
+                        echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayCombineGivenNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    foreach (array_combine(values: ["x"], keys: strings()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayReverseGivenItsArgumentUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    echo array_reverse(...[["a", strings()[0]]])[0];',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {
