@@ -117,7 +117,7 @@ final class MagicCallTaints
      *
      * @param lowercase-string $magic_method_name
      * @return list<string>
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props
      */
     private static function getClasses(
         StatementsAnalyzer $statements_analyzer,
