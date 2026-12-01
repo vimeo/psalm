@@ -5913,6 +5913,56 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'recursiveSpecializedCallPuttingWhatItReturnsUnderTheKeyOfAnElementKeepsATaintedKeyOutOfTheValues' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @psalm-taint-specialize */
+                        public static function prepare(mixed $attr): array|string {
+                            if (is_array($attr)) {
+                                $prepared = [];
+                                foreach ($attr as $key => $value) {
+                                    $prepared[$key] = self::prepare($value);
+                                }
+                                return $prepared;
+                            }
+                            return (string) $attr;
+                        }
+                    }
+
+                    $attributes = Helper::prepare([(string) $_GET["x"] => "a"]);
+                    if (is_array($attributes)) {
+                        foreach ($attributes as $name => $value) {
+                            echo htmlspecialchars((string) $name, ENT_QUOTES) . "=" . (string) $value;
+                        }
+                    }',
+            ],
+            'recursiveSpecializedCallPuttingWhatItReturnsUnderTheKeyOfANestedElementKeepsATaintedKeyOutOfTheValues' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @psalm-taint-specialize */
+                        public static function prepare(mixed $attr): array|string {
+                            if (is_array($attr)) {
+                                $prepared = [];
+                                foreach ($attr as $key => $value) {
+                                    $prepared[$key] = self::prepare($value);
+                                }
+                                return $prepared;
+                            }
+                            return (string) $attr;
+                        }
+                    }
+
+                    $attributes = Helper::prepare(["style" => [(string) $_GET["x"] => "red"]]);
+                    if (is_array($attributes)) {
+                        foreach ($attributes as $style) {
+                            if (is_array($style)) {
+                                foreach ($style as $value) {
+                                    echo (string) $value;
+                                }
+                            }
+                        }
+                    }',
+            ],
             'recursiveSpecializedCallPuttingWhatItReturnsUnderTheKeyOfANestedElementKeepsItOutOfTheKeys' => [
                 'code' => '<?php
                     final class Helper {
@@ -18961,6 +19011,30 @@ final class TaintTest extends TestCase
                     }
 
                     echo first((array) $_GET["names"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'recursiveSpecializedCallPuttingWhatItReturnsUnderTheKeyOfAnElementKeepsATaintedKeyNextToAnEscapedValue' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @psalm-taint-specialize */
+                        public static function prepare(mixed $attr): array|string {
+                            if (is_array($attr)) {
+                                $prepared = [];
+                                foreach ($attr as $key => $value) {
+                                    $prepared[$key] = self::prepare($value);
+                                }
+                                return $prepared;
+                            }
+                            return (string) $attr;
+                        }
+                    }
+
+                    $attributes = Helper::prepare([(string) $_GET["x"] => "a"]);
+                    if (is_array($attributes)) {
+                        foreach ($attributes as $name => $value) {
+                            echo $name . "=\"" . htmlspecialchars((string) $value, ENT_QUOTES) . "\" ";
+                        }
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'recursiveSpecializedCallPuttingWhatItReturnsUnderTheKeyOfAnElementKeepsATaintedKey' => [
