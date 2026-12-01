@@ -33,6 +33,8 @@ final class Worker
     public const ERROR = 'error';
     public const OUTDATED = 'outdated';
 
+    private bool $is_outdated = false;
+
     public function __construct(private readonly Session $session)
     {
     }
@@ -40,17 +42,26 @@ final class Worker
     public function run(): void
     {
         while (($line = fgets(STDIN)) !== false) {
-            [$status, $text] = $this->answer($line);
+            fwrite(STDOUT, $this->handle($line));
 
-            fwrite(STDOUT, "\n" . self::ANSWER . json_encode(
-                ['status' => $status, 'text' => $text],
-                JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
-            ) . "\n");
-
-            if ($status === self::OUTDATED) {
+            if ($this->is_outdated) {
                 return;
             }
         }
+    }
+
+    /**
+     * The answer to the line of a call, with its line breaks
+     */
+    public function handle(string $line): string
+    {
+        [$status, $text] = $this->answer($line);
+        $this->is_outdated = $status === self::OUTDATED;
+
+        return "\n" . self::ANSWER . json_encode(
+            ['status' => $status, 'text' => $text],
+            JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+        ) . "\n";
     }
 
     /**

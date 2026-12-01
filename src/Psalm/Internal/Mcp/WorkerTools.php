@@ -6,7 +6,9 @@ namespace Psalm\Internal\Mcp;
 
 use Amp\ByteStream\BufferException;
 use Amp\ByteStream\BufferedReader;
+use Amp\ByteStream\ReadableResourceStream;
 use Amp\ByteStream\StreamException;
+use Amp\ByteStream\WritableResourceStream;
 use Amp\Cancellation;
 use Amp\CancelledException;
 use Amp\Future;
@@ -32,6 +34,7 @@ use function json_encode;
 use function random_bytes;
 use function rmdir;
 use function str_starts_with;
+use function stream_socket_client;
 use function strlen;
 use function substr;
 use function sys_get_temp_dir;
@@ -88,6 +91,7 @@ final class WorkerTools implements Tools
         private readonly array $psalm_command,
         private readonly string $base_dir,
         private readonly bool $has_explicit_config,
+        private readonly ?string $shared_path,
     ) {
         $this->worker_mutex = new LocalMutex();
         $this->project_mutex = new LocalMutex();
@@ -115,8 +119,55 @@ final class WorkerTools implements Tools
         return self::exclusive(
             $this->worker_mutex,
             $cancellation,
-            fn(): string => $this->callWorker($name, $arguments),
+            fn(): string => $this->callShared($name, $arguments) ?? $this->callWorker($name, $arguments),
         );
+    }
+
+    /**
+     * Asks the language server of the project, null if none answers
+     *
+     * @param 'psalm_check'|'psalm_inspect'|'psalm_references' $name
+     * @param array<array-key, mixed> $arguments
+     */
+    private function callShared(string $name, array $arguments): ?string
+    {
+        // references need the analysis of the whole project, which would block the language server for long
+        if ($this->shared_path === null || $name === 'psalm_references' || $this->worker !== null) {
+            return null;
+        }
+
+        $client = @stream_socket_client('unix://' . $this->shared_path, $_, $_, 1);
+
+        if ($client === false) {
+            return null;
+        }
+
+        $input = new WritableResourceStream($client);
+        $output = new ReadableResourceStream($client);
+
+        try {
+            $answer = $this->askOn($input, new BufferedReader($output), $this->getRequest($name, $arguments));
+        } finally {
+            $input->close();
+            $output->close();
+        }
+
+        if ($answer === null || $answer[0] === Worker::OUTDATED) {
+            return null;
+        }
+
+        return $answer[0] === Worker::TEXT ? $answer[1] : throw new ToolError($answer[1]);
+    }
+
+    /**
+     * @param array<array-key, mixed> $arguments
+     */
+    private function getRequest(string $name, array $arguments): string
+    {
+        return json_encode(
+            ['name' => $name, 'arguments' => $arguments, 'report_path' => $this->getReportPath()],
+            JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+        ) . "\n";
     }
 
     #[Override]
@@ -172,10 +223,7 @@ final class WorkerTools implements Tools
      */
     private function callWorker(string $name, array $arguments): string
     {
-        $request = json_encode(
-            ['name' => $name, 'arguments' => $arguments, 'report_path' => $this->getReportPath()],
-            JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
-        ) . "\n";
+        $request = $this->getRequest($name, $arguments);
 
         for ($starts = 0; $starts < self::MAX_STARTS;) {
             if ($this->worker === null) {
@@ -254,11 +302,19 @@ final class WorkerTools implements Tools
             return null;
         }
 
+        return $this->askOn($this->worker->getStdin(), $this->worker_output, $request);
+    }
+
+    /**
+     * @return array{string, string}|null
+     */
+    private function askOn(WritableResourceStream $input, BufferedReader $output, string $request): ?array
+    {
         try {
-            $this->worker->getStdin()->write($request);
+            $input->write($request);
 
             do {
-                $line = $this->worker_output->readUntil("\n");
+                $line = $output->readUntil("\n");
             } while (!str_starts_with($line, Worker::ANSWER));
 
             /** @var mixed $answer */

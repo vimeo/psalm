@@ -9,6 +9,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
+use function array_map;
+use function basename;
 use function dirname;
 use function extension_loaded;
 use function fclose;
@@ -17,8 +19,10 @@ use function file_get_contents;
 use function file_put_contents;
 use function filemtime;
 use function fileperms;
+use function fread;
 use function fwrite;
 use function getenv;
+use function getmypid;
 use function is_resource;
 use function json_decode;
 use function json_encode;
@@ -28,10 +32,14 @@ use function preg_match;
 use function proc_close;
 use function proc_open;
 use function proc_terminate;
+use function realpath;
 use function rmdir;
 use function sprintf;
+use function str_contains;
 use function str_replace;
 use function stream_select;
+use function stream_set_blocking;
+use function strlen;
 use function touch;
 use function trim;
 use function uniqid;
@@ -351,6 +359,121 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringNotContainsString('src/Import3.php', $output);
     }
 
+    public function testTheCodebaseOfARunningLanguageServerIsUsed(): void
+    {
+        if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Needs posix');
+        }
+
+        $this->initPsalm();
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = (string) file_get_contents($file);
+        [$language_server, $pipes] = $this->startLanguageServer($file, str_replace("return 'bar';", 'return 12345;', $contents));
+
+        try {
+            $this->startServer();
+
+            // the text that the editor has, not the one on disk
+            $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+            $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+            $output = $this->callTool('psalm_inspect', ['file' => 'src/Greeter.php', 'line' => 8, 'text' => 'getName']);
+            $this->assertStringContainsString('type: string', $output);
+
+            // a file that the editor doesn't have open
+            file_put_contents(self::$tmpDir . '/src/Greeter.php', str_replace('?User', 'User', self::GREETER));
+            $output = $this->callTool('psalm_check', ['paths' => ['src/Greeter.php']]);
+            $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+            // in a process of its own
+            $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User::getName']);
+            $this->assertStringContainsString('1 reference to', $output);
+        } finally {
+            proc_terminate($language_server);
+            array_map(fclose(...), $pipes);
+            proc_close($language_server);
+        }
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+    }
+
+    public function testTheCodebaseOfALanguageServerIsNotUsedWithOtherOptions(): void
+    {
+        if (!extension_loaded('posix') || PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Needs posix');
+        }
+
+        $this->initPsalm();
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = (string) file_get_contents($file);
+        [$language_server, $pipes] = $this->startLanguageServer($file, str_replace("return 'bar';", 'return 12345;', $contents));
+
+        try {
+            $this->startServer([__DIR__ . '/../../psalm-mcp', '--ignore-baseline']);
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+            $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+        } finally {
+            proc_terminate($language_server);
+            array_map(fclose(...), $pipes);
+            proc_close($language_server);
+        }
+    }
+
+    /**
+     * A language server whose editor has the file open with this text
+     *
+     * @return array{resource, array<array-key, resource>} the process, and its pipes, since it stops when they close
+     */
+    private function startLanguageServer(string $file, string $text): array
+    {
+        $root = (string) realpath(self::$tmpDir);
+        $process = proc_open(
+            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', self::$tmpDir . '/lsp-stderr.txt', 'w']],
+            $pipes,
+            $root,
+            self::getServerEnvironment(),
+        );
+
+        if (!is_resource($process) || !isset($pipes[0], $pipes[1])) {
+            throw new RuntimeException('Could not start psalm-language-server');
+        }
+
+        $messages = [
+            ['id' => 1, 'method' => 'initialize', 'params' => [
+                'processId' => getmypid(),
+                'rootUri' => 'file://' . $root,
+                'capabilities' => (object) [],
+            ]],
+            ['method' => 'initialized', 'params' => (object) []],
+            ['method' => 'textDocument/didOpen', 'params' => ['textDocument' => [
+                'uri' => 'file://' . $root . '/src/' . basename($file),
+                'languageId' => 'php',
+                'version' => 1,
+                'text' => $text,
+            ]]],
+        ];
+
+        foreach ($messages as $message) {
+            $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
+            fwrite($pipes[0], 'Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+        }
+
+        // a message doesn't end with a line break
+        stream_set_blocking($pipes[1], false);
+        $output = '';
+        $this->waitFor(static function () use ($pipes, &$output): bool {
+            $output .= (string) fread($pipes[1], 65_536);
+            return str_contains($output, 'publishDiagnostics');
+        }, 60);
+        $this->assertStringContainsString('publishDiagnostics', $output);
+
+        return [$process, $pipes];
+    }
+
     public function testTheWholeProjectIsCheckedWithPsalm(): void
     {
         $this->initPsalm();
@@ -491,9 +614,9 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
     /**
      * @param callable(): bool $condition
      */
-    private function waitFor(callable $condition): void
+    private function waitFor(callable $condition, int $seconds = 10): void
     {
-        for ($i = 0; $i < 200 && !$condition(); $i++) {
+        for ($i = 0; $i < $seconds * 20 && !$condition(); $i++) {
             usleep(50_000);
         }
     }

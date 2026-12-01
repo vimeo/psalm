@@ -13,10 +13,12 @@ use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\McpServer;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Mcp\Session;
+use Psalm\Internal\Mcp\SharedSession;
 use Psalm\Internal\Mcp\Worker;
 use Psalm\Internal\Mcp\WorkerTools;
 use Psalm\Report;
 
+use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
 use function array_slice;
@@ -28,6 +30,7 @@ use function fwrite;
 use function gc_disable;
 use function is_array;
 use function is_string;
+use function realpath;
 use function setlocale;
 use function time;
 
@@ -172,6 +175,7 @@ final class Mcp
                 self::getPsalmCommand($options, $path_to_config, $current_dir),
                 $current_dir,
                 $path_to_config !== null,
+                self::getSharedPath($options, $current_dir),
             )))->run();
             exit;
         }
@@ -209,11 +213,30 @@ final class Mcp
     }
 
     /**
+     * Where a language server that analyses the project like this server would listen
+     *
+     * @param array<string,string|false|list<string|false>> $options
+     */
+    private static function getSharedPath(array $options, string $current_dir): ?string
+    {
+        if (array_diff_key($options, ['r' => true, 'root' => true, 'use-ini-defaults' => true]) !== []) {
+            return null;
+        }
+
+        $config = Config::locateConfigFile($current_dir);
+
+        // the paths of the tools are relative to the root
+        return $config !== null && realpath(dirname($config)) === realpath($current_dir)
+            ? SharedSession::getPath($config)
+            : null;
+    }
+
+    /**
      * The files that decide what Psalm loads, whether they exist or not
      *
      * @return list<string>
      */
-    private static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
+    public static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
     {
         $composer_dir = $current_dir . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'composer'
             . DIRECTORY_SEPARATOR;

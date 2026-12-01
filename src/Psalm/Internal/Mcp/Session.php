@@ -42,6 +42,7 @@ use function explode;
 use function file_put_contents;
 use function get_included_files;
 use function implode;
+use function in_array;
 use function is_dir;
 use function is_file;
 use function is_string;
@@ -59,6 +60,7 @@ use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_count;
+use function time;
 use function trim;
 use function usort;
 
@@ -200,6 +202,44 @@ final class Session
         }
 
         return new self($project_analyzer, $issue_baseline, $setup_files, $base_dir, $started_at);
+    }
+
+    /**
+     * The session of a language server, whose project analyzer scans the project itself: call this before it does, and
+     * setReady() after it
+     *
+     * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
+     * @param list<string> $setup_files
+     */
+    public static function createShared(
+        ProjectAnalyzer $project_analyzer,
+        array $issue_baseline,
+        array $setup_files,
+        string $base_dir,
+    ): self {
+        $session = new self($project_analyzer, $issue_baseline, $setup_files, $base_dir, time());
+
+        foreach ($session->getProjectFiles() as $file_path) {
+            $session->file_states->record($file_path);
+        }
+
+        return $session;
+    }
+
+    /** @psalm-external-mutation-free */
+    public function setReady(): void
+    {
+        $this->ready = true;
+    }
+
+    /**
+     * The language server reloaded files: what was analysed before may be different now
+     *
+     * @psalm-external-mutation-free
+     */
+    public function onReload(): void
+    {
+        $this->generation++;
     }
 
     /**
@@ -743,8 +783,11 @@ final class Session
         $changed = [];
         $current = $this->getProjectFiles();
 
+        $open_files = $this->codebase->file_provider->getOpenFilesPath();
+
         foreach ($current as $file_path) {
-            if ($this->file_states->record($file_path)) {
+            // the language server reloads the files that are open in the editor, whose contents can be unsaved
+            if ($this->file_states->record($file_path) && !in_array($file_path, $open_files, true)) {
                 $changed[] = $file_path;
             }
         }
