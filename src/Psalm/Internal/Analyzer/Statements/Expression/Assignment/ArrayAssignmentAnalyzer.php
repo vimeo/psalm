@@ -1254,6 +1254,11 @@ final class ArrayAssignmentAnalyzer
         PhpParser\Node\Expr $expr,
         Context $context,
     ): array {
+        $code_use_graph = $statements_analyzer->getCodebase()->code_use_graph;
+        $record_edges = $code_use_graph->record_edges;
+        // writing the property doesn't use it
+        $code_use_graph->record_edges = false;
+
         $read_expr = clone $expr;
         $old_node_data = $statements_analyzer->node_data;
         $statements_analyzer->node_data = clone $old_node_data;
@@ -1269,6 +1274,7 @@ final class ArrayAssignmentAnalyzer
             IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
             $statements_analyzer->node_data = $old_node_data;
+            $code_use_graph->record_edges = $record_edges;
         }
     }
 
@@ -1366,6 +1372,7 @@ final class ArrayAssignmentAnalyzer
 
             // a property fetched to be assigned has the node of the assignment: what it holds flows from a read of it
             if ($restored_taints !== 0
+                && !$graph instanceof VariableUseGraph
                 && $assignment_context !== null
                 && isset($old_parent_nodes[$parent_node->id])
                 && ($expr->var instanceof PhpParser\Node\Expr\PropertyFetch
