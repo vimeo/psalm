@@ -553,6 +553,15 @@ final class Methods
                     continue;
                 }
 
+                // the template a conditional return type of this method makes of the parameter stays, bounded by
+                // the inherited type
+                $param_atomic = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+                if ($param_atomic instanceof TTemplateParam
+                    && isset($storage->template_types[$param_atomic->param_name][$param_atomic->defining_class])
+                ) {
+                    $inherited_type = new Union([$param_atomic->replaceAs($inherited_type)]);
+                }
+
                 $params[$i] = clone $param;
                 $params[$i]->type = $inherited_type;
                 $params[$i]->type_location = $type_location;
