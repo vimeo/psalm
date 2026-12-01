@@ -22,6 +22,89 @@ final class IntersectionTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'objectShapesOfAnIntersectionAreMerged' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @param Card&object{last4: string}&object{brand: string} $card */
+                    function describe(object $card): string {
+                        return $card->last4 . $card->brand;
+                    }
+
+                    /** @param object{id: int|string}&object{id: int} $o */
+                    function id(object $o): int {
+                        return $o->id;
+                    }',
+            ],
+            'objectShapesIntersectedByAnAssertionAreMerged' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @psalm-assert Card&object{brand: string} $c */
+                    function assertBrand(object $c): void {}
+
+                    /** @psalm-assert object{brand: string} $c */
+                    function assertBareBrand(object $c): void {}
+
+                    /** @param Card&object{last4: string} $card */
+                    function named(object $card): string {
+                        assertBrand($card);
+                        return $card->last4 . $card->brand;
+                    }
+
+                    /** @param object{last4: string} $card */
+                    function bare(object $card): string {
+                        assertBareBrand($card);
+                        return $card->last4 . $card->brand;
+                    }
+
+                    /** @param Card&object{last4: string} $card */
+                    function namedThenBare(object $card): string {
+                        assertBareBrand($card);
+                        return $card->last4 . $card->brand;
+                    }',
+            ],
+            'objectShapeAssertedOnABareShapeIsMergedIntoIt' => [
+                'code' => '<?php
+                    /** @psalm-assert object{id: int, b: string} $c */
+                    function assertIdB(object $c): void {}
+
+                    /** @return object{id: int|null} */
+                    function o(): object {
+                        return (object) ["id" => null];
+                    }
+
+                    $o = o();
+                    assertIdB($o);
+                    $id = $o->id;
+                    $b = $o->b;',
+                'assertions' => [
+                    '$o===' => 'object{id:int, b:string}',
+                    '$id===' => 'int',
+                    '$b===' => 'string',
+                ],
+            ],
+            'objectShapeAssertedWithAClassNameInAnotherCaseIsMerged' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @psalm-assert card&object{brand: string} $c */
+                    function assertBrand(object $c): void {}
+
+                    /** @return Card&object{last4: string} */
+                    function card(): object {
+                        throw new RuntimeException();
+                    }
+
+                    $card = card();
+                    assertBrand($card);
+                    $last4 = $card->last4;
+                    $brand = $card->brand;',
+                'assertions' => [
+                    '$last4===' => 'string',
+                    '$brand===' => 'string',
+                ],
+            ],
             'iterableIntersectionAcceptsObjectsOfEachType' => [
                 'code' => '<?php
                     /** @param iterable<int, string>&Countable $x */
@@ -246,6 +329,9 @@ final class IntersectionTypeTest extends TestCase
                     function wrap(array $filtered): array {
                         return array_map(fn ($x) => new Wrapper($x), $filtered);
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'intersectionBoundOfATemplateKeepsItsInterfacesInAClosureParam' => [
                 'code' => '<?php
@@ -585,6 +671,91 @@ final class IntersectionTypeTest extends TestCase
                         $value->__invoke();
                     }',
             ],
+            'objectShapeAndClassOfAnIntersectionGiveThePropertiesOfAShape' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{brand: string, last4: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Card&object{last4: string} $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
+            'objectShapeWrittenFirstInAnIntersectionWithAClassGivesThePropertiesOfAShape' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{brand: string, last4: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param object{last4: string}&Card $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
+            'onePropertyTypeOfAnIntersectionFittingTheShapeIsEnough' => [
+                'code' => '<?php
+                    class Wide {
+                        /** @var int|string */
+                        public $p = 1;
+                    }
+
+                    /** @param object{p: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Wide&object{p: int} $value */
+                    function pay(object $value): void {
+                        takesShape($value);
+                    }',
+            ],
+            'optionalPropertyOfAShapeIsNotNeededFromAShapeIntersectedWithAClass' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{a: int, b?: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param object{a: int}&Card $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
+            'optionalPropertyOfAShapeIsNotNeededFromAClassIntersectedWithAShape' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{a: int, b?: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Card&object{a: int} $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
+            'optionalPropertyOfAShapeDeclaredByAClassOfTheIntersectionIsThere' => [
+                'code' => '<?php
+                    class Card {
+                        public int $a = 1;
+                    }
+
+                    /** @param object{a: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param object{a?: int}&Card $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+            ],
             'methodOfAnObjectShapeDeclaredByMethodExistsIsCaseInsensitive' => [
                 'code' => '<?php
                     final class Card {}
@@ -761,6 +932,121 @@ final class IntersectionTypeTest extends TestCase
                         $both->with($second);
                     }',
             ],
+            'typeParamsOfEachGenericPartOfAnIntersectionAreCompared' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {}
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    /** @template-covariant T */
+                    interface Box {}
+
+                    /** @extends Box<object> */
+                    interface Wide extends Box {}
+
+                    interface Other {}
+
+                    class C {}
+
+                    class D extends C {}
+
+                    /** @implements IParent<C> */
+                    final class GoodC implements IChild, IParent {}
+
+                    /** @return IChild&IParent<C> */
+                    function genericPartSecond(GoodC $x): IChild {
+                        return $x;
+                    }
+
+                    /**
+                     * @param IChild&IParent<C> $x
+                     * @return IParent<C>
+                     */
+                    function toTheGenericPart($x): IParent {
+                        return $x;
+                    }
+
+                    /**
+                     * @param Other&Box<D> $x
+                     * @return Box<C>&Other
+                     */
+                    function covariant($x): Other {
+                        return $x;
+                    }
+
+                    /**
+                     * @param Countable&iterable<int, string> $x
+                     * @return Countable&iterable<int, string>
+                     */
+                    function iterableParams($x): Countable {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of Other&IParent<C>
+                     * @param T $x
+                     * @return Other&IParent<C>
+                     */
+                    function templateBound($x): Other {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of Box<stdClass>
+                     * @param T&Wide $x
+                     * @return Wide&Box<stdClass>
+                     */
+                    function templatePart($x): Wide {
+                        return $x;
+                    }',
+            ],
+            'argumentIntersectionIsWidenedToTheTypeParamsOfEachGenericPart' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @param T $v */
+                        public function set(mixed $v): void;
+                    }
+
+                    interface Marker {}
+
+                    /** @param Box<int> $b */
+                    function takesBox(Box $b): void {}
+
+                    /** @param Box<int>&Marker $b */
+                    function takesBoxAndMarker(Box&Marker $b): void {}
+
+                    /** @return Box<1>&Marker */
+                    function boxFirst(): Box&Marker {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return Marker&Box<1> */
+                    function boxSecond(): Box&Marker {
+                        throw new RuntimeException();
+                    }
+
+                    $a = boxFirst();
+                    takesBox($a);
+                    $a->set(2);
+
+                    $b = boxSecond();
+                    takesBox($b);
+                    $b->set(2);
+
+                    $c = boxFirst();
+                    takesBoxAndMarker($c);
+                    $c->set(2);',
+                'assertions' => [
+                    '$a===' => 'Box<int>&Marker',
+                    '$b===' => 'Marker&Box<int>',
+                    '$c===' => 'Box<int>&Marker',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
@@ -771,6 +1057,12 @@ final class IntersectionTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'objectShapesOfAnIntersectionGivingAPropertyIncompatibleTypes' => [
+                'code' => '<?php
+                    /** @param object{id: int}&object{id: string} $o */
+                    function id(object $o): void {}',
+                'error_message' => 'InvalidDocblock',
+            ],
             'iterableIntersectionDoesNotAcceptTraversable' => [
                 'code' => '<?php
                     /** @param iterable&Countable $x */
@@ -864,6 +1156,104 @@ final class IntersectionTypeTest extends TestCase
                 'error_message' => 'UndefinedPropertyAssignment',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectShapeAndClassOfAnIntersectionLackAPropertyTypeOfAShape' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{brand: string, last4: string} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Card&object{last4: int} $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'optionalPropertyOfAShapeIntersectedWithAClassIsNotARequiredOne' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{a: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param object{a?: int}&Card $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'optionalPropertyOfAClassIntersectedWithAShapeIsNotARequiredOne' => [
+                'code' => '<?php
+                    class Card {
+                        public string $brand = "visa";
+                    }
+
+                    /** @param object{a: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Card&object{a?: int} $card */
+                    function pay(object $card): void {
+                        takesShape($card);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'memberNotFittingAPropertyThatAnotherMemberFitsIsNoCoercion' => [
+                'code' => '<?php
+                    class Wide {
+                        /** @var int|string */
+                        public $p = 1;
+                        public string $q = "a";
+                    }
+
+                    /** @param object{p: int, q: bool} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Wide&object{p: int} $value */
+                    function pay(object $value): void {
+                        takesShape($value);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'memberThatCannotHoldThePropertyTypeIsNoCoercion' => [
+                'code' => '<?php
+                    class Wide {
+                        /** @var int|string */
+                        public $p = 1;
+                    }
+
+                    class Str {
+                        public string $p = "a";
+                    }
+
+                    /** @param object{p: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Wide&Str $value */
+                    function pay(object $value): void {
+                        takesShape($value);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'everyMemberHoldingThePropertyTypeIsACoercion' => [
+                'code' => '<?php
+                    class Wide {
+                        /** @var int|string */
+                        public $p = 1;
+                    }
+
+                    /** @param object{p: int} $shape */
+                    function takesShape(object $shape): void {}
+
+                    /** @param Wide&object{p: int|string} $value */
+                    function pay(object $value): void {
+                        takesShape($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'methodMissingInAllIntersectedTypesGoesThroughMagicCall' => [
                 'code' => '<?php
@@ -1301,6 +1691,199 @@ final class IntersectionTypeTest extends TestCase
                         $consumer->consume("a");
                     }',
                 'error_message' => 'Argument 1 of IntConsumer::consume expects int, but \'a\' provided',
+            ],
+            'rawObjectIsCoercedToAGenericPartWrittenSecondInAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {
+                        /** @return T */
+                        function foo();
+                    }
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    class C {}
+
+                    /** @return IChild&IParent<C> */
+                    function second(): IChild {
+                        return new class() implements IChild {
+                            public function foo() {
+                                return new C();
+                            }
+                        };
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
+            ],
+            'objectWithOtherTypeParamsIsNotAGenericPartWrittenSecondInAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {}
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    class C {}
+
+                    class D {}
+
+                    /** @implements IParent<D> */
+                    final class BadD implements IChild, IParent {}
+
+                    /** @return IChild&IParent<C> */
+                    function second(BadD $x): IChild {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'intersectionWithOtherTypeParamsIsNotAnIntersectionWithTheGenericPart' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {}
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    class C {}
+
+                    class D {}
+
+                    /**
+                     * @param IParent<D>&IChild $x
+                     * @return IParent<C>&IChild
+                     */
+                    function f($x): IChild {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'intersectionWithOtherTypeParamsInItsSecondPartIsNotThatGenericType' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface IParent {}
+
+                    /** @psalm-suppress MissingTemplateParam */
+                    interface IChild extends IParent {}
+
+                    class C {}
+
+                    class D {}
+
+                    /**
+                     * @param IChild&IParent<D> $x
+                     * @return IParent<C>
+                     */
+                    function f($x): IParent {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'templateBoundWithOtherTypeParamsIsNotAnIntersectionWithTheGenericPart' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    interface Other {}
+
+                    interface Marker {}
+
+                    class A {}
+
+                    class B {}
+
+                    /**
+                     * @template T of Marker&Other<A>
+                     * @param T $x
+                     * @return Marker&Other<B>
+                     */
+                    function f($x): Marker {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'iterableWithOtherTypeParamsIsNotAnIntersectionWithIterable' => [
+                'code' => '<?php
+                    /**
+                     * @param Countable&iterable<int, int> $x
+                     * @return Countable&iterable<int, string>
+                     */
+                    function f($x): Countable {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mismatchedLaterPartIsReportedAfterACoercedOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    interface Other {}
+
+                    interface Marker {}
+
+                    class A {}
+
+                    class B {}
+
+                    /**
+                     * @param Marker&Box<mixed>&Other<A> $x
+                     * @return Marker&Box<string>&Other<B>
+                     */
+                    function f($x): Marker {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mismatchedPartIsReportedBeforeACoercedOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    interface Other {}
+
+                    interface Marker {}
+
+                    class A {}
+
+                    class B {}
+
+                    /**
+                     * @param Marker&Other<A>&Box<mixed> $x
+                     * @return Marker&Other<B>&Box<string>
+                     */
+                    function f($x): Marker {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'classWithOtherTypeParamsInALaterGenericPartIsNotAnIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {}
+
+                    /** @template T */
+                    interface Other {}
+
+                    interface Marker {}
+
+                    class A {}
+
+                    class B {}
+
+                    /**
+                     * @implements Box<mixed>
+                     * @implements Other<A>
+                     */
+                    final class X implements Box, Other {}
+
+                    /** @return Box<string>&Other<B> */
+                    function f(X $x): Box {
+                        return $x;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
         ];
     }

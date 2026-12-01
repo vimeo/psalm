@@ -37,6 +37,220 @@ final class CapabilitiesTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'readersOfTheClassicDomClassesOnlyReadTheirObject' => [ // #10281
+                'code' => '<?php
+                    final class D {
+                        public function __construct(
+                            private DOMDocument $doc,
+                            private DOMElement $el,
+                            private DOMNodeList $list,
+                            private DOMNamedNodeMap $map,
+                            private DOMText $text,
+                            private DOMAttr $attr,
+                        ) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function read(): string {
+                            $found = $this->doc->getElementsByTagName("a");
+                            $byId = $this->doc->getElementById("x");
+                            $s = $this->el->getAttribute("x") . $found->length;
+                            $s .= $this->el->hasAttribute("y") ? "y" : "n";
+                            $s .= $this->el->getAttributeNS("ns", "x");
+                            $s .= $this->el->hasChildNodes() ? "1" : "0";
+                            $s .= $this->el->isSameNode($this->el) ? "1" : "0";
+                            $s .= (string) $this->el->getNodePath() . $this->el->getLineNo();
+                            $s .= (string) $this->el->lookupPrefix("ns");
+                            $s .= count($this->list) . ($this->list->item(0)?->nodeName ?? "");
+                            $s .= count($this->map) . ($this->map->getNamedItem("a")?->nodeName ?? "");
+                            $s .= $this->text->isElementContentWhitespace() ? "1" : "0";
+                            $s .= $this->attr->isId() ? "1" : "0";
+                            $s .= $this->text->substringData(0, 1);
+                            $s .= (string) $this->doc->saveXML() . (string) $this->doc->saveHTML();
+
+                            return $s . ($byId?->nodeName ?? "") . $this->el->cloneNode(true)->nodeName;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfMethodWritingItsObjectKeepsUnaffectedGetterOfThis' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Owner {
+                        public ?string $name = null;
+                        /** @psalm-external-mutation-free */
+                        public function reset(): void { $this->name = null; }
+                    }
+                    final class Counter {
+                        private ?int $count = null;
+                        /** @psalm-mutation-free */
+                        public function getCount(): ?int { return $this->count; }
+                        public function f(Owner $owner): int {
+                            if ($this->getCount() === null) {
+                                return 0;
+                            }
+                            [$owner, 'reset']();
+                            return $this->getCount();
+                        }
+                    }
+                    PHP,
+            ],
+            'closureCallingMethodOfThisKeepsMemoizedGetterOfAnotherObject' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Counter {
+                        private int $n = 0;
+                        private function bump(): void { $this->n++; }
+                        public function f(Owner $owner): Child {
+                            $bump = function (): void { $this->bump(); };
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $bump();
+                            return $owner->getChild();
+                        }
+                        public function g(Owner $owner): Child {
+                            $bump = fn(): null => $this->bump();
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $bump();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+            ],
+            'closureCallingNamedFunctionKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function increment(int $i): int { return $i + 1; }
+                    function f(Owner $owner): Child {
+                        $next = fn(): int => increment(1);
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $next();
+                        return $owner->getChild();
+                    }
+                    PHP,
+            ],
+            'closureWritingLocalVariableByReferenceKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function clear(?Child &$c): void { $c = null; }
+                    function f(Owner $owner): Child {
+                        $c = function (): void {
+                            $local = null;
+                            clear($local);
+                            $items = [null];
+                            clear($items[0]);
+                        };
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $c();
+                        return $owner->getChild();
+                    }
+                    PHP,
+            ],
+            'closureWritingThisKeepsMemoizedGetterOfAnotherObject' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Counter {
+                        private int $n = 0;
+                        public function f(Owner $owner): Child {
+                            $count = function (): void { $this->n++; };
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $count();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+            ],
+            'pureClosureCallKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    /** @param pure-Closure():void $f */
+                    function f(Owner $owner, Closure $f): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $f();
+                        return $owner->getChild();
+                    }
+                    PHP,
+            ],
+            'closureWritingCapturedReferenceKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function f(Owner $owner): Child {
+                        $calls = 0;
+                        $count = function () use (&$calls): void { $calls++; };
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $count();
+                        return $owner->getChild();
+                    }
+                    PHP,
+            ],
+            'closureCallArgumentKeepsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    /** @param Closure(Child):void $use */
+                    function f(Owner $owner, Closure $use): void {
+                        if ($owner->getChild() === null) {
+                            return;
+                        }
+                        $use($owner->getChild());
+                    }
+                    PHP,
+            ],
             'decodingAWaitStatusIsPure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -837,6 +1051,7 @@ final class CapabilitiesTest extends TestCase
                     PHP,
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'callsWritingNothingKeepGetterResults' => [
                 'code' => <<<'PHP'
@@ -1691,6 +1906,9 @@ final class CapabilitiesTest extends TestCase
                     function withDefault(Options $o = new Options()): int {
                         return $o->n;
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'globalStateMayBeReadAndFreshObjectsMutated' => [
                 'code' => '<?php
@@ -2186,6 +2404,9 @@ final class CapabilitiesTest extends TestCase
                             return $total;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'closureWritingByRefParamNeedsWriteRefsFromTheEnclosingScope' => [
                 'code' => '<?php
@@ -3932,6 +4153,20 @@ final class CapabilitiesTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'writersOfTheClassicDomClassesStayImpure' => [ // #10281
+                'code' => '<?php
+                    final class D {
+                        public function __construct(private DOMElement $el) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function write(): void {
+                            $this->el->setAttribute("a", "b");
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'parsingTheRequestBodyIsImpure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -4188,6 +4423,286 @@ final class CapabilitiesTest extends TestCase
                     PHP,
                 'error_message' => 'LessSpecificReturnStatement',
             ],
+            'closureCallForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function f(Owner $owner, Closure $clear): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $clear();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:12',
+            ],
+            'callableCallForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    /** @param callable():void $clear */
+                    function f(Owner $owner, callable $clear): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $clear();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+            ],
+            'closureWritingThisForgetsMemoizedGetterOfThis' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        private ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        public function f(): Child {
+                            $clear = function (): void { $this->child = null; };
+                            if ($this->getChild() === null) {
+                                return new Child();
+                            }
+                            $clear();
+                            return $this->getChild();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:16',
+            ],
+            'callableArrayCallForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function f(Owner $owner): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        [$owner, 'reset']();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+            ],
+            'callableArrayOfExternalMutationFreeMethodForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        /** @psalm-external-mutation-free */
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function viaArray(Owner $owner): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        [$owner, 'reset']();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'closureBoundToAnotherObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Clearer {
+                        private ?Child $child = null;
+                        public function run(Owner $owner): Child {
+                            $clear = Closure::bind(function (): void { $this->child = null; }, $owner, Owner::class);
+                            assert($clear !== null);
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $clear();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:16',
+            ],
+            'closureCallingUnannotatedMethodOfCapturedObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function f(Owner $owner): Child {
+                        $reset = function () use ($owner): void { $owner->reset(); };
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $reset();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'closureCallingMethodOfThisWritingAnotherObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Clearer {
+                        private function clear(Owner $owner): void { $owner->child = null; }
+                        public function f(Owner $owner): Child {
+                            $clear = function () use ($owner): void { $this->clear($owner); };
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $clear();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:16',
+            ],
+            'closureWritingPropertyByReferenceForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    function clear(?Child &$c): void { $c = null; }
+                    function viaClosure(Owner $owner): Child {
+                        $c = function () use ($owner): void { clear($owner->child); };
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $c();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'closureWritingPropertyItemByReferenceForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        /** @var array<string, ?Child> */
+                        public array $children = [];
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->children['a'] ?? null; }
+                    }
+                    function clear(?Child &$c): void { $c = null; }
+                    function f(Owner $owner): Child {
+                        $c = fn(): null => clear($owner->children['a']);
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $c();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:12',
+            ],
+            'closureReboundWithBindToForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                    }
+                    final class Clearer {
+                        private ?Child $child = null;
+                        public function run(Owner $owner): Child {
+                            $clear = (function (): void { $this->child = null; })->bindTo($owner, Owner::class);
+                            assert($clear instanceof Closure);
+                            if ($owner->getChild() === null) {
+                                return new Child();
+                            }
+                            $clear();
+                            return $owner->getChild();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:16',
+            ],
+            'callableArrayOfMethodWritingItsObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function f(Owner $owner): Child {
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        [$owner, 'reset']();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:12',
+            ],
+            'firstClassCallableOfMethodWritingItsObjectForgetsMemoizedGetter' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Child {}
+                    final class Owner {
+                        public ?Child $child = null;
+                        /** @psalm-mutation-free */
+                        public function getChild(): ?Child { return $this->child; }
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function reset(): void { $this->child = null; }
+                    }
+                    function f(Owner $owner): Child {
+                        $reset = $owner->reset(...);
+                        if ($owner->getChild() === null) {
+                            return new Child();
+                        }
+                        $reset();
+                        return $owner->getChild();
+                    }
+                    PHP,
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:12',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'unsetScalarPropertyCanDispatchToMagicSetter' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4216,6 +4731,8 @@ final class CapabilitiesTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'magicOwnerGetterMayReadMutatedState' => [
                 'code' => <<<'PHP'
@@ -4246,6 +4763,8 @@ final class CapabilitiesTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'inheritedSetterCanDispatchToSubclassPropertyHook' => [
                 'code' => <<<'PHP'
@@ -4364,6 +4883,8 @@ final class CapabilitiesTest extends TestCase
                         return $owner->getChild();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getterReadingMoreThanItsPropertyMustBeForgotten' => [
                 'code' => '<?php
@@ -4386,6 +4907,8 @@ final class CapabilitiesTest extends TestCase
                         return $owner->getChild();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getterOnWhatTheReceiverHoldsMustBeForgotten' => [
                 'code' => '<?php
@@ -4489,6 +5012,8 @@ final class CapabilitiesTest extends TestCase
                         return $owner->getChild();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'overriddenMethodWritingNothingMustNotKeepGetter' => [
                 'code' => '<?php
@@ -4679,6 +5204,8 @@ final class CapabilitiesTest extends TestCase
                         return $owner->getChild();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'inheritedGetterOfAPropertyRedeclaredWithAHookMustBeForgotten' => [
                 'code' => '<?php
@@ -8320,6 +8847,8 @@ final class CapabilitiesTest extends TestCase
                         $box->get()->inner->items[] = 5;
                     }',
                 'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:25 - The context is read-props but property assignment requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'appendingToAPropertyOfAnotherObjectFromThisWritesProps' => [
                 'code' => '<?php
@@ -8342,6 +8871,8 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - The context is read-props|write-this-props|write-refs but property assignment requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'unsettingAnElementOfAPropertyOfACallResultWritesProps' => [
                 'code' => '<?php
@@ -8732,6 +9263,8 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36 - The context is write-this-props but accessing a property on a mutable object requires read-props',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'pureFunctionCannotReadNestedPropertiesOfAContractedParameter' => [
                 'code' => '<?php
@@ -8750,6 +9283,8 @@ final class CapabilitiesTest extends TestCase
                         return $holder->counter->n;
                     }',
                 'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'objectWhoseConstructorStoresItInGlobalStateIsNotFresh' => [
                 'code' => '<?php
@@ -9513,6 +10048,29 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testWithoutRememberedPropertiesAClosureCallForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement - somefile.php:9:28');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner { public ?Child $child = null; }
+                function f(Owner $owner, Closure $clear): Child {
+                    if ($owner->child === null) {
+                        return new Child();
+                    }
+                    $clear();
+                    return $owner->child;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testWithoutRememberedPropertiesAWriteToAnotherObjectForgetsDirectGetters(): void
     {
         $this->expectException(CodeException::class);
@@ -9867,6 +10425,8 @@ final class CapabilitiesTest extends TestCase
 
     public function testPureClassMethodCallsAreRememberedLikeImmutableOnes(): void
     {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
         // without this setting, only the results of the mutation-free methods of immutable
         // classes are remembered: a pure class, which cannot have state at all, is one
         Config::getInstance()->remember_property_assignments_after_call = false;

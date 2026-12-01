@@ -468,7 +468,7 @@ final class ClosureTest extends TestCase
                     };
                     $r = $f(1);',
                 'assertions' => [
-                    '$r===' => 'Generator[pure]<int, 1, mixed, void>',
+                    '$r===' => 'Generator[pure]<int, 1, mixed, null>',
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
@@ -2455,6 +2455,9 @@ final class ClosureTest extends TestCase
                     function takesIntToHolder(\Closure $_): void {}
 
                     takesIntToHolder(C::create(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'FirstClassCallable:WithArrayMap' => [
                 'code' => '<?php
@@ -2559,7 +2562,7 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$has===' => 'Closure[impure](string):Builder<Model>',
                     '$save===' => 'Closure[impure](Model):void',
-                    '$filter===' => 'Closure[impure]():Collection<int>&static',
+                    '$filter===' => 'Closure[impure]():Collection<int>',
                     '$final_filter===' => 'Closure[impure]():FinalCollection',
                 ],
                 'ignored_issues' => [],
@@ -2801,7 +2804,7 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$first===' => 'Closure[impure]():string',
                     '$find===' => 'Closure[impure](int):int',
-                    '$fresh===' => 'Closure[impure]():Repository<int>&static',
+                    '$fresh===' => 'Closure[impure]():Repository<int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -3218,6 +3221,9 @@ final class ClosureTest extends TestCase
 
                         echo $closure() . $arrow();
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'recursiveClosureCalledThroughItsByReferenceUseHasItsOwnReturnType' => [
                 'code' => '<?php
