@@ -271,14 +271,15 @@ TaintedHtml - src/index.php:3:1 - Detected tainted HTML
      echo "Hello $name";
 ```
 
-`psalm_fix`, `psalm_rename` and `psalm_move` change files. They return the diff and write nothing, unless `apply` is
-`true`:
+`psalm_fix`, `psalm_rename` and `psalm_move` return the diff of a change and write nothing. `psalm_apply` writes it, unless
+the files changed since, so it is the only tool that needs the permission to change files:
 
 ```text
 psalm_fix     types: ["MissingReturnType"], paths: ["src"]                      # what `psalm --alter` fixes
 psalm_rename  symbol: "Acme\SampleProject\User::getName", to: "getFullName"     # also Named::getName, and the calls
 psalm_rename  symbol: "Acme\SampleProject\User", to: "Acme\Model\Customer"     # also moves the file
 psalm_move    symbols: ["Acme\SampleProject\User::create"], into: "Acme\SampleProject\UserFactory"
+psalm_apply   change: "1"                                                       # the number that the preview returned
 ```
 
 `psalm_explain` with `issue: "PossiblyNullReference"` (or `83`) returns the documentation of the issue type, like

@@ -158,7 +158,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         $tools = $this->request('tools/list');
         $this->assertSame('psalm_check', self::at($tools, 'tools', 0, 'name'));
-        $this->assertSame('psalm_explain', self::at($tools, 'tools', 10, 'name'));
+        $this->assertSame('psalm_explain', self::at($tools, 'tools', 11, 'name'));
     }
 
     public function testAFileIsCheckedAgainAfterItChangesOnDisk(): void
@@ -569,7 +569,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Nothing is written yet.', $output);
         $this->assertStringEqualsFile($file, $code);
 
-        $output = $this->callTool('psalm_fix', [...$arguments, 'apply' => true]);
+        $output = $this->callTool('psalm_apply', ['change' => '1']);
         $this->assertStringContainsString('The files are written.', $output);
         $this->assertStringEqualsFile($file, str_replace('one()', 'one(): int', $code));
 
@@ -578,6 +578,15 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             'No issues found in 1 file.',
             $this->callTool('psalm_check', ['paths' => ['src/Fixed.php'], 'types' => ['MissingReturnType']]),
         );
+
+        // a directory that also has files outside the project
+        file_put_contents($file, $code);
+        $outside = self::$tmpDir . '/Outside.php';
+        file_put_contents($outside, str_replace('Fixed', 'Outside', $code));
+        $output = $this->callTool('psalm_fix', ['types' => ['MissingReturnType'], 'paths' => ['.']]);
+        unlink($outside);
+        $this->assertStringContainsString('src/Fixed.php', $output);
+        $this->assertStringNotContainsString('Outside', $output);
 
         $this->assertStringContainsString(
             'is not one of the files that psalm.xml includes',
@@ -606,7 +615,19 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Nothing is written yet.', $output);
         $this->assertStringEqualsFile($file, self::SHAPES);
 
-        $output = $this->callTool('psalm_rename', [...$arguments, 'apply' => true]);
+        // only what was previewed, and only once
+        file_put_contents($file, str_replace('return 1;', 'return 3;', self::SHAPES));
+        $output = $this->callFailingTool('psalm_apply', ['change' => '2']);
+        $this->assertStringContainsString('There is no change "2"', $output);
+        file_put_contents($file, str_replace('$users->area()', '$users->area() + 1', self::SHAPES));
+        $output = $this->callFailingTool('psalm_apply', ['change' => '1']);
+        $this->assertStringContainsString('The files have changed since the preview', $output);
+        file_put_contents($file, self::SHAPES);
+        $output = $this->callFailingTool('psalm_apply', ['change' => '1']);
+        $this->assertStringContainsString('There is no change "1"', $output);
+
+        $this->assertStringContainsString('`change`: "2".', $this->callTool('psalm_rename', $arguments));
+        $output = $this->callTool('psalm_apply', ['change' => '2']);
         $this->assertStringContainsString('The files are written.', $output);
         $this->assertStringEqualsFile($file, str_replace('area', 'size', self::SHAPES));
         $this->assertStringContainsString(
@@ -639,7 +660,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringEqualsFile($file, self::GREETER);
         $this->assertFileDoesNotExist($moved);
 
-        $output = $this->callTool('psalm_move', [...$arguments, 'apply' => true]);
+        $output = $this->callTool('psalm_apply', ['change' => '1']);
         $this->assertStringContainsString('The files are written.', $output);
         $this->assertStringContainsString('?Model\User $user', (string) file_get_contents($moved));
         $this->assertFileDoesNotExist($file);

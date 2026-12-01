@@ -66,8 +66,8 @@ final class McpServer
     constant is used, psalm_symbols finds one by a part of its name, psalm_members lists what a type offers, and
     psalm_implementations lists what extends a class or overrides a method: use them instead of searching the text.
     psalm_trace shows the path of each taint issue from its source to its sink. psalm_explain prints the documentation
-    of an issue type, with how to fix it. psalm_fix, psalm_rename and psalm_move change the code: they show the diff
-    first, and write it if you call them again with `apply`. Paths are relative to the project root. Lines and columns
+    of an issue type, with how to fix it. psalm_fix, psalm_rename and psalm_move show the diff of a change and write
+    nothing: psalm_apply writes it. Paths are relative to the project root. Lines and columns
     start at 1.
     TXT;
 
@@ -450,12 +450,6 @@ final class McpServer
         ];
 
         $read_only = ['readOnlyHint' => true, 'destructiveHint' => false, 'openWorldHint' => false];
-        $changes_files = ['readOnlyHint' => false, 'destructiveHint' => true, 'openWorldHint' => false];
-
-        $apply = [
-            'type' => 'boolean',
-            'description' => 'Write the changes. Without it, the tool returns the diff and writes nothing.',
-        ];
 
         return [
             [
@@ -612,8 +606,8 @@ final class McpServer
                 'name' => 'psalm_fix',
                 'title' => 'Fix issues automatically',
                 'description' => 'Fixes the issues that Psalm knows how to fix, such as `MissingReturnType`,'
-                    . ' `MissingParamType`, `UnusedVariable` or `RedundantCast`. Returns the diff; call it again with'
-                    . ' `apply` to write it.',
+                    . ' `MissingParamType`, `UnusedVariable` or `RedundantCast`. Returns the diff and'
+                    . ' writes nothing: psalm_apply writes it.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
@@ -627,18 +621,17 @@ final class McpServer
                             'items' => ['type' => 'string'],
                             'description' => 'Only change these files or directories, relative to the project root',
                         ],
-                        'apply' => $apply,
                     ],
                     'required' => ['types'],
                 ],
-                'annotations' => $changes_files,
+                'annotations' => $read_only,
             ],
             [
                 'name' => 'psalm_rename',
                 'title' => 'Rename a symbol',
                 'description' => 'Renames a class, or a method (with its overrides), property or class constant, and'
-                    . ' the uses that Psalm finds in the project. Returns the diff; call it again with `apply` to write'
-                    . ' it. It does not change names in strings and comments.',
+                    . ' the uses that Psalm finds in the project. Returns the diff and writes nothing: psalm_apply'
+                    . ' writes it. It does not change names in strings and comments.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
@@ -652,18 +645,17 @@ final class McpServer
                             'description' => 'The new name: fully qualified for a class, whose file is moved to it'
                                 . ' (`App\\Model\\Customer`); for a member, its new name alone (`getFullName`)',
                         ],
-                        'apply' => $apply,
                     ],
                     'required' => ['symbol', 'to'],
                 ],
-                'annotations' => $changes_files,
+                'annotations' => $read_only,
             ],
             [
                 'name' => 'psalm_move',
                 'title' => 'Move symbols',
                 'description' => 'Moves classes into a namespace, or static methods, static properties and constants'
-                    . ' into another class, and changes their uses in the project. Returns the diff; call it again with'
-                    . ' `apply` to write it.',
+                    . ' into another class, and changes their uses in the project. Returns the diff and'
+                    . ' writes nothing: psalm_apply writes it.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
@@ -677,11 +669,32 @@ final class McpServer
                             'description' => 'The namespace for classes (`App\\Model`), or the class for members'
                                 . ' (`App\\UserFactory`)',
                         ],
-                        'apply' => $apply,
                     ],
                     'required' => ['symbols', 'into'],
                 ],
-                'annotations' => $changes_files,
+                'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_apply',
+                'title' => 'Write a previewed change',
+                'description' => 'Writes the change that psalm_fix, psalm_rename or psalm_move showed to the files,'
+                    . ' unless they changed since. Psalm can\'t undo it.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'change' => [
+                            'type' => 'string',
+                            'description' => 'The number at the end of the preview',
+                        ],
+                    ],
+                    'required' => ['change'],
+                ],
+                'annotations' => [
+                    'readOnlyHint' => false,
+                    'destructiveHint' => true,
+                    'idempotentHint' => false,
+                    'openWorldHint' => false,
+                ],
             ],
             [
                 'name' => 'psalm_explain',

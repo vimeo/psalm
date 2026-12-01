@@ -18,7 +18,6 @@ use function Amp\delay;
 use function count;
 use function define;
 use function defined;
-use function in_array;
 use function json_decode;
 use function json_encode;
 
@@ -157,7 +156,7 @@ final class McpServerTest extends TestCase
             $this->assertNotEmpty(self::at($tool, 'inputSchema', 'properties'), $name);
             $this->assertNotEmpty(self::string($tool, 'description'), $name);
             $this->assertSame(
-                !in_array($name, ['psalm_fix', 'psalm_rename', 'psalm_move'], true),
+                $name !== 'psalm_apply',
                 self::at($tool, 'annotations', 'readOnlyHint'),
                 $name,
             );
@@ -174,6 +173,7 @@ final class McpServerTest extends TestCase
             'psalm_fix',
             'psalm_rename',
             'psalm_move',
+            'psalm_apply',
             'psalm_explain',
         ], $names);
     }

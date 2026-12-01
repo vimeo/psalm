@@ -39,7 +39,7 @@ for the steps below: `psalm_check` on the files you changed for the runs on sing
 full run; `psalm_inspect` for an inferred type; `psalm_references` for the uses of a symbol; `psalm_symbols`,
 `psalm_members` and `psalm_implementations` to find a symbol, what a type offers and what overrides it; `psalm_trace`
 for the steps of a taint issue; `psalm_explain` for an issue's documentation. `psalm_fix`, `psalm_rename` and
-`psalm_move` return a diff: read it, then call them again with `apply`. Setup for each agent: `docs/running_psalm/ai_agents.md`.
+`psalm_move` return a diff: read it, then write it with `psalm_apply`. Setup for each agent: `docs/running_psalm/ai_agents.md`.
 
 ```bash
 vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php

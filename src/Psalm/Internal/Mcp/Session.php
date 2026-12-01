@@ -37,6 +37,7 @@ use Throwable;
 
 use function array_keys;
 use function array_slice;
+use function array_values;
 use function clearstatcache;
 use function count;
 use function explode;
@@ -592,22 +593,22 @@ final class Session
     }
 
     /**
-     * The absolute paths of files and directories that the config includes in the project
+     * The project files in the paths, which can have other files too
      *
      * @param list<string> $paths
      * @return list<string>
      */
     public function resolveProjectPaths(array $paths): array
     {
-        $resolved = [];
+        $files = [];
 
         foreach ($paths as $path) {
-            $files = $this->resolveProjectFiles($path);
-            $real_path = $this->resolvePath($path);
-            $resolved = [...$resolved, ...(is_dir($real_path) ? [$real_path] : $files)];
+            foreach ($this->resolveProjectFiles($path) as $file_path) {
+                $files[$file_path] = $file_path;
+            }
         }
 
-        return $resolved;
+        return array_values($files);
     }
 
     /**

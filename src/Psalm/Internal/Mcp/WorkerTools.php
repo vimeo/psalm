@@ -28,7 +28,9 @@ use function Amp\ByteStream\buffer;
 use function Amp\async;
 use function array_diff;
 use function bin2hex;
+use function count;
 use function file_get_contents;
+use function hash;
 use function implode;
 use function is_array;
 use function is_file;
@@ -52,6 +54,7 @@ use function unlink;
 use const DIRECTORY_SEPARATOR;
 use const JSON_INVALID_UTF8_SUBSTITUTE;
 use const JSON_THROW_ON_ERROR;
+use const PHP_OS_FAMILY;
 
 /**
  * Answers from a worker process, which a new one replaces when it stops or is outdated: a process can't load the
@@ -76,6 +79,13 @@ final class WorkerTools implements Tools
     private ?string $report_dir = null;
 
     private int $report_count = 0;
+
+    /**
+     * The changes that psalm_fix, psalm_rename and psalm_move showed, for psalm_apply
+     *
+     * @var array<array-key, array{command: list<string>, changes: string}|null>
+     */
+    private array $previews = [];
 
     /** The end of what the worker wrote on stderr */
     private string $stderr = '';
@@ -136,6 +146,7 @@ final class WorkerTools implements Tools
             'psalm_fix' => fn(): string => $this->fix($arguments, $cancellation),
             'psalm_rename' => fn(): string => $this->rename($arguments, $cancellation),
             'psalm_move' => fn(): string => $this->move($arguments, $cancellation),
+            'psalm_apply' => fn(): string => $this->apply($arguments, $cancellation),
             default => null,
         };
 
@@ -517,11 +528,17 @@ final class WorkerTools implements Tools
 
         $command = [...$this->fix_command, '--issues=' . implode(',', $types)];
 
-        foreach ($this->resolvePaths(Arguments::getPaths($arguments), $cancellation) as $path) {
-            $command[] = $path;
+        $paths = $this->resolvePaths(Arguments::getPaths($arguments), $cancellation);
+
+        // Windows takes 32,767 characters, macOS a megabyte
+        if (strlen(implode(' ', $paths)) > (PHP_OS_FAMILY === 'Windows' ? 30_000 : 500_000)) {
+            throw new ToolError('These are ' . count($paths) . ' files, which are too many: give narrower `paths`, or'
+                . ' none for the whole project.');
         }
 
-        return $this->change($command, $arguments, $cancellation);
+        $command = [...$command, ...$paths];
+
+        return $this->preview($command, $cancellation);
     }
 
     /**
@@ -539,11 +556,7 @@ final class WorkerTools implements Tools
                 . (str_contains($symbol, '::$') && !str_starts_with($to, '$') ? '$' : '') . $to;
         }
 
-        return $this->change(
-            [...$this->refactor_command, '--rename', $symbol, '--to', $to],
-            $arguments,
-            $cancellation,
-        );
+        return $this->preview([...$this->refactor_command, '--rename', $symbol, '--to', $to], $cancellation);
     }
 
     /**
@@ -561,7 +574,7 @@ final class WorkerTools implements Tools
             throw new ToolError('`symbols` is required.');
         }
 
-        return $this->change(
+        return $this->preview(
             [
                 ...$this->refactor_command,
                 '--move',
@@ -569,41 +582,83 @@ final class WorkerTools implements Tools
                 '--into',
                 self::getSymbol($arguments, 'into'),
             ],
-            $arguments,
             $cancellation,
         );
     }
 
     /**
-     * Runs a `psalm` that changes files, or prints what it would change
+     * What a `psalm` that changes files would change, which apply() writes
      *
      * @param list<string> $command
+     */
+    private function preview(array $command, Cancellation $cancellation): string
+    {
+        $output = $this->getChanges($command, $cancellation);
+
+        if ($output === null) {
+            return 'There is nothing to change.';
+        }
+
+        $id = (string) (count($this->previews) + 1);
+        $this->previews[$id] = ['command' => $command, 'changes' => hash('xxh128', $output)];
+
+        if (strlen($output) > CheckReport::MAX_LENGTH) {
+            $output = substr($output, 0, CheckReport::MAX_LENGTH) . "\n(the rest is not shown)";
+        }
+
+        return $output . "\n\n" . 'Nothing is written yet. To write this, call psalm_apply with `change`: "' . $id
+            . '".';
+    }
+
+    /**
+     * Writes what a preview showed
+     *
      * @param array<array-key, mixed> $arguments
      */
-    private function change(array $command, array $arguments, Cancellation $cancellation): string
+    private function apply(array $arguments, Cancellation $cancellation): string
     {
-        $apply = Arguments::getBool($arguments, 'apply') ?? false;
+        $id = Arguments::getString($arguments, 'change') ?? throw new ToolError('`change` is required.');
+        $preview = $this->previews[$id] ?? throw new ToolError('There is no change "' . $id . '": psalm_fix,'
+            . ' psalm_rename and psalm_move return the number of the change they show.');
 
-        [$exit_code, $output] = $this->runPsalm(
-            $apply ? $command : [...$command, '--dry-run'],
-            $apply ? null : $cancellation,
-        );
+        // also a change that was applied, which a second run would not find
+        $this->previews[$id] = null;
+        $output = $this->getChanges($preview['command'], $cancellation);
+
+        if ($output === null || hash('xxh128', $output) !== $preview['changes']) {
+            throw new ToolError('The files have changed since the preview, nothing was written. Preview it again.');
+        }
+
+        // not cancelled: it must not stop in the middle of the files
+        [$exit_code, $output] = $this->runPsalm($preview['command'], null);
 
         if (self::isFailure($exit_code)) {
-            throw new ToolError('Psalm failed (exit code ' . $exit_code . '):' . "\n" . $output);
+            throw new ToolError('Psalm failed (exit code ' . $exit_code . '), some files may be written:' . "\n"
+                . $output);
         }
 
         if (strlen($output) > CheckReport::MAX_LENGTH) {
             $output = substr($output, 0, CheckReport::MAX_LENGTH) . "\n(the rest is not shown)";
         }
 
-        if ($apply) {
-            return $output . "\n\n" . 'The files are written. Check them with psalm_check.';
+        return $output . "\n\n" . 'The files are written. Check them with psalm_check.';
+    }
+
+    /**
+     * The diff of what the command would change, null if that is nothing
+     *
+     * @param list<string> $command
+     */
+    private function getChanges(array $command, Cancellation $cancellation): ?string
+    {
+        [$exit_code, $output] = $this->runPsalm([...$command, '--dry-run'], $cancellation);
+
+        if (self::isFailure($exit_code)) {
+            throw new ToolError('Psalm failed (exit code ' . $exit_code . '):' . "\n" . $output);
         }
 
-        return $output . "\n\n" . ($exit_code === 0
-            ? 'There is nothing to change.'
-            : 'Nothing is written yet. Call this tool again with `apply`: true to write the changes.');
+        // differs in each run
+        return $exit_code === 0 ? null : trim((string) preg_replace('/^Checks took .*$/m', '', $output));
     }
 
     /**
