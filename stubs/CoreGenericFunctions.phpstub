@@ -73,7 +73,8 @@ function array_intersect_assoc(array $array, array ...$arrays)
  * )
  * @psalm-ignore-falsable-return
  * @psalm-pure
- * @psalm-flow ($keys, $values) -> return
+ * @psalm-flow ($keys) -(arrayvalue-fetch+arraykey-assignment)-> return
+ * @psalm-flow ($values) -(arrayvalue-fetch+arrayvalue-assignment)-> return
  */
 function array_combine(array $keys, array $values)
 {
@@ -132,7 +133,7 @@ function array_diff_assoc(array $array, array ...$arrays)
  *
  * @return ($array is non-empty-array ? non-empty-array<TValue, TKey> : array<TValue, TKey>)
  * @psalm-pure
- * @psalm-flow ($array) -(arrayvalue-fetch)-> return
+ * @psalm-flow ($array) -(arrayvalue-fetch+arraykey-assignment|arraykey-fetch+arrayvalue-assignment)-> return
  */
 function array_flip(array $array)
 {
@@ -370,7 +371,7 @@ function uksort(array &$array, callable $callback): bool
  * @param array<K,T> $array
  *
  * @return array<K,T>
- * @psalm-flow ($array) -> return
+ * @psalm-flow ($array) -(arrayvalue-fetch+arrayvalue-assignment|arraykey-fetch+arraykey-assignment)-> return
  */
 function array_change_key_case(array $array, int $case = CASE_LOWER)
 {
@@ -434,7 +435,8 @@ function array_merge(array ...$arrays)
  * @param TValue $value
  *
  * @return array<TKey, TValue>
- * @psalm-flow ($keys, $value) -> return
+ * @psalm-flow ($keys) -(arrayvalue-fetch+arraykey-assignment)-> return
+ * @psalm-flow ($value) -(arrayvalue-assignment)-> return
  */
 function array_fill_keys(array $keys, $value): array
 {
@@ -1648,7 +1650,7 @@ function str_getcsv(string $string, string $separator = ',', string $enclosure =
  * @return (TArray is non-empty-array ? non-empty-array<TKey, int<1, max>> : array<TKey, int<1, max>>)
  *
  * @psalm-pure
- * @psalm-flow ($array) -> return
+ * @psalm-flow ($array) -(arrayvalue-fetch+arraykey-assignment)-> return
  */
 function array_count_values(array $array): array {}
 
