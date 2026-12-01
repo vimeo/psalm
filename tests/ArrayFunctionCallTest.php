@@ -5625,6 +5625,21 @@ final class ArrayFunctionCallTest extends TestCase
                         return $array;
                     }',
             ],
+            'arrayWalkGivesNoTypeToAVariadicClosureParameter' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): void {
+                        array_walk($array, function (...$args): void {
+                            echo count($args);
+                        });
+
+                        array_walk($array, function ($value, ...$rest): void {
+                            echo $value, count($rest);
+                        }, 42);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+            ],
         ];
     }
 
