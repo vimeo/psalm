@@ -3521,6 +3521,15 @@ final class TaintTest extends TestCase
                         echo $key;
                     }',
             ],
+            'arrayMapOfUnpackedArraysKeepsIntKeysWithoutTheTaintsOfText' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<array<int, string>> */
+                    function arrays(): array { return [[(int) $_GET["a"] => "x"]]; }
+
+                    foreach (array_map(fn(string $s): string => $s, ...arrays()) as $key => $_) {
+                        echo $key;
+                    }',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -11668,6 +11677,16 @@ final class TaintTest extends TestCase
             'arrayMapKeepsTheTaintsOfStringKeys' => [
                 'code' => '<?php // --taint-analysis
                     foreach (array_map(fn(string $s): string => "x", [(string) $_GET["a"] => "x"]) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfUnpackedArraysKeepsTheTaintsOfKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<array<string, string>> */
+                    function arrays(): array { return [[(string) $_GET["a"] => "x"]]; }
+
+                    foreach (array_map(fn(string $s): string => "y", ...arrays()) as $key => $_) {
                         echo $key;
                     }',
                 'error_message' => 'TaintedHtml',

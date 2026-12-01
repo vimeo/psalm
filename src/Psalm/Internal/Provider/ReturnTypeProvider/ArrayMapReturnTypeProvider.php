@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_filter;
 use function array_map;
 use function array_shift;
@@ -220,16 +221,32 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
         }
 
-        $generic_key_type = null;
+        $call_arg_count = count($call_args);
+        $unpacks_arrays = array_any(
+            array_slice($call_args, 1),
+            static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack,
+        );
+
+        if ($unpacks_arrays) {
+            // the arrays are the elements of the unpacked one; there may be only one, whose keys are kept
+            if ($array_arg->unpack || !($array_arg_type->is_list ?? false)) {
+                $array_arg_atomic_type = null;
+            }
+            if ($array_arg->unpack) {
+                $element_types = $array_arg_type?->value->getAtomicTypes() ?? [];
+                $array_arg_type = count($element_types) === 1 ? ArrayType::infer(reset($element_types)) : null;
+            }
+            $call_arg_count = $array_arg_type?->is_list ? 3 : 2;
+        }
+
+        $generic_key_type = $call_arg_count === 2 ? $array_arg_type->key ?? Type::getArrayKey() : Type::getInt();
+        if ($unpacks_arrays) {
+            $generic_key_type = Type::combineUnionTypes($generic_key_type, Type::getInt());
+        }
         $mapping_return_type = null;
         $element_nodes = [];
 
         if ($function_call_arg && $function_call_type) {
-            if (count($call_args) === 2) {
-                $generic_key_type = $array_arg_type->key ?? Type::getArrayKey();
-            } else {
-                $generic_key_type = Type::getInt();
-            }
 
             // an invokable object maps through its __invoke, unless the arguments are yet to bind its return type
             if ($function_call_type->isSingleAtomic()
@@ -319,20 +336,20 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
         }
 
-        if ($mapping_return_type && $generic_key_type) {
+        if ($mapping_return_type) {
             return self::getMappedArrayType(
                 $array_arg_atomic_type,
-                count($call_args),
+                $call_arg_count,
                 $generic_key_type,
                 $mapping_return_type,
             )->addParentNodes(self::getElementNodes($statements_source, $event, $mapping_return_type))
                 ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
         }
 
-        $mapped_array_type = count($call_args) === 2 && !($array_arg_type->is_list ?? false)
+        $mapped_array_type = $call_arg_count === 2 && !($array_arg_type->is_list ?? false)
             ? new Union([
                 new TArray([
-                    $array_arg_type->key ?? Type::getArrayKey(),
+                    $generic_key_type,
                     Type::getMixed(),
                 ]),
             ])
@@ -533,11 +550,25 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         $keys_node = DataFlowNode::getForAssignment('array_map elements by key', $location);
         $graph->addNode($keys_node);
 
-        // what the keys cannot hold, given their type
-        $removed_taints = $key_type?->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()) ?? 0;
+        if ($call_args[1]->unpack) {
+            // the arrays are the elements of the unpacked one, whose keys name parameters
+            $array_node = DataFlowNode::getForAssignment('array_map unpacked array', $location);
+            $graph->addNode($array_node);
 
-        foreach ($array_type->parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
+            foreach ($array_type->parent_nodes as $parent_node) {
+                $graph->addPath($parent_node, $array_node, 'arrayvalue-fetch');
+            }
+
+            $array_nodes = [$array_node];
+            $removed_taints = 0;
+        } else {
+            $array_nodes = $array_type->parent_nodes;
+            // what the keys cannot hold, given their type
+            $removed_taints = $key_type?->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()) ?? 0;
+        }
+
+        foreach ($array_nodes as $array_node) {
+            $graph->addPath($array_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
         }
 
         $graph->addPath($fetched_keys_node, $keys_node, 'arraykey-assignment');
