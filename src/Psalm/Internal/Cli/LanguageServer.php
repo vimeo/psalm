@@ -67,6 +67,7 @@ final class LanguageServer
             'find-dead-code',
             'help',
             'root:',
+            'scan-threads:',
             'map-folder::',
             'use-ini-defaults',
             'version',
@@ -133,6 +134,10 @@ final class LanguageServer
 
                 -r, --root
                     If running Psalm globally you'll need to specify a project root. Defaults to cwd
+
+                --scan-threads=INT|auto
+                    The number of threads to scan the project with. `auto` (the default) uses the scanThreads setting of
+                    the config, or else one thread per CPU core.
 
                 --map-folder[=SERVER_FOLDER:CLIENT_FOLDER]
                     Specify folder to map between the client and the server. Use this when the client
@@ -351,7 +356,16 @@ final class LanguageServer
         $clientConfiguration->TCPServerAddress = $options['tcp'] ?? null;
         $clientConfiguration->TCPServerMode = isset($options['tcp-server']);
 
-        LanguageServerLanguageServer::run($config, $clientConfiguration, $current_dir, $path_mapper, $inMemory);
+        require_once __DIR__ . '/Psalm.php';
+
+        LanguageServerLanguageServer::run(
+            $config,
+            $clientConfiguration,
+            $current_dir,
+            $path_mapper,
+            $inMemory,
+            Psalm::getThreads($options, $config, true),
+        );
     }
 
     /** @param array<string,string|false|list<string|false>> $options */

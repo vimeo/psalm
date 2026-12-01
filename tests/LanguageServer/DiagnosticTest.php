@@ -67,6 +67,7 @@ use const JSON_THROW_ON_ERROR;
 final class DiagnosticTest extends AsyncTestCase
 {
     protected Codebase $codebase;
+    private FileReferenceCacheProvider $file_reference_cache;
     /** @psalm-suppress UnusedProperty used only by the parked jestRun helper */
     private int $increment = 0;
 
@@ -84,7 +85,7 @@ final class DiagnosticTest extends AsyncTestCase
             new ParserCacheProvider($config, '', CacheMode::Memory),
             null,
             null,
-            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+            $this->file_reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory),
             new ProjectCacheProvider(),
         );
 
@@ -504,6 +505,30 @@ final class DiagnosticTest extends AsyncTestCase
         ], 1, $clientConfiguration);
 
         $this->assertSame([['a.php', null]], $published);
+    }
+
+    public function testTheLanguageServerDoesNotPersistTheReferenceCache(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1),
+            $this->didChange('a.php', 2),
+        ], 2);
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertNull($this->file_reference_cache->getCachedFileReferences());
+        $this->assertFalse($this->file_reference_cache->getFileMapCache());
+    }
+
+    public function testASaveReanalyzesTheOpenSubclassesOfTheSavedClass(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function m(): void {} }"),
+            $this->didOpen('b.php', 1, "\nclass B extends A {}\n(new B)->m();"),
+            $this->didSave('a.php', 2, "\nclass A {}"),
+        ], 4, null, $times, issue_types: $issue_types);
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedMethod'], $issue_types['b.php'] ?? null);
     }
 
     /**
