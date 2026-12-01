@@ -653,6 +653,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->invalid_method_call_types = $intersection_result->invalid_method_call_types;
             $result->check_visibility = $intersection_result->check_visibility;
             $result->too_many_arguments = $intersection_result->too_many_arguments;
+            $result->magic_call_classes += $intersection_result->magic_call_classes;
 
             $all_intersection_existent_method_ids = array_merge(
                 $all_intersection_existent_method_ids,

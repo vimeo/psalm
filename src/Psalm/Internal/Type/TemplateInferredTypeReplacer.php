@@ -692,6 +692,7 @@ final class TemplateInferredTypeReplacer
             : null;
 
         $subject_type = $atomic_type->subject_type;
+        $from_type_variable = $template_type?->containsFromTypeVariable() === true;
 
         if ($template_type && $subject_type !== null) {
             $template_type = TypeExpander::expandUnion(
@@ -905,7 +906,8 @@ final class TemplateInferredTypeReplacer
             $else_type,
         );
 
-        return $class_template_type;
+        // the value may be of the other branch
+        return $from_type_variable ? $class_template_type->setFromTypeVariable(true) : $class_template_type;
     }
 
     /**
