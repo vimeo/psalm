@@ -449,6 +449,7 @@ final class ConstFetchAnalyzer
      * The resolved constant name, and whether it may fall back to the global constant
      *
      * @return array{string, bool}
+     * @psalm-capabilities read-props
      */
     private static function resolveConstName(
         StatementsAnalyzer $statements_analyzer,
