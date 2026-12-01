@@ -38,6 +38,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -297,7 +298,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $storage = $this->storage;
 
-        if ($storage->has_visitor_issues) {
+        if ($storage->has_visitor_issues
+            || ($class->name && !self::isStorageDeclaration($storage, $class, $this->getFilePath()))
+        ) {
             return;
         }
 
@@ -473,31 +476,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
-        if (!$storage->abstract) {
-            foreach ($storage->declaring_method_ids as $declaring_method_id) {
-                $method_storage = $codebase->methods->getStorage($declaring_method_id);
-
-                $declaring_class_name = $declaring_method_id->fq_class_name;
-                $method_name_lc = $declaring_method_id->method_name;
-
-                if ($method_storage->abstract) {
-                    if (IssueBuffer::accepts(
-                        new UnimplementedAbstractMethod(
-                            'Method ' . $method_name_lc . ' is not defined on class ' .
-                            $this->fq_class_name . ', defined abstract in ' . $declaring_class_name,
-                            new CodeLocation(
-                                $this,
-                                $class->name ?? $class,
-                                $class_context->include_location,
-                                true,
-                            ),
-                        ),
-                        $storage->suppressed_issues + $this->getSuppressedIssues(),
-                    )) {
-                        return;
-                    }
-                }
-            }
+        if (!$this->checkUnimplementedAbstractMethods($class_context)) {
+            return;
         }
 
         AttributesAnalyzer::analyze(
@@ -716,6 +696,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $trait_file_analyzer,
                         $fq_trait_name,
                         $trait_aliases,
+                        $this->parent_fq_class_name,
                     );
 
                     $fq_trait_name_lc = strtolower($fq_trait_name);
@@ -948,9 +929,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         );
                     }
 
-                    if ((($property_storage->signature_type && !$guide_property_storage->signature_type)
+                    // a native type the running PHP declares for a property of a builtin class is not known when
+                    // the analysed PHP version is older
+                    if ((($property_storage->signature_type
+                                && !$guide_property_storage->signature_type
+                                && !$guide_property_storage->has_unrecorded_signature_type)
                             || (!$property_storage->signature_type && $guide_property_storage->signature_type)
                             || ($property_storage->signature_type
+                                && $guide_property_storage->signature_type
                                 && !$property_storage->signature_type->equals(
                                     $guide_property_storage->signature_type,
                                 )))
@@ -1270,6 +1256,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
+            // in its class, a template intersected with an array is the template, with a narrower bound
+            $fleshed_out_type = TypeParser::narrowIntersectedTemplates($fleshed_out_type, $codebase);
+
             if ($property_storage->is_static) {
                 $property_id = $fq_class_name . '::$' . $property_name;
 
@@ -1286,10 +1275,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
         }
 
-        foreach ($storage->pseudo_property_get_types as $property_name => $property_type) {
+        foreach ($storage->pseudo_property_get_types as $property_name => $_) {
             $property_name = substr($property_name, 1);
+            $property_type = $codebase->properties->getPseudoTypeOfProperty($storage, $property_name, false);
 
-            if (isset($class_context->vars_in_scope['$this->' . $property_name])) {
+            if ($property_type !== null && isset($class_context->vars_in_scope['$this->' . $property_name])) {
                 $fleshed_out_type = !$property_type->isMixed()
                     ? TypeExpander::expandUnion(
                         $codebase,
@@ -1654,8 +1644,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 // a private property that the class only reads where isset() holds may be left uninitialised on
                 // purpose, so only the end of the constructor decides
-                if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                    || !isset($this->getPropertiesOnlyReadUnderIsset()[$property_name])
+                if ($method_context->constructor_exits->states !== []
+                    && ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                        || !isset($this->getPropertiesOnlyReadUnderIsset()[$property_name]))
                 ) {
                     foreach ($method_context->constructor_exits->states as $exit_state) {
                         $exit_types[] = $exit_state['$this->' . $property_name]
@@ -1990,6 +1981,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $trait_file_analyzer,
                 $fq_trait_name_resolved,
                 $trait_aliases,
+                $this->parent_fq_class_name,
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {
@@ -2687,6 +2679,48 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $overridden_method_ids,
             $did_explicitly_return,
         );
+    }
+
+    private function checkUnimplementedAbstractMethods(Context $class_context): bool
+    {
+        $storage = $this->storage;
+
+        if ($storage->abstract) {
+            return true;
+        }
+
+        $codebase = $this->getCodebase();
+        $class = $this->class;
+
+        foreach ($storage->declaring_method_ids as $declaring_method_id) {
+            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+            $declaring_class_name = $declaring_method_id->fq_class_name;
+            $method_name_lc = $declaring_method_id->method_name;
+
+            // a class only gets a method declared by an interface from a stubbed class leaving it out, which
+            // implements it
+            if ($method_storage->abstract
+                && !$codebase->classlike_storage_provider->get($declaring_class_name)->is_interface
+                && IssueBuffer::accepts(
+                    new UnimplementedAbstractMethod(
+                        'Method ' . $method_name_lc . ' is not defined on class ' .
+                        $this->fq_class_name . ', defined abstract in ' . $declaring_class_name,
+                        new CodeLocation(
+                            $this,
+                            $class->name ?? $class,
+                            $class_context->include_location,
+                            true,
+                        ),
+                    ),
+                    $storage->suppressed_issues + $this->getSuppressedIssues(),
+                )
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

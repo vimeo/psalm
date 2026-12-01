@@ -10,9 +10,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
@@ -35,6 +39,7 @@ use Traversable;
 use function array_keys;
 use function array_map;
 use function function_exists;
+use function gc_collect_cycles;
 use function mb_substr;
 use function print_r;
 use function serialize;
@@ -285,22 +290,34 @@ final class TypeParseTest extends TestCase
 
     public function testGenericWithInlineCovariant(): void
     {
-        $this->assertSame('B<int>', (string) Type::parseString('B<covariant int>'));
+        $this->assertSame('B<covariant int>', (string) Type::parseString('B<covariant int>'));
     }
 
     public function testGenericWithInlineContravariant(): void
     {
-        $this->assertSame('B<int>', (string) Type::parseString('B<contravariant int>'));
+        $this->assertSame('B<contravariant int>', (string) Type::parseString('B<contravariant int>'));
     }
 
     public function testGenericWithMultipleInlineVariance(): void
     {
-        $this->assertSame('B<int, string>', (string) Type::parseString('B<covariant int, contravariant string>'));
+        $this->assertSame(
+            'B<covariant int, contravariant string>',
+            (string) Type::parseString('B<covariant int, contravariant string>'),
+        );
     }
 
     public function testGenericWithInlineVarianceAndUnion(): void
     {
-        $this->assertSame('B<int|string>', (string) Type::parseString('B<covariant int|string>'));
+        $this->assertSame('B<covariant int|string>', (string) Type::parseString('B<covariant int|string>'));
+    }
+
+    public function testInlineVarianceIsPartOfTheType(): void
+    {
+        $covariant = Type::parseString('B<covariant int>');
+
+        $this->assertFalse($covariant->equals(Type::parseString('B<int>')));
+        $this->assertFalse($covariant->equals(Type::parseString('B<contravariant int>')));
+        $this->assertTrue($covariant->equals(Type::parseString('B<covariant int>')));
     }
 
     public function testIntersection(): void
@@ -417,8 +434,8 @@ final class TypeParseTest extends TestCase
 
     public function testUnionOfIntersectionOfTKeyedArray(): void
     {
-        $this->assertSame('array{a: int|string, b?: int}', (string) Type::parseString('array{a: int}|array{a: string}&array{b: int}'));
-        $this->assertSame('array{a: int|string, b?: int}', (string) Type::parseString('array{b: int}&array{a: string}|array{a: int}'));
+        $this->assertSame('array{a: int}|array{a: string, b: int}', (string) Type::parseString('array{a: int}|array{a: string}&array{b: int}'));
+        $this->assertSame('array{a: int}|array{a: string, b: int}', (string) Type::parseString('array{b: int}&array{a: string}|array{a: int}'));
     }
 
     public function testIntersectionOfUnionOfTKeyedArray(): void
@@ -584,6 +601,18 @@ final class TypeParseTest extends TestCase
             Type::parseString('int-mask-of<Foo::*>&int-mask<1, 2>')->getId(),
         );
         $this->assertSame('(Foo::A|Foo::B)&int<2, 5>', Type::parseString('(Foo::A|Foo::B)&int<2, 5>')->getId());
+    }
+
+    public function testIntersectionOfShapesKeptApartIsParenthesized(): void
+    {
+        $this->assertNotSame(
+            Type::parseString('array{a: int}|(array{b: string}&Foo::BAR)')->getId(),
+            Type::parseString('(array{a: int}|array{b: string})&Foo::BAR')->getId(),
+        );
+        $this->assertSame(
+            '(array{a: int}|array{b: string})&Foo::BAR',
+            Type::parseString('(array{a: int}|array{b: string})&Foo::BAR')->getId(),
+        );
     }
 
     public function testIntersectionInConditionalBranch(): void
@@ -1134,6 +1163,14 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testCallableWithOptionalParamFollowedByWhitespace(): void
+    {
+        $this->assertSame(
+            'callable[impure](int=):void',
+            (string)Type::parseString("callable(int \$a=\t): void"),
+        );
+    }
+
     public function testCallableReturningIntersection(): void
     {
         $this->assertSame(
@@ -1262,6 +1299,51 @@ final class TypeParseTest extends TestCase
             '(T is string ? null|string : int|null)',
             (string) Type::parseString('(T is string ? ?string : ?int)', null, ['T' => ['' => Type::getArray()]]),
         );
+    }
+
+    public function testConditionalTypeWithNullableCondition(): void
+    {
+        $this->assertSame(
+            '(T is int|null ? A : B)',
+            Type::parseString('(T is ?int ? A : B)', null, ['T' => ['' => Type::getArray()]])->getId(false),
+        );
+    }
+
+    public function testConditionalTypeWithNullableIfBranch(): void
+    {
+        $this->assertSame(
+            '(T is int ? A|null : B)',
+            Type::parseString('(T is int ? ?A : B)', null, ['T' => ['' => Type::getArray()]])->getId(false),
+        );
+    }
+
+    public function testNullableAfterIntersection(): void
+    {
+        $this->assertSame('A&B|null', Type::parseString('?A&?B')->getId(false));
+    }
+
+    public function testNullableInsideParenthesisedUnion(): void
+    {
+        $this->assertSame('A|B|null', Type::parseString('(A|?B)')->getId(false));
+        $this->assertSame('array<array-key, A|B|null>', Type::parseString('(A|?B)[]')->getId(false));
+    }
+
+    public function testDoubleNullable(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('??int');
+    }
+
+    public function testVarianceKeywordsAsShapeKeys(): void
+    {
+        $this->assertSame('array{covariant: int}', Type::parseString('array{covariant: int}')->getId(false));
+        $this->assertSame('array{contravariant?: int}', Type::parseString('array{contravariant?: int}')->getId(false));
+    }
+
+    public function testClassConstantMaskWithWildcardAtStartOrInside(): void
+    {
+        $this->assertSame('Foo::*_BAZ', Type::parseString('Foo::*_BAZ')->getId(false));
+        $this->assertSame('Foo::B*R', Type::parseString('Foo::B*R')->getId(false));
     }
 
     public function testConditionalTypeWithIntersectionInIfBranch(): void
@@ -1486,6 +1568,107 @@ final class TypeParseTest extends TestCase
         Type::parseString('callable(int, string...=) : void');
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function invalidCallableParamProvider(): iterable
+    {
+        yield 'default value after a named param' => ['callable(array $a = []): void'];
+        yield 'scalar default value after a named param' => ['callable(int $a = 5): void'];
+        yield 'default value after the optional marker and the name' => ['callable(int= $a = $b): void'];
+        yield 'default value on a non-last param' => ['Closure(int $a = 5, string $b): void'];
+        yield 'default value after a variadic marker and a name' => ['callable(int ...$a = 1): void'];
+        yield 'name followed by a union' => ['callable(int $a | 1): void'];
+        yield 'name followed by an ellipsis' => ['callable(int $a...): void'];
+        yield 'name followed by another name' => ['callable(int $a $b): void'];
+        yield 'name followed by a nullable marker' => ['callable(int $a?): void'];
+        yield 'name followed by a conditional' => ['callable(int $a is int): void'];
+        yield 'variadic marker followed by a union' => ['callable(int...|string): void'];
+        yield 'variadic marker followed by array brackets' => ['callable(int...[]): void'];
+        yield 'variadic marker followed by a by-reference name' => ['callable(int... &$a): void'];
+        yield 'optional marker, name without a space and an index' => ['callable(int=$x[0]): void'];
+        yield 'optional marker, name without a space and a union' => ['callable(int=$x|string): void'];
+        yield 'variadic marker, name without a space and a conditional' => ['callable(int...$a is int): void'];
+        yield 'default value after a variadic marker and a name without a space' => ['callable(int...$x=): void'];
+        yield 'optional marker after a spread name' => ['callable(int ...$x=): void'];
+        yield 'optional marker after a variadic marker and a name' => ['callable(int... $x=): void'];
+        yield 'optional marker after a by-reference spread name' => ['callable(int &...$x=): void'];
+        yield 'second optional marker after a name' => ['callable(int= $x=): void'];
+        yield 'second optional marker after a name without a space' => ['callable(int=$x=): void'];
+        yield 'expression as a name after a space' => ['callable(int $a+1): void'];
+        yield 'expression as a name after the optional marker' => ['callable(int= $a+1): void'];
+        yield 'expression as a name after the optional marker without a space' => ['callable(int=$a+1): void'];
+        yield 'spread without a type followed by a union' => ['callable(...|string): void'];
+        yield 'spread without a type followed by array brackets' => ['callable(...[]): void'];
+        yield 'spread without a type after a param followed by a union' => ['callable(int, ...|string): void'];
+    }
+
+    #[DataProvider('invalidCallableParamProvider')]
+    public function testInvalidCallableParam(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callableParamMarkerProvider(): iterable
+    {
+        yield 'variadic' => ['callable(int...)', 'callable[impure](int...)'];
+        yield 'variadic without a type' => ['callable(...)', 'callable[impure](mixed...)'];
+        yield 'variadic followed by a param' => ['callable(int..., string)', 'callable[impure](int..., string)'];
+        yield 'variadic after a param' => ['callable(int, ...)', 'callable[impure](int, mixed...)'];
+        yield 'variadic closure' => ['Closure(int...)', 'Closure[impure](int...)'];
+        yield 'variadic with a name' => ['callable(int... $a)', 'callable[impure](int...)'];
+        yield 'variadic with a name and no space' => ['callable(int...$a): void', 'callable[impure](int...):void'];
+        yield 'optional with a name and no space' => ['callable(int=$a): void', 'callable[impure](int=):void'];
+        yield 'spread before the type' => ['callable(...int): void', 'callable[impure](int...):void'];
+        yield 'spread before the type in a nested callable' => [
+            'callable(callable(...int)): void',
+            'callable[impure](callable[impure](int...)):void',
+        ];
+        yield 'spread before the type after a param in a nested callable' => [
+            'callable(callable(int, ...string)): void',
+            'callable[impure](callable[impure](int, string...)):void',
+        ];
+        yield 'optional and variadic names' => [
+            'callable(int=$a, string... $b): void',
+            'callable[impure](int=, string...):void',
+        ];
+        yield 'nested variadic callable' => [
+            'callable(callable(int...): void...): void',
+            'callable[impure](callable[impure](int...):void...):void',
+        ];
+        yield 'variadic callable in a shape' => [
+            'array{a: callable(int...): void}',
+            'array{a: callable[impure](int...):void}',
+        ];
+        yield 'variadic callable as a return type' => [
+            'Closure(): callable(int...)',
+            'Closure[impure]():callable[impure](int...)',
+        ];
+    }
+
+    #[DataProvider('callableParamMarkerProvider')]
+    public function testCallableParamMarkers(string $type, string $expected): void
+    {
+        $this->assertSame($expected, (string) Type::parseString($type));
+    }
+
+    public function testCallableParamNamesAreKept(): void
+    {
+        $callable = Type::parseString('callable(int=$a, string... $b, float $c=, bool &$d): void')->getSingleAtomic();
+
+        $this->assertInstanceOf(TCallable::class, $callable);
+        $this->assertSame(
+            ['a', 'b', 'c', 'd'],
+            array_map(static fn(FunctionLikeParameter $param): string => $param->name, $callable->params ?? []),
+        );
+    }
+
     public function testBadVariadic(): void
     {
         $this->expectException(TypeParseTreeException::class);
@@ -1496,6 +1679,20 @@ final class TypeParseTest extends TestCase
     {
         $this->expectException(TypeParseTreeException::class);
         Type::parseString('string.');
+    }
+
+    public function testFailedParseLeavesNoReferenceCycles(): void
+    {
+        $tokens = TypeTokenizer::tokenize('array{a: int, b}}');
+        gc_collect_cycles();
+
+        try {
+            (new ParseTreeCreator($tokens))->create();
+            $this->fail('The type should not parse');
+        } catch (TypeParseTreeException) {
+        }
+
+        $this->assertSame(0, gc_collect_cycles());
     }
 
     public function testBadSemicolon(): void
@@ -1895,6 +2092,38 @@ final class TypeParseTest extends TestCase
         Type::parseString('int-mask<A::*>');
     }
 
+    public function testIntMaskWithWildcardGlobalConstant(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('int-mask types must all be integer values');
+
+        Type::parseString('int-mask<PHP_URL_*>');
+    }
+
+    public function testIntMaskWithGenericGlobalConstant(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('int-mask types must all be integer values');
+
+        Type::parseString('int-mask<E_ALL<int>>');
+    }
+
+    public function testIntMaskWithCallableGlobalConstant(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('int-mask types must all be integer values');
+
+        Type::parseString('int-mask<Closure(): int>');
+    }
+
+    public function testIntMaskWithIntersectionOfGlobalConstants(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('int-mask types must all be integer values');
+
+        Type::parseString('int-mask<E_ALL&E_ERROR>');
+    }
+
     public function testIntMaskOfWithValidClassConstant(): void
     {
         $docblock_type = Type::parseString('int-mask-of<A::*>');
@@ -2188,7 +2417,25 @@ final class TypeParseTest extends TestCase
         yield 'union of starred and concrete' => ['Pair<int, *>|Pair<int, stdClass>', 'Pair<int, *>|Pair<int, stdClass>'];
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callSiteVarianceProvider(): iterable
+    {
+        yield 'parenthesized union' => ['B<covariant (A|C)>', 'B<covariant A|C>'];
+        yield 'nested' => ['B<covariant B<contravariant int>>', 'B<covariant B<contravariant int>>'];
+        yield 'next to a star' => ['B<*, covariant int>', 'B<*, covariant int>'];
+        yield 'class-string' => ['class-string<B<covariant int>>', 'class-string<B<covariant int>>'];
+        yield 'padded key' => ['Traversable<covariant int>', 'Traversable<mixed, covariant int>'];
+        yield 'padded arguments' => ['Generator<int, covariant string>', 'Generator<int, covariant string, mixed, mixed>'];
+        yield 'array, dropped' => ['array<covariant int>', 'array<array-key, int>'];
+        yield 'list, dropped' => ['list<contravariant int>', 'list<int>'];
+        yield 'iterable, dropped' => ['iterable<covariant int>', 'iterable<mixed, int>'];
+    }
+
     #[DataProvider('starProjectionProvider')]
+    #[DataProvider('callSiteVarianceProvider')]
     public function testStarProjectionRoundTrip(string $string, string $expected_id): void
     {
         $type = Type::parseString($string);
@@ -2462,6 +2709,20 @@ final class TypeParseTest extends TestCase
         yield 'nullable array-key' => ['array-key|null', 8_00_00, 'int|string|null', true];
         yield 'array-key and string' => ['array-key|string', 8_00_00, 'int|string', true];
         yield 'key-of' => ['key-of<array{a: int}>', 8_00_00, null, false];
+        yield 'true before PHP 8.2' => ['true', 8_01_00, 'bool', false];
+        yield 'true' => ['true', 8_02_00, 'true', true];
+        yield 'false before PHP 8.2' => ['false', 8_01_00, 'bool', false];
+        yield 'false' => ['false', 8_02_00, 'false', true];
+        yield 'null before PHP 8.2' => ['null', 8_01_00, null, false];
+        yield 'null' => ['null', 8_02_00, 'null', true];
+        yield 'nullable true before PHP 8.2' => ['true|null', 8_01_00, 'bool|null', false];
+        yield 'nullable true' => ['true|null', 8_02_00, 'true|null', true];
+        yield 'nullable false' => ['false|null', 8_02_00, 'false|null', true];
+        yield 'string|true before PHP 8.2' => ['string|true', 8_01_00, 'string|bool', false];
+        yield 'string|true' => ['string|true', 8_02_00, 'string|true', true];
+        yield 'string|false' => ['string|false', 8_02_00, 'string|false', true];
+        yield 'string|false before PHP 8.2' => ['string|false', 8_00_00, 'string|false', true];
+        yield 'nullable false before PHP 8.2' => ['false|null', 8_01_00, 'bool|null', false];
     }
 
     #[DataProvider('nativeTypeProvider')]

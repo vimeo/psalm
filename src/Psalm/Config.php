@@ -117,6 +117,7 @@ use function is_a;
 use function is_array;
 use function is_dir;
 use function is_file;
+use function is_readable;
 use function is_resource;
 use function is_string;
 use function is_writable;
@@ -163,6 +164,8 @@ use const LIBXML_NONET;
 use const LIBXML_NOWARNING;
 use const LOCK_EX;
 use const PHP_EOL;
+use const PHP_MAJOR_VERSION;
+use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
@@ -310,6 +313,12 @@ final class Config
     public string $base_dir;
 
     public ?string $source_filename = null;
+
+    /**
+     * The `major.minor` PHP version the analysis assumes, null for the PHP version Psalm runs on. Part of the cache
+     * hash, because what a scan reports depends on the PHP version.
+     */
+    public ?string $analysis_php_version = null;
 
     /**
      * The PHP version to assume as declared in the config file
@@ -847,6 +856,10 @@ final class Config
      */
     public static function loadFromXMLFile(string $file_path, string $current_dir): Config
     {
+        if (!is_file($file_path) || !is_readable($file_path)) {
+            throw new ConfigException('Cannot read the config file ' . $file_path);
+        }
+
         $file_contents = file_get_contents($file_path);
 
         $base_dir = dirname($file_path);
@@ -880,7 +893,11 @@ final class Config
      */
     public function computeHash(): string
     {
-        return hash('xxh3', $this->hash . ':' . $this->level);
+        return hash(
+            'xxh3',
+            $this->hash . ':' . $this->level . ':'
+                . ($this->analysis_php_version ?? PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION),
+        );
     }
 
     /**
@@ -3598,6 +3615,42 @@ final class Config
     }
 
     /**
+     * The Composer packages of the project and of Psalm's own installation, the project's first, with absolute
+     * install paths
+     *
+     * @internal
+     * @return list<array{
+     *     name: string,
+     *     version: ?string,
+     *     install_path: string,
+     *     issues: ?string,
+     *     source: ?string,
+     *     plugin_class: ?string
+     * }>
+     */
+    public function getInstalledPackages(): array
+    {
+        $packages = [];
+        foreach ([$this->getProjectInstalledJsonPath(), self::getPsalmInstalledJsonPath()] as $installed_path) {
+            foreach (self::readInstalledPackages($installed_path) as $package) {
+                $key = strtolower($package['name']);
+                if ($package['install_path'] !== null && !isset($packages[$key])) {
+                    $packages[$key] = [
+                        'name' => $package['name'],
+                        'version' => $package['version'],
+                        'install_path' => Path::makeAbsolute($package['install_path'], dirname($installed_path)),
+                        'issues' => $package['issues'],
+                        'source' => $package['source'],
+                        'plugin_class' => $package['plugin_class'],
+                    ];
+                }
+            }
+        }
+
+        return array_values($packages);
+    }
+
+    /**
      * The packages of an installed.json
      *
      * @return list<array{
@@ -3605,7 +3658,10 @@ final class Config
      *     install_path: ?string,
      *     require: list<array-key>,
      *     replace: list<array-key>,
-     *     plugin_class: ?string
+     *     plugin_class: ?string,
+     *     version: ?string,
+     *     issues: ?string,
+     *     source: ?string
      * }>
      */
     private static function readInstalledPackages(string $installed_path): array
@@ -3634,6 +3690,19 @@ final class Config
                         && is_array($package['extra']['psalm'])
                         && is_string($package['extra']['psalm']['pluginClass'])
                             ? $package['extra']['psalm']['pluginClass']
+                            : null,
+                    'version' => isset($package['version']) && is_string($package['version'])
+                        ? $package['version']
+                        : null,
+                    'issues' => isset($package['support']['issues'])
+                        && is_array($package['support'])
+                        && is_string($package['support']['issues'])
+                            ? $package['support']['issues']
+                            : null,
+                    'source' => isset($package['source']['url'])
+                        && is_array($package['source'])
+                        && is_string($package['source']['url'])
+                            ? $package['source']['url']
                             : null,
                 ];
             }
@@ -3974,7 +4043,8 @@ final class Config
     }
 
     /**
-     * The lowest PHP version (`8.2`) the `php` requirement of a composer.json allows
+     * The lowest PHP version (`8.2`) the `php` requirement of a composer.json allows, or else the PHP version its
+     * `config.platform` installs the dependencies for
      *
      * @param array<array-key, mixed> $composer_json
      * @psalm-suppress MixedAssignment
@@ -3983,7 +4053,11 @@ final class Config
     private static function getLowestPhpVersion(array $composer_json): ?string
     {
         // php-64bit is the platform package of a 64-bit php: it constrains the version just as well
-        $php_version = $composer_json['require']['php'] ?? $composer_json['require']['php-64bit'] ?? null;
+        $php_version = $composer_json['require']['php']
+            ?? $composer_json['require']['php-64bit']
+            ?? $composer_json['config']['platform']['php']
+            ?? $composer_json['config']['platform']['php-64bit']
+            ?? null;
 
         if (is_string($php_version)) {
             $version_parser = new VersionParser();

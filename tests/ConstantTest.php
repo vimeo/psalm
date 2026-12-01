@@ -1464,6 +1464,35 @@ final class ConstantTest extends TestCase
                     namespace Foo;
                     echo DIRECTORY_SEPARATOR;',
             ],
+            'unqualifiedNativeConstantFallsBackToGlobalInNamespace' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    /** @psalm-check-type-exact $size = int<1, max> */
+                    $size = PHP_INT_SIZE;',
+            ],
+            'namespacedConstantWithNativeShortName' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const PHP_INT_SIZE = 2;
+                    }
+
+                    namespace Other {
+                        /** @psalm-check-type-exact $size = 2 */
+                        $size = \\Lib\\PHP_INT_SIZE;
+                    }',
+            ],
+            'fullyQualifiedNativeConstantIgnoresUseConstImport' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    use const Missing\\PHP_INT_SIZE;
+
+                    /** @psalm-check-type-exact $size = int<1, max> */
+                    $size = \\PHP_INT_SIZE;
+                    /** @psalm-check-type-exact $size_via_function = int<1, max> */
+                    $size_via_function = constant("PHP_INT_SIZE");',
+            ],
             'constantDefinedInRootNamespace' => [
                 'code' => '<?php
                     namespace {
@@ -2128,6 +2157,96 @@ final class ConstantTest extends TestCase
                     A::foo(2);
                     A::foo(3);
                     A::foo(A::D_4);',
+            ],
+            'wildcardAtStartOfConstantName' => [
+                'code' => '<?php
+                    class A {
+                        const A_REFERENCE = 1;
+                        const B_REFERENCE = 2;
+                        const OTHER = 3;
+
+                        /**
+                         * @param self::*_REFERENCE $i
+                         */
+                        public static function foo(int $i) : void {}
+                    }
+
+                    A::foo(A::A_REFERENCE);
+                    A::foo(2);',
+            ],
+            'wildcardInMethodTemplateBoundResolvesDeclaringClass' => [
+                'code' => '<?php
+                    interface CI
+                    {
+                        public const REF_A = 1;
+                        public const REF_B = 2;
+
+                        /**
+                         * @template B of self::REF_*
+                         * @param B $invalidBehavior
+                         */
+                        public function get(int $invalidBehavior): void;
+                    }
+                    final class Kernel
+                    {
+                        public function f(CI $c): void
+                        {
+                            $c->get(2);
+                            $c->get(CI::REF_B);
+                        }
+                    }',
+            ],
+            'wildcardInMethodTemplateBoundResolvesTraitUser' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        /**
+                         * @template B of self::REF_*
+                         * @param B $b
+                         */
+                        public function get(int $b): void {}
+                    }
+                    final class UsesT
+                    {
+                        use T;
+
+                        public const REF_A = 1;
+                        public const REF_B = 2;
+                    }
+                    final class Caller
+                    {
+                        public const REF_Z = 9;
+
+                        public function f(UsesT $u): void
+                        {
+                            $u->get(2);
+                        }
+                    }',
+            ],
+            'wildcardInMethodTemplateBoundResolvesStaticReceiver' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public const REF_A = 1;
+
+                        /**
+                         * @template B of static::REF_*
+                         * @param B $b
+                         */
+                        public function g(int $b): void {}
+                    }
+                    final class Child extends Base
+                    {
+                        public const REF_B = 2;
+                    }
+                    final class Kernel2
+                    {
+                        public function f(Base $b, Child $c): void
+                        {
+                            $b->g(1);
+                            $c->g(2);
+                        }
+                    }',
             ],
             'wildcardEnumAnyTemplateExtendConstant' => [
                 'code' => '<?php
@@ -3345,6 +3464,75 @@ final class ConstantTest extends TestCase
                     abstract class Pagination extends Field implements PaginationInterface {}
                     PHP,
             ],
+            'phpIntMinIsNegative' => [
+                'code' => '<?php
+                    $min = PHP_INT_MIN;
+                ',
+                'assertions' => [
+                    '$min===' => 'int<min, -1>',
+                ],
+            ],
+            'phpIntMinInClassConstantIsNegative' => [
+                'code' => '<?php
+                    class A {
+                        const MIN = PHP_INT_MIN;
+                    }
+                    $min = A::MIN;
+                ',
+                'assertions' => [
+                    '$min===' => 'int<min, -1>',
+                ],
+            ],
+            'phpDebugAndPhpZtsAreZeroOrOneBeforePhp84' => [
+                'code' => '<?php
+                    $debug = PHP_DEBUG;
+                    $zts = PHP_ZTS;
+                ',
+                'assertions' => [
+                    '$debug===' => 'int<0, 1>',
+                    '$zts===' => 'int<0, 1>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'phpDebugAndPhpZtsAreBoolSincePhp84' => [
+                'code' => '<?php
+                    $debug = PHP_DEBUG;
+                    $zts = PHP_ZTS;
+                ',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                    '$zts===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'phpDebugInClassConstantIsBoolSincePhp84' => [
+                'code' => '<?php
+                    class A {
+                        const DEBUG = PHP_DEBUG;
+                    }
+                    $debug = A::DEBUG;
+                ',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.4',
+            ],
+            'phpDebugInClassConstantIsZeroOrOneBeforePhp84' => [
+                'code' => '<?php
+                    class A {
+                        const DEBUG = PHP_DEBUG;
+                    }
+                    $debug = A::DEBUG;
+                ',
+                'assertions' => [
+                    '$debug===' => 'int<0, 1>',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.3',
+            ],
         ];
     }
 
@@ -3712,6 +3900,95 @@ final class ConstantTest extends TestCase
                     }
 
                     A::bar("d");',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardAtStartOfConstantNameBadValue' => [
+                'code' => '<?php
+                    class A {
+                        const A_REFERENCE = 1;
+                        const B_REFERENCE = 2;
+                        const OTHER = 3;
+
+                        /**
+                         * @param self::*_REFERENCE $i
+                         */
+                        public static function foo(int $i) : void {}
+                    }
+
+                    A::foo(A::OTHER);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardInMethodTemplateBoundBadValue' => [
+                'code' => '<?php
+                    interface CI
+                    {
+                        public const A_REFERENCE = 1;
+                        public const B_REFERENCE = 2;
+                        public const OTHER = 3;
+
+                        /**
+                         * @template B of self::*_REFERENCE
+                         * @param B $invalidBehavior
+                         */
+                        public function get(int $invalidBehavior): void;
+                    }
+                    final class Kernel
+                    {
+                        public function f(CI $c): void
+                        {
+                            $c->get(3);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardInMethodTemplateBoundTraitUserBadValue' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        /**
+                         * @template B of self::REF_*
+                         * @param B $b
+                         */
+                        public function get(int $b): void {}
+                    }
+                    final class UsesT
+                    {
+                        use T;
+
+                        public const REF_A = 1;
+                        public const REF_B = 2;
+                        public const OTHER = 3;
+                    }
+                    final class Caller
+                    {
+                        public const REF_Z = 9;
+
+                        public function f(UsesT $u): void
+                        {
+                            $u->get(3);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardInMethodTemplateBoundStaticReceiverBadValue' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public const REF_A = 1;
+
+                        /**
+                         * @template B of static::REF_*
+                         * @param B $b
+                         */
+                        public function g(int $b): void {}
+                    }
+                    final class Kernel2
+                    {
+                        public function f(Base $b): void
+                        {
+                            $b->g(5);
+                        }
+                    }',
                 'error_message' => 'InvalidArgument',
             ],
             'wildcardEnumBadValue' => [
@@ -4314,6 +4591,51 @@ final class ConstantTest extends TestCase
                 'error_message' => 'MixedArgument',
                 'error_levels' => ['MissingClassConstType'],
                 'php_version' => '8.1',
+            ],
+            'undefinedFullyQualifiedNamespacedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    /** @return 2 */
+                    function viaUnknownFullyQualified(): int {
+                        return \\Lib\\PHP_INT_SIZE;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'undefinedQualifiedNamespacedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace {
+                        const LOCAL_MODE = 1;
+                    }
+
+                    namespace Other {
+                        echo Missing\\LOCAL_MODE;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'undefinedAliasedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    use const Missing\\PHP_INT_SIZE as SIZE;
+
+                    echo SIZE;',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'phpIntMinIsNeverPositive' => [
+                'code' => '<?php
+                    $min = PHP_INT_MIN;
+                    if ($min > 0) {}
+                ',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'phpDebugIsNeverIntSincePhp84' => [
+                'code' => '<?php
+                    if (PHP_DEBUG === 1) {}
+                ',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
         ];
     }
