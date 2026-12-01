@@ -552,6 +552,18 @@ final class DiagnosticTest extends AsyncTestCase
             "\nclass B extends A {}\nfunction f(): int { return B::C; }",
             ['UndefinedConstant', 'MixedReturnStatement'],
         ];
+        yield 'added constant fetched by a function' => [
+            "\nclass A {}",
+            "\nclass A { const C = 1; }",
+            "\nclass B extends A {}\nfunction f(): int { return B::C; }",
+            [],
+        ];
+        yield 'added constant fetched in a closure' => [
+            "\nclass A {}",
+            "\nclass A { const C = 1; }",
+            "\nclass B extends A { public function f(): int { return (fn(): int => self::C)(); } }",
+            [],
+        ];
         $uses_method = "\nclass B extends A { public function f(): void { \$this->m(); } }";
         yield 'removed method' => ["\nclass A { public function m(): void {} }", "\nclass A {}", $uses_method, ['UndefinedMethod']];
         yield 'added method' => ["\nclass A {}", "\nclass A { public function m(): void {} }", $uses_method, []];
