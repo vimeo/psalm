@@ -656,6 +656,29 @@ final class IntRangeTest extends TestCase
                         return $d;
                     }',
             ],
+            'unaryOperatorsKeepTheOverflowToFloatOfTheirOperand' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPositive(): int { return 1; }
+
+                    function negate(): int {
+                        $s = getPositive() + getPositive();
+                        $t = -$s;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }
+
+                    function plus(): int {
+                        $s = getPositive() + getPositive();
+                        $t = +$s;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+            ],
             'castOfAnAdditionWithAnIntRangeIsNotRedundant' => [
                 'code' => '<?php
                     function f(int $a, int $b): int {
@@ -1697,6 +1720,20 @@ final class IntRangeTest extends TestCase
 
                     function f(): int {
                         $s = getSmall() + getSmall();
+                        if (is_float($s)) {
+                            return 0;
+                        }
+                        return $s;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negationOfABoundedSumCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @return int<1, 3> */
+                    function getSmall(): int { return 1; }
+
+                    function f(): int {
+                        $s = -(getSmall() + getSmall());
                         if (is_float($s)) {
                             return 0;
                         }
