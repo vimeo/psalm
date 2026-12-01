@@ -47,7 +47,7 @@ function isProject(string $dir): bool
 }
 
 /**
- * @return list<string> the directories up to two levels below that have a psalm.xml
+ * @return list<string> the directories of the same owner up to two levels below that have a psalm.xml
  */
 function findProjectsBelow(string $dir): array
 {
@@ -55,6 +55,8 @@ function findProjectsBelow(string $dir): array
     foreach (['/*', '/*/*'] as $level) {
         foreach (glob($dir . $level, GLOB_ONLYDIR) ?: [] as $project) {
             if ((is_file($project . '/psalm.xml') || is_file($project . '/psalm.xml.dist'))
+                && fileowner($project) === fileowner($dir)
+                && fileowner(dirname($project)) === fileowner($dir)
                 && preg_match('#/(?:vendor|node_modules)(?:/|$)#', substr($project, strlen($dir))) !== 1
             ) {
                 $projects[] = $project;
