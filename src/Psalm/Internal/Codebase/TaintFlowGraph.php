@@ -1341,13 +1341,6 @@ final class TaintFlowGraph extends DataFlowGraph
 
         unset($useful_queue);
 
-        // The call stacks are interned as a trie, so that pushing and popping one is an array access, and a search
-        // state is a stack id and a node id.
-        // stack id => the call entered last (its specialization key), the stack without it, the number of calls
-        $stack_key = [null];
-        $stack_parent = [0];
-        $stack_depth = [0];
-        $stack_children = [];
         // node id => what splitSpecializedId() returns
         $split_unspecialized = [];
         $split_key = [];
@@ -1362,6 +1355,14 @@ final class TaintFlowGraph extends DataFlowGraph
             $visited = [];
             $stacks_per_node = [];
             $searched = [];
+
+            // The call stacks are interned as a trie, so that pushing and popping one is an array access, and a
+            // search state is a stack id and a node id.
+            // stack id => the call entered last (its specialization key), the stack without it, the number of calls
+            $stack_key = [null];
+            $stack_parent = [0];
+            $stack_depth = [0];
+            $stack_children = [];
 
             foreach ($generator_ids as $generator_id => $_) {
                 $queue[] = [$generator_id, 0];
@@ -1425,6 +1426,9 @@ final class TaintFlowGraph extends DataFlowGraph
                             $from_stack = 0;
                         } elseif (isset($stack_children[$stack][$specialization_key])) {
                             $from_stack = $stack_children[$stack][$specialization_key];
+                        } elseif (($stacks_per_node[$from_id] ?? 0) >= self::GENERATOR_SEND_STACKS) {
+                            // a new call stack at a node with too many: any call matches
+                            $from_stack = 0;
                         } else {
                             $from_stack = count($stack_key);
                             $stack_key[] = $specialization_key;
