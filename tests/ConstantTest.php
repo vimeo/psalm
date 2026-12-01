@@ -1422,6 +1422,35 @@ final class ConstantTest extends TestCase
                     namespace Foo;
                     echo DIRECTORY_SEPARATOR;',
             ],
+            'unqualifiedNativeConstantFallsBackToGlobalInNamespace' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    /** @psalm-check-type-exact $size = int<1, max> */
+                    $size = PHP_INT_SIZE;',
+            ],
+            'namespacedConstantWithNativeShortName' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const PHP_INT_SIZE = 2;
+                    }
+
+                    namespace Other {
+                        /** @psalm-check-type-exact $size = 2 */
+                        $size = \\Lib\\PHP_INT_SIZE;
+                    }',
+            ],
+            'fullyQualifiedNativeConstantIgnoresUseConstImport' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    use const Missing\\PHP_INT_SIZE;
+
+                    /** @psalm-check-type-exact $size = int<1, max> */
+                    $size = \\PHP_INT_SIZE;
+                    /** @psalm-check-type-exact $size_via_function = int<1, max> */
+                    $size_via_function = constant("PHP_INT_SIZE");',
+            ],
             'constantDefinedInRootNamespace' => [
                 'code' => '<?php
                     namespace {
@@ -4520,6 +4549,36 @@ final class ConstantTest extends TestCase
                 'error_message' => 'MixedArgument',
                 'error_levels' => ['MissingClassConstType'],
                 'php_version' => '8.1',
+            ],
+            'undefinedFullyQualifiedNamespacedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    /** @return 2 */
+                    function viaUnknownFullyQualified(): int {
+                        return \\Lib\\PHP_INT_SIZE;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'undefinedQualifiedNamespacedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace {
+                        const LOCAL_MODE = 1;
+                    }
+
+                    namespace Other {
+                        echo Missing\\LOCAL_MODE;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'undefinedAliasedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    use const Missing\\PHP_INT_SIZE as SIZE;
+
+                    echo SIZE;',
+                'error_message' => 'UndefinedConstant',
             ],
             'phpIntMinIsNeverPositive' => [
                 'code' => '<?php
