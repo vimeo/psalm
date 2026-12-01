@@ -249,8 +249,8 @@ final class TaintTest extends TestCase
 
         for ($i = 0; $i < TaintKind::BUILTIN_TAINT_COUNT; $i++) {
             $current = 1 << $i;
-            // the shadows are internal: no annotation, plugin or issue names them
-            if ((TaintShadows::ALL & $current) !== 0) {
+            // the shadows and encoded input are internal: no annotation, plugin or issue names them
+            if ((TaintShadows::INTERNAL & $current) !== 0) {
                 continue;
             }
 
@@ -3802,6 +3802,31 @@ final class TaintTest extends TestCase
                     foreach (array_map(fn(string ...$s): string => "y", map(), ["a"], ...arrays()) as $key => $_) {
                         echo $key;
                     }',
+            ],
+            'hexTextHoldsNothingOfTheInput' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink shell $c */
+                    function run(string $c): void {}
+
+                    /** @psalm-taint-sink file $path */
+                    function write(string $path): void {}
+
+                    /** @psalm-taint-sink ~ssrf $c */
+                    function most(string $c): void {}
+
+                    /** @psalm-taint-source user_secret */
+                    function secret(): string { return ""; }
+
+                    $hex = bin2hex((string) $_GET["a"]);
+                    echo $hex;
+                    run($hex);
+                    most($hex);
+                    write("/tmp/" . $hex);
+                    write("/tmp/" . substr($hex, 0, 8));
+                    run((string) json_decode((string) json_encode("hex " . $hex)));
+                    run(urldecode($hex));
+                    run((string) hex2bin(bin2hex("safe")));
+                    run((string) hex2bin(bin2hex(secret())));',
             ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
@@ -12160,6 +12185,34 @@ final class TaintTest extends TestCase
                         echo $key;
                     }',
                 'error_message' => 'TaintedHtml',
+            ],
+            'hexTextDecodedAgain' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink shell $c */
+                    function run(string $c): void {}
+
+                    run((string) hex2bin(bin2hex((string) $_GET["a"])));',
+                'error_message' => 'TaintedShell',
+            ],
+            'hexTextPackedAgain' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink shell $c */
+                    function run(string $c): void {}
+
+                    run(pack("H*", strtoupper(bin2hex((string) $_GET["a"]))));',
+                'error_message' => 'TaintedShell',
+            ],
+            'hexTextDecodedInAnotherFunction' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink shell $c */
+                    function run(string $c): void {}
+
+                    function encode(string $s): string { return bin2hex($s); }
+
+                    function decode(string $s): string { return (string) hex2bin($s); }
+
+                    run(decode(encode((string) $_GET["a"])));',
+                'error_message' => 'TaintedShell',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php

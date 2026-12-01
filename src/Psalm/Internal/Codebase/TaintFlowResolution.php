@@ -1000,7 +1000,7 @@ final class TaintFlowResolution
 
         // a shadow isn't a taint a sink takes (see TaintShadows)
         foreach ($sinks as $id => $row) {
-            $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::ALL;
+            $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::INTERNAL;
         }
     }
 
@@ -2420,7 +2420,7 @@ final class TaintFlowResolution
             // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
             // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
             if ((($kept | $added) & $input_taints) === 0) {
-                $path_added &= ~($input_taints | TaintShadows::of($input_taints));
+                $path_added &= ~($input_taints | TaintShadows::of($input_taints) | TaintKind::ENCODED_INPUT);
             }
 
             $next_kept = $kept;
@@ -2440,12 +2440,20 @@ final class TaintFlowResolution
             // the string removed again, but those the call itself removes. It can be an array or an object again,
             // whatever the string's type took away. In the walk of an entry, the taints the calls keep aren't known:
             // any of them may be user input.
-            if (isset($this->decoded_taints[$path_type])
-                && (($next_kept | $next_added) & ~$removed_taints & $input_taints & ~TaintKind::NUMERIC_ONLY) !== 0
-            ) {
-                $decoded_taints = $this->decoded_taints[$path_type] & $input_taints;
-                $next_added |= ($decoded_taints | TaintShadows::of($decoded_taints))
-                    & (~$removed_taints | TaintKind::ARRAY_ONLY);
+            if (isset($this->decoded_taints[$path_type])) {
+                // the digits bin2hex() encodes user input as
+                $encoded_taint = $this->path_types[$path_type] === DataFlowGraph::HEX_DECODING_PATH_TYPE
+                    ? TaintKind::ENCODED_INPUT
+                    : 0;
+
+                if ((($next_kept | $next_added)
+                    & ~$removed_taints
+                    & (($input_taints & ~TaintKind::NUMERIC_ONLY) | $encoded_taint)) !== 0
+                ) {
+                    $decoded_taints = $this->decoded_taints[$path_type] & $input_taints;
+                    $next_added |= ($decoded_taints | TaintShadows::of($decoded_taints) | $encoded_taint)
+                        & (~$removed_taints | TaintKind::ARRAY_ONLY);
+                }
             }
 
             $this->takeEdge(
@@ -3966,7 +3974,14 @@ final class TaintFlowResolution
         $input_taints = $this->codebase->getInputTaints();
         $input_taints |= TaintShadows::of($input_taints);
 
-        return ($taints & $input_taints & ~TaintKind::NUMERIC_ONLY) === 0 ? $added & ~$input_taints : $added;
+        // a walk decoding hexadecimal digits adds ENCODED_INPUT with what they decode to
+        if (($taints & $added & TaintKind::ENCODED_INPUT) !== 0) {
+            return $added;
+        }
+
+        return ($taints & $input_taints & ~TaintKind::NUMERIC_ONLY) === 0
+            ? $added & ~($input_taints | TaintKind::ENCODED_INPUT)
+            : $added;
     }
 
     /**
@@ -4097,7 +4112,7 @@ final class TaintFlowResolution
 
         // a sink takes no shadow (see TaintShadows)
         $taints = $this->getPassedTaints($entry, $this->state_added[$caller])
-            & ~TaintShadows::ALL
+            & ~TaintShadows::INTERNAL
             & ~$this->getPassedTaints($entry, $this->entry_sink_caller_taints[$entry][$caller] ?? 0);
         $this->entry_sink_caller_taints[$entry][$caller] = $this->state_added[$caller];
 

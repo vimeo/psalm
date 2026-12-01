@@ -2898,6 +2898,11 @@ final class FunctionCallReturnTypeFetcher
             $specialization_location,
         );
 
+        if (DecodingCalls::isHarmlessEncoder($function_id)) {
+            $added_taints |= TaintKind::ENCODED_INPUT;
+            $path_removed_taints |= ~TaintKind::ENCODED_INPUT;
+        }
+
         $graph->addNode($function_param_sink);
 
         $graph->addPath(

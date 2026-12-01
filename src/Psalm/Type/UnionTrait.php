@@ -1927,6 +1927,11 @@ trait UnionTrait
             }
         }
 
+        // what can't hold text can't hold the digits user input is encoded as either
+        if (($taints_to_remove & TaintKind::INPUT_HTML) !== 0) {
+            $taints_to_remove |= TaintKind::ENCODED_INPUT;
+        }
+
         return $taints_to_remove;
     }
 
