@@ -16,6 +16,7 @@ use Psalm\Issue\MixedPropertyTypeCoercion;
 use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\PropertyTypeCoercion;
 use Psalm\IssueBuffer;
+use Psalm\Type;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
@@ -237,6 +238,45 @@ final class TypeVariableTracker
         $nested_resolver->traverse($resolved);
 
         return $resolved;
+    }
+
+    /**
+     * Resolves the type variables of what is read from an object, as resolveTypeVariables() does, without taking the
+     * read for one that fails (see getReadType())
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function resolveReadTypeVariables(Union $type, ?Codebase $codebase): Union
+    {
+        return self::getReadType($type, self::resolveTypeVariables($type, $codebase), $codebase);
+    }
+
+    /**
+     * What a read of a value of type $type gives, which resolves to $resolved: what its template allows, and not
+     * `never`, for a type variable no value has reached yet. The object may have got a value where its type arguments
+     * aren't known (`fill($box)` with a `Box $box` parameter), so nothing says that the read fails and that the code
+     * after it isn't reached.
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function getReadType(Union $type, Union $resolved, ?Codebase $codebase): Union
+    {
+        if (!$resolved->isNever() || $type->isNever()) {
+            return $resolved;
+        }
+
+        $constraints = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTypeVariable && isset($atomic_type->bounds->upper_bounds[0])) {
+                $constraints[] = self::resolveTypeVariables($atomic_type->bounds->upper_bounds[0]->type, $codebase);
+            }
+        }
+
+        $constraint = $constraints === [] ? Type::getMixed() : Type::combineUnionTypeArray($constraints, $codebase);
+
+        // the constraint may itself be a variable no value has reached yet (`TItem as TOther`)
+        return $constraint->isNever() ? Type::getMixed() : $constraint;
     }
 
     /**

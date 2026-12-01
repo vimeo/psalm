@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidNamedArgument;
@@ -958,7 +959,17 @@ final class ArgumentsAnalyzer
                                 $param_storage->type !== null && !$param_type_inferred,
                                 construction_site_only: false,
                             );
+                            $unresolved_param_type = $replaced_param_type;
                             $type_variable_resolver->traverse($replaced_param_type);
+
+                            // the callback of a collection that looks empty gets what others may have added to it
+                            if ($param_storage->type === null || $param_type_inferred) {
+                                $replaced_param_type = TypeVariableTracker::getReadType(
+                                    $unresolved_param_type,
+                                    $replaced_param_type,
+                                    $codebase,
+                                );
+                            }
 
                             if ($replaced_param_type->hasTemplate()) {
                                 $replaced_param_type = TypeExpander::expandUnion(

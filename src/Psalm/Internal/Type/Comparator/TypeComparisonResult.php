@@ -8,7 +8,6 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function array_any;
 use function array_merge;
 
 /**
@@ -69,21 +68,6 @@ final class TypeComparisonResult
      * @var list<array{string, TemplateBound}>
      */
     public array $type_variable_upper_bounds = [];
-
-    /**
-     * Whether the comparison holds only if the type variables are bound so. What code the object is handed to may put
-     * in it isn't a condition of the comparison.
-     *
-     * @psalm-mutation-free
-     */
-    public function constrainsTypeVariables(): bool
-    {
-        return $this->type_variable_upper_bounds !== []
-            || array_any(
-                $this->type_variable_lower_bounds,
-                static fn(array $bound): bool => !$bound[1]->from_handed_object,
-            );
-    }
 
     /**
      * Takes the type-variable bounds recorded by the comparison of a part (an array value, a shape entry).

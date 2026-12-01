@@ -50,12 +50,6 @@ final class TemplateBound
     public bool $from_invariant_argument_mirror = false;
 
     /**
-     * True for a lower bound that is what the code an object was handed to may
-     * put in it: it goes when that code turns out to change nothing.
-     */
-    public bool $from_handed_object = false;
-
-    /**
      * True for an upper bound imposed by an argument position. Failures against
      * it are reported at the call site, not the construction site.
      */

@@ -2397,6 +2397,23 @@ final class NewAnalyzer extends CallAnalyzer
                         $lower_bounds,
                     ),
                 );
+
+                // `never` is what the inherited constructor of an object built empty gives: later code may still
+                // widen it, as that of an object of the class declaring the constructor
+                if ($generic_param_type->isNever() && !isset($unconstrainable_templates[$template_name])) {
+                    $generic_param_type = self::mintTypeVariable(
+                        $statements_analyzer,
+                        $stmt,
+                        [new TemplateBound($generic_param_type)],
+                        null,
+                        TemplateInferredTypeReplacer::replace(
+                            array_values($base_type)[0],
+                            $template_result,
+                            $codebase,
+                        ),
+                        false,
+                    );
+                }
             } else {
                 $generic_param_type = self::getUninferredTemplateParam(
                     $statements_analyzer,

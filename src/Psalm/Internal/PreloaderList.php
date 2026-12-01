@@ -698,7 +698,6 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallInfo::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher::class,
-        \Psalm\Internal\Analyzer\Statements\Expression\Call\HandedObjectAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\HighOrderFunctionArgHandler::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\HighOrderFunctionArgInfo::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\InsecureCallAnalyzer::class,

@@ -43,6 +43,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpureMethodCall;
@@ -1812,7 +1813,13 @@ final class ForeachAnalyzer
         }
 
         $key_type = $key_type ? TypeVariableResolver::resolveTopLevel($key_type, $codebase) : null;
-        $value_type = $value_type ? TypeVariableResolver::resolveTopLevel($value_type, $codebase) : null;
+        $value_type = $value_type
+            ? TypeVariableTracker::getReadType(
+                $value_type,
+                TypeVariableResolver::resolveTopLevel($value_type, $codebase),
+                $codebase,
+            )
+            : null;
 
         return null;
     }

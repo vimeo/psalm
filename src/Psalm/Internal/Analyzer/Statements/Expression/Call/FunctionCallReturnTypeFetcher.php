@@ -232,7 +232,7 @@ final class FunctionCallReturnTypeFetcher
                             true,
                         );
 
-                        $return_type = TypeVariableTracker::resolveTypeVariables($return_type, $codebase);
+                        $return_type = TypeVariableTracker::resolveReadTypeVariables($return_type, $codebase);
 
                         $return_type_location = $function_storage->return_type_location;
 
@@ -302,7 +302,7 @@ final class FunctionCallReturnTypeFetcher
             $stmt_type = Type::getMixed();
         }
 
-        $stmt_type = TypeVariableTracker::resolveTypeVariables($stmt_type, $codebase);
+        $stmt_type = TypeVariableTracker::resolveReadTypeVariables($stmt_type, $codebase);
 
         if (!$stmt->isFirstClassCallable()) {
             self::taintPhpInputSource(

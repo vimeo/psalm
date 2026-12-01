@@ -344,7 +344,7 @@ final class MethodCallReturnTypeFetcher
             $return_type_candidate = $method_name === '__tostring' ? Type::getString() : Type::getMixed();
         }
 
-        $return_type_candidate = TypeVariableTracker::resolveTypeVariables($return_type_candidate, $codebase);
+        $return_type_candidate = TypeVariableTracker::resolveReadTypeVariables($return_type_candidate, $codebase);
 
         return self::taintReturnType(
             $statements_analyzer,
