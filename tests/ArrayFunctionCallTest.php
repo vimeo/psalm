@@ -190,6 +190,26 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayMapClosureParamsOfSeveralArrays' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $strings
+                     * @param list<int> $ints
+                     * @param non-empty-list<list<int>> $lists
+                     */
+                    function f(array $strings, array $ints, array $lists): void {
+                        $ofTwo = array_map(fn(...$values) => $values[0], $strings, $ints);
+                        $ofOne = array_map(fn(...$values) => $values[0], $strings);
+                        $ofUnpacked = array_map(fn($value) => $value, ...$lists);
+                        $ofTyped = array_map(fn(int $a, int $b): int => $a + $b, ...$lists);
+                        /** @psalm-check-type-exact $ofTwo = list<int|string> */;
+                        /** @psalm-check-type-exact $ofOne = list<string> */;
+                        /** @psalm-check-type-exact $ofUnpacked = list<int> */;
+                        /** @psalm-check-type-exact $ofTyped = list<int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedIntArrayOffset'],
+            ],
             'arrayMapOfUnpackedArrays' => [
                 'code' => '<?php
                     /** @return non-empty-list<list<string>> */
