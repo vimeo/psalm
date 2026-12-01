@@ -3897,6 +3897,47 @@ final class TaintTest extends TestCase
 
                     (new Runner())->run(...[(string) $_GET["x"], safe()]);',
             ],
+            'guardASparseIntegerKeyOfAnUnpackedDeclaredShapeTaintsNoOtherParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{1: string, 5: string} */
+                    function values(): array {
+                        return [1 => (string) $_GET["x"], 5 => "safe"];
+                    }
+
+                    function f(string $first, string $second = ""): void {
+                        echo $second;
+                    }
+
+                    f(...values());',
+            ],
+            'guardEachReceiverOfAnUnpackedShapeTakesTheKeyOfItsOwnParameter' => [
+                'code' => '<?php // --taint-analysis
+                    final class A {
+                        public function run(string $safe = "", string $dirty = ""): void {
+                            echo $safe;
+                        }
+                    }
+
+                    final class B {
+                        public function run(string $dirty = "", string $safe = ""): void {
+                            echo $safe;
+                        }
+                    }
+
+                    function call(A|B $receiver, string $safe): void {
+                        $receiver->run(...["safe" => $safe, "dirty" => (string) $_GET["x"]]);
+                    }
+
+                    call(new A(), "safe");',
+            ],
+            'guardAnUnpackedSafeListTaintsNoParameter' => [
+                'code' => '<?php // --taint-analysis
+                    function f(string $first, string $second = ""): void {
+                        echo $first;
+                    }
+
+                    f(...explode(",", "a,b"));',
+            ],
             'taintSourceUnderAKeyOfTheReturnOnly' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -5806,6 +5847,51 @@ final class TaintTest extends TestCase
                     $container->offsetSet("a", (string) $_GET["a"]);
                     $container->offsetSet("b", "safe");
                     echo (string) $container->offsetGet("b");',
+            ],
+            'dontTaintATaintSpecializedObjectAsTheReceiverOfCallUserFunc' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $o = new Loader((string) $_GET["x"]);
+                    echo call_user_func([$o, "name"]);',
+            ],
+            'dontTaintATaintSpecializedObjectAsTheReceiverOfAnArrayCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $o = new Loader((string) $_GET["x"]);
+                    $m = [$o, "name"];
+                    echo $m();',
+            ],
+            'dontTaintAFirstClassCallableOfATaintSpecializedObjectGivenToACallableSink' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $o = new Loader((string) $_GET["x"]);
+                    register_shutdown_function($o->name(...));',
+                'php_version' => '8.1',
+            ],
+            'dontTaintATaintSpecializedObjectGivenToReflectionClass' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                    }
+
+                    $o = new Loader((string) $_GET["x"]);
+                    new ReflectionClass($o);',
             ],
             'dontTaintAnObjectBuiltFromAnotherCallsArgument' => [
                 'code' => '<?php // --taint-analysis
@@ -9309,6 +9395,54 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintSpecializedPropertyOnFactoryResult' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Cfg {
+                        public function __construct(public string $name) {}
+                    }
+
+                    function make(): Cfg { return new Cfg((string) $_GET["name"]); }
+
+                    echo make()->name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSpecializedPropertyOnNewExpression' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Cfg {
+                        public function __construct(public string $name) {}
+                    }
+
+                    echo (new Cfg((string) $_GET["x"]))->name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughTheThisOfAFirstClassCallableOfATaintSpecializedObject' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                        public function find(): string { return $this->p; }
+                    }
+
+                    $f = (new Loader((string) $_GET["x"]))->find(...);
+                    echo $f();',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintTheMethodNameOfACallableArrayOfATaintSpecializedObject' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $o = new Loader("safe");
+                    /** @psalm-suppress MixedArgument */
+                    echo call_user_func([$o, (string) $_GET["m"]]);',
+                'error_message' => 'TaintedCallable',
+            ],
             'arrayWalkCallbackWritingTaintedValuesByReference' => [
                 'code' => '<?php
                     $items = ["a"];
@@ -11698,6 +11832,105 @@ final class TaintTest extends TestCase
 
                     (new Runner())->run(...[safe(), (string) $_GET["x"]]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintTheParameterOfAnUnpackedListOfAnUnknownShape' => [
+                'code' => '<?php // --taint-analysis
+                    function f(string $first, string $second = ""): void {
+                        echo $first;
+                    }
+
+                    $l = explode(",", (string) $_GET["x"]);
+                    f(...$l);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheVariadicWithAnUnpackedListOfAnUnknownShape' => [
+                'code' => '<?php // --taint-analysis
+                    function g(string ...$all): void {
+                        echo $all[0];
+                    }
+
+                    $l = explode(",", (string) $_GET["x"]);
+                    g(...$l);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterAfterAPositionalOneWithAnUnpackedListOfAnUnknownShape' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function values(): array {
+                        return [(string) $_GET["x"]];
+                    }
+
+                    function f(string $first, string $second = ""): void {
+                        echo $second;
+                    }
+
+                    f("", ...values());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfASparseIntegerKeyOfAnUnpackedShape' => [
+                'code' => '<?php // --taint-analysis
+                    function f(string $first, string $second = ""): void {
+                        echo $first;
+                    }
+
+                    f(...[1 => (string) $_GET["x"], 5 => "safe"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAnIntKeyOfAnUnpackedShapeWithStringKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{0: string, ...<string, string>} */
+                    function values(): array {
+                        return [0 => (string) $_GET["x"], "second" => "s"];
+                    }
+
+                    function f(string $first = "", string $second = ""): void {
+                        echo $first;
+                    }
+
+                    f(...values());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAnUnpackedShapeWhoseOtherIntKeysCanComeFirst' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array{1: string, ...<int, string>} */
+                    function values(): array {
+                        return [0 => (string) $_GET["x"], 1 => "safe"];
+                    }
+
+                    function f(string $first, string $second = ""): void {
+                        echo $first;
+                    }
+
+                    f(...values());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAnUnpackedArrayOfIntKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array<int, string> */
+                    function lines(): array {
+                        return explode(",", (string) $_GET["x"]);
+                    }
+
+                    function f(string $first, string $second = ""): void {
+                        echo $first;
+                    }
+
+                    f(...lines());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterNamedByAStringKeyOfAnUnpackedArray' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array<string, string> */
+                    function values(): array {
+                        return ["second" => (string) $_GET["x"]];
+                    }
+
+                    function f(string $first = "", string $second = ""): void {
+                        echo $second;
+                    }
+
+                    f(...values());',
+                'error_message' => 'TaintedHtml',
             ],
             'taintTheVariadicWithASecondUnpackedArgument' => [
                 'code' => '<?php // --taint-analysis
