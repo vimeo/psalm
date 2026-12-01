@@ -23,6 +23,7 @@ use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\DatabaseTaints;
+use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\StringContext;
@@ -33,8 +34,6 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
-use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -1528,6 +1527,7 @@ final class FunctionCallReturnTypeFetcher
         $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
 
         $args = $stmt->getArgs();
+        $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
         foreach ($flows as $offset => $path_type) {
             foreach (self::callableArgIndices($params, $args, $offset) as $arg_offset) {
                 $arg_type = $statements_analyzer->node_data->getType($args[$arg_offset]->value);
@@ -1539,7 +1539,7 @@ final class FunctionCallReturnTypeFetcher
                     $graph->addPath(
                         $parent_node,
                         $return_node,
-                        $path_type,
+                        $call_path_type ?? $path_type,
                         0,
                         $removed_taints | $arg_type->getTaintsToRemove($input_taints),
                     );
@@ -1784,11 +1784,7 @@ final class FunctionCallReturnTypeFetcher
         $codebase = $statements_analyzer->getCodebase();
         $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
 
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event)
-            // what the decoders give back of the taints escapes removed: their flows only, not a source of input
-            // anywhere the call is (an argument, an array item...), as a handler of the event would be
-            | JsonFunctionTainter::getGivenBackTaints($statements_analyzer, $stmt)
-            | HtmlFunctionTainter::getGivenBackTaints($statements_analyzer, $stmt);
+        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
         $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
         $node_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
@@ -1929,6 +1925,13 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
+            $removed_taints |= DecodingCalls::getTaintsRemovedAfterUrlOrigin(
+                $statements_analyzer,
+                $function_id,
+                $args,
+                $function_storage->params,
+            );
+
             self::taintUsingFlows(
                 $function_storage,
                 $taint_flow_graph,
@@ -1940,6 +1943,7 @@ final class FunctionCallReturnTypeFetcher
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
                 $arg_removed_taints,
+                DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
             );
         }
 
@@ -2140,6 +2144,7 @@ final class FunctionCallReturnTypeFetcher
         int $removed_taints,
         int $added_taints = 0,
         array $arg_removed_taints = [],
+        ?string $call_path_type = null,
     ): void {
         foreach ($function_storage->return_source_params as $i => $path_type) {
             $arg_indices = self::callableArgIndices($function_storage->params, $args, $i);
@@ -2156,7 +2161,7 @@ final class FunctionCallReturnTypeFetcher
                     $function_id,
                     $i,
                     $arg_index,
-                    $path_type,
+                    $call_path_type ?? $path_type,
                     $specialization_location,
                     $function_call_node,
                     $input_taints,
@@ -2185,6 +2190,7 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $function_call_node,
         int $input_taints,
         int $removed_taints,
+        ?string $call_path_type = null,
     ): void {
         foreach ($function_storage->return_source_params as $i => $path_type) {
             if (in_array($i, $given_params, true)) {
@@ -2194,7 +2200,7 @@ final class FunctionCallReturnTypeFetcher
                     $function_id,
                     $i,
                     $i,
-                    $path_type,
+                    $call_path_type ?? $path_type,
                     $specialization_location,
                     $function_call_node,
                     $input_taints,

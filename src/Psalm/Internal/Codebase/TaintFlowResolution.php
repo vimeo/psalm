@@ -337,6 +337,13 @@ final class TaintFlowResolution
     private array $path_type_effects = [];
 
     /**
+     * Path type => what its edges give back to a flow of user input (see DataFlowGraph::DECODED_TAINTS)
+     *
+     * @var array<int, int>
+     */
+    private array $decoded_taints = [];
+
+    /**
      * The path types converting to a scalar a value that may be an array (see
      * TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)
      *
@@ -1364,6 +1371,10 @@ final class TaintFlowResolution
         $this->path_types[] = $path_type;
         $this->path_type_effects[] = self::getPathTypeEffects($path_type);
 
+        if (isset(DataFlowGraph::DECODED_TAINTS[$path_type])) {
+            $this->decoded_taints[$id] = DataFlowGraph::DECODED_TAINTS[$path_type];
+        }
+
         if (str_ends_with($path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)) {
             $this->array_conversion_path_types[$id] = true;
         } elseif (str_starts_with($path_type, self::OVERWRITE_PREFIX)) {
@@ -1410,7 +1421,9 @@ final class TaintFlowResolution
             return [-1, null, -1, self::ARRAY_FAMILY, null, false];
         }
 
-        if ($path_type === DataFlowGraph::UNSERIALIZATION_PATH_TYPE) {
+        if ($path_type === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
+            || $path_type === DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
+        ) {
             // the value decoded from a string is the one encoded in it: that closes its innermost open array
             // assignment, whatever it is, without a fetch observing it (see applyPathType())
             return [-1, null, self::ARRAY_FAMILY, -1, null, false];
@@ -1681,7 +1694,9 @@ final class TaintFlowResolution
                 // anywhere in what it fetches, where those keys aren't overwritten, nor those overwritten in the
                 // array of the call entering its context (see composeOpenAssignments()). The decoding of a string
                 // closes nothing it put in one.
-                if ($this->path_types[$path_type] !== DataFlowGraph::UNSERIALIZATION_PATH_TYPE) {
+                if ($this->path_types[$path_type] !== DataFlowGraph::UNSERIALIZATION_PATH_TYPE
+                    && $this->path_types[$path_type] !== DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
+                ) {
                     $made[self::ARRAY_FAMILY] = [];
 
                     if ($closed[self::ARRAY_FAMILY] !== self::NO_CALL
@@ -2374,13 +2389,18 @@ final class TaintFlowResolution
 
             $next_added = ($added | $path_added) & ~$removed_taints;
 
-            // What a builtin decodes from a string (json_decode(), unserialize(), parse_str(), ...) can be an array
-            // or an object again, whatever the string's type took away: decoded user input can be a NoSQL query.
-            // In the walk of an entry, the taints the calls keep aren't known: any of them may be user input.
-            if ($path->type === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
-                && (($kept | $next_added) & ~$removed_taints & $input_taints) !== 0
+            $path_type = $this->path_type_ids[$path->type] ?? $this->getPathTypeId($path->type);
+
+            // What a builtin decodes from a string (see DataFlowGraph::DECODED_TAINTS) has the taints the escapes of
+            // the string removed again, but those the call itself removes. It can be an array or an object again,
+            // whatever the string's type took away. In the walk of an entry, the taints the calls keep aren't known:
+            // any of them may be user input.
+            if (isset($this->decoded_taints[$path_type])
+                && (($kept | $next_added) & ~$removed_taints & $input_taints & ~TaintKind::NUMERIC_ONLY) !== 0
             ) {
-                $next_added |= TaintKind::ARRAY_ONLY;
+                $next_added |= $this->decoded_taints[$path_type]
+                    & $input_taints
+                    & (~$removed_taints | TaintKind::ARRAY_ONLY);
             }
 
             $this->takeEdge(
@@ -2392,7 +2412,7 @@ final class TaintFlowResolution
                 0,
                 $from_id,
                 $to_id,
-                $this->path_type_ids[$path->type] ?? $this->getPathTypeId($path->type),
+                $path_type,
             );
         }
     }
@@ -3762,12 +3782,26 @@ final class TaintFlowResolution
             $this->state_contexts[$caller],
             $this->composeOpenAssignments($this->state_open_assignments[$caller], $open_assignments),
             $this->state_kept[$caller] & $kept,
-            ($this->state_added[$caller] & $kept) | $added,
+            ($this->state_added[$caller] & $kept)
+                | $this->getTaintsAddedTo($this->state_kept[$caller] | $this->state_added[$caller], $added),
             $state,
             $link,
             -1,
             $caller,
         );
+    }
+
+    /**
+     * What a walk adding $added adds to flows with the taints $taints: only what isn't user input if they have none
+     * that a path adds user input to (see walkEdges()), which the walk doesn't know
+     *
+     * @psalm-mutation-free
+     */
+    private function getTaintsAddedTo(int $taints, int $added): int
+    {
+        $input_taints = $this->codebase->getInputTaints();
+
+        return ($taints & $input_taints & ~TaintKind::NUMERIC_ONLY) === 0 ? $added & ~$input_taints : $added;
     }
 
     /**
@@ -3959,7 +3993,8 @@ final class TaintFlowResolution
         $reaches[] = [$state, $link, $new_kept, $new_added];
         $this->entry_sinks[$convergence][$sink_key] = [$sink_id, $sink[1] | $new_kept, $sink[2] | $new_added, $reaches];
 
-        $taints = ((($this->entry_taints[$convergence] ?? 0) & $new_kept) | $new_added)
+        $entry_taints = $this->entry_taints[$convergence] ?? 0;
+        $taints = (($entry_taints & $new_kept) | $this->getTaintsAddedTo($entry_taints, $new_added))
             & $this->sink_taints[$sink_id];
 
         if ($taints !== 0) {
@@ -3977,9 +4012,13 @@ final class TaintFlowResolution
     {
         $context = $this->state_contexts[$state];
 
-        return $context === -1
-            ? $this->state_added[$state]
-            : (($this->entry_taints[$context] ?? 0) & $this->state_kept[$state]) | $this->state_added[$state];
+        if ($context === -1) {
+            return $this->state_added[$state];
+        }
+
+        $taints = $this->entry_taints[$context] ?? 0;
+
+        return ($taints & $this->state_kept[$state]) | $this->getTaintsAddedTo($taints, $this->state_added[$state]);
     }
 
     /**
@@ -3997,7 +4036,8 @@ final class TaintFlowResolution
             return;
         }
 
-        $this->entry_taints[$convergence] = ($this->entry_taints[$convergence] ?? 0) | $new_taints;
+        $old_taints = $this->entry_taints[$convergence] ?? 0;
+        $this->entry_taints[$convergence] = $old_taints | $new_taints;
 
         if ($new_taints !== 0) {
             $this->entry_taint_callers[$convergence][] = [$caller, $new_taints, $this->sequence++];
@@ -4012,8 +4052,10 @@ final class TaintFlowResolution
         $sinks = $this->entry_kinds[$convergence] === self::ENTRY_CALL ? [] : $this->entry_sinks[$convergence];
 
         foreach ($sinks as [$sink_id, , , $reaches]) {
-            foreach ($reaches as [$state, $link, $kept]) {
-                $reported = $new_taints & $kept & $this->sink_taints[$sink_id];
+            foreach ($reaches as [$state, $link, $kept, $added]) {
+                $new_added = $this->getTaintsAddedTo($old_taints | $new_taints, $added)
+                    & ~$this->getTaintsAddedTo($old_taints, $added);
+                $reported = (($new_taints & $kept) | $new_added) & $this->sink_taints[$sink_id];
 
                 if ($reported !== 0) {
                     $this->reportFlow($sink_id, $state, -1, $link, $reported);
@@ -4043,7 +4085,8 @@ final class TaintFlowResolution
         int $caller,
     ): void {
         $caller_kept = $this->state_kept[$caller] & $kept;
-        $caller_added = ($this->state_added[$caller] & $kept) | $added;
+        $caller_added = ($this->state_added[$caller] & $kept)
+            | $this->getTaintsAddedTo($this->state_kept[$caller] | $this->state_added[$caller], $added);
         $context = $this->state_contexts[$caller];
         $sink_taints = $this->sink_taints[$sink_id];
 
