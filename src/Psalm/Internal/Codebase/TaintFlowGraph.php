@@ -57,12 +57,15 @@ use function array_unshift;
 use function array_values;
 use function count;
 use function end;
+use function explode;
 use function get_object_vars;
 use function implode;
 use function ksort;
 use function min;
 use function pack;
+use function preg_match;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 use function strcmp;
 use function strlen;
@@ -95,6 +98,12 @@ final class TaintFlowGraph extends DataFlowGraph
      * unspecialized base id and specialization key (see DataFlowNode::make()).
      */
     public const SPECIALIZATION_SEPARATOR = ' specialized in ';
+
+    /**
+     * The types of paths made of alternatives of steps taken one after another (see TaintFlowAnnotation)
+     */
+    private const STEPS_REGEX = '/^array(?:key|value)-(?:fetch|assignment)'
+        . '(?:[+|]array(?:key|value)-(?:fetch|assignment))+$/D';
 
     /**
      * How many nested calls the search for the generators what is sent can be sent to matches (see
@@ -526,6 +535,33 @@ final class TaintFlowGraph extends DataFlowGraph
             || $to->id === DataFlowNode::getForVariableUse()->id
             || $to->id === DataFlowNode::getForClosureUse()->id
         ) {
+            return;
+        }
+
+        // a key or a name in a path type can have a + too
+        if (str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1) {
+            // each step leads to a node of its own, as two nodes have one path
+            foreach (explode('|', $path_type) as $steps) {
+                $step_node = $from;
+
+                foreach (explode('+', $steps) as $step) {
+                    $next_node = DataFlowNode::getForPathVariant($step_node->id, $step_node, $step);
+                    $this->addNode($next_node);
+                    parent::addPath($step_node, $next_node, $step);
+                    $step_node = $next_node;
+                }
+
+                parent::addPath(
+                    $step_node,
+                    $to,
+                    '=',
+                    $added_taints,
+                    $removed_taints,
+                    $position_removed_taints,
+                    $restored_taints,
+                );
+            }
+
             return;
         }
 

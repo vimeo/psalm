@@ -469,7 +469,7 @@ final class ForeachAnalyzer
         }
 
         // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
-        if ($stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)) {
+        if ($stmt->keyVar) {
             $key_type ??= Type::getMixed();
 
             AssignmentAnalyzer::analyze(
@@ -479,7 +479,9 @@ final class ForeachAnalyzer
                 $key_type,
                 $foreach_context,
                 $doc_comment,
-                ['$' . $stmt->keyVar->name => true],
+                $stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)
+                    ? ['$' . $stmt->keyVar->name => true]
+                    : [],
             );
         }
 
