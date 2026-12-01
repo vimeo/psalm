@@ -245,6 +245,8 @@ final class ArrayAssignmentAnalyzer
 
         $offset_already_existed = false;
 
+        $root_is_from_type_variable = $root_type->isFromTypeVariable();
+
         self::analyzeNestedArrayAssignment(
             $statements_analyzer,
             $codebase,
@@ -312,6 +314,11 @@ final class ArrayAssignmentAnalyzer
         } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
             // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
+        }
+
+        // what else the array may hold stays in it
+        if ($root_is_from_type_variable) {
+            $root_type = $root_type->setFromTypeVariable(true);
         }
 
         $statements_analyzer->node_data->setType($root_array_expr, $root_type);
@@ -920,6 +927,14 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
     ): Union {
+        foreach ($key_values as $key_value) {
+            // the key written may be another one, and so may be what is there
+            if ($key_value->from_type_variable) {
+                $current_type = $current_type->setFromTypeVariable(true);
+                break;
+            }
+        }
+
         $has_matching_objectlike_property = false;
         $has_matching_string = false;
 
@@ -1322,6 +1337,13 @@ final class ArrayAssignmentAnalyzer
 
             $old_parent_nodes = $stmt_type->parent_nodes;
 
+            foreach ($key_values as $key_value) {
+                if ($key_value->from_type_variable) {
+                    $key_values = [];
+                    break;
+                }
+            }
+
             // what the array held under the key assigned, if only one, is replaced
             $copy_path_type = count($key_values) === 1 && !$stmt_type->by_ref
                 ? self::getOverwritePathType($stmt_type, $key_values[0])
@@ -1511,6 +1533,10 @@ final class ArrayAssignmentAnalyzer
      */
     public static function getOverwritePathType(Union $array_type, TLiteralInt|TLiteralString $key): string
     {
+        if ($array_type->isFromTypeVariable() || $key->from_type_variable) {
+            return '=';
+        }
+
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TArray
                 && !$atomic_type instanceof TKeyedArray

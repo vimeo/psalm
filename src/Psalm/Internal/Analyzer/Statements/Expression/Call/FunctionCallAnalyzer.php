@@ -2318,7 +2318,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
                 }
 
-                return $function_call_info;
+                if (!$stmt_name_type->isFromTypeVariable()) {
+                    return $function_call_info;
+                }
             }
 
             if ($statements_analyzer->taint_flow_graph
@@ -2328,7 +2330,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     'TaintedInput',
                 )
                 && !self::isOnlyObjects($stmt_name_type)
-                && !self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
+                && (!self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
+                    || $stmt_name_type->containsFromTypeVariable())
             ) {
                 assert($statements_analyzer->data_flow_graph !== null);
                 $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);

@@ -2080,7 +2080,9 @@ final class FunctionCallReturnTypeFetcher
 
             $format_type = $format_arg ? $statements_analyzer->node_data->getType($format_arg->value) : null;
 
-            $arg_removed_taints = $format_type && $format_type->allStringLiterals()
+            $arg_removed_taints = $format_type
+                && $format_type->allStringLiterals()
+                && !$format_type->isFromTypeVariable()
                 ? self::getTaintsRemovedBySprintfFormats(
                     ConcatAnalyzer::getLiteralValues($format_type),
                     $args,
@@ -2373,7 +2375,7 @@ final class FunctionCallReturnTypeFetcher
             $first_type = $list->properties[0] ?? null;
             $separator_type = $statements_analyzer->node_data->getType($args[0]->value);
 
-            $starts = $first_type && $first_type->allStringLiterals()
+            $starts = $first_type && $first_type->allStringLiterals() && !$first_type->isFromTypeVariable()
                 ? ConcatAnalyzer::concatLiterals(
                     ConcatAnalyzer::getLiteralValues($first_type),
                     ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $args[0]->value),
@@ -2383,7 +2385,10 @@ final class FunctionCallReturnTypeFetcher
             $other_keys = "'" . implode("'|'", range(1, $count - 1)) . "'";
             $flows['arrayvalue-fetch-' . $other_keys] = TaintShadows::restoredBy(
                 $starts ?? [],
-                $count === 2 && $separator_type && $separator_type->allStringLiterals(),
+                $count === 2
+                    && $separator_type
+                    && $separator_type->allStringLiterals()
+                    && !$separator_type->isFromTypeVariable(),
             );
         }
 
