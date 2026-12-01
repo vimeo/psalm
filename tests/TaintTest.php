@@ -12588,6 +12588,21 @@ final class TaintTest extends TestCase
                     echo str_replace(search: (string) call_user_func($fill), replace: "b", subject: $subject);',
                 'error_message' => 'TaintedHtml',
             ],
+            'namedArgumentReadAfterAReferenceToItIsWritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out string $out */
+                    function fill(?string &$out): string {
+                        $out = (string) $_GET["a"];
+                        return "a";
+                    }
+
+                    function f(): void {
+                        $subject = "x";
+                        $alias = &$subject;
+                        echo str_replace(search: fill($alias), replace: "b", subject: $subject);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {

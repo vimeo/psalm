@@ -25,6 +25,7 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_any;
 use function array_intersect_key;
+use function array_keys;
 use function count;
 use function is_array;
 use function is_int;
@@ -119,7 +120,7 @@ final class BuiltinCallArguments
             // the arguments before it may write the variable it unpacks
             if ($arg->unpack
                 && !$arg->value instanceof PhpParser\Node\Expr\Array_
-                && self::mayWriteWhatOthersRead($args, $context, $arg)
+                && self::mayWriteWhatOthersRead($statements_analyzer, $args, $context, $arg)
             ) {
                 return null;
             }
@@ -139,7 +140,7 @@ final class BuiltinCallArguments
 
         if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_00_00
             // the arguments are analysed, and evaluated, in their order
-            || self::mayWriteWhatOthersRead($unpacked_args, $context)
+            || self::mayWriteWhatOthersRead($statements_analyzer, $unpacked_args, $context)
         ) {
             return null;
         }
@@ -217,6 +218,7 @@ final class BuiltinCallArguments
      * @param array<int, PhpParser\Node\Arg> $args
      */
     private static function mayWriteWhatOthersRead(
+        StatementsAnalyzer $statements_analyzer,
         array $args,
         Context $context,
         ?PhpParser\Node\Arg $reader = null,
@@ -259,7 +261,7 @@ final class BuiltinCallArguments
                         static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\PropertyFetch
                             || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch,
                     ) !== null
-                        || self::mayWriteVariablesOf($calls, $read, $context))
+                        || self::mayWriteVariablesOf($statements_analyzer, $calls, $read, $context))
                 ) {
                     return true;
                 }
@@ -317,20 +319,41 @@ final class BuiltinCallArguments
      *
      * @param list<PhpParser\Node\Expr\CallLike> $calls
      */
-    private static function mayWriteVariablesOf(array $calls, PhpParser\Node\Arg $read, Context $context): bool
-    {
+    private static function mayWriteVariablesOf(
+        StatementsAnalyzer $statements_analyzer,
+        array $calls,
+        PhpParser\Node\Arg $read,
+        Context $context,
+    ): bool {
         $read_names = self::getReadNames($read->value);
 
         if ($read_names === []) {
             return false;
         }
 
+        $may_be_shared = array_any(
+            array_keys($read_names),
+            static fn(int|string $name): bool => isset($context->references_in_scope['$' . $name])
+                || ($context->referenced_counts['$' . $name] ?? 0) > 0
+                || isset($context->references_to_external_scope['$' . $name]),
+        );
+
         foreach ($calls as $call) {
             if ($call->isFirstClassCallable()) {
                 continue;
             }
 
-            if ($call instanceof PhpParser\Node\Expr\FuncCall && !$call->name instanceof PhpParser\Node\Name) {
+            $function_id = $call instanceof PhpParser\Node\Expr\FuncCall && $call->name instanceof PhpParser\Node\Name
+                ? self::getFunctionId($statements_analyzer, $call->name)
+                : null;
+
+            // what runs code of the project may write global variables and references, and these any variable
+            if ($function_id === 'extract'
+                || $function_id === 'parse_str'
+                || $may_be_shared
+                || ($function_id === null && $context->is_global)
+                || ($call instanceof PhpParser\Node\Expr\FuncCall && !$call->name instanceof PhpParser\Node\Name)
+            ) {
                 return true;
             }
 
