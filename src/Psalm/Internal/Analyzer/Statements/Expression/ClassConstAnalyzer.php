@@ -1027,7 +1027,10 @@ final class ClassConstAnalyzer
                 // the same `self::A_*` names the constants of another class in the parent
                 $expanded_type = null;
                 $expanded_parent_type = null;
-                if ($const_storage !== $parent_const_storage && $const_storage->type !== null && $parent_type !== null) {
+                if ($const_storage !== $parent_const_storage
+                    && $const_storage->type !== null
+                    && $parent_type !== null
+                ) {
                     $expanded_type = self::expandDeclaredType(
                         $codebase,
                         $const_storage->type,
