@@ -11,12 +11,15 @@ use function array_slice;
 use function array_values;
 use function arsort;
 use function count;
+use function dirname;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_dir;
 use function is_int;
 use function is_string;
 use function json_decode;
+use function mkdir;
 use function rtrim;
 use function strlen;
 use function usort;
@@ -28,7 +31,6 @@ use const JSON_THROW_ON_ERROR;
  * most important issues, with the path of the JSON report that has all of them
  *
  * @internal
- * @psalm-pure
  */
 final class CheckReport
 {
@@ -36,6 +38,18 @@ final class CheckReport
     public const MAX_LENGTH = 40_000;
 
     private const MAX_COUNTS = 20;
+
+    /**
+     * Creates the directory of a report, which only this user can read
+     */
+    public static function createDirectory(string $report_path): void
+    {
+        $dir = dirname($report_path);
+
+        if (!is_dir($dir) && !@mkdir($dir, 0700) && !is_dir($dir)) {
+            throw new ToolError('Could not create ' . $dir);
+        }
+    }
 
     /**
      * @param string $output what Psalm printed

@@ -314,6 +314,7 @@ final class Session
         }
 
         $json = (new JsonReport($issues, [], $report_options))->create();
+        CheckReport::createDirectory($report_path);
         file_put_contents($report_path, $json);
 
         return CheckReport::create($output, $json, $types, $report_path) . "\n\n" . $summary . self::PATHS_NOTE;

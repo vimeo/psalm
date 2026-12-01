@@ -29,7 +29,6 @@ use function is_file;
 use function is_string;
 use function json_decode;
 use function json_encode;
-use function mkdir;
 use function random_bytes;
 use function rmdir;
 use function str_starts_with;
@@ -134,19 +133,11 @@ final class WorkerTools implements Tools
     }
 
     /**
-     * A new path in a directory that only this user can read
+     * A new path in a directory that does not exist until a report is written
      */
     private function getReportPath(): string
     {
-        if ($this->report_dir === null) {
-            $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-mcp-' . bin2hex(random_bytes(8));
-
-            if (!mkdir($dir, 0700)) {
-                throw new ToolError('Could not create ' . $dir);
-            }
-
-            $this->report_dir = $dir;
-        }
+        $this->report_dir ??= sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-mcp-' . bin2hex(random_bytes(8));
 
         return self::getReportPathOf($this->report_dir, ++$this->report_count);
     }
@@ -287,6 +278,7 @@ final class WorkerTools implements Tools
     private function checkProject(bool $show_info, array $types, Cancellation $cancellation): string
     {
         $report_path = $this->getReportPath();
+        CheckReport::createDirectory($report_path);
 
         $command = $this->psalm_command;
         $command[] = '--show-info=' . ($show_info ? 'true' : 'false');

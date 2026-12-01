@@ -8,23 +8,32 @@ use Override;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
+use function count;
 use function dirname;
+use function escapeshellarg;
+use function exec;
+use function extension_loaded;
 use function fclose;
 use function fgets;
 use function file_get_contents;
 use function file_put_contents;
 use function filemtime;
+use function fileperms;
 use function fwrite;
 use function getenv;
+use function implode;
 use function is_resource;
 use function json_decode;
 use function json_encode;
+use function microtime;
 use function mkdir;
 use function preg_match;
 use function proc_close;
 use function proc_open;
 use function proc_terminate;
+use function realpath;
 use function rmdir;
+use function sprintf;
 use function str_replace;
 use function stream_select;
 use function touch;
@@ -372,6 +381,64 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         foreach ($reports as $report) {
             $this->assertFileDoesNotExist($report);
         }
+    }
+
+    public function testTheReportsAreRemovedWhenASignalStopsTheServer(): void
+    {
+        if (!extension_loaded('pcntl')) {
+            $this->markTestSkipped('Needs pcntl');
+        }
+
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src'], 'types' => ['InvalidReturnType']]);
+        $this->assertSame(1, preg_match('/with their taint traces: (.+)$/m', $output, $matches));
+        $report = trim($matches[1]);
+        $this->assertFileExists($report);
+        $this->assertSame('0700', sprintf('%04o', (int) fileperms(dirname($report)) & 0777));
+
+        if (is_resource($this->process)) {
+            proc_terminate($this->process);
+        }
+        $this->assertNull($this->readLine());
+
+        $this->assertDirectoryDoesNotExist(dirname($report));
+    }
+
+    public function testASignalStopsTheCheckThatRuns(): void
+    {
+        if (!extension_loaded('pcntl')) {
+            $this->markTestSkipped('Needs pcntl');
+        }
+
+        $this->initPsalm();
+        // it would take longer than the test waits for
+        file_put_contents(self::$tmpDir . '/src/Slow.php', "<?php\nsleep(60);\n");
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm autoloader="src/Slow.php"', $config),
+        );
+        $this->startServer();
+
+        $this->send(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+        $this->send(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'ping']);
+        $this->assertSame(2, self::at($this->readResponse(), 'id'));
+
+        $start = microtime(true);
+        if (is_resource($this->process)) {
+            proc_terminate($this->process);
+        }
+        $this->assertNull($this->readLine());
+        $this->assertLessThan(30, microtime(true) - $start);
+
+        exec('pgrep -f ' . escapeshellarg('psalm .*--root=' . (string) realpath(self::$tmpDir)), $processes);
+        // the shell that runs pgrep can match too
+        $this->assertLessThanOrEqual(1, count($processes), implode("\n", $processes));
     }
 
     public function testAPingIsAnsweredWhileTheWholeProjectIsChecked(): void
