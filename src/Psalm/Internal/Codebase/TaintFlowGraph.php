@@ -63,7 +63,6 @@ use function ksort;
 use function min;
 use function pack;
 use function spl_object_id;
-use function str_starts_with;
 use function strcmp;
 use function strlen;
 use function strpos;
@@ -1299,9 +1298,8 @@ final class TaintFlowGraph extends DataFlowGraph
         // The nodes the search can go on from towards a generator return node: those the return nodes reach going
         // forwards, plus, as linkGeneratorSend() can link any send node to what is sent to any generator, all of what
         // is sent as soon as a send node is among them. The search does not push the others: they lead it nowhere,
-        // whichever calls it entered them through. Going forwards from a node is following its edges, and the
-        // specialization links of getReverseEdges(): a specialized node reaches the one it specializes, which reaches
-        // its specializations, the ones among its origins in $reverse.
+        // whichever calls it entered them through. Going forwards from a node is following its edges, and its
+        // specialization links in getReverseEdges(): the origins in $reverse that have the node among their origins.
         $useful = [];
         $useful_queue = [];
 
@@ -1322,23 +1320,10 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
 
-            $separator_pos = strpos($id, self::SPECIALIZATION_SEPARATOR);
-
-            if ($separator_pos !== false) {
-                $to_id = substr($id, 0, $separator_pos);
-
-                if (!isset($useful[$to_id])) {
+            foreach ($reverse[$id] ?? [] as $to_id => $_) {
+                if (!isset($useful[$to_id]) && isset($reverse[$to_id][$id])) {
                     $useful[$to_id] = true;
                     $useful_queue[] = $to_id;
-                }
-            } else {
-                $specialized_prefix = $id . self::SPECIALIZATION_SEPARATOR;
-
-                foreach ($reverse[$id] ?? [] as $to_id => $_) {
-                    if (!isset($useful[$to_id]) && str_starts_with($to_id, $specialized_prefix)) {
-                        $useful[$to_id] = true;
-                        $useful_queue[] = $to_id;
-                    }
                 }
             }
 
