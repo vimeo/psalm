@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node\Arg;
-use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
@@ -14,7 +13,6 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function preg_match;
-use function strpbrk;
 use function strtolower;
 
 use const ENT_QUOTES;
@@ -98,18 +96,6 @@ final class DecodingCalls
     ];
 
     /**
-     * What starts the text these decoders decode: a start of their argument with none of it is kept as it is
-     */
-    private const ESCAPES = [
-        'html_entity_decode' => '&',
-        'htmlspecialchars_decode' => '&',
-        'rawurldecode' => '%',
-        'stripcslashes' => '\\',
-        'stripslashes' => '\\',
-        'urldecode' => '%+',
-    ];
-
-    /**
      * The encodings whose bytes below 0x80 are the ASCII characters and nothing else, whatever is before them.
      * Converting a string between them keeps its ASCII characters as they are, unless iconv() transliterates it.
      */
@@ -160,36 +146,6 @@ final class DecodingCalls
         }
 
         return self::getPathTypeFromTypes($function_id, $types);
-    }
-
-    /**
-     * The taints what a call returns can't have since its argument starts with the start of a URL (see
-     * ConcatAnalyzer::getTaintsRemovedAfterUrlOrigin()), kept as it is
-     *
-     * @param array<int, Arg> $args
-     * @param array<int, FunctionLikeParameter> $params
-     * @psalm-capabilities read-props
-     */
-    public static function getTaintsRemovedAfterUrlOrigin(
-        StatementsAnalyzer $statements_analyzer,
-        string $function_id,
-        array $args,
-        array $params,
-    ): int {
-        $arg = isset(self::ESCAPES[$function_id])
-            ? ArgumentsAnalyzer::getArgForParam($args, $params, 'string')
-            : null;
-
-        if ($arg === null || $arg->unpack) {
-            return 0;
-        }
-
-        $prefixes = ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $arg->value);
-
-        return array_any(
-            $prefixes,
-            static fn(string $prefix): bool => strpbrk($prefix, self::ESCAPES[$function_id]) !== false,
-        ) ? 0 : ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($prefixes);
     }
 
     /**

@@ -28,6 +28,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -67,11 +68,14 @@ use function array_any;
 use function array_values;
 use function count;
 use function explode;
+use function implode;
 use function in_array;
 use function is_string;
 use function ltrim;
 use function preg_match;
 use function preg_match_all;
+use function range;
+use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -635,7 +639,15 @@ final class FunctionCallReturnTypeFetcher
                 }
 
                 foreach ($arg_type->parent_nodes as $parent_node) {
-                    $graph->addPath($parent_node, $return_node, $path_type);
+                    $graph->addPath(
+                        $parent_node,
+                        $return_node,
+                        $path_type,
+                        0,
+                        0,
+                        0,
+                        self::getRestoredTaints($target_id, $args),
+                    );
                 }
             }
         }
@@ -862,6 +874,48 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * The callables $callables holds, called at $location with what is in $value_node: what they return
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function taintCallablesGiven(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        string $id,
+        Union $callables,
+        DataFlowNode $value_node,
+        CodeLocation $location,
+    ): array {
+        // a function with a parameter for the callable and one for the value, of this call alone
+        $storage = new FunctionStorage();
+        $storage->setParams([
+            new FunctionLikeParameter('callback', false, new Union([new TCallable()])),
+            new FunctionLikeParameter('value', false),
+        ]);
+        $storage->callable_param_argument_sources = [0 => [1 => '=']];
+        $id = strtolower($id) . ' ' . $location->getHash();
+
+        $argument_node = DataFlowNode::getForMethodArgument($id, 1, $storage);
+        $graph->addNode($argument_node);
+        $graph->addPath($value_node, $argument_node, 'arg');
+
+        self::taintCallablePassedToParam(
+            $statements_analyzer,
+            $graph,
+            $id,
+            0,
+            $storage,
+            null,
+            $callables,
+            $location,
+        );
+
+        $return_node = DataFlowNode::getForCallableParamReturn($id, 0, $storage);
+
+        return [$return_node->id => $return_node];
+    }
+
+    /**
      * @param non-empty-lowercase-string $callable_id
      */
     private static function taintCallableIdPassedToParam(
@@ -964,8 +1018,9 @@ final class FunctionCallReturnTypeFetcher
 
             $graph->addPath($argument_node, $param_node, 'arg');
 
+            // preg_replace_callback() passes the parts of the subject a pattern matches
             foreach ($argument_source_nodes as [$source_node, $path_type]) {
-                $graph->addPath($source_node, $argument_node, $path_type);
+                $graph->addPath($source_node, $argument_node, $path_type, 0, 0, 0, TaintShadows::ALL);
             }
         }
     }
@@ -1455,7 +1510,7 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
-     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php.
+     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints.
      */
     private static function taintInternalSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1464,6 +1519,8 @@ final class FunctionCallReturnTypeFetcher
         Union &$stmt_type,
         Context $context,
     ): void {
+        $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
+
         $taints = InternalTaintSourceMap::getTaints(
             $function_id,
             'return',
@@ -1542,6 +1599,8 @@ final class FunctionCallReturnTypeFetcher
                         $call_path_type ?? $path_type,
                         0,
                         $removed_taints | $arg_type->getTaintsToRemove($input_taints),
+                        0,
+                        self::getRestoredTaints($function_id, $args),
                     );
                 }
             }
@@ -1877,16 +1936,26 @@ final class FunctionCallReturnTypeFetcher
                 ? self::getSprintfFormatArg($args)
                 : null;
 
+            $position_removed_taints = 0;
+            $arg_restored_taints = [];
+
             if ($format_arg) {
                 $prefixes = [];
+                $formats = ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $format_arg->value);
 
-                foreach (ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $format_arg->value) as $format) {
+                foreach ($formats as $format) {
                     // the text formatted before the first conversion specification
                     preg_match('~^(?:[^%]|%%)*~', $format, $matches);
                     $prefixes[] = str_replace('%%', '%', $matches[0] ?? '');
                 }
 
-                $removed_taints |= ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($prefixes);
+                $position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($prefixes);
+
+                $starting_arg = $function_id === 'sprintf' ? self::getArgSprintfFormatsStartWith($formats) : null;
+
+                foreach ($args as $i => $_) {
+                    $arg_restored_taints[$i] = TaintShadows::restoredBy($prefixes, $i === $starting_arg);
+                }
             }
 
             $format_type = $format_arg ? $statements_analyzer->node_data->getType($format_arg->value) : null;
@@ -1925,13 +1994,6 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
-            $removed_taints |= DecodingCalls::getTaintsRemovedAfterUrlOrigin(
-                $statements_analyzer,
-                $function_id,
-                $args,
-                $function_storage->params,
-            );
-
             self::taintUsingFlows(
                 $function_storage,
                 $taint_flow_graph,
@@ -1943,6 +2005,11 @@ final class FunctionCallReturnTypeFetcher
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
                 $arg_removed_taints,
+                $position_removed_taints,
+                $arg_restored_taints,
+                $function_id === 'implode' || $function_id === 'join'
+                    ? self::getImplodedListFlows($statements_analyzer, $args)
+                    : [],
                 DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
             );
         }
@@ -2119,6 +2186,88 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * The position (from 1) of the value all of $formats format first, as it is (`%s`, `%2$s`), or null if none
+     *
+     * @param list<string> $formats
+     * @psalm-pure
+     */
+    private static function getArgSprintfFormatsStartWith(array $formats): ?int
+    {
+        $starting_arg = null;
+
+        foreach ($formats as $format) {
+            if (preg_match('~^(?:[^%]|%%)*+%(?:(\d+)\$)?s~', $format, $matches) !== 1) {
+                return null;
+            }
+
+            $arg = (int) ($matches[1] ?? 1);
+
+            if ($starting_arg !== null && $starting_arg !== $arg) {
+                return null;
+            }
+
+            $starting_arg = $arg;
+        }
+
+        return $starting_arg;
+    }
+
+    /**
+     * The paths of the elements of a list implode() is given, and the taints they give back (see TaintShadows): nothing
+     * is before the first one, and what is before the second one may be known. None if its elements aren't known.
+     *
+     * @param array<PhpParser\Node\Arg> $args
+     * @return array<string, int>
+     * @psalm-capabilities read-props
+     */
+    private static function getImplodedListFlows(StatementsAnalyzer $statements_analyzer, array $args): array
+    {
+        $args = array_values($args);
+
+        if (count($args) !== 2 || array_any(
+            $args,
+            static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack || $arg->name !== null,
+        )) {
+            return [];
+        }
+
+        $list_type = $statements_analyzer->node_data->getType($args[1]->value);
+        $list = $list_type && $list_type->isSingleAtomic() ? $list_type->getSingleAtomic() : null;
+
+        if (!$list instanceof TKeyedArray
+            || !$list->is_list
+            || $list->fallback_params !== null
+            || count($list->properties) > self::MAX_IMPLODED_ELEMENTS
+            || array_any($list->properties, static fn(Union $property): bool => $property->possibly_undefined)
+        ) {
+            return [];
+        }
+
+        $flows = ["arrayvalue-fetch-'0'" => 0];
+        $count = count($list->properties);
+
+        if ($count > 1) {
+            $first_type = $list->properties[0] ?? null;
+            $separator_type = $statements_analyzer->node_data->getType($args[0]->value);
+
+            $starts = $first_type && $first_type->allStringLiterals()
+                ? ConcatAnalyzer::concatLiterals(
+                    ConcatAnalyzer::getLiteralValues($first_type),
+                    ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $args[0]->value),
+                )
+                : null;
+
+            $other_keys = "'" . implode("'|'", range(1, $count - 1)) . "'";
+            $flows['arrayvalue-fetch-' . $other_keys] = TaintShadows::restoredBy(
+                $starts ?? [],
+                $count === 2 && $separator_type && $separator_type->allStringLiterals(),
+            );
+        }
+
+        return $flows;
+    }
+
+    /**
      * The parameters of builtins whose taints the return value holds as they are given, though the builtin escapes
      * those of its other parameters: http_build_query() encodes the keys and values of $data, but neither the prefix
      * it adds to numeric keys nor the separator.
@@ -2127,10 +2276,138 @@ final class FunctionCallReturnTypeFetcher
         'http_build_query' => ['numeric_prefix' => true, 'arg_separator' => true],
     ];
 
+    /** As many as the keys a path can tell (see ArrayFetchAnalyzer::getFetchedKeys()), and the first one */
+    private const MAX_IMPLODED_ELEMENTS = 9;
+
+    /**
+     * The builtins returning the strings given to them, or one of them, with the start they had: one changing the case
+     * of letters, escaping characters as longer text, removing some at the end, or returning a value of an array or
+     * one of its keys, and the constructors of the containers and iterators giving back what they are built from as it
+     * is. A value after a literal start fixing the server of a URL is still after it in what they return (see
+     * TaintShadows).
+     */
+    private const START_KEEPING_FLOWS = [
+        'strtolower' => true,
+        'strtoupper' => true,
+        'mb_strtolower' => true,
+        'mb_strtoupper' => true,
+        'mb_convert_case' => true,
+        'mb_lcfirst' => true,
+        'mb_ucfirst' => true,
+        'mb_rtrim' => true,
+        'ucfirst' => true,
+        'lcfirst' => true,
+        'ucwords' => true,
+        'rtrim' => true,
+        'chop' => true,
+        'htmlspecialchars' => true,
+        'htmlentities' => true,
+        'str_repeat' => true,
+        'strval' => true,
+        'array_change_key_case' => true,
+        'array_chunk' => true,
+        'array_column' => true,
+        'array_combine' => true,
+        'array_count_values' => true,
+        'array_diff' => true,
+        'array_diff_assoc' => true,
+        'array_diff_key' => true,
+        'array_diff_uassoc' => true,
+        'array_diff_ukey' => true,
+        'array_fill' => true,
+        'array_fill_keys' => true,
+        'array_filter' => true,
+        'array_find' => true,
+        'array_find_key' => true,
+        'array_first' => true,
+        'array_flip' => true,
+        'array_intersect' => true,
+        'array_intersect_assoc' => true,
+        'array_intersect_key' => true,
+        'array_intersect_uassoc' => true,
+        'array_intersect_ukey' => true,
+        'array_key_first' => true,
+        'array_key_last' => true,
+        'array_keys' => true,
+        'array_last' => true,
+        'array_merge' => true,
+        'array_merge_recursive' => true,
+        'array_pad' => true,
+        'array_pop' => true,
+        'array_rand' => true,
+        'array_replace' => true,
+        'array_replace_recursive' => true,
+        'array_reverse' => true,
+        'array_search' => true,
+        'array_shift' => true,
+        'array_slice' => true,
+        'array_splice' => true,
+        'array_udiff' => true,
+        'array_udiff_assoc' => true,
+        'array_udiff_uassoc' => true,
+        'array_uintersect' => true,
+        'array_uintersect_assoc' => true,
+        'array_uintersect_uassoc' => true,
+        'array_unique' => true,
+        'array_values' => true,
+        'current' => true,
+        'end' => true,
+        'get_object_vars' => true,
+        'iterator_to_array' => true,
+        'key' => true,
+        'max' => true,
+        'min' => true,
+        'next' => true,
+        'pos' => true,
+        'prev' => true,
+        'reset' => true,
+        'arrayiterator::__construct' => true,
+        'arrayobject::__construct' => true,
+        'cachingiterator::__construct' => true,
+        'callbackfilteriterator::__construct' => true,
+        'filteriterator::__construct' => true,
+        'infiniteiterator::__construct' => true,
+        'iteratoriterator::__construct' => true,
+        'limititerator::__construct' => true,
+        'norewinditerator::__construct' => true,
+        'parentiterator::__construct' => true,
+        'recursivearrayiterator::__construct' => true,
+        'recursivecachingiterator::__construct' => true,
+        'recursivecallbackfilteriterator::__construct' => true,
+        'recursivefilteriterator::__construct' => true,
+        'recursiveiteratoriterator::__construct' => true,
+    ];
+
+    /**
+     * The filters filter_var() gives the value back with as it is, but for whitespace around it
+     */
+    private const START_KEEPING_FILTERS = [
+        'FILTER_DEFAULT' => true,
+        'FILTER_UNSAFE_RAW' => true,
+        'FILTER_VALIDATE_REGEXP' => true,
+        'FILTER_VALIDATE_URL' => true,
+    ];
+
+    /**
+     * The builtins putting text before some of the strings given to them, without cutting them
+     */
+    private const TEXT_PREPENDING_FLOWS = [
+        'implode' => true,
+        'join' => true,
+        'sprintf' => true,
+        'vsprintf' => true,
+    ];
+
     /**
      * @param array<int, PhpParser\Node\Arg> $args
      * @param int $input_taints the taints of user input (see Codebase::getInputTaints())
      * @param array<int, int> $arg_removed_taints the taints removed from the flows of some of $args only, by index
+     * @param int $position_removed_taints the taints the place of the values in the string returned removes from all
+     *   of them (see TaintShadows)
+     * @param array<int, int> $arg_restored_taints the taints the flows of some of $args get back of their shadows, by
+     *   index
+     * @param array<string, int> $element_flows for an array whose elements are known, the taints each of the paths of
+     *   some of them gives back
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function taintUsingFlows(
@@ -2144,6 +2421,9 @@ final class FunctionCallReturnTypeFetcher
         int $removed_taints,
         int $added_taints = 0,
         array $arg_removed_taints = [],
+        int $position_removed_taints = 0,
+        array $arg_restored_taints = [],
+        array $element_flows = [],
         ?string $call_path_type = null,
     ): void {
         foreach ($function_storage->return_source_params as $i => $path_type) {
@@ -2152,6 +2432,39 @@ final class FunctionCallReturnTypeFetcher
             // the node of an argument is that of its parameter, unless it is one of those a variadic one is given
             if (!$function_storage->params[$i]->is_variadic) {
                 $arg_indices = $arg_indices === [] ? [] : [$i];
+            }
+
+            if ($path_type === 'arrayvalue-fetch' && $element_flows !== [] && $specialization_location) {
+                foreach ($element_flows as $element_path_type => $restored_taints) {
+                    // two paths between the same nodes are one
+                    $element_node = DataFlowNode::getForAssignment(
+                        $function_call_node->id . ' ' . $element_path_type,
+                        $specialization_location,
+                    );
+                    $graph->addNode($element_node);
+                    $graph->addPath($element_node, $function_call_node, '=');
+
+                    foreach ($arg_indices as $arg_index) {
+                        self::addReturnFlow(
+                            $function_storage,
+                            $graph,
+                            $function_id,
+                            $i,
+                            $arg_index,
+                            $element_path_type,
+                            $specialization_location,
+                            $element_node,
+                            $input_taints,
+                            $removed_taints,
+                            $added_taints,
+                            $arg_removed_taints[$arg_index] ?? 0,
+                            $position_removed_taints,
+                            $restored_taints,
+                        );
+                    }
+                }
+
+                continue;
             }
 
             foreach ($arg_indices as $arg_index) {
@@ -2168,6 +2481,8 @@ final class FunctionCallReturnTypeFetcher
                     $removed_taints,
                     $added_taints,
                     $arg_removed_taints[$arg_index] ?? 0,
+                    $position_removed_taints,
+                    $arg_restored_taints[$arg_index] ?? self::getRestoredTaints($function_id, $args),
                 );
             }
         }
@@ -2228,6 +2543,8 @@ final class FunctionCallReturnTypeFetcher
         int $removed_taints,
         int $added_taints = 0,
         int $arg_removed_taints = 0,
+        int $position_removed_taints = 0,
+        int $restored_taints = TaintShadows::ALL,
     ): void {
         $param_name = $function_storage->params[$param_offset]->name;
         $path_removed_taints = isset(self::UNESCAPED_RETURN_FLOWS[$function_id][$param_name])
@@ -2252,7 +2569,53 @@ final class FunctionCallReturnTypeFetcher
             $path_removed_taints
                 | ($function_storage->signature_return_type?->getTaintsToRemove($input_taints) ?? 0)
                 | $arg_removed_taints,
+            $position_removed_taints,
+            $restored_taints,
         );
+    }
+
+    /**
+     * The taints the flows through a `@psalm-flow` of $function_id get back of the shadows they have (see
+     * TaintShadows): what follows a URL start can choose its server again once a builtin cuts the string, or puts
+     * text before it. trim(), ltrim() and their multibyte versions keep the start of a URL when they only remove
+     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    public static function getRestoredTaints(string $function_id, array $args): int
+    {
+        $function_id = strtolower($function_id);
+
+        if (isset(self::START_KEEPING_FLOWS[$function_id])
+            || (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true)
+                && count($args) === 1
+                && !reset($args)->unpack)
+            || ($function_id === 'filter_var' && self::isStartKeepingFilter(array_values($args)))
+        ) {
+            return 0;
+        }
+
+        return isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : TaintShadows::ALL;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Arg> $args the arguments given to filter_var()
+     * @psalm-mutation-free
+     */
+    private static function isStartKeepingFilter(array $args): bool
+    {
+        if (!isset($args[0]) || $args[0]->unpack || $args[0]->name) {
+            return false;
+        }
+
+        $filter = $args[1] ?? null;
+
+        return $filter === null
+            || (!$filter->unpack
+                && ($filter->name === null || $filter->name->name === 'filter')
+                && $filter->value instanceof PhpParser\Node\Expr\ConstFetch
+                && isset(self::START_KEEPING_FILTERS[$filter->value->name->name]));
     }
 
     /**
@@ -2292,6 +2655,9 @@ final class FunctionCallReturnTypeFetcher
                 // what the native return type cannot hold, since PHP enforces it
                 $removed_taints
                     | ($function_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
+                0,
+                // preg_replace_callback() puts what the callback returns after a part of the subject
+                TaintShadows::ALL,
             );
         }
     }
