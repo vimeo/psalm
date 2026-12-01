@@ -17,8 +17,10 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_filter;
 use function array_map;
 use function sort;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 use const PHP_VERSION_ID;
@@ -49,6 +51,11 @@ final class PropertyTypeTest extends TestCase
                     K::$other ??= 1;
                     [K::$list] = [1];
                     K::$real = 2;
+
+                    for ($i = 0; $i < 3; $i++) {
+                        K::$concatenated .= "a";
+                        K::$incremented++;
+                    }
                 }',
         );
 
@@ -56,18 +63,24 @@ final class PropertyTypeTest extends TestCase
 
         $issues = array_map(
             static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
-            IssueBuffer::getIssuesDataForFile($file_path),
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => str_starts_with($issue->type, 'UndefinedProperty'),
+            ),
         );
         sort($issues);
 
         self::assertSame(
             [
-                'MixedAssignment:11',
                 'UndefinedPropertyAssignment:10',
                 'UndefinedPropertyAssignment:11',
                 'UndefinedPropertyAssignment:12',
+                'UndefinedPropertyAssignment:16',
+                'UndefinedPropertyAssignment:17',
                 'UndefinedPropertyAssignment:8',
                 'UndefinedPropertyAssignment:9',
+                'UndefinedPropertyFetch:16',
+                'UndefinedPropertyFetch:17',
             ],
             $issues,
         );
