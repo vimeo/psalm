@@ -10,28 +10,59 @@ It looks for Psalm in the project (vendor/vimeo/psalm, psalm/phar, vendor-bin/*,
 Composer packages, then on the PATH. PROJECT_DIR defaults to $CLAUDE_PROJECT_DIR, then to the current directory.
 Arguments after PROJECT_DIR are passed on to the server.
 
+Environment:
+  PSALM_PROJECT_DIR  The directory of the project, instead of PROJECT_DIR
+  PSALM_PHP          The PHP binary that runs Psalm
+
 TXT;
 
 /**
  * The project root: the closest directory from the start up that has a composer.json or a psalm.xml. It stays in the
- * Git repository of the start, so that the Psalm of a directory above the project never runs.
+ * Git repository of the start, so that the Psalm of a directory above the project never runs, and in the directories
+ * of the start's owner, so that neither does the one another user put in a shared directory.
  */
 function findProjectRoot(string $start): string
 {
     $dir = $start;
     while (true) {
-        foreach (['composer.json', 'psalm.xml', 'psalm.xml.dist'] as $file) {
-            if (is_file($dir . '/' . $file)) {
-                return $dir;
-            }
+        if (isProject($dir)) {
+            return $dir;
         }
 
-        if (file_exists($dir . '/.git') || dirname($dir) === $dir || !isInGitRepository(dirname($dir))) {
+        if (file_exists($dir . '/.git')
+            || dirname($dir) === $dir
+            || !isInGitRepository(dirname($dir))
+            || fileowner(dirname($dir)) !== fileowner($start)
+        ) {
             return $start;
         }
 
         $dir = dirname($dir);
     }
+}
+
+function isProject(string $dir): bool
+{
+    return is_file($dir . '/composer.json') || is_file($dir . '/psalm.xml') || is_file($dir . '/psalm.xml.dist');
+}
+
+/**
+ * @return list<string> the directories up to two levels below that have a psalm.xml
+ */
+function findProjectsBelow(string $dir): array
+{
+    $projects = [];
+    foreach (['/*', '/*/*'] as $level) {
+        foreach (glob($dir . $level, GLOB_ONLYDIR) ?: [] as $project) {
+            if ((is_file($project . '/psalm.xml') || is_file($project . '/psalm.xml.dist'))
+                && preg_match('#/(?:vendor|node_modules)(?:/|$)#', substr($project, strlen($dir))) !== 1
+            ) {
+                $projects[] = $project;
+            }
+        }
+    }
+
+    return $projects;
 }
 
 function isInGitRepository(string $dir): bool
@@ -90,14 +121,15 @@ function getVendorDirs(string $root): array
  */
 function findServer(string $mode, string $root, ?string &$problem): ?array
 {
+    $php = getenv('PSALM_PHP') ?: PHP_BINARY;
     foreach (getVendorDirs($root) as $vendor_dir) {
         $package = $vendor_dir . '/vimeo/psalm';
         if (is_file($package . '/psalm')) {
             if ($mode === 'lsp') {
-                return [PHP_BINARY, $package . '/psalm-language-server'];
+                return [$php, $package . '/psalm-language-server'];
             }
             if (is_file($package . '/psalm-mcp')) {
-                return [PHP_BINARY, $package . '/psalm-mcp'];
+                return [$php, $package . '/psalm-mcp'];
             }
             $problem = 'The Psalm in ' . $package . ' has no MCP server: update it to the latest Psalm 7 with'
                 . ' `composer require --dev vimeo/psalm:^7`.';
@@ -106,7 +138,7 @@ function findServer(string $mode, string $root, ?string &$problem): ?array
 
         $phar = $vendor_dir . '/psalm/phar/psalm.phar';
         if (is_file($phar)) {
-            return [PHP_BINARY, $phar, $mode === 'lsp' ? '--language-server' : '--mcp'];
+            return [$php, $phar, $mode === 'lsp' ? '--language-server' : '--mcp'];
         }
     }
 
@@ -171,7 +203,11 @@ if (!in_array($mode, ['mcp', 'lsp'], true)) {
     exit($mode === '-h' || $mode === '--help' ? 0 : 1);
 }
 
-$start = $argv[2] ?? (getenv('CLAUDE_PROJECT_DIR') ?: getcwd());
+// agents that don't know a placeholder of a plugin pass it as it is
+$start = getenv('PSALM_PROJECT_DIR') ?: $argv[2] ?? '';
+if ($start === '' || str_starts_with($start, '${')) {
+    $start = getenv('CLAUDE_PROJECT_DIR') ?: getcwd();
+}
 $start = is_string($start) ? realpath($start) : false;
 if ($start === false) {
     fwrite(STDERR, "The project directory does not exist\n");
@@ -180,7 +216,17 @@ if ($start === false) {
 
 $root = findProjectRoot($start);
 $problem = null;
-$command = findServer($mode, $root, $problem);
+$projects = isProject($root) ? [] : findProjectsBelow($root);
+if (count($projects) === 1) {
+    $root = $projects[0];
+}
+if (count($projects) > 1) {
+    $command = null;
+    $problem = 'There are several projects in ' . $root . ': ' . implode(', ', $projects) . '. Set the environment'
+        . ' variable PSALM_PROJECT_DIR to one of them, and restart the agent.';
+} else {
+    $command = findServer($mode, $root, $problem);
+}
 
 if ($command === null) {
     if ($mode === 'mcp') {
@@ -190,9 +236,13 @@ if ($command === null) {
     exit(1);
 }
 
-$process = proc_open([...$command, ...array_slice($argv, 3)], [STDIN, STDOUT, STDERR], $pipes, $root);
+$process = @proc_open([...$command, ...array_slice($argv, 3)], [STDIN, STDOUT, STDERR], $pipes, $root);
 if (!is_resource($process)) {
-    fwrite(STDERR, 'Could not run ' . implode(' ', $command) . "\n");
+    $problem = 'Could not run ' . implode(' ', $command);
+    if ($mode === 'mcp') {
+        serveProblem($problem);
+    }
+    fwrite(STDERR, $problem . "\n");
     exit(1);
 }
 
