@@ -2275,6 +2275,16 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The filters filter_var() gives the value back with as it is, but for whitespace around it
+     */
+    private const START_KEEPING_FILTERS = [
+        'FILTER_DEFAULT' => true,
+        'FILTER_UNSAFE_RAW' => true,
+        'FILTER_VALIDATE_REGEXP' => true,
+        'FILTER_VALIDATE_URL' => true,
+    ];
+
+    /**
      * The builtins putting text before some of the strings given to them, without cutting them
      */
     private const TEXT_PREPENDING_FLOWS = [
@@ -2426,7 +2436,7 @@ final class FunctionCallReturnTypeFetcher
      * The taints the flows through a `@psalm-flow` of $function_id get back of the shadows they have (see
      * TaintShadows): what follows a URL start can choose its server again once a builtin cuts the string, or puts
      * text before it. trim(), ltrim() and their multibyte versions keep the start of a URL when they only remove
-     * whitespace: a URL start doesn't begin with any.
+     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value.
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
@@ -2439,11 +2449,31 @@ final class FunctionCallReturnTypeFetcher
             || (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true)
                 && count($args) === 1
                 && !reset($args)->unpack)
+            || ($function_id === 'filter_var' && self::isStartKeepingFilter(array_values($args)))
         ) {
             return 0;
         }
 
         return isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : TaintShadows::ALL;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Arg> $args the arguments given to filter_var()
+     * @psalm-mutation-free
+     */
+    private static function isStartKeepingFilter(array $args): bool
+    {
+        if (!isset($args[0]) || $args[0]->unpack || $args[0]->name) {
+            return false;
+        }
+
+        $filter = $args[1] ?? null;
+
+        return $filter === null
+            || (!$filter->unpack
+                && ($filter->name === null || $filter->name->name === 'filter')
+                && $filter->value instanceof PhpParser\Node\Expr\ConstFetch
+                && isset(self::START_KEEPING_FILTERS[$filter->value->name->getLast()]));
     }
 
     /**

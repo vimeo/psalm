@@ -4809,6 +4809,8 @@ final class TaintTest extends TestCase
                     redirectTo(same("https://example.com/" . $value));
                     redirectTo(strtolower("https://example.com/" . $value));
                     redirectTo(trim("https://example.com/" . $value));
+                    redirectTo((string) filter_var("https://example.com/" . $value, FILTER_VALIDATE_URL));
+                    redirectTo((string) filter_var("https://example.com/" . $value));
                     fetch("https://example.com/" . $value);
                     fetch(same("https://example.com/" . $value));
                     fetch(rtrim("https://example.com/" . $value, "/"));
@@ -16285,6 +16287,18 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     file_get_contents(sprintf("https://%s/items", (string) $_GET["value"]));',
                 'error_message' => 'TaintedSSRF',
+            ],
+            'taintRedirectOfAUrlAFilterCallbackCuts' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    redirectTo((string) filter_var(
+                        "https://example.com/" . (string) $_GET["value"],
+                        FILTER_CALLBACK,
+                        ["options" => "basename"],
+                    ));',
+                'error_message' => 'TaintedRedirect',
             ],
             'taintSsrfAfterAPathFromTheRootWithTextBeforeIt' => [
                 'code' => '<?php // --taint-analysis
