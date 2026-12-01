@@ -48,6 +48,14 @@ final class AtomicMethodCallAnalysisResult
      */
     public array $non_existent_magic_method_ids = [];
 
+    /**
+     * Method ids => the classes whose __call() implements their calls, analyzed as those of other methods (see
+     * MagicCallTaints)
+     *
+     * @var array<string, string>
+     */
+    public array $magic_call_classes = [];
+
     public bool $check_visibility = true;
 
     public bool $too_many_arguments = true;
