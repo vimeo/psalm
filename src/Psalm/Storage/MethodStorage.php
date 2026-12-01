@@ -44,6 +44,12 @@ final class MethodStorage extends FunctionLikeStorage
 
     public bool $has_docblock_param_types = false;
 
+    /**
+     * What the method declares itself, when it takes parameter types from the methods it overrides (see
+     * MethodSignatureInheritor): its parameters, templates and assertions
+     */
+    public ?MethodStorage $own_signature = null;
+
     public bool $has_docblock_return_type = false;
 
     /**

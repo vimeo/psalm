@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use BackedEnum;
 use InvalidArgumentException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockScanner;
@@ -133,6 +134,13 @@ final class Populator
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
             $this->bindIterationPurity($class_storage);
+        }
+
+        // the overridden methods are populated now, whatever the order the classes were populated in
+        $signature_inheritor = new MethodSignatureInheritor(ProjectAnalyzer::getInstance()->getCodebase());
+
+        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+            $signature_inheritor->inherit($class_storage);
         }
 
         $this->progress->debug('ClassLikeStorage is populated' . "\n");
@@ -581,6 +589,7 @@ final class Populator
 
         // a storage populated again still holds the `@method`s it inherited the last time
         self::removeInheritedPseudoMethods($storage);
+        MethodSignatureInheritor::reset($storage);
 
         $trait_storages = [];
 
