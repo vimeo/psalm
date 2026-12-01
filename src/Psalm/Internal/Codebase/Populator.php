@@ -46,6 +46,7 @@ use Psalm\Type\Union;
 use UnitEnum;
 
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
@@ -139,27 +140,24 @@ final class Populator
         Perf\Collector::step('populate.dependents');
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
-            $dependents = [];
-            $pending = array_keys($class_storage->dependent_classlikes);
+            $dependents = $class_storage->dependent_classlikes;
+            $level = $dependents;
 
-            while (($dependent_classlike_lc = array_pop($pending)) !== null) {
-                if (isset($dependents[$dependent_classlike_lc])) {
-                    continue;
-                }
+            while ($level !== []) {
+                $next_level = [];
 
-                $dependents[$dependent_classlike_lc] = true;
-
-                try {
-                    $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
-
-                foreach ($dependee_storage->dependent_classlikes as $indirect_dependent_classlike_lc => $_) {
-                    if (!isset($dependents[$indirect_dependent_classlike_lc])) {
-                        $pending[] = $indirect_dependent_classlike_lc;
+                foreach ($level as $dependent_classlike_lc => $_) {
+                    try {
+                        $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
+                    } catch (InvalidArgumentException) {
+                        continue;
                     }
+
+                    $next_level += $dependee_storage->dependent_classlikes;
                 }
+
+                $level = array_diff_key($next_level, $dependents);
+                $dependents += $level;
             }
 
             $class_storage->dependent_classlikes = $dependents;
