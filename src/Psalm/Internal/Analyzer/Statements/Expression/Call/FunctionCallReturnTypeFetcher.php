@@ -2056,6 +2056,7 @@ final class FunctionCallReturnTypeFetcher
                 : null;
 
             $position_removed_taints = 0;
+            $arg_position_removed_taints = [];
             $arg_restored_taints = [];
 
             if ($format_arg) {
@@ -2108,6 +2109,8 @@ final class FunctionCallReturnTypeFetcher
                     $removed_from_arg = ($arg_removed_taints[$i] ?? 0) | $arg_context->getRemovedTaints();
                     unset($arg_removed_taints[$i]);
                     $arg_removed_taints[$param_offset] = $removed_from_arg;
+                    $arg_position_removed_taints[$param_offset] = ($arg_position_removed_taints[$param_offset] ?? 0)
+                        | $arg_context->getPositionRemovedTaints();
 
                     ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $arg_context, $arg->value);
                 }
@@ -2125,6 +2128,7 @@ final class FunctionCallReturnTypeFetcher
                 $added_taints,
                 $arg_removed_taints,
                 $position_removed_taints,
+                $arg_position_removed_taints,
                 $arg_restored_taints,
                 $function_id === 'implode' || $function_id === 'join'
                     ? self::getImplodedListFlows($statements_analyzer, $args)
@@ -2521,6 +2525,8 @@ final class FunctionCallReturnTypeFetcher
      * @param array<int, PhpParser\Node\Arg> $args
      * @param int $input_taints the taints of user input (see Codebase::getInputTaints())
      * @param array<int, int> $arg_removed_taints the taints removed from the flows of some of $args only, by index
+     * @param array<int, int> $arg_position_removed_taints the taints the place of some of $args in the string returned
+     *   removes from them, by index (see TaintShadows)
      * @param int $position_removed_taints the taints the place of the values in the string returned removes from all
      *   of them (see TaintShadows)
      * @param array<int, int> $arg_restored_taints the taints the flows of some of $args get back of their shadows, by
@@ -2541,6 +2547,7 @@ final class FunctionCallReturnTypeFetcher
         int $added_taints = 0,
         array $arg_removed_taints = [],
         int $position_removed_taints = 0,
+        array $arg_position_removed_taints = [],
         array $arg_restored_taints = [],
         array $element_flows = [],
         ?string $call_path_type = null,
@@ -2600,7 +2607,7 @@ final class FunctionCallReturnTypeFetcher
                     $removed_taints,
                     $added_taints,
                     $arg_removed_taints[$arg_index] ?? 0,
-                    $position_removed_taints,
+                    $position_removed_taints | ($arg_position_removed_taints[$arg_index] ?? 0),
                     $arg_restored_taints[$arg_index] ?? self::getRestoredTaints($function_id, $args),
                 );
             }
