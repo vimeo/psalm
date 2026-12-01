@@ -688,7 +688,7 @@ final class ArrayFetchAnalyzer
             $parent_nodes = $stmt_var_type->parent_nodes;
 
             // a character of a string is a part of it: a value after a URL start can be one alone (see TaintShadows)
-            $restored_taints = $may_fetch_character && self::mayFetchCharacter($stmt_var_type, $offset_type)
+            $restored_taints = $may_fetch_character && self::mayBeCharacterOffset($stmt_var_type, $offset_type)
                 ? TaintShadows::ALL
                 : 0;
 
@@ -795,7 +795,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-pure
      */
-    private static function mayFetchCharacter(Union $type, Union $offset_type): bool
+    public static function mayBeCharacterOffset(Union $type, Union $offset_type): bool
     {
         if ($offset_type->allStringLiterals()
             && array_all(

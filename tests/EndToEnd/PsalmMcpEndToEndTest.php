@@ -144,6 +144,11 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
         $this->assertStringContainsString('No issues found in 1 file.', $output);
 
+        // Windows has no change time, so there the modification time has to be recent
+        if (PHP_OS_FAMILY === 'Windows') {
+            return;
+        }
+
         // the same size and modification time, so that only the contents tell that the file changed
         $mtime = (int) filemtime($file);
         file_put_contents($file, str_replace("return 'bar';", "return 'baz';", $contents));
