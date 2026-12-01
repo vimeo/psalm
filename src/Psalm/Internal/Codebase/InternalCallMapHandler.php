@@ -752,7 +752,7 @@ final class InternalCallMapHandler
 
             foreach ($params as $offset => $param) {
                 if ($param->name === $param_name) {
-                    $flows[$offset] = $path_type;
+                    $flows[$offset] = DecodingCalls::getDeclaredPathType($function_id, $path_type);
                 }
             }
         }

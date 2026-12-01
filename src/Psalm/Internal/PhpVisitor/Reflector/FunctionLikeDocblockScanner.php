@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
+use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
 use Psalm\Internal\Codebase\TaintStore;
@@ -1530,7 +1531,10 @@ final class FunctionLikeDocblockScanner
 
                     foreach ($storage->params as $i => $param_storage) {
                         if ($param_storage->name === $source_param) {
-                            $storage->return_source_params[$i] = $flow->path_type;
+                            $storage->return_source_params[$i] = DecodingCalls::getDeclaredPathType(
+                                ($classlike_storage ? $classlike_storage->name . '::' : '') . $storage->cased_name,
+                                $flow->path_type,
+                            );
                         }
                     }
                 }
