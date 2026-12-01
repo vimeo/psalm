@@ -50,6 +50,7 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_last;
 use function array_values;
 use function in_array;
@@ -883,9 +884,18 @@ final class MethodComparator
             }
         }
 
-        if ($implementer_param->type
+        $implementer_param_type = self::getInheritedTypeWithRedeclaredTemplates(
+            $codebase,
+            $implementer_called_class_name,
+            $guide_method_storage,
+            $implementer_method_storage,
+            $implementer_param,
+            $i,
+        ) ?? $implementer_param->type;
+
+        if ($implementer_param_type
             && $guide_param->type
-            && $implementer_param->type->getId() !== $guide_param->type->getId()
+            && $implementer_param_type->getId() !== $guide_param->type->getId()
         ) {
             self::compareMethodDocblockParams(
                 $codebase,
@@ -898,7 +908,7 @@ final class MethodComparator
                 $cased_guide_method_id,
                 $cased_implementer_method_id,
                 $guide_param->type,
-                $implementer_param->type,
+                $implementer_param_type,
                 $code_location,
                 $suppressed_issues,
             );
@@ -932,6 +942,44 @@ final class MethodComparator
     {
         return $classlike_storage->user_defined
             || ($classlike_storage->stubbed && !InternalCallMapHandler::inCallMap($cased_method_id));
+    }
+
+    /**
+     * The type a parameter inherits when it names a template that the implementer redeclares, which may be narrower
+     */
+    private static function getInheritedTypeWithRedeclaredTemplates(
+        Codebase $codebase,
+        string $implementer_called_class_name,
+        MethodStorage $guide_method_storage,
+        MethodStorage $implementer_method_storage,
+        FunctionLikeParameter $implementer_param,
+        int $i,
+    ): ?Union {
+        $redeclared_templates = $implementer_param->has_docblock_type
+            ? []
+            : array_intersect_key(
+                $implementer_method_storage->template_types ?? [],
+                $guide_method_storage->template_types ?? [],
+            );
+
+        if ($redeclared_templates === [] || $implementer_method_storage->cased_name === null) {
+            return null;
+        }
+
+        $inherited_type = $codebase->methods->getMethodParams(
+            new MethodIdentifier(
+                $implementer_called_class_name,
+                strtolower($implementer_method_storage->cased_name),
+            ),
+        )[$i]->type ?? null;
+
+        foreach ($inherited_type?->getTemplateTypes() ?? [] as $template_type) {
+            if (isset($redeclared_templates[$template_type->param_name][$template_type->defining_class])) {
+                return $inherited_type;
+            }
+        }
+
+        return null;
     }
 
     /**

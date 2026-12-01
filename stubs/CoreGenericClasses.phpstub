@@ -76,7 +76,7 @@ final class Generator implements Iterator {
     public function getReturn() {}
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities (TSend is null|scalar|UnitEnum|array<null|scalar|UnitEnum|array<null|scalar|UnitEnum>> ? pure : write-this-props)
      * @psalm-purity-from-template TPurity
      * @param TSend $value
      * @psalm-ignore-nullable-return
@@ -397,6 +397,7 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @psalm-purity-from-template P, TStorage
      *
      * @since 5.2.0
+     * @psalm-flow ($this) -(arrayvalue-fetch)-> $callback()
      */
     public function uasort($callback) { }
 
@@ -419,6 +420,7 @@ class ArrayObject implements IteratorAggregate, ArrayAccess, Serializable, Count
      * @psalm-purity-from-template P, TStorage
      *
      * @since 5.2.0
+     * @psalm-flow ($this) -(arraykey-fetch)-> $callback()
      */
     public function uksort($callback) { }
 
