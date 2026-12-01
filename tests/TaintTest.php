@@ -3154,6 +3154,35 @@ final class TaintTest extends TestCase
                     echo joined(...new ArrayIterator(["safe"]));
                     echo joinedIterable(["safe"]);',
             ],
+            'callbacksAreGivenUrlsWithTheirStart' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @return list<string> */
+                    function urls(): array { return ["https://example.com/?" . (string) $_GET["a"]]; }
+
+                    $urls = urls();
+                    usort($urls, function (string $a, string $b): int {
+                        redirectTo($a);
+                        return strcmp($a, $b);
+                    });
+                    array_udiff(urls(), urls(), function (string $a, string $b): int {
+                        redirectTo($b);
+                        return strcmp($a, $b);
+                    });
+                    redirectTo((string) array_reduce(urls(), fn(?string $carry, string $url): string => $url));
+                    new CallbackFilterIterator(new ArrayIterator(urls()), function (string $url): bool {
+                        redirectTo($url);
+                        return true;
+                    });
+                    $object = new ArrayObject(urls());
+                    $object->uasort(function (string $a, string $b): int {
+                        redirectTo($a);
+                        return strcmp($a, $b);
+                    });
+                    redirectTo(array_map(fn(string $url): string => $url, urls())[0]);',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -10287,6 +10316,55 @@ final class TaintTest extends TestCase
 
                     shell_exec(...strings());',
                 'error_message' => 'TaintedShell',
+            ],
+            'arrayMapOfAFirstClassCallableReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    echo array_map(same(...), strings())[0];',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableInAVariableReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $same = same(...);
+                    echo array_map($same, strings())[0];',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableIntoASink' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    /** @psalm-taint-sink shell $command */
+                    function run(string $command): string { return $command; }
+
+                    array_map(run(...), strings());',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'mbEregReplaceCallbackIsGivenThePartsOfAUrl' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @return list<string> */
+                    function urls(): array { return ["https://example.com/?" . (string) $_GET["a"]]; }
+
+                    mb_ereg_replace_callback("(.*)", function (array $match): string {
+                        redirectTo((string) $match[1]);
+                        return "";
+                    }, urls()[0]);',
+                'error_message' => 'TaintedRedirect',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php

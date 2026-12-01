@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -251,7 +252,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     $closure_return_type = Type::getNull();
                 }
 
-                $mapping_return_type = $closure_return_type;
+                $mapping_return_type = $closure_return_type->addParentNodes(
+                    self::getCallableReturnNodes($statements_source, $event, $function_call_type),
+                );
             } elseif ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
                 || $function_call_arg->value instanceof PhpParser\Node\Expr\Array_
                 || $function_call_arg->value instanceof PhpParser\Node\Expr\BinaryOp\Concat
@@ -410,6 +413,48 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         return [$element_node->id => $element_node];
+    }
+
+    /**
+     * What the named functions and methods that closures of them (`f(...)`) call return, given the elements of the
+     * arrays: a closure written in the call takes them in its own analysis
+     *
+     * @return array<string, DataFlowNode>
+     */
+    private static function getCallableReturnNodes(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionReturnTypeProviderEvent $event,
+        Union $callable_type,
+    ): array {
+        $call_args = $event->getCallArgs();
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null
+            || !isset($call_args[0])
+            || $call_args[0]->value instanceof PhpParser\Node\Expr\Closure
+            || $call_args[0]->value instanceof PhpParser\Node\Expr\ArrowFunction
+        ) {
+            return [];
+        }
+
+        $location = new CodeLocation($statements_analyzer, $event->getStmt());
+        $elements_node = DataFlowNode::getForAssignment('array_map elements', $location);
+        $graph->addNode($elements_node);
+
+        foreach (array_slice($call_args, 1) as $call_arg) {
+            foreach ($statements_analyzer->node_data->getType($call_arg->value)->parent_nodes ?? [] as $parent_node) {
+                $graph->addPath($parent_node, $elements_node, 'arrayvalue-fetch');
+            }
+        }
+
+        return FunctionCallReturnTypeFetcher::taintCallablesGiven(
+            $statements_analyzer,
+            $graph,
+            'array_map',
+            $callable_type,
+            $elements_node,
+            $location,
+        );
     }
 
     /**

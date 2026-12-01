@@ -1023,9 +1023,16 @@ final class FunctionCallReturnTypeFetcher
 
             $graph->addPath($argument_node, $param_node, 'arg');
 
-            // preg_replace_callback() passes the parts of the subject a pattern matches
             foreach ($argument_source_nodes as [$source_node, $path_type]) {
-                $graph->addPath($source_node, $argument_node, $path_type, 0, 0, 0, TaintShadows::ALL);
+                $graph->addPath(
+                    $source_node,
+                    $argument_node,
+                    $path_type,
+                    0,
+                    0,
+                    0,
+                    self::getTaintsRestoredByCallableFlows($cased_method_id),
+                );
             }
         }
     }
@@ -2556,6 +2563,44 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The builtins passing their callables the values given to them as they are, and returning what the callables
+     * return as it is
+     */
+    private const START_KEEPING_CALLABLE_FLOWS = [
+        'array_diff_uassoc' => true,
+        'array_diff_ukey' => true,
+        'array_intersect_uassoc' => true,
+        'array_intersect_ukey' => true,
+        'array_reduce' => true,
+        'array_udiff' => true,
+        'array_udiff_assoc' => true,
+        'array_udiff_uassoc' => true,
+        'array_uintersect' => true,
+        'array_uintersect_assoc' => true,
+        'array_uintersect_uassoc' => true,
+        'array_walk' => true,
+        'array_walk_recursive' => true,
+        'arrayiterator::uasort' => true,
+        'arrayiterator::uksort' => true,
+        'arrayobject::uasort' => true,
+        'arrayobject::uksort' => true,
+        'call_user_func' => true,
+        'call_user_func_array' => true,
+        'callbackfilteriterator::__construct' => true,
+        'fiber::__construct' => true,
+        'fiber::start' => true,
+        'forward_static_call' => true,
+        'forward_static_call_array' => true,
+        'iterator_apply' => true,
+        'recursivecallbackfilteriterator::__construct' => true,
+        'register_shutdown_function' => true,
+        'register_tick_function' => true,
+        'uasort' => true,
+        'uksort' => true,
+        'usort' => true,
+    ];
+
+    /**
      * The builtins putting text before some of the strings given to them, without cutting them
      */
     private const TEXT_PREPENDING_FLOWS = [
@@ -2821,10 +2866,21 @@ final class FunctionCallReturnTypeFetcher
                 $removed_taints
                     | ($function_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
                 0,
-                // preg_replace_callback() puts what the callback returns after a part of the subject
-                TaintShadows::ALL,
+                self::getTaintsRestoredByCallableFlows($cased_function_id),
             );
         }
+    }
+
+    /**
+     * The taints what a function-like passes to its callables, and what it returns of what they return, gets back of
+     * its shadows (see TaintShadows): preg_replace_callback() passes the parts of the subject a pattern matches, and
+     * puts what the callback returns after a part of it
+     *
+     * @psalm-pure
+     */
+    private static function getTaintsRestoredByCallableFlows(string $cased_function_id): int
+    {
+        return isset(self::START_KEEPING_CALLABLE_FLOWS[strtolower($cased_function_id)]) ? 0 : TaintShadows::ALL;
     }
 
     /**
