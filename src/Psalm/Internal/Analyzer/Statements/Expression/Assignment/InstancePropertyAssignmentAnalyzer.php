@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -1479,6 +1480,17 @@ final class InstancePropertyAssignmentAnalyzer
                     $lhs_type_part,
                     $prop_name,
                     $assignment_value,
+                );
+            } elseif ($assignment_value === null
+                && isset($class_storage->declaring_method_ids['__set'])
+            ) {
+                DynamicPropertyTaints::taintMagicAssignment(
+                    $statements_analyzer,
+                    $stmt,
+                    $lhs_type_part,
+                    $prop_name,
+                    $assignment_value_type,
+                    $context,
                 );
             }
 
