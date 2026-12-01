@@ -314,7 +314,9 @@ final class McpServer
     private function runTool(string $name, array $arguments, Cancellation $cancellation): string
     {
         if ($name === 'psalm_explain') {
-            return self::explain(Arguments::getString($arguments, 'issue') ?? throw new ToolError('`issue` is required.'));
+            return self::explain(
+                Arguments::getString($arguments, 'issue') ?? throw new ToolError('`issue` is required.'),
+            );
         }
 
         return $this->tools->call($name, $arguments, $cancellation);

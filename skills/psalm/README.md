@@ -14,14 +14,8 @@ for a bug report.
 
 ## Setup
 
-Install Psalm in the project:
-
-```bash
-composer require --dev vimeo/psalm
-vendor/bin/psalm --init
-```
-
-Then install the plugin, in Claude Code:
+Install Psalm in the project with `composer require --dev vimeo/psalm`, and create its config with
+`vendor/bin/psalm --init`. Then install the plugin, in Claude Code:
 
 ```text
 /plugin marketplace add vimeo/psalm#agent-plugins
