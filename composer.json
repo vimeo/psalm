@@ -80,7 +80,8 @@
         "ext-pcntl": "Used with ext-posix to analyse in parallel",
         "ext-posix": "Used with ext-pcntl to analyse in parallel",
         "ext-readline": "Used by psalm-review",
-        "ext-zlib": "Used to compress caching data when ext-zstd isn't available"
+        "ext-zlib": "Used to compress caching data when ext-zstd isn't available",
+        "llm/skills": "Installs Psalm's agent skill, for AI coding agents"
     },
     "config": {
         "allow-plugins": {
