@@ -755,7 +755,13 @@ final class ScopeTest extends TestCase
                     function a(): string {
                         static $foo = "foo";
 
-                        return $foo;
+                        if (rand(0, 1)) {
+                            return $foo;
+                        }
+
+                        $foo = 1;
+
+                        return "bar";
                     }',
                 'error_message' => 'MixedReturnStatement',
             ],
