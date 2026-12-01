@@ -1186,6 +1186,11 @@ final class NewAnalyzer extends CallAnalyzer
                     $path_type,
                     $method_storage->added_taints,
                     $method_storage->removed_taints,
+                    0,
+                    FunctionCallReturnTypeFetcher::getRestoredTaints(
+                        ($method_storage->defining_fqcln ?? '') . '::__construct',
+                        $stmt->getArgs(),
+                    ),
                 );
             }
         }
