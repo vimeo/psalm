@@ -2338,7 +2338,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
                 }
 
-                return $function_call_info;
+                if (!$stmt_name_type->isFromTypeVariable()) {
+                    return $function_call_info;
+                }
             }
 
             if ($statements_analyzer->taint_flow_graph
@@ -2348,6 +2350,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     'TaintedInput',
                 )
                 && !self::isOnlyObjects($stmt_name_type)
+                && (!self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
+                    || $stmt_name_type->containsFromTypeVariable())
             ) {
                 assert($statements_analyzer->data_flow_graph !== null);
                 $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);
@@ -3126,10 +3130,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      *
      * @psalm-pure
      */
-    private static function isOnlyObjects(Union $type): bool
+    public static function isOnlyObjects(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TNamedObject && !$atomic instanceof TObject) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOnlyLiteralMethodsOfObjects(Union $type): bool
+    {
+        // the object of `[$object, 'method']` gives the class, not the name of what is called
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TKeyedArray
+                || !isset($atomic->properties[0], $atomic->properties[1])
+                || !self::isOnlyObjects($atomic->properties[0])
+                || !$atomic->properties[1]->allStringLiterals()
+            ) {
                 return false;
             }
         }
