@@ -129,6 +129,31 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureParamTypedForOneCallableOfAUnionKeepsItsTypeForEveryReceiver' => [
+                'code' => '<?php
+                    interface Item {}
+                    interface TaggedItem extends Item {
+                        public function tag(string $t): void;
+                    }
+                    interface Cache {
+                        /** @param (callable(Item):mixed)|(callable(TaggedItem):mixed) $callback */
+                        public function fetch(callable $callback): mixed;
+                    }
+                    interface TaggedCache {
+                        /** @param callable(TaggedItem):mixed $callback */
+                        public function fetch(callable $callback): mixed;
+                    }
+
+                    function useCache(Cache|TaggedCache $cache): void {
+                        $cache->fetch(function (TaggedItem $item): int {
+                            $item->tag("t");
+                            return 1;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureFromCallableOfAMethodReturningStaticBindsItToThis' => [
                 'code' => '<?php
                     class Foo {
@@ -443,7 +468,7 @@ final class ClosureTest extends TestCase
                     };
                     $r = $f(1);',
                 'assertions' => [
-                    '$r===' => 'Generator[pure]<int, 1, mixed, void>',
+                    '$r===' => 'Generator[pure]<int, 1, mixed, null>',
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
@@ -789,6 +814,36 @@ final class ClosureTest extends TestCase
                     };',
                 'assertions' => [
                     '$state===' => "array{k: 'idle'}",
+                ],
+            ],
+            'calledClosureWritesAByRefCaptureAssignedAfterItWasCreated' => [
+                'code' => '<?php
+                    $set = function (int $value) use (&$total): void {
+                        $total = $value;
+                    };
+                    $total = 0;
+                    $set(5);
+
+                    $seen = [0];
+                    $add = function (int $id) use (&$seen): void {
+                        $seen[] = $id;
+                    };
+                    $seen = [];
+                    array_map($add, [1, 2]);',
+                'assertions' => [
+                    '$total===' => 'int',
+                    '$seen===' => 'list{0?: int, 1?: int, ...<int>}',
+                ],
+            ],
+            'calledClosureLeavesAByRefCaptureItOnlyReadsAsAssigned' => [
+                'code' => '<?php
+                    $get = function () use (&$total): int {
+                        return (int) $total;
+                    };
+                    $total = 0;
+                    $get();',
+                'assertions' => [
+                    '$total===' => '0',
                 ],
             ],
             'closureByRefWriteInABranchBeforeAReturnIsKept' => [
@@ -2400,6 +2455,9 @@ final class ClosureTest extends TestCase
                     function takesIntToHolder(\Closure $_): void {}
 
                     takesIntToHolder(C::create(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'FirstClassCallable:WithArrayMap' => [
                 'code' => '<?php
@@ -2504,7 +2562,7 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$has===' => 'Closure[impure](string):Builder<Model>',
                     '$save===' => 'Closure[impure](Model):void',
-                    '$filter===' => 'Closure[impure]():Collection<int>&static',
+                    '$filter===' => 'Closure[impure]():Collection<int>',
                     '$final_filter===' => 'Closure[impure]():FinalCollection',
                 ],
                 'ignored_issues' => [],
@@ -2746,7 +2804,7 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$first===' => 'Closure[impure]():string',
                     '$find===' => 'Closure[impure](int):int',
-                    '$fresh===' => 'Closure[impure]():Repository<int>&static',
+                    '$fresh===' => 'Closure[impure]():Repository<int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -3163,6 +3221,9 @@ final class ClosureTest extends TestCase
 
                         echo $closure() . $arrow();
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'recursiveClosureCalledThroughItsByReferenceUseHasItsOwnReturnType' => [
                 'code' => '<?php
@@ -3274,7 +3335,7 @@ final class ClosureTest extends TestCase
 
                         $fromCallable = Closure::fromCallable([$c, 'm']);
                         $viaFromCallable = $fromCallable('a');
-                        /** @psalm-check-type-exact $viaFromCallable = bool|int */
+                        /** @psalm-check-type-exact $viaFromCallable = int */
                     }
                     PHP,
                 'assertions' => [],
@@ -3310,7 +3371,7 @@ final class ClosureTest extends TestCase
                     function check(C $c): void {
                         $string = Closure::fromCallable('C::s');
                         $viaString = $string('a');
-                        /** @psalm-check-type-exact $viaString = bool|int */
+                        /** @psalm-check-type-exact $viaString = int */
 
                         $viaArray = run([$c, 'm'], 'a');
                         /** @psalm-check-type-exact $viaArray = bool|int */

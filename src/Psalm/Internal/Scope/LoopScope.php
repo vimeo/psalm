@@ -57,6 +57,14 @@ final class LoopScope
     public array $assigned_root_var_ids = [];
 
     /**
+     * The variables assigned, in the pass being analysed, a value that the loop doesn't change, with the type they
+     * were given: a variable still holding it has the value of that assignment, not one of an earlier iteration
+     *
+     * @var array<string, Union>
+     */
+    public array $pass_assigned_types = [];
+
+    /**
      * @var array<string, Union>
      */
     public array $redefined_loop_vars = [];
@@ -77,6 +85,13 @@ final class LoopScope
      * @var array<string, Union>
      */
     public array $possibly_redefined_loop_parent_vars = [];
+
+    /**
+     * The references where a break leaves the loop: one that a break rebound is not bound as before after the loop
+     *
+     * @var list<array<string, string>>
+     */
+    public array $references_in_scope_at_breaks = [];
 
     /**
      * @var array<string, Union>

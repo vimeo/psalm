@@ -55,6 +55,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -605,6 +606,33 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The `@psalm-overload` of the constructor that the arguments select, null when it has none or the arguments
+     * are only accepted by the constructor's own signature
+     */
+    private static function getConstructorOverload(
+        StatementsAnalyzer $statements_analyzer,
+        MethodIdentifier $method_id,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+    ): ?FunctionLikeStorage {
+        $codebase = $statements_analyzer->getCodebase();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $declaring_storage = $declaring_method_id ? $codebase->methods->getStorage($declaring_method_id) : null;
+        $overloads = $declaring_storage ? $declaring_storage->overloads : [];
+
+        return $overloads !== []
+            ? OverloadSelector::selectOrReal(
+                $statements_analyzer,
+                $codebase,
+                $stmt->getArgs(),
+                $context,
+                $overloads,
+                $declaring_storage,
+            )
+            : null;
+    }
+
+    /**
      * Reports the instantiation of a class deprecated, internal to other code, or only running from the command line
      */
     private static function checkInstantiationProhibitions(
@@ -628,6 +656,7 @@ final class NewAnalyzer extends CallAnalyzer
         $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
 
         if (!$context->collect_initializations
+            && strtolower($fq_class_name) !== strtolower($context->self ?? '')
             && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
         ) {
             IssueBuffer::maybeAdd(
@@ -765,6 +794,8 @@ final class NewAnalyzer extends CallAnalyzer
                 $context,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
                 $statements_analyzer,
+                false,
+                self::getConstructorOverload($statements_analyzer, $method_id, $stmt, $context),
             ) !== false;
 
             if ($from_static) {
@@ -794,7 +825,9 @@ final class NewAnalyzer extends CallAnalyzer
                 $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
                 $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-                if (!NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)) {
+                if (strtolower($declaring_method_id->fq_class_name) !== strtolower($context->self ?? '')
+                    && !NamespaceAnalyzer::isWithinAny($caller_identifier, $method_storage->internal)
+                ) {
                     IssueBuffer::maybeAdd(
                         new InternalMethod(
                             'Constructor ' . $codebase->methods->getCasedMethodId($declaring_method_id)
@@ -893,7 +926,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        self::taintNewObject($statements_analyzer, $stmt, $method_id, $fq_class_name, $storage);
+        self::taintNewObject($statements_analyzer, $stmt, $method_id, $fq_class_name, $storage, $context);
     }
 
     /**
@@ -982,6 +1015,7 @@ final class NewAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         string $fq_class_name,
         ClassLikeStorage $storage,
+        Context $context,
     ): void {
         $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
@@ -1082,6 +1116,13 @@ final class NewAnalyzer extends CallAnalyzer
             $stmt_type->setParentNodes($parent_nodes),
             $code_location,
         );
+        FunctionCallReturnTypeFetcher::taintPhpInputSource(
+            $statements_analyzer,
+            $stmt,
+            (string) ($declaring_method_id ?? $method_id),
+            $stmt_type,
+            $context,
+        );
 
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
         if ($method_storage && !$stmt->isFirstClassCallable()) {
@@ -1153,6 +1194,11 @@ final class NewAnalyzer extends CallAnalyzer
                     $path_type,
                     $method_storage->added_taints,
                     $method_storage->removed_taints,
+                    0,
+                    FunctionCallReturnTypeFetcher::getRestoredTaints(
+                        ($method_storage->defining_fqcln ?? '') . '::__construct',
+                        $stmt->getArgs(),
+                    ),
                 );
             }
         }
@@ -1508,7 +1554,7 @@ final class NewAnalyzer extends CallAnalyzer
         Context $context,
         Union $stmt_class_type,
     ): ?string {
-        if (!$stmt_class_type->isSingle()) {
+        if (!$stmt_class_type->isSingleAtomic()) {
             return null;
         }
 
@@ -1730,7 +1776,7 @@ final class NewAnalyzer extends CallAnalyzer
                         $generated_type = new TObject();
 
                         if ($lhs_type_part->as_type->hasObjectType()
-                            && $lhs_type_part->as_type->isSingle()
+                            && $lhs_type_part->as_type->isSingleAtomic()
                         ) {
                             foreach ($lhs_type_part->as_type->getAtomicTypes() as $typeof_type_atomic) {
                                 if ($typeof_type_atomic instanceof TNamedObject) {
@@ -1922,6 +1968,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             $bound_template_result->static_class_type = $template_result->static_class_type;
+            $bound_template_result->self_class = $template_result->self_class;
             $template_result = $bound_template_result;
         } else {
             return null;

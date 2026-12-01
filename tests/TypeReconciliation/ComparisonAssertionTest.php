@@ -78,6 +78,93 @@ final class ComparisonAssertionTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'notIdenticalToAnObjectKeepsAWiderType' => [
+                'code' => '<?php
+                    interface Handler {}
+
+                    class Command {}
+
+                    /** @var iterable<int, string> $items */
+                    $items = [];
+
+                    /** @var Traversable<int, string> $other */
+                    $other = new ArrayIterator([]);
+
+                    /** @var callable $callable */
+                    $callable = "strlen";
+
+                    /** @var Handler $handler */
+                    $handler = new class implements Handler {};
+
+                    /** @var Command $command */
+                    $command = new Command();
+
+                    $kept = null;
+                    $count = 0;
+
+                    if ($items !== $other) {
+                        $kept = $items;
+                    }
+
+                    if ($callable !== $handler) {
+                        $count++;
+                    }
+
+                    if ($callable !== $command) {
+                        $count++;
+                    }',
+                'assertions' => [
+                    '$kept===' => 'iterable<int, string>|null',
+                ],
+            ],
+            'instanceofAnInterfaceOfACallableIsNotAContradiction' => [
+                'code' => '<?php
+                    interface ResetInterface {}
+
+                    /**
+                     * @param callable(string): ?string $resolver
+                     * @return string
+                     */
+                    function f(callable $resolver): string {
+                        $kind = "plain";
+
+                        if ($resolver instanceof ResetInterface) {
+                            $kind = "reset";
+                        }
+
+                        return $kind;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'getClassIdenticalToAUnionOfClassStringsNarrowsToEachOfThem' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /** @param A::class|B::class $c */
+                    function f(A|B|C $o, string $c): void {
+                        if (get_class($o) === $c) {
+                            /** @psalm-check-type-exact $o = A|B */
+                            echo "same";
+                        }
+
+                        if ($c === $o::class) {
+                            /** @psalm-check-type-exact $o = A|B */
+                            echo "same";
+                        }
+
+                        if (get_class($o) !== $c) {
+                            /** @psalm-check-type-exact $o = A|B|C */
+                            echo "other";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'looseComparisonOfNumericStringLiteralsIsByTheirNumbers' => [
                 'code' => '<?php
                     $one = "1";
@@ -143,7 +230,10 @@ final class ComparisonAssertionTest extends TestCase
                     $zeroFloatOrNull = $e == 0.0 ? $e : 1;
 
                     $f = zeroOrFalse();
-                    $unchanged = $f == 0 ? $f : null;',
+                    $unchanged = null;
+                    if ($f == 0) {
+                        $unchanged = $f;
+                    }',
                 'assertions' => [
                     '$zeroOrFalse===' => '0|false|null',
                     '$elseBranch===' => '0|false|null',
@@ -278,6 +368,90 @@ final class ComparisonAssertionTest extends TestCase
                             /** @psalm-check-type-exact $n = 0|null */;
                         }
                     }',
+            ],
+            'notLooselyEqualToAFalsyLiteralRemovesNull' => [
+                'code' => '<?php
+                    /** @param ?non-empty-string $s */
+                    function f($s, ?int $i, ?float $f, ?string $t): string {
+                        if ($i != 0) {
+                            /** @psalm-check-type-exact $i = int */;
+                        }
+                        if ($f != 0.0) {
+                            /** @psalm-check-type-exact $f = float */;
+                        }
+                        if ("" != $t) {
+                            /** @psalm-check-type-exact $t = non-empty-string */;
+                        }
+                        if ($t == "") {
+                        } else {
+                            /** @psalm-check-type-exact $t = non-empty-string */;
+                        }
+                        if ($s != "") {
+                            return $s . "/";
+                        }
+                        return "";
+                    }',
+            ],
+            'notLooselyEqualToAStringOtherThanTheEmptyStringKeepsNull' => [
+                'code' => '<?php
+                    function f(?string $s, ?string $t): void {
+                        if ($s != "0") {
+                            /** @psalm-check-type-exact $s = null|string */;
+                        }
+                        if ($t != "a") {
+                            /** @psalm-check-type-exact $t = null|string */;
+                        }
+                    }',
+            ],
+            'notLooselyEqualToAScalarLiteralRemovesTheLooselyEqualBools' => [
+                'code' => '<?php
+                    /**
+                     * @param string|false $c
+                     * @param string|false $d
+                     */
+                    function f(?bool $a, ?bool $b, $c, $d, ?bool $e, ?bool $g): void {
+                        if ($a != 0) {
+                            /** @psalm-check-type-exact $a = true */;
+                        }
+                        if ($b != 1) {
+                            /** @psalm-check-type-exact $b = false|null */;
+                        }
+                        if ($c != "") {
+                            /** @psalm-check-type-exact $c = non-empty-string */;
+                        }
+                        if ($d != "0") {
+                            /** @psalm-check-type-exact $d = string */;
+                        }
+                        if ($e != "0") {
+                            /** @psalm-check-type-exact $e = null|true */;
+                        }
+                        if ($g != "a") {
+                            /** @psalm-check-type-exact $g = false|null */;
+                        }
+                    }',
+            ],
+            'notLooselyEqualToNanKeepsNan' => [
+                'code' => '<?php
+                    $v = rand(0, 1) ? NAN : true;
+                    $r = $v != NAN ? $v : null;',
+                'assertions' => [
+                    '$r===' => 'float(NAN)|null',
+                ],
+            ],
+            'matchArmOnTheLastEnumCaseBeforeADefaultIsNotReported' => [
+                'code' => '<?php
+                    enum Suit { case Hearts; case Spades; }
+
+                    function f(Suit $s): int {
+                        return match ($s) {
+                            Suit::Hearts => 1,
+                            Suit::Spades => 2,
+                            default => throw new Exception(),
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'nullsafePropertyNotIdenticalToNullNarrowsTheReceiver' => [
                 'code' => '<?php
@@ -580,6 +754,17 @@ final class ComparisonAssertionTest extends TestCase
                         }
                     }',
             ],
+            'countOfAnEmptyArrayIdenticalToAPositiveIntIsImpossible' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = [];
+                        if (count($a) === 2) {
+                            /** @psalm-check-type-exact $a = never */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'identicalToAUnionOfClassStringsKeepsEachOfThem' => [
                 'code' => '<?php
                     final class A {}
@@ -640,6 +825,15 @@ final class ComparisonAssertionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callableNeverIdenticalToAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Command {}
+
+                    function compare(callable $callable, Command $command): bool {
+                        return $callable === $command;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'nullsafePropertyNeverIdenticalToAValueStaysARedundantCondition' => [
                 'code' => '<?php
                     final class Item {
@@ -900,6 +1094,30 @@ final class ComparisonAssertionTest extends TestCase
                         if ($one != $two) {}
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - 2 can never contain 1',
+            ],
+            'notLooselyEqualToZeroOfZeroOrNullIsImpossible' => [
+                'code' => '<?php
+                    /** @param 0|null $i */
+                    function f($i): void {
+                        if ($i != 0) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'looseEqualityToZeroOfZeroOrFalseIsAlwaysTrue' => [
+                'code' => '<?php
+                    /** @param 0|false $f */
+                    function f($f): ?int {
+                        return $f == 0 ? 1 : null;
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:46',
+            ],
+            'notLooselyEqualToTheEmptyStringOfFalseOrNullIsImpossible' => [
+                'code' => '<?php
+                    /** @param false|null $s */
+                    function f($s): void {
+                        if ($s != "") {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
         ];
     }

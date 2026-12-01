@@ -309,6 +309,116 @@ final class ConstantTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overrideOfAConstantWithATypeNamingTheConstantsOfItsClass' => [
+                'code' => '<?php
+                    class P {
+                        private const A_X = "x";
+                        private const A_Y = "y";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        private const A_Y = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }',
+            ],
+            'inheritedConstantWithATypeNamingTheConstantsOfItsClass' => [
+                'code' => '<?php
+                    interface I {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    class P {
+                        public const B_X = "x";
+                        /** @var static::B_* */
+                        public const S = "x";
+                    }
+
+                    final class Q extends P implements I {
+                        public const A_Y = "y";
+                        public const B_Y = "y";
+                    }',
+            ],
+            'constantOfATraitWithATypeNamingTheConstantsOfTheClassesUsingIt' => [
+                'code' => '<?php
+                    trait T {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    class P {
+                        use T;
+                    }
+
+                    final class Q extends P {
+                        use T;
+                        private const B_X = "x";
+                    }',
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'overrideOfAConstantWithTheValuesOfASmallerConstant' => [
+                'code' => '<?php
+                    class P {
+                        public const M = ["x", "y"];
+                        /** @var value-of<self::M> */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        protected const N = ["y"];
+                        /** @var value-of<self::N> */
+                        public const R = "y";
+                    }',
+            ],
+            'overrideOfAConstantWithATypeNamingTheConstantsOfItsParent' => [
+                'code' => '<?php
+                    class G {
+                        public const A_X = "x";
+                    }
+
+                    class P extends G {
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        public const A_Y = "y";
+                        /** @var parent::A_* */
+                        public const R = "x";
+                    }',
+            ],
+            'aPrivateConstantIsNotOverridden' => [
+                'code' => '<?php
+                    class P {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        private const R = "x";
+                    }
+
+                    final class Q extends P {
+                        public const A_Y = "y";
+                        /** @var self::A_* */
+                        public const R = "y";
+                    }',
+            ],
+            'aPrivateConstantOfLiteralTypeIsNotOverridden' => [
+                'code' => '<?php
+                    class P {
+                        /** @var "x" */
+                        private const R = "x";
+                    }
+
+                    final class Q extends P {
+                        /** @var "y" */
+                        public const R = "y";
+                    }',
+            ],
             'lateStaticBoundConstantsKeepTheirDeclaredTypes' => [
                 'code' => '<?php
                     class Service {
@@ -1422,6 +1532,35 @@ final class ConstantTest extends TestCase
                     namespace Foo;
                     echo DIRECTORY_SEPARATOR;',
             ],
+            'unqualifiedNativeConstantFallsBackToGlobalInNamespace' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    /** @psalm-check-type-exact $size = int<1, max> */
+                    $size = PHP_INT_SIZE;',
+            ],
+            'namespacedConstantWithNativeShortName' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const PHP_INT_SIZE = 2;
+                    }
+
+                    namespace Other {
+                        /** @psalm-check-type-exact $size = 2 */
+                        $size = \\Lib\\PHP_INT_SIZE;
+                    }',
+            ],
+            'fullyQualifiedNativeConstantIgnoresUseConstImport' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    use const Missing\\PHP_INT_SIZE;
+
+                    /** @psalm-check-type-exact $size = int<1, max> */
+                    $size = \\PHP_INT_SIZE;
+                    /** @psalm-check-type-exact $size_via_function = int<1, max> */
+                    $size_via_function = constant("PHP_INT_SIZE");',
+            ],
             'constantDefinedInRootNamespace' => [
                 'code' => '<?php
                     namespace {
@@ -1993,6 +2132,47 @@ final class ConstantTest extends TestCase
                     A::foo(2);
                     A::foo(3);',
             ],
+            'intMaskWithSuppressedUndefinedGlobalConstantInPropertyType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Holder {
+                        /**
+                         * @psalm-suppress UndefinedConstant
+                         * @psalm-suppress InvalidPropertyAssignmentValue
+                         * @var int-mask<NO_SUCH_CONSTANT>
+                         */
+                        public int $flags = 0;
+                    }',
+            ],
+            'intMaskWithSuppressedUndefinedGlobalConstantInMethodParamType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Encoder {
+                        /**
+                         * @psalm-suppress UndefinedConstant
+                         * @param int-mask<NO_SUCH_CONSTANT> $flags
+                         */
+                        public function encode(int $flags): void {}
+                    }',
+            ],
+            'suppressedUndefinedClassConstantInPropertyType' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Holder {
+                        /**
+                         * @psalm-suppress UndefinedConstant
+                         * @psalm-suppress InvalidPropertyAssignmentValue
+                         * @var self::NO_SUCH
+                         */
+                        public mixed $flag = 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'globalConstantWildcard' => [
                 'code' => '<?php
                     namespace Ns;
@@ -2045,6 +2225,96 @@ final class ConstantTest extends TestCase
                     A::foo(2);
                     A::foo(3);
                     A::foo(A::D_4);',
+            ],
+            'wildcardAtStartOfConstantName' => [
+                'code' => '<?php
+                    class A {
+                        const A_REFERENCE = 1;
+                        const B_REFERENCE = 2;
+                        const OTHER = 3;
+
+                        /**
+                         * @param self::*_REFERENCE $i
+                         */
+                        public static function foo(int $i) : void {}
+                    }
+
+                    A::foo(A::A_REFERENCE);
+                    A::foo(2);',
+            ],
+            'wildcardInMethodTemplateBoundResolvesDeclaringClass' => [
+                'code' => '<?php
+                    interface CI
+                    {
+                        public const REF_A = 1;
+                        public const REF_B = 2;
+
+                        /**
+                         * @template B of self::REF_*
+                         * @param B $invalidBehavior
+                         */
+                        public function get(int $invalidBehavior): void;
+                    }
+                    final class Kernel
+                    {
+                        public function f(CI $c): void
+                        {
+                            $c->get(2);
+                            $c->get(CI::REF_B);
+                        }
+                    }',
+            ],
+            'wildcardInMethodTemplateBoundResolvesTraitUser' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        /**
+                         * @template B of self::REF_*
+                         * @param B $b
+                         */
+                        public function get(int $b): void {}
+                    }
+                    final class UsesT
+                    {
+                        use T;
+
+                        public const REF_A = 1;
+                        public const REF_B = 2;
+                    }
+                    final class Caller
+                    {
+                        public const REF_Z = 9;
+
+                        public function f(UsesT $u): void
+                        {
+                            $u->get(2);
+                        }
+                    }',
+            ],
+            'wildcardInMethodTemplateBoundResolvesStaticReceiver' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public const REF_A = 1;
+
+                        /**
+                         * @template B of static::REF_*
+                         * @param B $b
+                         */
+                        public function g(int $b): void {}
+                    }
+                    final class Child extends Base
+                    {
+                        public const REF_B = 2;
+                    }
+                    final class Kernel2
+                    {
+                        public function f(Base $b, Child $c): void
+                        {
+                            $b->g(1);
+                            $c->g(2);
+                        }
+                    }',
             ],
             'wildcardEnumAnyTemplateExtendConstant' => [
                 'code' => '<?php
@@ -3262,6 +3532,75 @@ final class ConstantTest extends TestCase
                     abstract class Pagination extends Field implements PaginationInterface {}
                     PHP,
             ],
+            'phpIntMinIsNegative' => [
+                'code' => '<?php
+                    $min = PHP_INT_MIN;
+                ',
+                'assertions' => [
+                    '$min===' => 'int<min, -1>',
+                ],
+            ],
+            'phpIntMinInClassConstantIsNegative' => [
+                'code' => '<?php
+                    class A {
+                        const MIN = PHP_INT_MIN;
+                    }
+                    $min = A::MIN;
+                ',
+                'assertions' => [
+                    '$min===' => 'int<min, -1>',
+                ],
+            ],
+            'phpDebugAndPhpZtsAreZeroOrOneBeforePhp84' => [
+                'code' => '<?php
+                    $debug = PHP_DEBUG;
+                    $zts = PHP_ZTS;
+                ',
+                'assertions' => [
+                    '$debug===' => 'int<0, 1>',
+                    '$zts===' => 'int<0, 1>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'phpDebugAndPhpZtsAreBoolSincePhp84' => [
+                'code' => '<?php
+                    $debug = PHP_DEBUG;
+                    $zts = PHP_ZTS;
+                ',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                    '$zts===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'phpDebugInClassConstantIsBoolSincePhp84' => [
+                'code' => '<?php
+                    class A {
+                        const DEBUG = PHP_DEBUG;
+                    }
+                    $debug = A::DEBUG;
+                ',
+                'assertions' => [
+                    '$debug===' => 'bool',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.4',
+            ],
+            'phpDebugInClassConstantIsZeroOrOneBeforePhp84' => [
+                'code' => '<?php
+                    class A {
+                        const DEBUG = PHP_DEBUG;
+                    }
+                    $debug = A::DEBUG;
+                ',
+                'assertions' => [
+                    '$debug===' => 'int<0, 1>',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.3',
+            ],
         ];
     }
 
@@ -3272,6 +3611,182 @@ final class ConstantTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'overrideOfAConstantWithMoreConstantsOfItsClass' => [
+                'code' => '<?php
+                    class P {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        public const A_Y = "y";
+                        /** @var self::A_* */
+                        public const R = "y";
+                    }',
+                'error_message' => 'The type "self::A_*" for Q::R is more general than the type "self::A_*" inherited from P::R',
+            ],
+            'overrideOfAConstantWithOtherConstantsOfItsClass' => [
+                'code' => '<?php
+                    class P {
+                        private const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        private const A_Y = "y";
+                        /** @var self::A_* */
+                        public const R = "y";
+                    }',
+                'error_message' => 'InvalidClassConstantType',
+            ],
+            'overrideOfAnInterfaceConstantWithMoreConstants' => [
+                'code' => '<?php
+                    interface P {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    final class Q implements P {
+                        public const A_Y = "y";
+                        /** @var self::A_* */
+                        public const R = "y";
+                    }',
+                'error_message' => 'LessSpecificClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'overrideOfAConstantInheritedByAClassDeclaringMoreConstants' => [
+                'code' => '<?php
+                    class P {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    class M extends P {
+                        public const A_Y = "y";
+                    }
+
+                    final class Q extends M {
+                        /** @var self::A_* */
+                        public const R = "y";
+                    }',
+                'error_message' => 'LessSpecificClassConstantType',
+            ],
+            'overrideByAConstantOfATraitWithMoreConstants' => [
+                'code' => '<?php
+                    trait T {
+                        public const A_Y = "y";
+                        /** @var self::A_* */
+                        public const R = "y";
+                    }
+
+                    class P {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        use T;
+                    }',
+                'error_message' => 'LessSpecificClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'overrideOfAConstantOfATraitWithMoreConstants' => [
+                'code' => '<?php
+                    trait T {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    class P {
+                        use T;
+                    }
+
+                    final class Q extends P {
+                        public const A_Y = "y";
+                        /** @var self::A_* */
+                        public const R = "y";
+                    }',
+                'error_message' => 'LessSpecificClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'overrideOfAConstantWithMoreKeys' => [
+                'code' => '<?php
+                    class P {
+                        private const M = ["x" => 1];
+                        /** @var key-of<self::M> */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        private const M = ["x" => 1, "y" => 2];
+                        /** @var key-of<self::M> */
+                        public const R = "y";
+                    }',
+                'error_message' => 'LessSpecificClassConstantType',
+            ],
+            'overrideOfAConstantWithMoreConstantsOfItsParent' => [
+                'code' => '<?php
+                    class G {
+                        public const A_X = "x";
+                    }
+
+                    class P extends G {
+                        public const A_Y = "y";
+                        /** @var parent::A_* */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        /** @var parent::A_* */
+                        public const R = "y";
+                    }',
+                'error_message' => 'LessSpecificClassConstantType',
+            ],
+            'overrideOfAConstantWithMoreStaticConstants' => [
+                'code' => '<?php
+                    class P {
+                        public const A_X = "x";
+                        /** @var static::A_* */
+                        public const R = "x";
+                    }
+
+                    final class Q extends P {
+                        public const A_Y = "y";
+                        /** @var static::A_* */
+                        public const R = "y";
+                    }',
+                'error_message' => 'LessSpecificClassConstantType',
+            ],
+            'overrideOfAnInterfaceConstantByAClassWhoseParentHasAPrivateOne' => [
+                'code' => '<?php
+                    interface I {
+                        public const A_X = "x";
+                        /** @var self::A_* */
+                        public const R = "x";
+                    }
+
+                    class P {
+                        private const R = 1;
+                    }
+
+                    final class Q extends P implements I {
+                        public const A_Y = "y";
+                        /** @var self::A_* */
+                        public const R = "y";
+                    }',
+                'error_message' => 'LessSpecificClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'staticConstantInATraitOfAFinalClassKeepsItsValue' => [
                 'code' => '<?php
                     trait T {
@@ -3629,6 +4144,95 @@ final class ConstantTest extends TestCase
                     }
 
                     A::bar("d");',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardAtStartOfConstantNameBadValue' => [
+                'code' => '<?php
+                    class A {
+                        const A_REFERENCE = 1;
+                        const B_REFERENCE = 2;
+                        const OTHER = 3;
+
+                        /**
+                         * @param self::*_REFERENCE $i
+                         */
+                        public static function foo(int $i) : void {}
+                    }
+
+                    A::foo(A::OTHER);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardInMethodTemplateBoundBadValue' => [
+                'code' => '<?php
+                    interface CI
+                    {
+                        public const A_REFERENCE = 1;
+                        public const B_REFERENCE = 2;
+                        public const OTHER = 3;
+
+                        /**
+                         * @template B of self::*_REFERENCE
+                         * @param B $invalidBehavior
+                         */
+                        public function get(int $invalidBehavior): void;
+                    }
+                    final class Kernel
+                    {
+                        public function f(CI $c): void
+                        {
+                            $c->get(3);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardInMethodTemplateBoundTraitUserBadValue' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        /**
+                         * @template B of self::REF_*
+                         * @param B $b
+                         */
+                        public function get(int $b): void {}
+                    }
+                    final class UsesT
+                    {
+                        use T;
+
+                        public const REF_A = 1;
+                        public const REF_B = 2;
+                        public const OTHER = 3;
+                    }
+                    final class Caller
+                    {
+                        public const REF_Z = 9;
+
+                        public function f(UsesT $u): void
+                        {
+                            $u->get(3);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'wildcardInMethodTemplateBoundStaticReceiverBadValue' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public const REF_A = 1;
+
+                        /**
+                         * @template B of static::REF_*
+                         * @param B $b
+                         */
+                        public function g(int $b): void {}
+                    }
+                    final class Kernel2
+                    {
+                        public function f(Base $b): void
+                        {
+                            $b->g(5);
+                        }
+                    }',
                 'error_message' => 'InvalidArgument',
             ],
             'wildcardEnumBadValue' => [
@@ -4231,6 +4835,51 @@ final class ConstantTest extends TestCase
                 'error_message' => 'MixedArgument',
                 'error_levels' => ['MissingClassConstType'],
                 'php_version' => '8.1',
+            ],
+            'undefinedFullyQualifiedNamespacedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    /** @return 2 */
+                    function viaUnknownFullyQualified(): int {
+                        return \\Lib\\PHP_INT_SIZE;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'undefinedQualifiedNamespacedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace {
+                        const LOCAL_MODE = 1;
+                    }
+
+                    namespace Other {
+                        echo Missing\\LOCAL_MODE;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'undefinedAliasedConstantDoesNotFallBackToGlobal' => [
+                'code' => '<?php
+                    namespace Other;
+
+                    use const Missing\\PHP_INT_SIZE as SIZE;
+
+                    echo SIZE;',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'phpIntMinIsNeverPositive' => [
+                'code' => '<?php
+                    $min = PHP_INT_MIN;
+                    if ($min > 0) {}
+                ',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'phpDebugIsNeverIntSincePhp84' => [
+                'code' => '<?php
+                    if (PHP_DEBUG === 1) {}
+                ',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
         ];
     }
