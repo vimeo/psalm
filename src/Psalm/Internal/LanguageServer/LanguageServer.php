@@ -42,12 +42,12 @@ use Psalm\Internal\Cli\ProjectBootstrap;
 use Psalm\Internal\Cli\ProjectBootstrapException;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
+use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Server\TextDocument as ServerTextDocument;
 use Psalm\Internal\LanguageServer\Server\Workspace as ServerWorkspace;
 use Psalm\Internal\Mcp\Session;
 use Psalm\Internal\Mcp\SharedSession;
-use Psalm\Internal\Mcp\Worker;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -144,8 +144,6 @@ final class LanguageServer extends Dispatcher
     private array $issue_baseline = [];
 
     /** What psalm-mcp asks, if this process is the one that shares its codebase */
-    private ?Session $session = null;
-
     private ?SharedSession $shared_session = null;
 
     /**
@@ -250,8 +248,8 @@ final class LanguageServer extends Dispatcher
         bool $inMemory = false,
         int $scan_threads = 1,
     ): void {
-        // the worker pool can't fork while the event loop runs on a driver with a native handle (see Pool)
-        if ($scan_threads > 1 && EventLoop::getDriver()->getHandle() !== null) {
+        // can't fork while the event loop runs on a driver with a native handle (see Pool)
+        if (EventLoop::getDriver()->getHandle() !== null) {
             EventLoop::setDriver(new StreamSelectDriver());
         }
 
@@ -425,8 +423,7 @@ final class LanguageServer extends Dispatcher
         if ($session !== null) {
             $session->setReady();
             $path = SharedSession::getPath($this->codebase->config->source_filename);
-            $this->shared_session = $path === null ? null : SharedSession::listen($path, new Worker($session));
-            $this->session = $this->shared_session === null ? null : $session;
+            $this->shared_session = $path === null ? null : SharedSession::listen($path, $session);
         }
 
         if ($this->textDocument === null) {
@@ -603,7 +600,7 @@ final class LanguageServer extends Dispatcher
     {
         $config = $this->codebase->config;
 
-        if (SharedSession::getPath($config->source_filename) === null) {
+        if (SharedSession::getPath($config->source_filename) === null || !Snapshot::isSupported()) {
             return null;
         }
 
@@ -613,12 +610,6 @@ final class LanguageServer extends Dispatcher
                 $config->error_baseline === null ? [] : ProjectBootstrap::readBaselineFile($config->error_baseline),
                 Mcp::getSetupFiles($config, $config->base_dir, CliUtils::getVendorDir($config->base_dir)),
                 $config->base_dir,
-                // after the answer, so that the editor gets the hovers of its own text again
-                function (array $files): void {
-                    EventLoop::queue(function () use ($files): void {
-                        $this->doVersionedAnalysis(array_combine($files, array_map($this->pathToUri(...), $files)));
-                    });
-                },
             );
         } catch (ProjectBootstrapException) {
             return null;
@@ -805,8 +796,6 @@ final class LanguageServer extends Dispatcher
             $this->logDebug("Reloading Files");
             // one thread: forking takes longer than analysing the few files that are open
             $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
-
-            $this->session?->onReload();
 
             $this->emitVersionedIssues($files, $versions);
         } catch (Throwable $e) {

@@ -36,6 +36,9 @@ final class Worker
     public const ERROR = 'error';
     public const OUTDATED = 'outdated';
 
+    /** What a language server answers at once, before its answer to the call */
+    public const ACCEPTED = 'accepted';
+
     private bool $is_outdated = false;
 
     public function __construct(private readonly Session $session)
@@ -69,6 +72,15 @@ final class Worker
         [$status, $text] = $this->answer($call);
         $this->is_outdated = $status === self::OUTDATED;
 
+        return self::encode($status, $text);
+    }
+
+    /**
+     * @param self::TEXT|self::ERROR|self::OUTDATED|self::ACCEPTED $status
+     * @psalm-pure
+     */
+    public static function encode(string $status, string $text): string
+    {
         return json_encode(
             ['status' => $status, 'text' => $text],
             JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,

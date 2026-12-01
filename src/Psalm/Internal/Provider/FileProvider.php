@@ -175,7 +175,7 @@ class FileProvider
     /**
      * Replaces the text that an editor has for its open files by the one on disk, where they differ
      *
-     * @return array<string, array{string, array{version: ?int, content: string}|null}> for restoreEditorContents()
+     * @return list<string> the files that differ
      */
     public function useDiskContents(): array
     {
@@ -189,28 +189,13 @@ class FileProvider
             $contents = (string) file_get_contents($file_path);
 
             if ($contents !== $this->getContents($file_path)) {
-                $replaced[$file_path] = [self::$open_files[$file_path], $this->temp_files[$file_path] ?? null];
+                $replaced[] = $file_path;
                 self::$open_files[$file_path] = $contents;
                 unset($this->temp_files[$file_path]);
             }
         }
 
         return $replaced;
-    }
-
-    /**
-     * @param array<string, array{string, array{version: ?int, content: string}|null}> $replaced
-     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
-     */
-    public function restoreEditorContents(array $replaced): void
-    {
-        foreach ($replaced as $file_path => [$contents, $temporary]) {
-            self::$open_files[$file_path] = $contents;
-
-            if ($temporary !== null) {
-                $this->temp_files[$file_path] = $temporary;
-            }
-        }
     }
 
     /**

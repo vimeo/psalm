@@ -12,6 +12,7 @@ use Amp\CancelledException;
 use Amp\CompositeCancellation;
 use Amp\Future;
 use Amp\Ipc\Sync\ChannelException;
+use Amp\Ipc\Sync\ChannelledSocket;
 use Amp\Ipc\Sync\SerializationException;
 use Amp\Process\Process;
 use Amp\Process\ProcessException;
@@ -149,10 +150,13 @@ final class WorkerTools implements Tools
 
         try {
             $client->send($this->getRequest($name, $arguments));
-            // receive() can't be cancelled
-            $answer = self::parseAnswer(async($client->receive(...))->ignore()->await(
-                new CompositeCancellation($cancellation, new TimeoutCancellation(self::SHARED_TIMEOUT)),
-            ));
+            $timeout = new CompositeCancellation($cancellation, new TimeoutCancellation(self::SHARED_TIMEOUT));
+            $accepted = self::parseAnswer(self::receive($client, $timeout));
+
+            // a check can take long, but not the language server's word that it works on it
+            $answer = $accepted !== null && $accepted[0] === Worker::ACCEPTED
+                ? self::parseAnswer(self::receive($client, $cancellation))
+                : null;
         } catch (ChannelException | SerializationException) {
             return null;
         } catch (CancelledException) {
@@ -169,6 +173,12 @@ final class WorkerTools implements Tools
         }
 
         return $answer[0] === Worker::TEXT ? $answer[1] : throw new ToolError($answer[1]);
+    }
+
+    private static function receive(ChannelledSocket $client, Cancellation $cancellation): mixed
+    {
+        // receive() can't be cancelled
+        return async($client->receive(...))->ignore()->await($cancellation);
     }
 
     /**
