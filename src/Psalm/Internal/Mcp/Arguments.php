@@ -29,22 +29,32 @@ final class Arguments
      */
     public static function getPaths(array $arguments): array
     {
-        /** @var mixed $paths */
-        $paths = $arguments['paths'] ?? [];
+        return self::getStrings($arguments, 'paths');
+    }
 
-        if (is_string($paths)) {
-            $paths = [$paths];
+    /**
+     * @param array<array-key, mixed> $arguments
+     * @return list<string>
+     * @psalm-pure
+     */
+    public static function getStrings(array $arguments, string $name): array
+    {
+        /** @var mixed $values */
+        $values = $arguments[$name] ?? [];
+
+        if (is_string($values)) {
+            $values = [$values];
         }
 
-        if (!is_array($paths)) {
-            throw new ToolError('`paths` must be a list of strings.');
+        if (!is_array($values)) {
+            throw new ToolError('`' . $name . '` must be a list of strings.');
         }
 
         return array_values(array_map(
-            static fn(mixed $path): string => is_string($path) && $path !== ''
-                ? CliUtils::chosenByOperator($path)
-                : throw new ToolError('`paths` must be a list of strings.'),
-            $paths,
+            static fn(mixed $value): string => is_string($value) && $value !== ''
+                ? CliUtils::chosenByOperator($value)
+                : throw new ToolError('`' . $name . '` must be a list of strings.'),
+            $values,
         ));
     }
 
