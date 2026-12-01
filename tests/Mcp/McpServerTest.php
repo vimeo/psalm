@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Mcp;
 
+use Amp\Cancellation;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psalm\Internal\Mcp\McpError;
 use Psalm\Internal\Mcp\McpServer;
 use Psalm\Internal\Mcp\ToolError;
+use Psalm\Internal\Mcp\Tools;
 use Psalm\Internal\VersionUtils;
 
 use function define;
@@ -30,7 +32,27 @@ final class McpServerTest extends TestCase
             define('PSALM_VERSION', VersionUtils::getPsalmVersion());
         }
 
-        $this->server = new McpServer(null, 'No psalm.xml was found.');
+        $this->server = new McpServer(new class implements Tools {
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public function call(string $name, array $arguments, Cancellation $cancellation): string
+            {
+                return match ($name) {
+                    'psalm_check' => 'checked ' . json_encode($arguments, JSON_THROW_ON_ERROR),
+                    default => throw new ToolError('No psalm.xml was found.'),
+                };
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public function close(): void
+            {
+            }
+        });
     }
 
     /**
@@ -138,6 +160,14 @@ final class McpServerTest extends TestCase
 
         $this->assertTrue(self::at($result, 'isError'));
         $this->assertSame([['type' => 'text', 'text' => 'No psalm.xml was found.']], self::at($result, 'content'));
+    }
+
+    public function testTheToolsThatNeedTheProjectGetTheArguments(): void
+    {
+        $result = $this->callTool('psalm_check', ['paths' => ['a.php']]);
+
+        $this->assertFalse(self::at($result, 'isError'));
+        $this->assertSame('checked {"paths":["a.php"]}', self::at($result, 'content', 0, 'text'));
     }
 
     public function testAnInvalidArgumentIsAToolError(): void

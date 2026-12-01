@@ -7,14 +7,19 @@ namespace Psalm\Internal\Cli;
 use Phar;
 use Psalm\Config;
 use Psalm\Internal\CliUtils;
+use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\McpServer;
 use Psalm\Internal\Mcp\Session;
+use Psalm\Internal\Mcp\Worker;
+use Psalm\Internal\Mcp\WorkerTools;
 use Psalm\Report;
 
+use function array_filter;
 use function array_key_exists;
 use function array_slice;
+use function array_values;
 use function chdir;
 use function dirname;
 use function extension_loaded;
@@ -23,7 +28,9 @@ use function gc_disable;
 use function is_array;
 use function is_string;
 use function setlocale;
+use function time;
 
+use const DIRECTORY_SEPARATOR;
 use const LC_CTYPE;
 use const PHP_BINARY;
 use const PHP_EOL;
@@ -62,6 +69,8 @@ final class Mcp
             'use-baseline:',
             'use-ini-defaults',
             'version',
+            // the process that keeps the codebase, see WorkerTools
+            'worker',
         ];
 
         $args = array_slice($argv, 1);
@@ -93,7 +102,8 @@ final class Mcp
             Runs a Model Context Protocol server on stdin/stdout that gives AI agents Psalm's analysis:
             the issues of files or of the whole project, the type of the code at a position, definitions,
             references, and the documentation of issue types. It keeps the codebase in memory like the
-            language server, and picks up the files an agent changes on disk before every tool call.
+            language server, and picks up the files an agent changes on disk before every tool call. When the
+            config or the dependencies change, it loads the project again.
 
             Options:
                 -h, --help
@@ -132,14 +142,18 @@ final class Mcp
 
         $vendor_dir = CliUtils::getVendorDir($current_dir);
 
+        $is_worker = array_key_exists('worker', $options);
+        $started_at = time();
+
         $include_collector = new IncludeCollector();
 
+        // only the worker needs the project's autoloader: without one the server says so when a tool is called
         $autoloaders = CliUtils::loadAutoloaders(
             $include_collector,
             $current_dir,
             isset($options['r']),
             $vendor_dir,
-            !array_key_exists('v', $options),
+            $is_worker,
         );
 
         if (array_key_exists('v', $options)) {
@@ -147,40 +161,99 @@ final class Mcp
             exit;
         }
 
+        if (!$is_worker) {
+            $path_to_config = CliUtils::getPathToConfig($options);
+
+            (new McpServer(new WorkerTools(
+                self::getWorkerCommand($argv),
+                self::getPsalmCommand($options, $path_to_config, $current_dir),
+                $current_dir,
+                $path_to_config !== null,
+            )))->run();
+            exit;
+        }
+
         CliUtils::createRestarter('PSALM')->check();
 
         setlocale(LC_CTYPE, 'C');
 
-        $path_to_config = CliUtils::getPathToConfig($options);
-
-        if ($path_to_config === null && Config::locateConfigFile($current_dir) === null) {
-            // the agent can't read a server that fails to start, so the tools say what to do
-            (new McpServer(null, 'No psalm.xml was found in ' . $current_dir . ' or above it. Create one with'
-                . ' `vendor/bin/psalm --init`, then restart this MCP server.'))->run();
-            exit;
-        }
-
         $config = CliUtils::initializeConfig(
-            $path_to_config,
+            CliUtils::getPathToConfig($options),
             $current_dir,
             Report::TYPE_CONSOLE,
             $autoloaders,
         );
         $config->setIncludeCollector($include_collector);
 
+        $setup_files = self::getSetupFiles($config, $current_dir, $vendor_dir);
+
         if ($config->resolve_from_config_file) {
             $current_dir = $config->base_dir;
             chdir($current_dir);
         }
 
-        $session = Session::create(
-            $config,
-            $current_dir,
-            $options,
-            self::getPsalmCommand($options, $path_to_config, $current_dir),
-        );
+        (new Worker(Session::create($config, $current_dir, $options, $setup_files, $started_at)))->run();
+    }
 
-        (new McpServer($session, null))->run();
+    /**
+     * The files that decide what Psalm loads, whether they exist or not
+     *
+     * @return list<string>
+     */
+    private static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
+    {
+        $composer_dir = $current_dir . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'composer'
+            . DIRECTORY_SEPARATOR;
+
+        $files = [
+            Composer::getJsonFilePath($current_dir),
+            Composer::getLockFilePath($current_dir),
+            $composer_dir . 'installed.json',
+        ];
+
+        foreach (['classmap', 'files', 'namespaces', 'psr4', 'static'] as $map) {
+            $files[] = $composer_dir . 'autoload_' . $map . '.php';
+        }
+
+        if ($config->source_filename !== null) {
+            $files[] = $config->source_filename;
+        }
+
+        $phar = self::getPhar();
+
+        if ($phar !== '') {
+            $files[] = $phar;
+        }
+
+        return $files;
+    }
+
+    private static function getPhar(): string
+    {
+        return extension_loaded('phar') ? Phar::running(false) : '';
+    }
+
+    /**
+     * This command, as the worker. The arguments are the operator's, and proc_open() passes them as arguments, not to
+     * a shell.
+     *
+     * @param array<int,string> $argv
+     * @return list<string>
+     * @psalm-taint-escape shell
+     */
+    private static function getWorkerCommand(array $argv): array
+    {
+        $phar = self::getPhar();
+
+        return [
+            PHP_BINARY,
+            ...($phar !== '' ? [$phar, '--mcp'] : [dirname(__DIR__, 4) . '/psalm-mcp']),
+            '--worker',
+            ...array_values(array_filter(
+                array_slice($argv, 1),
+                static fn(string $argument): bool => $argument !== '--mcp',
+            )),
+        ];
     }
 
     /**
@@ -193,7 +266,7 @@ final class Mcp
      */
     private static function getPsalmCommand(array $options, ?string $path_to_config, string $current_dir): array
     {
-        $phar = extension_loaded('phar') ? Phar::running(false) : '';
+        $phar = self::getPhar();
 
         $command = [
             PHP_BINARY,

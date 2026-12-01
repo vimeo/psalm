@@ -6,7 +6,9 @@ namespace Psalm\Tests\EndToEnd;
 
 use Override;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 
+use function chmod;
 use function dirname;
 use function fclose;
 use function fgets;
@@ -159,6 +161,120 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php', $output);
     }
 
+    public function testAChangedConfigIsLoadedAgain(): void
+    {
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('</projectFiles>', '</projectFiles><issueHandlers>'
+            . '<InvalidReturnType errorLevel="suppress"/><InvalidReturnStatement errorLevel="suppress"/>'
+            . '</issueHandlers>', $config));
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('No issues found in 1 file.', $output);
+    }
+
+    public function testAChangedBaselineIsLoadedAgain(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm errorBaseline="psalm-baseline.xml"', $config),
+        );
+        $baseline = self::$tmpDir . '/psalm-baseline.xml';
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files/>');
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files><file src="src/FileWithErrors.php">'
+            . '<InvalidReturnType><code><![CDATA[int]]></code></InvalidReturnType></file></files>');
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringNotContainsString('InvalidReturnType', $output);
+        $this->assertStringContainsString('InvalidReturnStatement', $output);
+    }
+
+    public function testAChangedDependencyIsLoadedAgain(): void
+    {
+        $this->initPsalm();
+        file_put_contents(self::$tmpDir . '/src/UsesThing.php', <<<'PHP'
+        <?php
+        namespace Acme\SampleProject;
+
+        final class UsesThing
+        {
+            public function go(): int
+            {
+                return (new \Acme\Lib\Thing())->go();
+            }
+        }
+
+        PHP);
+
+        $composer_json = (string) file_get_contents(self::$tmpDir . '/composer.json');
+        $thing = self::$tmpDir . '/lib/Thing.php';
+        $contents = "<?php\nnamespace Acme\\Lib;\nfinal class Thing { public function go(): int { return 1; } }\n";
+
+        try {
+            $this->startServer();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('UndefinedClass - src/UsesThing.php:8:', $output);
+
+            mkdir(dirname($thing));
+            file_put_contents($thing, $contents);
+            file_put_contents(self::$tmpDir . '/composer.json', str_replace(
+                '"psr-4": {',
+                '"psr-4": {"Acme\\\\Lib\\\\": "lib/",',
+                $composer_json,
+            ));
+            $this->dumpAutoload();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+            // outside <projectFiles>
+            file_put_contents($thing, str_replace(['int', '1'], ['string', '"a"'], $contents));
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('InvalidReturnStatement - src/UsesThing.php:8:', $output);
+        } finally {
+            @unlink($thing);
+            @rmdir(dirname($thing));
+            file_put_contents(self::$tmpDir . '/composer.json', $composer_json);
+            $this->dumpAutoload();
+        }
+    }
+
+    public function testAnInvalidConfigIsReportedUntilItIsFixed(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('name="src"', 'name="missing"', $config));
+        $this->startServer();
+
+        $this->request('initialize', ['protocolVersion' => '2025-06-18', 'capabilities' => []]);
+
+        $result = $this->request('tools/call', ['name' => 'psalm_check', 'arguments' => ['paths' => ['src']]]);
+        $this->assertTrue(self::at($result, 'isError'));
+        $this->assertStringContainsString(
+            'Could not resolve config path to',
+            self::string($result, 'content', 0, 'text'),
+        );
+
+        file_put_contents(self::$tmpDir . '/psalm.xml', $config);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+    }
+
     public function testTheTypeAndTheSymbolAtAPositionAreShown(): void
     {
         file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
@@ -285,6 +401,11 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $result = $this->request('tools/call', ['name' => 'psalm_explain', 'arguments' => ['issue' => '11']]);
         $this->assertFalse(self::at($result, 'isError'));
         $this->assertStringStartsWith('# InvalidReturnType', self::string($result, 'content', 0, 'text'));
+
+        $this->initPsalm();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
     }
 
     public function testTheLauncherOfTheSkillSaysWhenPsalmIsNotInstalled(): void
@@ -348,6 +469,93 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         } finally {
             $this->removePsalmPackage();
         }
+    }
+
+    public function testTheLauncherOfTheSkillIgnoresAPlaceholderTheAgentDoesNotKnow(): void
+    {
+        $this->initPsalm();
+        $this->installPsalmPackage();
+
+        try {
+            $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', '${CLAUDE_PROJECT_DIR}']);
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+            $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+        } finally {
+            $this->removePsalmPackage();
+        }
+    }
+
+    public function testTheLauncherOfTheSkillFindsTheOnlyProjectOfARepository(): void
+    {
+        $repository = self::$tmpDir . '/src/repository';
+        $this->writeProject($repository . '/backend', 'backend');
+        // not the repository's
+        $this->writeProject($repository . '/backend/vendor', 'a dependency');
+
+        $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $repository]);
+
+        $this->assertSame("backend\n", $this->readLine());
+    }
+
+    public function testTheLauncherOfTheSkillAsksWhichProjectOfARepository(): void
+    {
+        $repository = self::$tmpDir . '/src/repository';
+        $this->writeProject($repository . '/backend', 'backend');
+        $this->writeProject($repository . '/apps/api', 'api');
+
+        $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $repository]);
+
+        $result = $this->request('tools/call', ['name' => 'psalm_check', 'arguments' => (object) []]);
+        $this->assertTrue(self::at($result, 'isError'));
+        $this->assertStringContainsString('PSALM_PROJECT_DIR', self::string($result, 'content', 0, 'text'));
+
+        if (is_resource($this->process)) {
+            proc_terminate($this->process);
+        }
+
+        $this->startServer(
+            [__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $repository],
+            ['PSALM_PROJECT_DIR' => $repository . '/apps/api'],
+        );
+        $this->assertSame("api\n", $this->readLine());
+    }
+
+    public function testTheLauncherOfTheSkillRunsPsalmWithTheChosenPhp(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('The PHP binary of this test is a shell script');
+        }
+
+        $repository = self::$tmpDir . '/src/repository';
+        $this->writeProject($repository, 'another PHP');
+        $php = self::$tmpDir . '/src/php';
+        file_put_contents($php, "#!/bin/sh\necho chosen\n");
+        chmod($php, 0755);
+
+        $this->startServer(
+            [__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $repository],
+            ['PSALM_PHP' => $php],
+        );
+
+        $this->assertSame("chosen\n", $this->readLine());
+    }
+
+    /**
+     * A project whose Psalm prints a line instead of starting a server
+     */
+    private function writeProject(string $dir, string $line): void
+    {
+        $package = $dir . '/vendor/vimeo/psalm';
+        mkdir($package, 0777, true);
+        file_put_contents($dir . '/psalm.xml', '');
+        file_put_contents($package . '/psalm', '');
+        file_put_contents($package . '/psalm-mcp', $line . "\n");
+    }
+
+    private function dumpAutoload(): void
+    {
+        (new Process(['composer', 'dump-autoload', '--no-plugins'], self::$tmpDir, null, null, 120))->mustRun();
     }
 
     /**

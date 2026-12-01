@@ -4,13 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Mcp;
 
-use Amp\Cancellation;
-use Amp\CancelledException;
-use Amp\Process\Process;
-use Amp\Process\ProcessException;
-use Amp\Sync\LocalMutex;
-use Amp\Sync\Mutex;
-use Closure;
 use InvalidArgumentException;
 use LanguageServerProtocol\Position;
 use LanguageServerProtocol\Range;
@@ -40,16 +33,12 @@ use Psalm\Report\ConsoleReport;
 use Psalm\Report\ReportOptions;
 use Throwable;
 
-use function Amp\ByteStream\buffer;
-use function Amp\async;
 use function array_keys;
 use function array_slice;
 use function clearstatcache;
 use function count;
 use function explode;
-use function filemtime;
-use function filesize;
-use function hash_file;
+use function get_included_files;
 use function implode;
 use function is_dir;
 use function is_file;
@@ -68,7 +57,6 @@ use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_count;
-use function time;
 use function trim;
 use function usort;
 
@@ -90,12 +78,12 @@ final class Session
 
     private bool $ready = false;
 
+    private readonly FileStates $file_states;
+
     /**
-     * The modification time, size and hash of each project file, and when they were read
-     *
-     * @var array<string, array{int, int, string, int}>
+     * The files this process can't load again: the config, the project's autoloader, plugins, dependencies and stubs
      */
-    private array $file_states = [];
+    private readonly FileStates $setup_states;
 
     /**
      * The project files under their path keys, see getPathKey()
@@ -117,37 +105,40 @@ final class Session
     private array $analyzed_in = [];
 
     /**
-     * Held while a tool uses the codebase, which analyses files in fibers when it has several threads
-     */
-    private readonly Mutex $codebase_mutex;
-
-    /**
-     * Held while `psalm` checks the whole project, so that two runs don't share its cache and memory
-     */
-    private readonly Mutex $project_mutex;
-
-    /**
      * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
-     * @param list<string> $psalm_command the `psalm` run that checks the whole project
+     * @param list<string> $setup_files the files that this session was made from, whether they exist or not
+     * @param int $started_at when this process began to read them
      */
     public function __construct(
         private readonly ProjectAnalyzer $project_analyzer,
         private readonly array $issue_baseline,
-        private readonly array $psalm_command,
+        array $setup_files,
         private readonly string $base_dir,
+        private readonly int $started_at,
     ) {
         $this->codebase = $project_analyzer->getCodebase();
         $this->config = $this->codebase->config;
-        $this->codebase_mutex = new LocalMutex();
-        $this->project_mutex = new LocalMutex();
+        $this->file_states = new FileStates();
+        $this->setup_states = new FileStates();
+
+        foreach ($setup_files as $file_path) {
+            $this->setup_states->record($file_path);
+        }
     }
 
     /**
      * @param array<string,string|false|list<string|false>> $options
-     * @param list<string> $psalm_command
+     * @param list<string> $setup_files
      */
-    public static function create(Config $config, string $base_dir, array $options, array $psalm_command): self
-    {
+    public static function create(
+        Config $config,
+        string $base_dir,
+        array $options,
+        array $setup_files,
+        int $started_at,
+    ): self {
+        CliUtils::initCachePhpVersion($options, $config);
+
         // in memory, so that this server and a `psalm` run in the same project don't share a cache
         $lock_file = Composer::getLockFile($base_dir);
         $providers = new Providers(
@@ -196,88 +187,67 @@ final class Session
 
             if ($baseline_file !== null) {
                 $issue_baseline = ProjectBootstrap::readBaselineFile($baseline_file);
+                $setup_files[] = $baseline_file;
             }
         }
 
-        return new self($project_analyzer, $issue_baseline, $psalm_command, $base_dir);
+        return new self($project_analyzer, $issue_baseline, $setup_files, $base_dir, $started_at);
     }
 
     /**
-     * The issues Psalm reports in the given files, or in the whole project when no path is given
+     * Whether a file that this process can't load again changed, so that a new process has to take its place
+     */
+    public function isOutdated(): bool
+    {
+        clearstatcache();
+
+        foreach ($this->setup_states->getFiles() as $file_path) {
+            if ($this->setup_states->record($file_path)) {
+                return true;
+            }
+        }
+
+        return $this->recordSetupFiles();
+    }
+
+    /**
+     * Records the files loaded and scanned since the last call, except the project files, which sync() reloads. Tells
+     * whether one of them may have changed after it was loaded.
+     */
+    private function recordSetupFiles(): bool
+    {
+        if (!$this->ready) {
+            return false;
+        }
+
+        $changed = false;
+
+        foreach ([
+            ...$this->config->plugin_paths,
+            ...array_keys($this->codebase->scanner->getScannedFiles()),
+            ...get_included_files(),
+        ] as $file_path) {
+            // the files in the phar change only with it, and it is one of the setup files
+            if ($this->setup_states->has($file_path)
+                || $this->file_states->has($file_path)
+                || str_starts_with($file_path, 'phar://')
+            ) {
+                continue;
+            }
+
+            $this->setup_states->record($file_path);
+            $changed = $this->setup_states->isWrittenSince($file_path, $this->started_at) || $changed;
+        }
+
+        return $changed;
+    }
+
+    /**
+     * The issues Psalm reports in the given files
      *
      * @param list<string> $paths
      */
-    public function check(array $paths, bool $show_info, Cancellation $cancellation): string
-    {
-        if ($paths === []) {
-            return self::exclusive(
-                $this->project_mutex,
-                $cancellation,
-                fn(): string => $this->checkProject($show_info, $cancellation),
-            );
-        }
-
-        return self::exclusive(
-            $this->codebase_mutex,
-            $cancellation,
-            fn(): string => $this->checkFiles($paths, $show_info),
-        );
-    }
-
-    /**
-     * What Psalm knows about the code at a position: the type of each expression there, and the declaration
-     * and location of the class, function, method, property or constant it refers to
-     */
-    public function inspect(string $file, int $line, ?int $column, ?string $text, Cancellation $cancellation): string
-    {
-        return self::exclusive(
-            $this->codebase_mutex,
-            $cancellation,
-            fn(): string => $this->inspectPosition($file, $line, $column, $text),
-        );
-    }
-
-    /**
-     * Where a class, function, method, property or class constant is used in the project
-     */
-    public function references(
-        ?string $symbol,
-        ?string $file,
-        ?int $line,
-        ?int $column,
-        ?string $text,
-        Cancellation $cancellation,
-    ): string {
-        return self::exclusive(
-            $this->codebase_mutex,
-            $cancellation,
-            fn(): string => $this->findReferences($symbol, $file, $line, $column, $text),
-        );
-    }
-
-    /**
-     * @template T
-     * @param Closure(): T $work
-     * @return T
-     */
-    private static function exclusive(Mutex $mutex, Cancellation $cancellation, Closure $work): mixed
-    {
-        $lock = $mutex->acquire();
-
-        try {
-            // the client may have cancelled the request while it waited
-            $cancellation->throwIfRequested();
-
-            return $work();
-        } finally {
-            $lock->release();
-        }
-    }
-
-    /**
-     * @param list<string> $paths
-     */
-    private function checkFiles(array $paths, bool $show_info): string
+    public function check(array $paths, bool $show_info): string
     {
         $this->sync();
 
@@ -335,7 +305,11 @@ final class Session
             . ' is checked (call this tool without paths).';
     }
 
-    private function inspectPosition(string $file, int $line, ?int $column, ?string $text): string
+    /**
+     * What Psalm knows about the code at a position: the type of each expression there, and the declaration
+     * and location of the class, function, method, property or constant it refers to
+     */
+    public function inspect(string $file, int $line, ?int $column, ?string $text): string
     {
         $file_path = $this->resolveFile($file);
         $this->analyzeForQuery($file_path);
@@ -392,7 +366,10 @@ final class Session
         return implode("\n\n", $output);
     }
 
-    private function findReferences(
+    /**
+     * Where a class, function, method, property or class constant is used in the project
+     */
+    public function references(
         ?string $symbol,
         ?string $file,
         ?int $line,
@@ -679,48 +656,6 @@ final class Session
     }
 
     /**
-     * Runs `psalm` on the whole project, so that the result is the one CI gets: with unused code, taint paths
-     * between files and the project's cache
-     */
-    private function checkProject(bool $show_info, Cancellation $cancellation): string
-    {
-        $command = $this->psalm_command;
-        $command[] = '--show-info=' . ($show_info ? 'true' : 'false');
-
-        try {
-            $process = Process::start($command, $this->base_dir);
-        } catch (ProcessException $e) {
-            throw new ToolError('Could not run ' . implode(' ', $command) . ': ' . $e->getMessage());
-        }
-
-        $process->getStdin()->close();
-
-        // both at once, so that a full pipe can't block the run
-        $stdout = async(static fn(): string => buffer($process->getStdout()));
-        $stderr = async(static fn(): string => buffer($process->getStderr()));
-
-        try {
-            $exit_code = $process->join($cancellation);
-        } catch (CancelledException $e) {
-            $process->kill();
-            $stdout->ignore();
-            $stderr->ignore();
-
-            throw $e;
-        }
-
-        $output = trim($stdout->await() . "\n" . $stderr->await());
-
-        if ($exit_code !== 0 && $exit_code !== 2) {
-            throw new ToolError('Psalm failed (exit code ' . $exit_code . '), this says nothing about the code:'
-                . "\n" . $output);
-        }
-
-        return ($output === '' ? 'No issues found.' : $output) . "\n\n" . 'Exit code ' . $exit_code
-            . ($exit_code === 0 ? ': no issues.' : ': issues found.');
-    }
-
-    /**
      * Analyses a file whose type and reference maps are older than the last change to the project
      */
     private function analyzeForQuery(string $file_path): void
@@ -739,7 +674,7 @@ final class Session
     private function analyzeProject(): void
     {
         $stale = [];
-        foreach (array_keys($this->file_states) as $file_path) {
+        foreach ($this->file_states->getFiles() as $file_path) {
             if (($this->analyzed_in[$file_path] ?? -1) !== $this->generation) {
                 $stale[$file_path] = $file_path;
             }
@@ -781,16 +716,17 @@ final class Session
         $current = $this->getProjectFiles();
 
         foreach ($current as $file_path) {
-            if ($this->recordState($file_path)) {
+            if ($this->file_states->record($file_path)) {
                 $changed[] = $file_path;
             }
         }
 
         $deleted = [];
-        foreach (array_keys($this->file_states) as $file_path) {
+        foreach ($this->file_states->getFiles() as $file_path) {
             if (!isset($current[$file_path])) {
                 $deleted[] = $file_path;
-                unset($this->file_states[$file_path], $this->analyzed_in[$file_path]);
+                $this->file_states->forget($file_path);
+                unset($this->analyzed_in[$file_path]);
             }
         }
 
@@ -820,7 +756,7 @@ final class Session
     {
         // before the scan reads them, so that a file changed during the scan is seen as changed
         foreach ($this->getProjectFiles() as $file_path) {
-            $this->recordState($file_path);
+            $this->file_states->record($file_path);
         }
 
         $this->project_analyzer->serverMode();
@@ -832,27 +768,6 @@ final class Session
         );
 
         $this->ready = true;
-    }
-
-    /**
-     * Records the state of a file, and tells whether its contents changed since it was last recorded
-     */
-    private function recordState(string $file_path): bool
-    {
-        $previous = $this->file_states[$file_path] ?? null;
-        $now = time();
-        $mtime = (int) @filemtime($file_path);
-        $size = (int) @filesize($file_path);
-
-        // PHP reports modification times in seconds, so a file written again in the second it was read keeps its time
-        if ($previous !== null && $previous[0] === $mtime && $previous[1] === $size && $mtime < $previous[3] - 1) {
-            return false;
-        }
-
-        $hash = (string) @hash_file('xxh128', $file_path);
-        $this->file_states[$file_path] = [$mtime, $size, $hash, $now];
-
-        return $previous === null || $previous[2] !== $hash;
     }
 
     /**

@@ -11,9 +11,6 @@ use Amp\DeferredCancellation;
 use Amp\Future;
 use JsonException;
 use Psalm\Internal\Cli\IssueDocs;
-use Psalm\Internal\CliUtils;
-use Revolt\EventLoop;
-use Revolt\EventLoop\Driver\StreamSelectDriver;
 use Throwable;
 use stdClass;
 
@@ -29,12 +26,10 @@ use function array_values;
 use function explode;
 use function in_array;
 use function is_array;
-use function is_bool;
 use function is_int;
 use function is_string;
 use function json_decode;
 use function json_encode;
-use function preg_match;
 use function str_replace;
 use function trim;
 
@@ -73,8 +68,7 @@ final class McpServer
     private array $requests = [];
 
     public function __construct(
-        private readonly ?Session $session,
-        private readonly ?string $unavailable_reason,
+        private readonly Tools $tools,
     ) {
     }
 
@@ -83,11 +77,6 @@ final class McpServer
      */
     public function run(): void
     {
-        // the analysis forks its workers while this loop runs, which a driver with a native handle can't do (see Pool)
-        if (EventLoop::getDriver()->getHandle() !== null) {
-            EventLoop::setDriver(new StreamSelectDriver());
-        }
-
         $input = getStdin();
         $output = getStdout();
 
@@ -134,6 +123,9 @@ final class McpServer
         foreach ($this->requests as $request) {
             $request->cancel();
         }
+
+        // the calls that wait for an answer get none
+        $this->tools->close();
 
         Future\awaitAll($handlers);
     }
@@ -316,40 +308,16 @@ final class McpServer
     }
 
     /**
+     * @param 'psalm_check'|'psalm_inspect'|'psalm_references'|'psalm_explain' $name
      * @param array<array-key, mixed> $arguments
      */
     private function runTool(string $name, array $arguments, Cancellation $cancellation): string
     {
         if ($name === 'psalm_explain') {
-            return self::explain(self::getString($arguments, 'issue') ?? throw new ToolError('`issue` is required.'));
+            return self::explain(Arguments::getString($arguments, 'issue') ?? throw new ToolError('`issue` is required.'));
         }
 
-        if ($this->session === null) {
-            throw new ToolError($this->unavailable_reason ?? 'Psalm is not available.');
-        }
-
-        return match ($name) {
-            'psalm_check' => $this->session->check(
-                self::getPaths($arguments),
-                self::getBool($arguments, 'show_info') ?? false,
-                $cancellation,
-            ),
-            'psalm_inspect' => $this->session->inspect(
-                self::getString($arguments, 'file') ?? throw new ToolError('`file` is required.'),
-                self::getInt($arguments, 'line') ?? throw new ToolError('`line` is required.'),
-                self::getInt($arguments, 'column'),
-                self::getString($arguments, 'text'),
-                $cancellation,
-            ),
-            default => $this->session->references(
-                self::getString($arguments, 'symbol'),
-                self::getString($arguments, 'file'),
-                self::getInt($arguments, 'line'),
-                self::getInt($arguments, 'column'),
-                self::getString($arguments, 'text'),
-                $cancellation,
-            ),
-        };
+        return $this->tools->call($name, $arguments, $cancellation);
     }
 
     /**
@@ -469,100 +437,6 @@ final class McpServer
                 'annotations' => $read_only,
             ],
         ];
-    }
-
-    /**
-     * @param array<array-key, mixed> $arguments
-     * @return list<string>
-     * @psalm-pure
-     */
-    private static function getPaths(array $arguments): array
-    {
-        /** @var mixed $paths */
-        $paths = $arguments['paths'] ?? [];
-
-        if (is_string($paths)) {
-            $paths = [$paths];
-        }
-
-        if (!is_array($paths)) {
-            throw new ToolError('`paths` must be a list of strings.');
-        }
-
-        return array_values(array_map(
-            static fn(mixed $path): string => is_string($path) && $path !== ''
-                ? CliUtils::chosenByOperator($path)
-                : throw new ToolError('`paths` must be a list of strings.'),
-            $paths,
-        ));
-    }
-
-    /**
-     * The agent that started this server asks for the files and symbols of the project for its user, like the
-     * arguments of `psalm` do, so its arguments are the operator's
-     *
-     * @param array<array-key, mixed> $arguments
-     * @psalm-pure
-     */
-    private static function getString(array $arguments, string $name): ?string
-    {
-        /** @var mixed $value */
-        $value = $arguments[$name] ?? null;
-
-        if ($value === null) {
-            return null;
-        }
-
-        if (!is_string($value)) {
-            throw new ToolError('`' . $name . '` must be a string.');
-        }
-
-        return CliUtils::chosenByOperator($value);
-    }
-
-    /**
-     * @param array<array-key, mixed> $arguments
-     * @psalm-pure
-     */
-    private static function getInt(array $arguments, string $name): ?int
-    {
-        /** @var mixed $value */
-        $value = $arguments[$name] ?? null;
-
-        if ($value === null) {
-            return null;
-        }
-
-        // some clients send numbers as strings
-        if (is_string($value) && preg_match('/^\d+$/', $value)) {
-            return (int) $value;
-        }
-
-        if (!is_int($value)) {
-            throw new ToolError('`' . $name . '` must be an integer.');
-        }
-
-        return $value;
-    }
-
-    /**
-     * @param array<array-key, mixed> $arguments
-     * @psalm-pure
-     */
-    private static function getBool(array $arguments, string $name): ?bool
-    {
-        /** @var mixed $value */
-        $value = $arguments[$name] ?? null;
-
-        if ($value === null) {
-            return null;
-        }
-
-        if (!is_bool($value)) {
-            throw new ToolError('`' . $name . '` must be a boolean.');
-        }
-
-        return $value;
     }
 
     /**
