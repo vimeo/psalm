@@ -9519,6 +9519,205 @@ final class TaintTest extends TestCase
                     $clean = new Model("safe");
                     echo $clean->getTitle();',
             ],
+            'propertyBagElementsSetAndGotByNameKeepTheOtherPropertiesApart' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->properties -> return */
+                        abstract public function toArray(): array;
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model, string $name): void {
+                        $model->set("title", (string) $_GET["x"]);
+                        $model->set("ti" . $name, (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->body;
+                        echo (string) $model->get("body");
+                        echo (string) $model->toArray()["body"];
+                    }',
+            ],
+            'propertyBagNeverHoldsTheDeclaredProperties' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow ($value) -> $this->properties[*] */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {
+                        public string $table = "";
+                    }
+
+                    function save(Bag $bag, Model $model, string $name): void {
+                        $model->set($name, (string) $_GET["x"]);
+                        $model->set("table", (string) $_GET["x"]);
+                        $model->add((string) $_GET["x"]);
+                        $bag->set($name, (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->table;
+                    }',
+            ],
+            'propertyBagElementsDoNotReadTheDeclaredProperties' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+
+                        /** @psalm-flow $this->properties -> return */
+                        abstract public function toArray(): array;
+
+                        /** @psalm-flow $this->properties[*] -> return */
+                        abstract public function last(): mixed;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {
+                        public string $table = "";
+                    }
+
+                    function save(Model $model): void {
+                        $model->table = (string) $_GET["x"];
+                    }
+
+                    function show(Model $model, string $name): void {
+                        echo (string) $model->get($name);
+                        echo (string) $model->get("table");
+                        echo (string) $model->last();
+                        echo (string) $model->toArray()["table"];
+                    }',
+            ],
+            'propertyBagElementsSetInAForeachCopyKeepTheirKeysApart' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title" => (string) $_GET["x"], "body" => "safe"] as $name => $value) {
+                            $model->set($name, $value);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->body;
+                        echo (string) $model->get("body");
+                    }',
+            ],
+            'propertyBagArraySetByTheConstructorKeepsItsKeysApart' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($values) -> $this->properties */
+                        public function __construct(array $values) {}
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        public function __get(string $name): mixed {}
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class Model extends Bag {}
+
+                    new Model(["title" => (string) $_GET["x"]]);
+
+                    function show(Model $model): void {
+                        echo $model->body;
+                    }',
+            ],
+            'propertyBagElementsOfAnObjectTrackedPerInstanceKeepApart' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @psalm-taint-specialize
+                     */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties -> return */
+                        abstract public function toArray(): array;
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     * @psalm-taint-specialize
+                     */
+                    abstract class Model extends Bag {
+                        public string $table = "";
+                    }
+
+                    function save(Model $model, Model $other, string $name): void {
+                        $other->set("title", (string) $_GET["x"]);
+                        echo $model->title;
+                        $model->set("title", (string) $_GET["x"]);
+                        echo $model->body;
+                        echo (string) $model->toArray()["body"];
+                        $model->set($name, (string) $_GET["x"]);
+                        echo $model->table;
+                    }',
+            ],
             'propertyBagElementsUnderNestedIntKeysKeepTheirKeysApart' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
@@ -16748,6 +16947,674 @@ final class TaintTest extends TestCase
 
                     $model = new Model((string) $_GET["x"]);
                     echo $model->getTitle();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetByNameIsTheProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementGotByNameIsTheProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->title = (string) $_GET["x"];
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetByAnUnknownNameIsAnyProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model, string $name): void {
+                        $model->set($name, (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->body;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetByTheStartOfANameIsThePropertiesStartingWithIt' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model, string $name): void {
+                        $model->set("ti" . $name, (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementGotByAnUnknownNameIsAnyProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->title = (string) $_GET["x"];
+                    }
+
+                    function show(Model $model, string $name): void {
+                        echo (string) $model->get($name);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetThroughTheParentClassIsThePropertyOfTheSubclasses' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Bag $bag): void {
+                        $bag->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementGotThroughTheParentClassIsThePropertyOfTheSubclasses' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->title = (string) $_GET["x"];
+                    }
+
+                    function show(Bag $bag): void {
+                        echo (string) $bag->get("title");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagArraySetByTheConstructorIsTheProperties' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($values) -> $this->properties */
+                        public function __construct(array $values) {}
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        public function __get(string $name): mixed {}
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    final class Model extends Bag {}
+
+                    new Model(["title" => (string) $_GET["x"]]);
+
+                    function show(Model $model): void {
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagArrayReturnedHoldsTheProperties' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties -> return */
+                        abstract public function toArray(): array;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->title = (string) $_GET["x"];
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->toArray()["title"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagAnyElementSetIsAnyProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[*] */
+                        abstract public function add(mixed $value): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->add((string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagAnyElementGotIsAnyProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[*] -> return */
+                        abstract public function last(): mixed;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->title = (string) $_GET["x"];
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->last();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetUnderTheNameOfADeclaredPropertyIsTheElement' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->set("table", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("table");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetInAForeachCopyIsThePropertyOfItsKey' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    /**
+                     * @property string $title
+                     * @property string $body
+                     */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        foreach (["title" => (string) $_GET["x"], "body" => "safe"] as $name => $value) {
+                            $model->set($name, $value);
+                        }
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementSetThroughAnInterfaceWithFlowsByName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    interface Entity {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, mixed $value): void;
+                    }
+
+                    function save(Entity $entity): void {
+                        $entity->set("table", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->get("table");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementGotThroughAnInterfaceWithFlowsByName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    interface Entity {
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed;
+                    }
+
+                    function save(Model $model): void {
+                        $model->set("table", (string) $_GET["x"]);
+                    }
+
+                    function show(Entity $entity): void {
+                        echo (string) $entity->get("table");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagArrayHoldsWhatIsSetThroughAnInterfaceWithFlowsByName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties -> return */
+                        abstract public function toArray(): array;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    interface Entity {
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, mixed $value): void;
+                    }
+
+                    function save(Entity $entity): void {
+                        $entity->set("other", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo (string) $model->toArray()["other"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagArraySetIsGotThroughAnInterfaceWithFlowsByName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($values) -> $this->properties */
+                        abstract public function setProperties(array $values): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    interface Entity {
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed;
+                    }
+
+                    function save(Model $model): void {
+                        $model->setProperties(["other" => (string) $_GET["x"]]);
+                    }
+
+                    function show(Entity $entity): void {
+                        echo (string) $entity->get("other");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementsSetInAForeachCopyAreGotThroughAnInterfaceWithFlowsByName' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    abstract class Bag implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model extends Bag {}
+
+                    interface Entity {
+                        /** @psalm-flow $this->$name -> return */
+                        public function get(string $name): mixed;
+                    }
+
+                    function save(Model $model): void {
+                        foreach (["other" => (string) $_GET["x"]] as $name => $value) {
+                            $model->set($name, $value);
+                        }
+                    }
+
+                    function show(Entity $entity): void {
+                        echo (string) $entity->get("other");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagOfAnInterface' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    interface Entity {
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        public function set(string $name, mixed $value): void;
+                    }
+
+                    /** @property string $title */
+                    abstract class Model implements Entity {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        abstract public function __get(string $name): mixed;
+                    }
+
+                    function save(Entity $entity): void {
+                        $entity->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Model $model): void {
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementOfAnObjectTrackedPerInstanceSetByName' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @psalm-taint-specialize
+                     */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function __get(string $name): mixed;
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function set(string $name, mixed $value): void;
+                    }
+
+                    /**
+                     * @property string $title
+                     * @psalm-taint-specialize
+                     */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->set("title", (string) $_GET["x"]);
+                        echo $model->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagElementOfAnObjectTrackedPerInstanceGotByName' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @psalm-taint-specialize
+                     */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        abstract public function get(string $name): mixed;
+                    }
+
+                    /**
+                     * @property string $title
+                     * @psalm-taint-specialize
+                     */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model, string $name): void {
+                        $model->title = (string) $_GET["x"];
+                        echo (string) $model->get($name);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagArrayOfAnObjectTrackedPerInstance' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @psalm-taint-specialize
+                     */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        abstract public function __set(string $name, mixed $value): void;
+
+                        /** @psalm-flow $this->properties -> return */
+                        abstract public function toArray(): array;
+                    }
+
+                    /**
+                     * @property string $title
+                     * @psalm-taint-specialize
+                     */
+                    abstract class Model extends Bag {}
+
+                    function save(Model $model): void {
+                        $model->title = (string) $_GET["x"];
+                        echo (string) $model->toArray()["title"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'elementOfANamedPropertySetUnderOneOfSeveralKeys' => [
+                'code' => '<?php
+                    abstract class Bag {
+                        /** @var array<string, string> */
+                        protected array $vars = [];
+
+                        /** @psalm-flow ($value) -> $this->vars[$name] */
+                        abstract public function set(string $name, string $value): void;
+
+                        /** @psalm-flow $this->vars[$name] -> return */
+                        abstract public function get(string $name): string;
+                    }
+
+                    function save(Bag $bag, bool $first): void {
+                        $bag->set($first ? "a" : "b", (string) $_GET["x"]);
+                    }
+
+                    function show(Bag $bag): void {
+                        echo $bag->get("a");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'elementOfANamedPropertyGotUnderOneOfSeveralKeys' => [
+                'code' => '<?php
+                    abstract class Bag {
+                        /** @var array<string, string> */
+                        protected array $vars = [];
+
+                        /** @psalm-flow ($value) -> $this->vars[$name] */
+                        abstract public function set(string $name, string $value): void;
+
+                        /** @psalm-flow $this->vars[$name] -> return */
+                        abstract public function get(string $name): string;
+                    }
+
+                    function save(Bag $bag): void {
+                        $bag->set("a", (string) $_GET["x"]);
+                    }
+
+                    function show(Bag $bag, bool $first): void {
+                        echo $bag->get($first ? "a" : "b");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertySetByOneOfSeveralNamesOnAnObjectTrackedPerInstance' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Model {
+                        public string $a = "";
+                        public string $b = "";
+
+                        /** @psalm-flow ($value) -> $this->$name */
+                        public function set(string $name, string $value): void {}
+                    }
+
+                    function save(Model $model, bool $first): void {
+                        $model->set($first ? "a" : "b", (string) $_GET["x"]);
+                        echo $model->a;
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'propertySetByNameThroughAParentClassIsThePropertyOfADistantSubclass' => [
