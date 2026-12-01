@@ -12,13 +12,12 @@ use function explode;
 use function fclose;
 use function feof;
 use function file_exists;
-use function fileowner;
-use function fileperms;
 use function fread;
 use function function_exists;
 use function fwrite;
 use function hash;
 use function is_dir;
+use function lstat;
 use function mkdir;
 use function posix_geteuid;
 use function realpath;
@@ -66,8 +65,10 @@ final class SharedSession
             @mkdir($dir, 0700);
         }
 
-        // someone else may have created it first
-        if (!is_dir($dir) || fileowner($dir) !== posix_geteuid() || ((int) fileperms($dir) & 0077) !== 0) {
+        // someone else may have created it first, also as a symlink
+        $stat = @lstat($dir);
+
+        if ($stat === false || $stat['uid'] !== posix_geteuid() || ($stat['mode'] & 0170777) !== 0040700) {
             return null;
         }
 
@@ -105,7 +106,6 @@ final class SharedSession
         stream_set_blocking($server, false);
 
         $watcher = EventLoop::onReadable($server, static function (string $_, mixed $server) use ($worker): void {
-            /** @var resource $server */
             $client = @stream_socket_accept($server, 0);
 
             if ($client !== false) {
@@ -131,7 +131,6 @@ final class SharedSession
         $buffer = '';
 
         EventLoop::onReadable($client, static function (string $id, mixed $client) use ($worker, &$buffer): void {
-            /** @var resource $client */
             $chunk = (string) fread($client, 65_536);
 
             if ($chunk === '' && feof($client)) {

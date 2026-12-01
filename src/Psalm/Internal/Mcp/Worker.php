@@ -87,7 +87,7 @@ final class Worker
             /** @var mixed $report_path */
             $report_path = is_array($call) ? $call['report_path'] ?? null : null;
 
-            if (!is_string($report_path)) {
+            if (!is_string($report_path) || !CheckReport::isReportPath($report_path)) {
                 throw new ToolError('Invalid tool call.');
             }
 
