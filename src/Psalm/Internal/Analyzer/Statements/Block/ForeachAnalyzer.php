@@ -1519,6 +1519,22 @@ final class ForeachAnalyzer
                 $has_valid_iterator = true;
                 $value_type = Type::combineUnionTypes($value_type, Type::getNever());
                 $key_type = Type::combineUnionTypes($key_type, Type::getNever());
+
+                // but for what its type doesn't tell
+                if ($iterator_atomic_type->isFromTypeVariable()) {
+                    $value_type = $value_type->setFromTypeVariable(true);
+                    $key_type = $key_type->setFromTypeVariable(true);
+
+                    ArrayFetchAnalyzer::taintArrayFetch(
+                        $statements_analyzer,
+                        $expr,
+                        null,
+                        $value_type,
+                        $key_type,
+                        foreach_marker: $foreach_marker,
+                    );
+                }
+
                 continue;
             }
 

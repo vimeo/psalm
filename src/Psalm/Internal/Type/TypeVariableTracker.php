@@ -109,7 +109,7 @@ final class TypeVariableTracker
                 $bound->pos = $pos;
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->lower_bounds[] = $bound;
+                $this->bounds[$name]->addLowerBound($bound);
             }
         }
 

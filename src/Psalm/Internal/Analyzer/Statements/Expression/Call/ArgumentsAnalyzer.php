@@ -3720,7 +3720,7 @@ final class ArgumentsAnalyzer
 
         $format_type = $statements_analyzer->node_data->getType($format_arg->value);
 
-        if (!$format_type || !$format_type->allStringLiterals()) {
+        if (!$format_type || !$format_type->allStringLiterals() || $format_type->isFromTypeVariable()) {
             return [];
         }
 
