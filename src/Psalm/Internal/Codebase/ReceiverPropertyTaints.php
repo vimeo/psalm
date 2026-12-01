@@ -1191,6 +1191,64 @@ final class ReceiverPropertyTaints
     }
 
     /**
+     * Sets the properties the names can be, of the objects of the class, to what reaches $write_node. In the body of a
+     * foreach loop, `$object->$name = $value` sets each of them to the element under its name of the array iterated
+     * over, if those arguments are the variables of the loop (see getElementCopySource()).
+     *
+     * @param list<array{bool, string}> $names
+     */
+    public static function addWriteUnderNames(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        ClassLikeStorage $class_storage,
+        Arg $name_arg,
+        ?Arg $value_arg,
+        array $names,
+        DataFlowNode $write_node,
+        Context $context,
+        CodeLocation $location,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $copied_array_nodes = $value_arg === null ? null : self::getElementCopySource(
+            $statements_analyzer,
+            $context,
+            [[$name_arg], [$value_arg]],
+            ['name' => 0, 'params' => [1], 'path_type' => 'arg'],
+        );
+
+        if ($copied_array_nodes === null) {
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+
+            return;
+        }
+
+        $array_node = DataFlowNode::getForAssignment('$object->properties', $location);
+        $graph->addNode($array_node);
+
+        foreach ($copied_array_nodes as $copied_array_node) {
+            $graph->addPath($copied_array_node, $array_node, '=');
+        }
+
+        self::addKeyedWrite($codebase, $graph, $class_storage, $array_node);
+    }
+
+    /**
+     * Makes $fetch_node get the properties the names can be, of the objects of the class
+     *
+     * @param list<array{bool, string}> $names
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function addReadUnderNames(
+        Codebase $codebase,
+        TaintFlowGraph $graph,
+        ClassLikeStorage $class_storage,
+        array $names,
+        DataFlowNode $fetch_node,
+    ): void {
+        self::addRead($codebase, $graph, $class_storage, $names, $fetch_node);
+    }
+
+    /**
      * The path into ($kind `assignment`) or out of ($kind `fetch`) the nodes of getOtherPropertiesNodes() under the
      * names: the key of a name known exactly or by its start, any key else
      *
