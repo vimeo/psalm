@@ -3463,6 +3463,49 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'arrayObjectUksortOfTaintedValuesPassesSafeKeys' => [
+                'code' => '<?php
+                    $values = new ArrayObject(["key" => (string) $_GET["a"]]);
+                    $values->uksort(static function (string $a, string $b): int {
+                        echo $a . $b;
+                        return 0;
+                    });',
+            ],
+            'arrayObjectUasortOfSafeValues' => [
+                'code' => '<?php
+                    $values = new ArrayObject(["safe"]);
+                    $values->uasort(static function (string $a, string $b): int {
+                        echo $a . $b;
+                        return 0;
+                    });',
+            ],
+            'flowOfAStoreHoldingSafeValuesIntoTheArgumentsOfACallable' => [
+                'code' => '<?php
+                    final class Bus {
+                        /** @psalm-flow ($message) -> Bus::$queue[*] */
+                        public static function send(string $message): void {}
+
+                        /** @psalm-flow Bus::$queue[*] -> $handler() */
+                        public static function consume(callable $handler): void {}
+                    }
+
+                    Bus::send("safe");
+                    Bus::consume(static function (string $message): void {
+                        echo $message;
+                    });',
+            ],
+            'fiberGivenSafeValues' => [
+                'code' => '<?php
+                    $fiber = new Fiber(static function (string $text): string {
+                        echo $text;
+                        echo (string) Fiber::suspend("ready");
+                        return "done";
+                    });
+                    echo (string) $fiber->start("safe");
+                    $fiber->resume("safe");
+                    echo (string) $fiber->getReturn();',
+                'php_version' => '8.1',
+            ],
             'unpackedVariableGivesEachParameterTheElementUnderItsKey' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -3513,6 +3556,35 @@ final class TaintTest extends TestCase
                     echo joined(...strings());
                     echo joined(...new ArrayIterator(["safe"]));
                     echo joinedIterable(["safe"]);',
+            ],
+            'callbacksAreGivenUrlsWithTheirStart' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @return list<string> */
+                    function urls(): array { return ["https://example.com/?" . (string) $_GET["a"]]; }
+
+                    $urls = urls();
+                    usort($urls, function (string $a, string $b): int {
+                        redirectTo($a);
+                        return strcmp($a, $b);
+                    });
+                    array_udiff(urls(), urls(), function (string $a, string $b): int {
+                        redirectTo($b);
+                        return strcmp($a, $b);
+                    });
+                    redirectTo((string) array_reduce(urls(), fn(?string $carry, string $url): string => $url));
+                    new CallbackFilterIterator(new ArrayIterator(urls()), function (string $url): bool {
+                        redirectTo($url);
+                        return true;
+                    });
+                    $object = new ArrayObject(urls());
+                    $object->uasort(function (string $a, string $b): int {
+                        redirectTo($a);
+                        return strcmp($a, $b);
+                    });
+                    redirectTo(array_map(fn(string $url): string => $url, urls())[0]);',
             ],
             'magicCallReturnsTheTaintsOfTheArgumentItReturnsOnly' => [
                 'code' => '<?php // --taint-analysis
@@ -3567,6 +3639,17 @@ final class TaintTest extends TestCase
                     strlen(first($tainted));
                     echo first("safe");',
             ],
+            'arrayMapOfAFirstClassCallableOfABuiltinEscapes' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    echo implode("", array_map(intval(...), strings()));
+                    shell_exec(implode("", array_map(escapeshellarg(...), strings())));
+                    $name = "escapeshellarg";
+                    shell_exec(implode("", array_map($name, strings())));',
+                'php_version' => '8.1',
+            ],
             'callableOfAFunctionWithAKeySinkGivenAnotherKey' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -3577,6 +3660,44 @@ final class TaintTest extends TestCase
                     function apply(callable $callback, array $options): void { $callback($options); }
 
                     apply("run", ["label" => (string) $_GET["a"]]);',
+            ],
+            'arrayMapKeepsIntKeysWithoutTheTaintsOfText' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array<int, string> */
+                    function rows(): array { return [(int) $_GET["a"] => "x"]; }
+
+                    foreach (array_map(fn(string $s): string => $s, rows()) as $key => $_) {
+                        echo $key;
+                    }
+
+                    $input = (string) $_GET["b"];
+                    foreach (array_map(fn(string $s): string => $s, ["a" => $input]) as $key => $_) {
+                        echo $key;
+                    }',
+            ],
+            'arrayMapOfUnpackedArraysKeepsIntKeysWithoutTheTaintsOfText' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<array<int, string>> */
+                    function arrays(): array { return [[(int) $_GET["a"] => "x"]]; }
+
+                    foreach (array_map(fn(string $s): string => $s, ...arrays()) as $key => $_) {
+                        echo $key;
+                    }',
+            ],
+            'arrayMapOfSeveralArraysDropsTheirKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<array<string, string>> */
+                    function arrays(): array { return [[(string) $_GET["a"] => "x"]]; }
+
+                    /** @return array<string, string> */
+                    function map(): array { return [(string) $_GET["a"] => "x"]; }
+
+                    foreach (array_map(fn(string ...$s): string => "y", map(), ["a"]) as $key => $_) {
+                        echo $key;
+                    }
+                    foreach (array_map(fn(string ...$s): string => "y", map(), ["a"], ...arrays()) as $key => $_) {
+                        echo $key;
+                    }',
             ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
@@ -3959,6 +4080,38 @@ final class TaintTest extends TestCase
                     }
 
                     echo render("<p>{value}</p>", (string) $_GET["bad"]);',
+            ],
+            'noTaintOfTheKeysPassedToTheArrayReduceCallback' => [
+                'code' => '<?php
+                    array_reduce([(string) $_GET["bad"] => "a"], function (string $carry, string $item): string {
+                        echo $item;
+                        return $carry;
+                    }, "");',
+            ],
+            'noTaintReturnedByAnArrayReduceCallbackIgnoringTheItems' => [
+                'code' => '<?php
+                    echo array_reduce([(string) $_GET["bad"]], fn(string $carry, string $item): string => "safe", "");',
+            ],
+            'noTaintOfTheKeysInTheValuesMappedByArrayMap' => [
+                'code' => '<?php
+                    echo implode("", array_map(fn(string $item): string => "a", [(string) $_GET["bad"] => "a"]));',
+            ],
+            'noTaintPassedToTheArrayWalkCallbackOfAnotherCall' => [
+                'code' => '<?php
+                    $bad = [(string) $_GET["bad"]];
+                    array_walk($bad, function (string $item): void {});
+                    $safe = ["a"];
+                    array_walk($safe, function (string $item): void {
+                        echo $item;
+                    });',
+            ],
+            'noTaintPassedToTheUksortCallbackByTheValues' => [
+                'code' => '<?php
+                    $items = ["a" => (string) $_GET["bad"]];
+                    uksort($items, function (string $a, string $b): int {
+                        echo $a;
+                        return 0;
+                    });',
             ],
             'anchoredPatternWithoutQuotesRemovesTheXpathTaint' => [
                 'code' => '<?php
@@ -11218,6 +11371,55 @@ final class TaintTest extends TestCase
                     shell_exec(...strings());',
                 'error_message' => 'TaintedShell',
             ],
+            'arrayMapOfAFirstClassCallableReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    echo array_map(same(...), strings())[0];',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableInAVariableReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $same = same(...);
+                    echo array_map($same, strings())[0];',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableIntoASink' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    /** @psalm-taint-sink shell $command */
+                    function run(string $command): string { return $command; }
+
+                    array_map(run(...), strings());',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'mbEregReplaceCallbackIsGivenThePartsOfAUrl' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @return list<string> */
+                    function urls(): array { return ["https://example.com/?" . (string) $_GET["a"]]; }
+
+                    mb_ereg_replace_callback("(.*)", function (array $match): string {
+                        redirectTo((string) $match[1]);
+                        return "";
+                    }, urls()[0]);',
+                'error_message' => 'TaintedRedirect',
+            ],
             'magicCallOfAPseudoMethodReturnsItsArgument' => [
                 'code' => '<?php // --taint-analysis
                     /** @method string pick(string $a) */
@@ -11720,6 +11922,44 @@ final class TaintTest extends TestCase
                     echo first(new Child());',
                 'error_message' => 'TaintedHtml',
             ],
+            'arrayMapOfAFirstClassCallableOfABuiltinReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    echo implode("", array_map(trim(...), strings()));',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfASinkBuiltin' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    array_map(system(...), strings());',
+                'error_message' => 'TaintedShell',
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfANameInAVariableReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $name = "same";
+                    echo implode("", array_map($name, strings()));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfABuiltinNameInAVariableReturnsTheTaints' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    $name = "trim";
+                    echo implode("", array_map($name, strings()));',
+                'error_message' => 'TaintedHtml',
+            ],
             'callableOfAFunctionWithAKeySink' => [
                 'code' => '<?php // --taint-analysis
                     /**
@@ -11743,6 +11983,69 @@ final class TaintTest extends TestCase
 
                     apply("run", [(string) $_GET["a"]]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'arrayMapKeepsTheSleepTaintOfIntKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return array<int, string> */
+                    function rows(): array { return [(int) $_GET["a"] => "x"]; }
+
+                    foreach (array_map(fn(string $s): string => $s, rows()) as $key => $_) {
+                        sleep($key);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'arrayMapKeepsTheTaintsOfStringKeys' => [
+                'code' => '<?php // --taint-analysis
+                    foreach (array_map(fn(string $s): string => "x", [(string) $_GET["a"] => "x"]) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfUnpackedArraysKeepsTheTaintsOfKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<array<string, string>> */
+                    function arrays(): array { return [[(string) $_GET["a"] => "x"]]; }
+
+                    foreach (array_map(fn(string $s): string => "y", ...arrays()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfAnArrayAndUnpackedArraysKeepsTheTaintsOfItsKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<array<string, string>> */
+                    function arrays(): array { return [[(string) $_GET["a"] => "x"]]; }
+
+                    /** @return array<string, string> */
+                    function map(): array { return [(string) $_GET["a"] => "x"]; }
+
+                    foreach (array_map(fn(string ...$s): string => "y", map(), ...arrays()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfAnUnpackedIterableKeepsTheTaintsOfKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return ArrayIterator<int, array<string, string>>|list<list<string>> */
+                    function either() { return new ArrayIterator([[(string) $_GET["a"] => "x"]]); }
+
+                    foreach (array_map(fn(string ...$s): string => "y", ...either()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfSeveralUnpackedArraysKeepsTheTaintsOfKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<list<string>> */
+                    function lists(): array { return []; }
+
+                    /** @return list<array<string, string>> */
+                    function maps(): array { return [[(string) $_GET["a"] => "x"]]; }
+
+                    foreach (array_map(fn(string ...$s): string => "y", ...lists(), ...maps()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
@@ -15801,11 +16104,106 @@ final class TaintTest extends TestCase
                     function call(string $text, callable $callback): void {}',
                 'error_message' => 'names $fn, which is not a parameter',
             ],
-            'flowIntoTheArgumentsOfACallableOfWhatACallableReturns' => [
+            'flowOfThisIntoTheArgumentsOfACallableOfAFunction' => [
                 'code' => '<?php
-                    /** @psalm-flow ($callback()) -> $callback() */
+                    /** @psalm-flow ($this) -> $callback() */
                     function call(callable $callback): void {}',
-                'error_message' => 'is neither',
+                'error_message' => 'names $this, which only a method that is not static has',
+            ],
+            'arrayObjectUasortPassesItsValuesToTheCallback' => [
+                'code' => '<?php
+                    $values = new ArrayObject([(string) $_GET["a"]]);
+                    $values->uasort(static function (string $a, string $b): int {
+                        echo $a . $b;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayIteratorUasortPassesItsValuesToTheCallback' => [
+                'code' => '<?php
+                    $values = new ArrayIterator([(string) $_GET["a"]]);
+                    $values->uasort(static function (string $a, string $b): int {
+                        echo $a . $b;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayObjectUksortPassesItsKeysToTheCallback' => [
+                'code' => '<?php
+                    $values = new ArrayObject([(string) $_GET["a"] => "safe"]);
+                    $values->uksort(static function (string $a, string $b): int {
+                        echo $a . $b;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'flowOfThisIntoTheArgumentsOfACallable' => [
+                'code' => '<?php
+                    final class Events {
+                        public function __construct(public string $payload) {}
+
+                        /** @psalm-flow ($this) -> $callback() */
+                        public function dispatch(callable $callback): void {}
+                    }
+
+                    (new Events((string) $_GET["a"]))->dispatch(static function (Events $events): void {
+                        echo $events->payload;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'flowOfAStoreIntoTheArgumentsOfACallable' => [
+                'code' => '<?php
+                    final class Bus {
+                        /** @psalm-flow ($message) -> Bus::$queue[*] */
+                        public static function send(string $message): void {}
+
+                        /** @psalm-flow Bus::$queue[*] -> $handler() */
+                        public static function consume(callable $handler): void {}
+                    }
+
+                    Bus::send((string) $_GET["a"]);
+                    Bus::consume(static function (string $message): void {
+                        echo $message;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'fiberStartPassesItsArgumentsToTheCallback' => [
+                'code' => '<?php
+                    $fiber = new Fiber(static function (string $text): void {
+                        echo $text;
+                    });
+                    $fiber->start((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'fiberResumeSendsItsValueToSuspend' => [
+                'code' => '<?php
+                    $fiber = new Fiber(static function (): void {
+                        echo (string) Fiber::suspend("ready");
+                    });
+                    $fiber->start();
+                    $fiber->resume((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'fiberSuspendHandsItsValueToStart' => [
+                'code' => '<?php
+                    $fiber = new Fiber(static function (): void {
+                        Fiber::suspend((string) $_GET["a"]);
+                    });
+                    echo (string) $fiber->start();',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'fiberGetReturnGivesWhatTheCallbackReturns' => [
+                'code' => '<?php
+                    $fiber = new Fiber(static function (): string {
+                        return (string) $_GET["a"];
+                    });
+                    $fiber->start();
+                    echo (string) $fiber->getReturn();',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
             ],
             'proxyFlowIntoNeitherTheReturnNorNothing' => [
                 'code' => '<?php
@@ -25833,6 +26231,242 @@ final class TaintTest extends TestCase
                     );
 
                     echo $b;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughTheItemsOfArrayReduce' => [
+                'code' => '<?php
+                    echo array_reduce([(string) $_GET["bad"]], fn(string $carry, string $item): string => $carry . $item, "");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByACallableToItsNextCallThroughAFlowAnnotation' => [
+                'code' => '<?php
+                    interface Retry {
+                        /**
+                         * @param callable(string): string $attempt
+                         * @psalm-taint-specialize
+                         * @psalm-flow ($attempt()) -> $attempt()
+                         */
+                        public function run(callable $attempt): void;
+                    }
+
+                    function retry(Retry $retry): void {
+                        $retry->run(function (string $previous): string {
+                            echo $previous;
+                            return (string) ($_GET["x"] ?? "");
+                        });
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheArrayReduceCallback' => [
+                'code' => '<?php
+                    array_reduce([(string) $_GET["bad"]], function (string $carry, string $item): string {
+                        echo $item;
+                        return $carry;
+                    }, "");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheArrayReduceCallbackAsTheInitialCarry' => [
+                'code' => '<?php
+                    array_reduce([], function (string $carry, string $item): string {
+                        echo $carry;
+                        return $carry;
+                    }, (string) $_GET["bad"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByTheArrayReduceCallbackToItsNextCall' => [
+                'code' => '<?php
+                    array_reduce(["a", "b"], function (string $carry, string $item): string {
+                        echo $carry;
+                        return (string) $_GET["bad"];
+                    }, "");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheArrayWalkCallback' => [
+                'code' => '<?php
+                    $items = [(string) $_GET["bad"]];
+                    array_walk($items, function (string $item): void {
+                        echo $item;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAKeyPassedToTheArrayWalkCallback' => [
+                'code' => '<?php
+                    $items = [(string) $_GET["bad"] => "a"];
+                    array_walk($items, function (string $item, string $key): void {
+                        echo $key;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfTheArgumentPassedToTheArrayWalkCallback' => [
+                'code' => '<?php
+                    $items = ["a"];
+                    array_walk($items, function (string $item, int $key, string $arg): void {
+                        echo $arg;
+                    }, (string) $_GET["bad"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheArrayWalkCallbackNamedByAString' => [
+                'code' => '<?php
+                    function show(string $item): void {
+                        echo $item;
+                    }
+
+                    $items = [(string) $_GET["bad"]];
+                    array_walk($items, "show");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheArrayWalkRecursiveCallback' => [
+                'code' => '<?php
+                    $items = [[(string) $_GET["bad"]]];
+                    array_walk_recursive($items, function (string $item): void {
+                        echo $item;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheCallbackOfTheSecondArrayOfArrayMap' => [
+                'code' => '<?php
+                    array_map(function (string $a, string $b): string {
+                        echo $b;
+                        return $a;
+                    }, ["a"], [(string) $_GET["bad"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAnArrayMappedWithoutCallback' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $items = $_GET["bad"];
+                    echo implode("", array_map(null, $items));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfArraysZippedByArrayMapWithoutCallback' => [
+                'code' => '<?php
+                    /** @var list<string> */
+                    $items = $_GET["bad"];
+                    echo implode("", array_map(null, ["a"], $items)[0]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfTheKeysKeptByArrayMap' => [
+                'code' => '<?php
+                    echo implode("", array_keys(array_map(fn(string $item): string => "a", [(string) $_GET["bad"] => "a"])));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheUsortCallback' => [
+                'code' => '<?php
+                    $items = ["a", (string) $_GET["bad"]];
+                    usort($items, function (string $a, string $b): int {
+                        echo $b;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheUasortCallback' => [
+                'code' => '<?php
+                    $items = ["a", (string) $_GET["bad"]];
+                    uasort($items, function (string $a, string $b): int {
+                        echo $b;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAKeyPassedToTheUksortCallback' => [
+                'code' => '<?php
+                    $items = [(string) $_GET["bad"] => "a"];
+                    uksort($items, function (string $a, string $b): int {
+                        echo $a;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheArrayUdiffCallback' => [
+                'code' => '<?php
+                    array_udiff([(string) $_GET["bad"]], ["a"], function (string $a, string $b): int {
+                        echo $a;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheArrayUintersectCallback' => [
+                'code' => '<?php
+                    array_uintersect([(string) $_GET["bad"]], ["a"], function (string $a, string $b): int {
+                        echo $a;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAKeyPassedToTheArrayDiffUkeyCallback' => [
+                'code' => '<?php
+                    array_diff_ukey([(string) $_GET["bad"] => "a"], ["a" => "a"], function (string $a, string $b): int {
+                        echo $a;
+                        return 0;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheArrayUdiffUassocValueCallback' => [
+                'code' => '<?php
+                    array_udiff_uassoc([(string) $_GET["bad"]], ["a"], function (string $a, string $b): int {
+                        echo $a;
+                        return 0;
+                    }, fn(int $a, int $b): int => 0);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheMbEregReplaceCallbackCallback' => [
+                'code' => '<?php
+                    mb_ereg_replace_callback("x", function (array $matches): string {
+                        echo (string) $matches[0];
+                        return "";
+                    }, (string) $_GET["bad"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByTheMbEregReplaceCallbackCallback' => [
+                'code' => '<?php
+                    echo mb_ereg_replace_callback("x", fn(array $matches): string => (string) $_GET["bad"], "x");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheForwardStaticCallCallback' => [
+                'code' => '<?php
+                    forward_static_call(function (string $value): void {
+                        echo $value;
+                    }, (string) $_GET["bad"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByTheForwardStaticCallCallback' => [
+                'code' => '<?php
+                    echo forward_static_call(fn(string $value): string => $value, (string) $_GET["bad"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheForwardStaticCallArrayCallback' => [
+                'code' => '<?php
+                    forward_static_call_array(function (string $value): void {
+                        echo $value;
+                    }, [(string) $_GET["bad"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnedByTheForwardStaticCallArrayCallback' => [
+                'code' => '<?php
+                    echo forward_static_call_array(fn(string $value): string => $value, [(string) $_GET["bad"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheIteratorApplyCallback' => [
+                'code' => '<?php
+                    iterator_apply(new ArrayIterator(["a"]), function (string $value): bool {
+                        echo $value;
+                        return true;
+                    }, [(string) $_GET["bad"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheCallbackOfACallbackFilterIterator' => [
+                'code' => '<?php
+                    new CallbackFilterIterator(new ArrayIterator([(string) $_GET["bad"]]), function (string $value): bool {
+                        echo $value;
+                        return true;
+                    });',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintPassedToTheRegisterShutdownFunctionCallback' => [
+                'code' => '<?php
+                    register_shutdown_function(function (string $value): void {
+                        echo $value;
+                    }, (string) $_GET["bad"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintReturnedByThePregReplaceCallbackCallback' => [
