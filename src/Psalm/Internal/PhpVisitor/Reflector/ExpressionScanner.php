@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeStorage;
@@ -26,7 +27,9 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Symfony\Component\Filesystem\Path;
 
+use function array_diff_key;
 use function assert;
+use function count;
 use function defined;
 use function dirname;
 use function explode;
@@ -92,6 +95,10 @@ final class ExpressionScanner
         } elseif ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
             $function_id = $node->name->toString();
 
+            foreach (self::getFunctionIds($node->name, $aliases) as $id) {
+                self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensions($id));
+            }
+
             if (InternalCallMapHandler::inCallMap($function_id)) {
                 self::registerClassMapFunctionCall(
                     $codebase,
@@ -104,6 +111,22 @@ final class ExpressionScanner
                     $skip_if_descendants,
                 );
             }
+        } elseif ($node instanceof PhpParser\Node\Expr\ConstFetch) {
+            foreach (self::getFunctionIds($node->name, $aliases, true) as $id) {
+                self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensions($id));
+            }
+        } elseif ($node instanceof PhpParser\Node\Scalar\String_) {
+            self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensionsOfString($node->value));
+        }
+    }
+
+    /**
+     * @param list<string> $extensions
+     */
+    private static function addReferencedExtensions(FileStorage $file_storage, array $extensions): void
+    {
+        foreach ($extensions as $extension) {
+            $file_storage->referenced_extensions[$extension] = true;
         }
     }
 
@@ -170,13 +193,16 @@ final class ExpressionScanner
     }
 
     /**
-     * The ids of the functions the name of a function call may refer to: one declared in the namespace, or else
-     * the global one
+     * The ids of the functions the name of a function call may refer to, or of the constants the name of a constant
+     * fetch may: one declared in the namespace, or else the global one
      *
      * @return list<lowercase-string>
      */
-    private static function getFunctionIds(PhpParser\Node\Name $name, Aliases $aliases): array
-    {
+    private static function getFunctionIds(
+        PhpParser\Node\Name $name,
+        Aliases $aliases,
+        bool $is_constant = false,
+    ): array {
         if ($name->isFullyQualified()) {
             return [strtolower($name->toString())];
         }
@@ -187,8 +213,11 @@ final class ExpressionScanner
             : '';
 
         if ($name->isUnqualified()) {
-            if (isset($aliases->functions[$first])) {
-                return [strtolower($aliases->functions[$first])];
+            $imported = $is_constant
+                ? $aliases->constants[$name->toString()] ?? null
+                : $aliases->functions[$first] ?? null;
+            if ($imported !== null) {
+                return [strtolower($imported)];
             }
 
             return $namespace_prefix === '' ? [$first] : [strtolower($namespace_prefix . $name->toString()), $first];
@@ -214,6 +243,8 @@ final class ExpressionScanner
         $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
         if ($callables) {
+            $referenced_classlikes = $file_storage->referenced_classlikes;
+
             foreach ($callables as $callable) {
                 assert($callable->params !== null);
 
@@ -226,7 +257,17 @@ final class ExpressionScanner
                         );
                     }
                 }
+            }
 
+            if (count($file_storage->referenced_classlikes) !== count($referenced_classlikes)) {
+                $file_storage->builtin_param_classlikes += array_diff_key(
+                    $file_storage->referenced_classlikes,
+                    $referenced_classlikes,
+                );
+                $file_storage->referenced_classlikes = $referenced_classlikes;
+            }
+
+            foreach ($callables as $callable) {
                 if ($callable->return_type && !$callable->return_type->hasMixed()) {
                     /** @psalm-suppress UnusedMethodCall */
                     $callable->return_type->queueClassLikesForScanning($codebase, $file_storage);
