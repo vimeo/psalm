@@ -14,6 +14,7 @@ use Psalm\Internal\LanguageServer\Client\Workspace as ClientWorkspace;
 use Revolt\EventLoop;
 use Throwable;
 
+use function filter_var;
 use function is_array;
 use function is_null;
 use function is_numeric;
@@ -23,6 +24,8 @@ use function is_string;
 use function json_decode;
 use function json_encode;
 
+use const FILTER_NULL_ON_FAILURE;
+use const FILTER_VALIDATE_BOOLEAN;
 use const JSON_THROW_ON_ERROR;
 
 /**
@@ -204,7 +207,10 @@ final class LanguageClient
      */
     private static function bool(array $array, string $key): ?bool
     {
-        return isset($array[$key]) && is_scalar($array[$key]) ? (bool) $array[$key] : null;
+        // a quoted "false" is false
+        return isset($array[$key]) && is_scalar($array[$key])
+            ? filter_var($array[$key], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
+            : null;
     }
 
     /**

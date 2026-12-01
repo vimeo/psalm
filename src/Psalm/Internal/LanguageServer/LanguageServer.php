@@ -284,9 +284,7 @@ final class LanguageServer extends Dispatcher
             $codebase,
         );
 
-        if ($clientConfiguration->onchangeLineLimit) {
-            $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
-        }
+        $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
 
         @cli_set_process_title('Psalm ' . PSALM_VERSION . ' - PHP Language Server');
 
@@ -441,18 +439,11 @@ final class LanguageServer extends Dispatcher
          * TextDocumentSyncKind.Incremental. If omitted it defaults to
          * TextDocumentSyncKind.None.
          */
-        if ($this->project_analyzer->onchange_line_limit === 0) {
-            /**
-             * Documents should not be synced at all.
-             */
-            $textDocumentSyncOptions->change = TextDocumentSyncKind::NONE;
-        } else {
-            /**
-             * Documents are synced by always sending the full content
-             * of the document.
-             */
-            $textDocumentSyncOptions->change = TextDocumentSyncKind::FULL;
-        }
+        /**
+         * Documents are synced by always sending the full content of the document, also while onchangeLineLimit is 0,
+         * so that the setting can turn on-change analysis on again.
+         */
+        $textDocumentSyncOptions->change = TextDocumentSyncKind::FULL;
 
         /**
          * Defines how text documents are synced. Is either a detailed structure

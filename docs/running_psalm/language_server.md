@@ -132,7 +132,7 @@ client configuration when it starts and whenever the configuration changes, and 
     "baseline": "psalm-baseline.xml", // --use-baseline, "" for none
     "onChangeDebounceMs": 200,        // --on-change-debounce-ms
     "onOpenDebounceMs": 0,            // --on-open-debounce-ms
-    "onchangeLineLimit": 5000,        // --disable-on-change
+    "onchangeLineLimit": 5000,        // --disable-on-change, 0 for no analysis while typing
     "logLevel": 3                     // 1 error, 2 warning, 3 info, 4 log (--verbose)
   }
 }

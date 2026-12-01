@@ -766,6 +766,37 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertStringContainsString('"completionProvider":', $result);
     }
 
+    public function testTheLineLimitOfOnChangeAnalysisCanChange(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1),
+            $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+            // a single line, which no line limit but 0 skips
+            [
+                'method' => 'textDocument/didChange',
+                'params' => [
+                    'textDocument' => ['uri' => self::fileUri('a.php'), 'version' => 2],
+                    'contentChanges' => [['range' => null, 'rangeLength' => null, 'text' => '<?php echo 2;']],
+                ],
+            ],
+            $this->didChangeConfiguration(['onchangeLineLimit' => 100]),
+            $this->didChange('a.php', 3),
+        ], 2, new ClientConfiguration()); // no debounce, so that the change to version 3 doesn't replace version 2
+
+        $this->assertSame([['a.php', 1], ['a.php', 3]], $published);
+    }
+
+    public function testDocumentsAreSyncedWhenOnChangeAnalysisStartsOff(): void
+    {
+        $this->project_analyzer->onchange_line_limit = 0;
+        $result = $this->initializeServer(
+            $this->generateInitializeRequest(),
+            new ClientConfiguration(onchangeLineLimit: 0),
+        );
+
+        $this->assertStringContainsString('"change":1', $result);
+    }
+
     public function testTheSettingsSetEachOption(): void
     {
         $clientConfiguration = new ClientConfiguration();
@@ -786,7 +817,7 @@ final class DiagnosticTest extends AsyncTestCase
             'provideHover' => false,
             'provideSignatureHelp' => false,
             'provideDocumentSymbols' => false,
-            'provideCodeActions' => false,
+            'provideCodeActions' => 'false',
             'provideDiagnostics' => false,
             'findUnusedVariables' => true,
             'onChangeDebounceMs' => 300,

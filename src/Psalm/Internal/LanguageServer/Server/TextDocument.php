@@ -139,10 +139,9 @@ final class TextDocument
             throw new UnexpectedValueException('Not expecting partial diff');
         }
 
-        if ($this->project_analyzer->onchange_line_limit !== null) {
-            if (substr_count($new_content, "\n") > $this->project_analyzer->onchange_line_limit) {
-                return;
-            }
+        $line_limit = $this->project_analyzer->onchange_line_limit;
+        if ($line_limit === 0 || ($line_limit !== null && substr_count($new_content, "\n") > $line_limit)) {
+            return;
         }
 
         $this->codebase->addTemporaryFileChanges($file_path, $new_content, $textDocument->version);
