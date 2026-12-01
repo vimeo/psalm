@@ -159,7 +159,7 @@ final class IssetTest extends TestCase
 
                     /** @param array{id?: never, ...<string, string>} $m */
                     function other(array $m): string {
-                        return $m["name"] ?? "none";
+                        return $m["id"][0] ?? "none";
                     }',
             ],
             'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
@@ -3463,11 +3463,15 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'plainReadOfAnOptionalOffsetWhoseValueIsNever' => [
+            'issetAsOneAlternativeOfAClauseDoesNotSetAnOffsetWhoseValueIsNever' => [
                 'code' => '<?php
                     /** @param array{id?: never, ...<string, string>} $m */
-                    function f(array $m): void {
-                        echo $m["id"];
+                    function f(array $m): string {
+                        if (isset($m["id"]) || !array_key_exists("id", $m)) {
+                            return $m["id"];
+                        }
+
+                        return "none";
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
