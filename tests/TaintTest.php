@@ -12188,6 +12188,14 @@ final class TaintTest extends TestCase
                     header("Location: " . Config::$baseUrl . $fragment);',
                 'error_message' => 'TaintedUrlComponent',
             ],
+            'locationHeaderDecodedQueryAfterAnUnknownStart' => [
+                'code' => '<?php
+                    final class Config { public static string $baseUrl = ""; }
+
+                    parse_str("tab=" . rawurlencode((string) $_GET["tab"]), $query);
+                    header("Location: " . Config::$baseUrl . "?tab=" . (string) $query["tab"]);',
+                'error_message' => 'TaintedUrlComponent',
+            ],
             'redirectSinkAfterAQueryOfAnUnknownUrlCutBySubstr' => [
                 'code' => '<?php
                     final class Config { public static string $baseUrl = ""; }
