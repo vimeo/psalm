@@ -709,6 +709,16 @@ final class ProjectAnalyzer
 
                     $this->codebase->methods_to_move[$source_lc]= $destination;
                 } else {
+                    $declaring_method_id = $this->codebase->methods->getDeclaringMethodId($source_method_id);
+
+                    if ($declaring_method_id !== null
+                        && strtolower((string) $declaring_method_id) !== strtolower((string) $source_method_id)
+                    ) {
+                        throw new RefactorException(
+                            $source . ' is declared in ' . $declaring_method_id->fq_class_name . ': rename it there',
+                        );
+                    }
+
                     foreach ($this->getMethodsToRenameWith($source_method_id, $destination_parts[1]) as $method_id) {
                         $method_id_lc = strtolower((string) $method_id);
                         $this->codebase->methods_to_rename[$method_id_lc] = $destination_parts[1];
