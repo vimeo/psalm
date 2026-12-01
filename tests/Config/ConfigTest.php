@@ -2711,7 +2711,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * @return array<string, array{string, list<string>, list<string>}>
+     * @return array<string, array{0: string, 1: list<string>, 2: list<string>, 3?: string}>
      * @psalm-pure
      */
     public static function providerStubsOfTheExtensionsTheCodeUses(): array
@@ -2730,6 +2730,20 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'constant of a define()' => ['echo PGSQL_CONNECT_FORCE_NEW;', ['pgsql'], []],
             'class a builtin function returns' => ['$db = mysqli_connect("localhost");', ['mysqli'], []],
             'parent class' => ['final class Db extends PDO {}', ['pdo'], []],
+            'parameter of a builtin' => ['echo count([]);', [], ['simplexml'], '7.4'],
+            'class also given to a builtin' => [
+                'function f(SimpleXMLElement $x): void { echo count($x); }',
+                ['simplexml'],
+                [],
+                '7.4',
+            ],
+            'class given to a builtin first' => [
+                'echo count([]); function f(SimpleXMLElement $x): void {}',
+                ['simplexml'],
+                [],
+                '7.4',
+            ],
+            'extension in a string' => ['$driver = "redis";', [], ['redis']],
             'class in a string' => ['$class = "Redis"; new $class();', ['redis'], ['mongodb']],
             'qualified class in a string' => ['$class = "\\\\MongoDB\\\\Driver\\\\Query";', ['mongodb'], ['redis']],
             'method in a string' => ['$method = "PDO::connect";', ['pdo'], ['redis']],
@@ -2746,10 +2760,16 @@ final class ConfigTest extends DeferredAnalyzerTestCase
      * @param list<string> $not_loaded
      */
     #[DataProvider('providerStubsOfTheExtensionsTheCodeUses')]
-    public function testStubsOfTheExtensionsTheCodeUses(string $code, array $loaded, array $not_loaded): void
-    {
-        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('8.4');
+    public function testStubsOfTheExtensionsTheCodeUses(
+        string $code,
+        array $loaded,
+        array $not_loaded,
+        string $php_version = '8.4',
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository($php_version);
         $config = $this->project_analyzer->getConfig();
+        // composer.json requires it
+        $config->php_extensions['simplexml'] = null;
         $codebase = $this->project_analyzer->getCodebase();
 
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
