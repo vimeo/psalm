@@ -2787,7 +2787,7 @@ final class AssignmentAnalyzer
             return;
         }
 
-        if ($array_type->hasMixed()) {
+        if ($array_type->hasMixed() || $array_type->isFromTypeVariable()) {
             $var_type = $var_type->addParentNodes(self::taintDestructuredItem(
                 $statements_analyzer,
                 $array,

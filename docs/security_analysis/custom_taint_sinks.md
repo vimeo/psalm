@@ -59,6 +59,29 @@ function deploy(EscapingRunner $runner): void {
 }
 ```
 
+### Redirects
+
+A sink taking a URL the client is redirected to needs the `url_component` and `url_path` taints as well as `redirect`,
+as `header()` has: a value after a literal `?` or `#`, or after the host of a URL, has no `redirect` taint.
+
+```php
+<?php
+
+final class Redirector {
+    /**
+     * @psalm-taint-sink redirect $url
+     * @psalm-taint-sink url_component $url
+     * @psalm-taint-sink url_path $url
+     */
+    public function to(string $url): void {}
+}
+
+function go(Redirector $redirector, string $base): void {
+    $redirector->to((string) $_GET["next"]); // TaintedRedirect
+    $redirector->to($base . "#" . (string) $_GET["tab"]); // TaintedUrlComponent
+}
+```
+
 ### Values of an array
 
 Append `[*]` to the parameter name to make only the values of the array given to the parameter a sink, not its keys:
