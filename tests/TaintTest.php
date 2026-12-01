@@ -3838,6 +3838,15 @@ final class TaintTest extends TestCase
                     echo implode("", array_map(fn(string $a, string $b): string => $a, ["a"], ...matrix()));
                     echo implode("", array_map(fn(string ...$row): string => "x", ...matrix()));',
             ],
+            'builtinsPutNamedArraysUnderOtherKeys' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    foreach (array_combine(values: ["x"], keys: [$input]) as $value) {
+                        echo $value;
+                    }
+                    echo array_slice(offset: (int) $input, array: ["a", "b"])[0] ?? "";
+                    echo array_reverse(preserve_keys: true, array: ["a", $input])[0];',
+            ],
             'unpackedArrayOfSafeListsIsNotTainted' => [
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
@@ -12394,6 +12403,12 @@ final class TaintTest extends TestCase
                     $holder->list = ["m" => $input];
                     array_multisort($holder->list);
                     echo (string) $holder->list["m"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayReverseOfANamedArrayRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_reverse(preserve_keys: false, array: ["a", $input])[0];',
                 'error_message' => 'TaintedHtml',
             ],
             'unpackedTaintedListTaintsAVariadicParameter' => [

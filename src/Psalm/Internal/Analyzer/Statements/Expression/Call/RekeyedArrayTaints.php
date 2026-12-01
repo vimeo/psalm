@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
@@ -23,6 +24,7 @@ use function array_reverse;
 use function array_slice;
 use function count;
 use function is_int;
+use function ksort;
 use function strtolower;
 
 /**
@@ -106,11 +108,11 @@ final class RekeyedArrayTaints
             return $stmt_type;
         }
 
-        $args = $stmt->getArgs();
+        $args = self::getArgsByParam($function_id, $stmt->getArgs());
         $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
         if (isset(self::RETURNS[$function_id])
-            && !self::keepsKeys($statements_analyzer, $function_id, $args)
+            && !self::keepsKeys($statements_analyzer, $function_id, $stmt->getArgs())
         ) {
             $positions = self::getPositions($statements_analyzer, $function_id, $args);
             $stmt_type = $stmt_type->addParentNodes(
@@ -136,8 +138,8 @@ final class RekeyedArrayTaints
 
         if (isset(self::CHANGES[$function_id])) {
             // array_multisort() sorts all of its arguments
-            foreach ($function_id === 'array_multisort' ? $args : array_slice($args, 0, 1) as $i => $arg) {
-                if ($arg->unpack) {
+            foreach ($args as $i => $arg) {
+                if ($arg->unpack || ($i > 0 && $function_id !== 'array_multisort')) {
                     continue;
                 }
 
@@ -158,6 +160,40 @@ final class RekeyedArrayTaints
         }
 
         return $stmt_type;
+    }
+
+    /**
+     * The arguments by the offset of the parameter each is given to
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return array<int, PhpParser\Node\Arg>
+     */
+    private static function getArgsByParam(string $function_id, array $args): array
+    {
+        if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
+            return $args;
+        }
+
+        $params = InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params ?? [];
+        $args_by_param = [];
+
+        foreach ($args as $i => $arg) {
+            $offset = $arg->name === null ? $i : null;
+
+            foreach ($offset === null ? $params : [] as $param_offset => $param) {
+                if ($arg->name !== null && $param->name === $arg->name->name) {
+                    $offset = $param_offset;
+                }
+            }
+
+            if ($offset !== null) {
+                $args_by_param[$offset] = $arg;
+            }
+        }
+
+        ksort($args_by_param);
+
+        return $args_by_param;
     }
 
     /**
@@ -195,7 +231,7 @@ final class RekeyedArrayTaints
      * What array_map(null, ...) returns given unpacked arrays: rows of the values of the arrays, or the array itself
      * if there is only one
      *
-     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return array<string, DataFlowNode>
      */
     public static function getZippedNodes(
@@ -243,7 +279,7 @@ final class RekeyedArrayTaints
     }
 
     /**
-     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-capabilities read-props
      */
     private static function keepsKeys(
@@ -274,7 +310,7 @@ final class RekeyedArrayTaints
 
     /**
      * @param list<array{int, int|null, list<string>}> $rules
-     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return array<string, DataFlowNode>
      */
     private static function getNodes(
@@ -286,16 +322,19 @@ final class RekeyedArrayTaints
         CodeLocation $location,
     ): array {
         $nodes = [];
-        $has_positions = !array_any(
-            $args,
-            static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack || $arg->name !== null,
-        );
 
         foreach ($rules as $rule => [$offset, $length, $path_types]) {
             $parent_nodes = [];
             $unpacked_parent_nodes = [];
 
-            foreach ($has_positions ? array_slice($args, $offset, $length) : $args as $arg) {
+            foreach ($args as $position => $arg) {
+                // an unpacked array may give the parameters from its position on
+                if (($position < $offset && !$arg->unpack)
+                    || ($length !== null && $position >= $offset + $length)
+                ) {
+                    continue;
+                }
+
                 $arg_nodes = $statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [];
 
                 if ($arg->unpack) {
@@ -359,7 +398,7 @@ final class RekeyedArrayTaints
      * The keys of the array returned, with the argument and the key its value comes from, if the keys of the arguments
      * are known
      *
-     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return array<array-key, array{int, array-key}>|null
      * @psalm-capabilities read-props
      */
@@ -397,7 +436,7 @@ final class RekeyedArrayTaints
     }
 
     /**
-     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return array<array-key, array{int, array-key}>|null
      * @psalm-capabilities read-props
      */
@@ -451,7 +490,6 @@ final class RekeyedArrayTaints
 
         if ($type === null
             || $arg->unpack
-            || $arg->name !== null
             || !$type->isSingleAtomic()
             || $type->containsFromTypeVariable()
             || !($array = $type->getSingleAtomic()) instanceof TKeyedArray
@@ -478,7 +516,7 @@ final class RekeyedArrayTaints
 
     /**
      * @param array<array-key, array{int, array-key}> $positions
-     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, PhpParser\Node\Arg> $args
      * @return array<string, DataFlowNode>
      */
     private static function getNodesOfPositions(
