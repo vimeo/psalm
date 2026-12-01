@@ -57,6 +57,8 @@ final class TaintKind
     public const SHADOW_URL_PATH = (1 << 29);
     /** @internal */
     public const SHADOW_REDIRECT = (1 << 30);
+    /** @internal */
+    public const SHADOW_REDIRECT_HOST = (1 << 31);
 
     /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
@@ -85,7 +87,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 31;
+    public const BUILTIN_TAINT_COUNT = 32;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations

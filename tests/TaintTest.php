@@ -5414,6 +5414,61 @@ final class TaintTest extends TestCase
                     file_get_contents(sprintf("https://api.example.com/items/%2\$s/%1\$05.2f", $value, "a"));
                     echo sprintf("%x %\'*10d %%s", $value, $value);',
             ],
+            'dontTaintRedirectAfterAPathFromTheRoot' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @psalm-taint-specialize */
+                    function withBase(string $url): void {
+                        redirectTo(Config::$base . $url);
+                    }
+
+                    /** @psalm-taint-escape redirect */
+                    function escapeRedirect(string $value): string { return $value; }
+
+                    /** @psalm-taint-specialize */
+                    function withEscapedHost(string $value): string {
+                        return Config::$base . ("/x" . escapeRedirect($value));
+                    }
+
+                    /**
+                     * @psalm-taint-escape url_component
+                     * @psalm-taint-escape url_path
+                     */
+                    function inUrl(string $value): string { return $value; }
+
+                    $value = (string) $_GET["value"];
+                    redirectTo("/items/" . $value);
+                    redirectTo("/search?q=" . $value);
+                    redirectTo("/items#{$value}");
+                    redirectTo(sprintf("/items/%s", $value));
+                    redirectTo("/items-" . $value);
+                    redirectTo("/items-{$value}/edit");
+                    redirectTo(sprintf("/items-%s", $value));
+                    $path = "/items-" . $value;
+                    redirectTo($path);
+                    redirectTo("$path?a=1");
+                    redirectTo(strtolower($path));
+                    redirectTo("https://example.com" . $path);
+                    redirectTo("/app" . $path);
+                    redirectTo(Config::$base . "/items/{$value}");
+                    redirectTo(Config::$base . "/items?a={$value}");
+                    $url = "https://example.com/" . $value;
+                    redirectTo(Config::$base . $url);
+                    withBase("/items/" . $value);
+                    redirectTo("/items-" . withEscapedHost($value));
+
+                    // nothing is before the path of a Location header
+                    header("Location: /items" . inUrl($value));
+                    $path = "/items-" . inUrl($value);
+                    header("Location: " . $path);
+                    header("Location: {$path}");',
+            ],
             'dontTaintThePropertiesOfASubclassWithWhatAnInheritedMethodSetsOnAnotherSubclass' => [
                 'code' => '<?php // --taint-analysis
                     abstract class Provider {
@@ -16597,6 +16652,186 @@ final class TaintTest extends TestCase
                 'code' => '<?php // --taint-analysis
                     file_get_contents("https://api.example.com/search?q=" . (string) $_GET["value"]);',
                 'error_message' => 'TaintedUrlComponent',
+            ],
+            'taintRedirectAfterAPathFromTheRootTheValueContinues' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $value = (string) $_GET["value"];
+                    // with Config::$base `/`, the value continues the host of `//x...`
+                    redirectTo(Config::$base . "/x{$value}");',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootInAVariableThatTextIsPutBefore' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $path = "/x" . (string) $_GET["value"];
+                    redirectTo(Config::$base . $path);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootAfterASlash' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $path = "/x" . (string) $_GET["value"];
+                    redirectTo("/" . $path);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootAfterAScheme' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $path = "/x" . (string) $_GET["value"];
+                    redirectTo("https:/" . $path);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootInALocationHeaderWithTextBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $path = "/x" . (string) $_GET["value"];
+                    header("Location: " . Config::$base . $path);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootTextIsPutBeforeInACall' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @psalm-taint-specialize */
+                    function withBase(string $path): string {
+                        return Config::$base . $path;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function redirectToItem(string $value): void {
+                        redirectTo(withBase("/item-" . $value));
+                    }
+
+                    redirectToItem((string) $_GET["value"]);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootThatMayBeAfterItsFirstSegmentInACall' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @psalm-taint-specialize */
+                    function withBase(string $path): string {
+                        return Config::$base . $path;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function item(string $value, bool $is_item): string {
+                        $path = "/items/" . (string) $_GET["item"];
+                        if ($is_item) {
+                            $path = "/item-" . $value;
+                        }
+                        return withBase($path);
+                    }
+
+                    redirectTo(item((string) $_GET["value"], true));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootThatMayBeInItsFirstSegmentInACall' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    /** @psalm-taint-specialize */
+                    function withBase(string $path): string {
+                        return Config::$base . $path;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function item(string $value, bool $is_item): string {
+                        $path = "/item-" . (string) $_GET["item"];
+                        if ($is_item) {
+                            $path = "/items/" . $value;
+                        }
+                        return withBase($path);
+                    }
+
+                    redirectTo(item("a", true));',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootOfAValueCutOutOfAPathWithTextBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $value = substr("/items/" . (string) $_GET["value"], 7);
+                    redirectTo(Config::$base . "/x{$value}");',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootWithASlashBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $value = (string) $_GET["value"];
+                    redirectTo(Config::$base . "/" . $value);',
+                'error_message' => 'TaintedRedirect',
+            ],
+            'taintRedirectAfterAPathFromTheRootInAVariableWithTextBeforeIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Config {
+                        public static string $base = "";
+                    }
+
+                    /** @psalm-taint-sink redirect $url */
+                    function redirectTo(string $url): void {}
+
+                    $value = (string) $_GET["value"];
+                    $prefix = Config::$base;
+                    redirectTo($prefix . "/{$value}");',
+                'error_message' => 'TaintedRedirect',
             ],
             'taintUrlComponentInThePathOfAUrl' => [
                 'code' => '<?php // --taint-analysis
