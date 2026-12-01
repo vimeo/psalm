@@ -2473,7 +2473,7 @@ final class FunctionCallReturnTypeFetcher
             || (!$filter->unpack
                 && ($filter->name === null || $filter->name->name === 'filter')
                 && $filter->value instanceof PhpParser\Node\Expr\ConstFetch
-                && isset(self::START_KEEPING_FILTERS[$filter->value->name->getLast()]));
+                && isset(self::START_KEEPING_FILTERS[$filter->value->name->name]));
     }
 
     /**
