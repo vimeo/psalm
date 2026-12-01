@@ -8,6 +8,7 @@ use Closure;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
@@ -125,6 +126,33 @@ final class UnionReceiverAssertions
                 $this->receiver_asserted_var_ids[$var_id] = true;
             }
         }
+    }
+
+    /**
+     * Whether none of the methods a receiver type runs returns: what holds after the call is what the other receiver
+     * types assert
+     *
+     * @param list<string> $method_ids
+     * @psalm-capabilities read-props
+     */
+    public static function neverReturn(Codebase $codebase, array $method_ids): bool
+    {
+        foreach ($method_ids as $method_id) {
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId(MethodIdentifier::wrap($method_id));
+
+            if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+                return false;
+            }
+
+            $storage = $codebase->methods->getStorage($declaring_method_id);
+            $return_type = $storage->return_type ?? $storage->signature_return_type;
+
+            if ($return_type === null || !$return_type->isNever()) {
+                return false;
+            }
+        }
+
+        return $method_ids !== [];
     }
 
     /**
