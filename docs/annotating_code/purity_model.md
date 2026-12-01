@@ -1083,6 +1083,29 @@ function printAll(Generator $generator): int {
 }
 ```
 
+Neither yielding a value nor sending one to a generator is an effect: what the code at the other end
+does with it is its own. But an object handed over like that is held by that code while this one goes
+on, so if it was created here, it is no longer exclusively its own: writing it afterwards needs
+`write-props`, and reading it `read-props`. Objects held by the value, and other variables holding
+the object, are handed over too. The same goes for a `Fiber`: see
+[Builtins taking callbacks](#builtins-taking-callbacks).
+
+```php
+<?php
+final class Counter { public int $count = 0; }
+
+/**
+ * @psalm-pure
+ * @return Generator<int, Counter>
+ */
+function counters(): Generator {
+    $counter = new Counter();
+    $counter->count = 1; // fine: $counter belongs to counters()
+    yield $counter; // fine
+    $counter->count = 2; // ImpurePropertyAssignment: The context is pure but property assignment to Counter::$count requires write-props
+}
+```
+
 A class implementing `Iterator` or `IteratorAggregate` may bind `TPurity` in its `@implements`
 (`@implements Iterator[pure]<int, string>`); its iteration methods (or its `getIterator()` and
 what that returns) must then fit the binding. A class that doesn't bind it gets it from those
@@ -1103,12 +1126,11 @@ The builtins that call the closures they are given work the same way: `array_map
 `preg_replace_callback`, `ArrayObject::uasort`, `Ds\Vector::map`, … need what their callbacks
 need and nothing else, and `iterator_to_array` and `iterator_count` what iterating over their
 argument does. `Fiber` has a purity template for what its callback does, which starting or
-resuming the fiber costs. A value that may hold an object also costs `write-this-props` of the
-fiber `Fiber::resume()` hands it to, or of the generator `Generator::send()` does (when its `TSend`
-may), as they may keep it, and `Fiber::suspend()` costs `write-props` for one, as whoever gets it
-may write it. `Closure::bind()` and `bindTo()` keep the type of the closure they rebind, and
-`$closure->call($newThis, ...)` is a call of the closure that writes `$newThis` where the closure
-writes `$this`.
+resuming the fiber, or throwing into it, costs, like consuming a generator. `Fiber::suspend()` is
+free like `yield`, and the objects handed over by it, or to the fiber, are like those handed over by
+a generator or to it (see [Iterators and generators](#iterators-and-generators)). `Closure::bind()` and `bindTo()` keep the type of the closure they
+rebind, and `$closure->call($newThis, ...)` is a call of the closure that writes `$newThis`
+where the closure writes `$this`.
 
 ## Overrides
 
