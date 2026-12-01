@@ -10,11 +10,13 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_slice;
 use function count;
 
@@ -27,7 +29,8 @@ use function count;
 final class FuncGetArgsTaints
 {
     /**
-     * The arguments of a call after the parameters of the function-like, if it calls func_get_args() or the like
+     * The arguments of a call after the parameters of the function-like, and of the methods overriding it, that call
+     * func_get_args() or the like
      *
      * @param array<int, PhpParser\Node\Arg> $args
      */
@@ -39,10 +42,48 @@ final class FuncGetArgsTaints
         ?CodeLocation $specialization_location,
         ?MethodIdentifier $method_id = null,
     ): void {
-        $graph = $storage->variadic ? $statements_analyzer->getTaintFlowGraphWithSuppressed() : null;
+        $graph = $args === [] ? null : $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null) {
+            return;
+        }
+
+        if ($storage->variadic) {
+            self::taintExtraArguments(
+                $statements_analyzer,
+                $graph,
+                $cased_body_id,
+                $storage,
+                $args,
+                self::getExtraNodeOfCall(
+                    $statements_analyzer,
+                    $cased_body_id,
+                    $storage,
+                    $specialization_location,
+                    $method_id,
+                ),
+            );
+        }
+
+        if ($method_id !== null && $method_id->method_name !== '__construct') {
+            self::taintArgumentsOfOverrides($statements_analyzer, $graph, $method_id, $args);
+        }
+    }
+
+    /**
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    private static function taintExtraArguments(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        string $cased_body_id,
+        FunctionLikeStorage $storage,
+        array $args,
+        DataFlowNode $extra_node,
+    ): void {
         $param_count = count($storage->params);
 
-        if ($graph === null || ($param_count > 0 && $storage->params[$param_count - 1]->is_variadic)) {
+        if ($param_count > 0 && $storage->params[$param_count - 1]->is_variadic) {
             return;
         }
 
@@ -61,13 +102,6 @@ final class FuncGetArgsTaints
                 continue;
             }
 
-            $extra_node = self::getExtraNodeOfCall(
-                $statements_analyzer,
-                $cased_body_id,
-                $storage,
-                $specialization_location,
-                $method_id,
-            );
             $argument_node = DataFlowNode::getForAssignment(
                 'argument after the parameters of ' . $cased_body_id,
                 new CodeLocation($statements_analyzer->getSource(), $arg->value),
@@ -83,6 +117,69 @@ final class FuncGetArgsTaints
     }
 
     /**
+     * The overrides a virtual call may run (see ArgumentAnalyzer::getDispatchNode())
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    private static function taintArgumentsOfOverrides(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        MethodIdentifier $method_id,
+        array $args,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        // a call naming its class (parent::, self::, A::) runs that method only
+        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            || array_any(
+                $args,
+                static fn(PhpParser\Node\Arg $arg): bool
+                    => $arg->value->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) === true,
+            )
+        ) {
+            return;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        $body_ids = [];
+
+        foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
+            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
+
+            if ($declaring_method_id === null
+                || !$codebase->methods->hasStorage($declaring_method_id)
+                || (string) $codebase->methods->getAppearingMethodId($dependent_method_id)
+                    === (string) $codebase->methods->getAppearingMethodId($method_id)
+            ) {
+                continue;
+            }
+
+            $storage = $codebase->methods->getStorage($declaring_method_id);
+            $cased_body_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
+
+            if (!$storage->variadic || isset($body_ids[$cased_body_id])) {
+                continue;
+            }
+
+            $body_ids[$cased_body_id] = true;
+            $specialization_location = $storage->location
+                && TaintFlowGraph::isCallSpecialized($graph, $codebase, $storage, $storage->location)
+                    ? $storage->location
+                    : null;
+
+            self::taintExtraArguments(
+                $statements_analyzer,
+                $graph,
+                $cased_body_id,
+                $storage,
+                $args,
+                self::getExtraNode($cased_body_id, $storage, $specialization_location),
+            );
+        }
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     public static function getBodyId(
@@ -90,9 +187,16 @@ final class FuncGetArgsTaints
         MethodIdentifier|string|null $function_id,
         FunctionLikeStorage $storage,
     ): ?string {
-        return $function_id instanceof MethodIdentifier
-            ? FunctionLikeAnalyzer::getCasedBodyMethodId($statements_analyzer->getCodebase(), $function_id)
-            : $storage->cased_name;
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!$function_id instanceof MethodIdentifier) {
+            return $storage->cased_name;
+        }
+
+        // a method only a provider or an annotation declares has no body
+        return $codebase->methods->getDeclaringMethodId($function_id) === null
+            ? null
+            : FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $function_id);
     }
 
     /**
@@ -123,15 +227,18 @@ final class FuncGetArgsTaints
         $params = $position === null ? $storage->params : array_slice($storage->params, $position, 1, true);
 
         foreach ($params as $offset => $param) {
-            foreach ($context->vars_in_scope['$' . $param->name]->parent_nodes ?? [] as $parent_node) {
-                // the arguments of a variadic parameter are the values of the last one
-                $path_type = match (true) {
-                    $function_id === 'func_get_arg' => $param->is_variadic ? 'arrayvalue-fetch' : '=',
-                    $param->is_variadic => '=',
-                    default => 'arrayvalue-assignment-\'' . $offset . '\'',
-                };
+            if ($param->is_variadic) {
+                self::addVariadicArguments($graph, $source->body_taint_id, $storage, $offset, $node, $function_id);
 
-                $graph->addPath($parent_node, $node, $path_type);
+                continue;
+            }
+
+            foreach ($context->vars_in_scope['$' . $param->name]->parent_nodes ?? [] as $parent_node) {
+                $graph->addPath(
+                    $parent_node,
+                    $node,
+                    $function_id === 'func_get_arg' ? '=' : 'arrayvalue-assignment-\'' . $offset . '\'',
+                );
             }
         }
 
@@ -144,16 +251,44 @@ final class FuncGetArgsTaints
                 $function_id === 'func_get_args' ? 'arrayvalue-assignment' : '=',
             );
 
-            $last_param = $storage->params === [] ? null : $storage->params[count($storage->params) - 1];
+            $last_offset = count($storage->params) - 1;
 
-            if ($position !== null && $last_param !== null && $last_param->is_variadic) {
-                foreach ($context->vars_in_scope['$' . $last_param->name]->parent_nodes ?? [] as $parent_node) {
-                    $graph->addPath($parent_node, $node, 'arrayvalue-fetch');
-                }
+            if ($position !== null && $last_offset >= 0 && $storage->params[$last_offset]->is_variadic) {
+                self::addVariadicArguments(
+                    $graph,
+                    $source->body_taint_id,
+                    $storage,
+                    $last_offset,
+                    $node,
+                    $function_id,
+                );
             }
         }
 
         return $type->addParentNodes([$node->id => $node]);
+    }
+
+    /**
+     * The arguments a variadic parameter was given, whatever it holds now
+     */
+    private static function addVariadicArguments(
+        TaintFlowGraph $graph,
+        string $cased_body_id,
+        FunctionLikeStorage $storage,
+        int $offset,
+        DataFlowNode $node,
+        string $function_id,
+    ): void {
+        $param_node = DataFlowNode::getForMethodArgument($cased_body_id, $offset, $storage);
+
+        foreach ([$param_node, DataFlowNode::getForVariadicArguments($param_node)] as $arguments_node) {
+            $graph->addNode($arguments_node);
+            $graph->addPath(
+                $arguments_node,
+                $node,
+                $function_id === 'func_get_args' ? 'arrayvalue-assignment' : '=',
+            );
+        }
     }
 
     /**

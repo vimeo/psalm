@@ -1745,7 +1745,7 @@ final class ArgumentsAnalyzer
             $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
         }
 
-        if ($function_storage && !$in_call_map) {
+        if ($function_storage && !$in_call_map && $statements_analyzer->taint_flow_graph) {
             $body_id = FuncGetArgsTaints::getBodyId($statements_analyzer, $method_id, $function_storage);
 
             if ($body_id !== null) {

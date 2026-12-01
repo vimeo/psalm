@@ -10345,6 +10345,44 @@ final class TaintTest extends TestCase
                     echo (string) call_user_func("first", (string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'funcGetArgsGivesTheArgumentsOfAnOverwrittenVariadicParameter' => [
+                'code' => '<?php // --taint-analysis
+                    function first(string ...$a): string {
+                        $a = ["safe"];
+                        return (string) func_get_args()[0];
+                    }
+
+                    echo first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgGivesTheArgumentOfAnOverwrittenVariadicParameter' => [
+                'code' => '<?php // --taint-analysis
+                    function first(string ...$a): string {
+                        $a = ["safe"];
+                        return (string) func_get_arg(0);
+                    }
+
+                    echo first((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsOfAnOverride' => [
+                'code' => '<?php // --taint-analysis
+                    class Base {
+                        /** @psalm-variadic */
+                        public function first(string $a): string { return "safe"; }
+                    }
+
+                    final class Child extends Base {
+                        public function first(string $a): string { return (string) func_get_args()[1]; }
+                    }
+
+                    function first(Base $base): string {
+                        return $base->first("safe", (string) $_GET["a"]);
+                    }
+
+                    echo first(new Child());',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {
