@@ -793,6 +793,7 @@ final class PreloaderList {
         \Psalm\Internal\Codebase\ConstantTypeResolver::class,
         \Psalm\Internal\Codebase\DataFlowGraph::class,
         \Psalm\Internal\Codebase\DatabaseTaints::class,
+        \Psalm\Internal\Codebase\DecodingCalls::class,
         \Psalm\Internal\Codebase\Functions::class,
         \Psalm\Internal\Codebase\ImpureFunctionsList::class,
         \Psalm\Internal\Codebase\InternalCallMapHandler::class,
