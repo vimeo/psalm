@@ -21,7 +21,9 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function count;
+use function is_array;
 use function is_int;
+use function is_string;
 use function ksort;
 use function strtolower;
 
@@ -35,6 +37,9 @@ final class BuiltinCallArguments
 {
     /** The arguments an unpacked array is taken for */
     private const MAX_UNPACKED_ARGS = 20;
+
+    /** The attribute of the arguments that are elements of an unpacked array literal */
+    private const FROM_LITERAL = 'psalm_unpacked_literal';
 
     /**
      * The call with the arguments it names, and those of the arrays of known elements it unpacks, given by position, or
@@ -106,6 +111,14 @@ final class BuiltinCallArguments
         $unpacked_args = [];
 
         foreach ($args as $arg) {
+            // the arguments before it may write the variable it unpacks
+            if ($arg->unpack
+                && !$arg->value instanceof PhpParser\Node\Expr\Array_
+                && self::mayWriteWhatOthersRead($args, $arg)
+            ) {
+                return null;
+            }
+
             $elements = $arg->unpack ? self::getUnpackedArgs($statements_analyzer, $arg, $context) : [$arg];
 
             if ($elements === null) {
@@ -116,12 +129,12 @@ final class BuiltinCallArguments
         }
 
         if (!array_any($unpacked_args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null)) {
-            return $unpacked_args;
+            return self::takeReferencesToLiterals($function_id, $unpacked_args) ? null : $unpacked_args;
         }
 
         if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_00_00
             // the arguments are analysed, and evaluated, in their order
-            || self::hasEffectsOnOthers($unpacked_args)
+            || self::mayWriteWhatOthersRead($unpacked_args)
         ) {
             return null;
         }
@@ -164,24 +177,149 @@ final class BuiltinCallArguments
             $given_args[] = $arg;
         }
 
-        return $given_args;
+        return self::takeReferencesToLiterals($function_id, $given_args) ? null : $given_args;
     }
 
     /**
+     * Whether a parameter taken by reference is given an element of an array literal, which is a copy
+     *
+     * @param lowercase-string $function_id
      * @param list<PhpParser\Node\Arg> $args
      */
-    private static function hasEffectsOnOthers(array $args): bool
+    private static function takeReferencesToLiterals(string $function_id, array $args): bool
     {
-        return (new NodeFinder())->findFirst(
-            $args,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
-                || $node instanceof PhpParser\Node\Expr\AssignRef
-                || $node instanceof PhpParser\Node\Expr\AssignOp
-                || $node instanceof PhpParser\Node\Expr\PreInc
-                || $node instanceof PhpParser\Node\Expr\PreDec
-                || $node instanceof PhpParser\Node\Expr\PostInc
-                || $node instanceof PhpParser\Node\Expr\PostDec,
-        ) !== null;
+        foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
+            foreach ($args as $position => $arg) {
+                $params = $callable->params ?? [];
+                $param = $params[$position] ?? ($params === [] ? null : $params[count($params) - 1]);
+
+                if ($arg->getAttribute(self::FROM_LITERAL) === true
+                    && $param !== null
+                    && ($param->by_ref && ($param === ($params[$position] ?? null) || $param->is_variadic))
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether an argument may write a variable or a property another one reads ($reader, or any of them): what each
+     * reads depends on the arguments evaluated before it
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    private static function mayWriteWhatOthersRead(array $args, ?PhpParser\Node\Arg $reader = null): bool
+    {
+        $finder = new NodeFinder();
+
+        foreach ($args as $writer) {
+            $calls = [];
+
+            foreach (self::getEvaluatedNodes($writer->value) as $node) {
+                if ($node instanceof PhpParser\Node\Expr\Assign
+                    || $node instanceof PhpParser\Node\Expr\AssignRef
+                    || $node instanceof PhpParser\Node\Expr\AssignOp
+                    || $node instanceof PhpParser\Node\Expr\PreInc
+                    || $node instanceof PhpParser\Node\Expr\PreDec
+                    || $node instanceof PhpParser\Node\Expr\PostInc
+                    || $node instanceof PhpParser\Node\Expr\PostDec
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_
+                    || $node instanceof PhpParser\Node\Expr\Yield_
+                    || $node instanceof PhpParser\Node\Expr\YieldFrom
+                ) {
+                    return true;
+                }
+
+                if ($node instanceof PhpParser\Node\Expr\CallLike) {
+                    $calls[] = $node;
+                }
+            }
+
+            if ($calls === []) {
+                continue;
+            }
+
+            foreach ($reader === null ? $args : [$reader] as $read) {
+                // a call may write properties, and the variables given to it by reference
+                if ($read !== $writer
+                    && ($finder->findFirst(
+                        [$read->value],
+                        static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\PropertyFetch
+                            || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch,
+                    ) !== null
+                        || self::takesAVariableOf($calls, $read))
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The nodes an expression evaluates: not the body of a closure, which runs later
+     *
+     * @return list<PhpParser\Node>
+     */
+    private static function getEvaluatedNodes(PhpParser\Node $node): array
+    {
+        if ($node instanceof PhpParser\Node\FunctionLike) {
+            return [];
+        }
+
+        $nodes = [$node];
+
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed */
+            $sub_nodes = $node->$name;
+
+            /** @var mixed $sub_node */
+            foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
+                if ($sub_node instanceof PhpParser\Node) {
+                    $nodes = [...$nodes, ...self::getEvaluatedNodes($sub_node)];
+                }
+            }
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Expr\CallLike> $calls
+     */
+    private static function takesAVariableOf(array $calls, PhpParser\Node\Arg $read): bool
+    {
+        $finder = new NodeFinder();
+        $read_names = [];
+
+        foreach ($finder->findInstanceOf([$read->value], PhpParser\Node\Expr\Variable::class) as $variable) {
+            if (!is_string($variable->name)) {
+                return true;
+            }
+
+            $read_names[$variable->name] = true;
+        }
+
+        foreach ($calls as $call) {
+            if ($call->isFirstClassCallable()) {
+                continue;
+            }
+
+            foreach ($call->getArgs() as $arg) {
+                foreach ($finder->findInstanceOf([$arg->value], PhpParser\Node\Expr\Variable::class) as $variable) {
+                    if (!is_string($variable->name) || isset($read_names[$variable->name])) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -209,7 +347,7 @@ final class BuiltinCallArguments
                 $value,
                 false,
                 false,
-                $arg->getAttributes(),
+                [...$arg->getAttributes(), self::FROM_LITERAL => $arg->value instanceof PhpParser\Node\Expr\Array_],
                 is_int($key) ? null : new VirtualIdentifier($key, $arg->getAttributes()),
             );
         }

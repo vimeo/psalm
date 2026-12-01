@@ -12505,6 +12505,41 @@ final class TaintTest extends TestCase
                     echo array_reverse(...[["a", strings()[0]]])[0];',
                 'error_message' => 'TaintedHtml',
             ],
+            'namedArgumentReadAfterAnotherWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out string $out */
+                    function fill(?string &$out): string {
+                        $out = (string) $_GET["a"];
+                        return "a";
+                    }
+
+                    $subject = "x";
+                    echo str_replace(search: fill($subject), replace: "b", subject: $subject);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'variableUnpackedAfterAnotherArgumentWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out list{list<string>} $lists */
+                    function fill(array &$lists): string {
+                        $lists = [[(string) $_GET["a"]]];
+                        return ",";
+                    }
+
+                    $lists = [["a"]];
+                    echo implode(fill($lists), ...$lists);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureWithAnAssignmentGivenAsANamedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    echo implode("", array_map(array: strings(), callback: function (string $s): string {
+                        $same = $s;
+                        return $same;
+                    }));',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {
