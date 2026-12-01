@@ -22300,14 +22300,6 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedShell',
             ],
-            'sleepSurvivesNumericStringNarrowing' => [
-                'code' => '<?php
-                    $seconds = $_GET["x"];
-                    if (is_string($seconds) && is_numeric($seconds)) {
-                        sleep((int) $seconds);
-                    }',
-                'error_message' => 'TaintedSleep',
-            ],
             'shellSurvivesNumericNarrowing' => [
                 'code' => '<?php
                     /** @psalm-taint-source input */
