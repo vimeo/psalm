@@ -11729,6 +11729,19 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'arrayMapOfSeveralUnpackedArraysKeepsTheTaintsOfKeys' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<list<string>> */
+                    function lists(): array { return []; }
+
+                    /** @return list<array<string, string>> */
+                    function maps(): array { return [[(string) $_GET["a"] => "x"]]; }
+
+                    foreach (array_map(fn(string ...$s): string => "y", ...lists(), ...maps()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {

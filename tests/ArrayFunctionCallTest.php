@@ -202,11 +202,15 @@ final class ArrayFunctionCallTest extends TestCase
                     $ofLists = array_map($join, ...lists());
                     $ofMaps = array_map($join, ...maps());
                     $ofAListAndLists = array_map($join, ["a"], ...lists());
+                    $ofListsAndMaps = array_map($join, ...lists(), ...maps());
+                    $ofTwoMapsAndLists = array_map($join, maps()[0], maps()[0], ...lists());
                     $ofAMapAndLists = array_map($join, maps()[0], ...lists());',
                 'assertions' => [
                     '$ofLists===' => 'list<non-empty-string>',
                     '$ofMaps===' => 'array<int|string, non-empty-string>',
                     '$ofAListAndLists===' => 'non-empty-list<non-empty-string>',
+                    '$ofListsAndMaps===' => 'array<array-key, non-empty-string>',
+                    '$ofTwoMapsAndLists===' => 'list<non-empty-string>',
                     '$ofAMapAndLists===' => 'array<int|string, non-empty-string>',
                 ],
                 'ignored_issues' => [],

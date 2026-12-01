@@ -52,7 +52,6 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_any;
 use function array_filter;
 use function array_map;
 use function array_shift;
@@ -363,8 +362,10 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         $call_arg_count = count($call_args);
+        $unpacked_arg_count = count(array_filter($call_args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack));
 
-        if (!array_any(array_slice($call_args, 1), static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+        // an unpacked array may hold no array: the callback and two arrays make a list
+        if ($unpacked_arg_count === 0 || $call_arg_count - $unpacked_arg_count > 2) {
             return [
                 $array_arg_atomic_type,
                 $array_arg_type,
@@ -373,9 +374,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             ];
         }
 
-        // the arrays are the elements of the unpacked one; there may be only one, whose keys are kept
+        // the arrays are the elements of the unpacked ones; there may be only one, whose keys are kept
         if ($array_arg->unpack) {
-            $element_types = count($arg_types) === 1 ? $array_arg_type?->value->getAtomicTypes() ?? [] : [];
+            $element_types = $call_arg_count === 2 && count($arg_types) === 1
+                ? $array_arg_type?->value->getAtomicTypes() ?? []
+                : [];
             $array_arg_type = count($element_types) === 1 ? ArrayType::infer(reset($element_types)) : null;
             $array_arg_atomic_type = null;
         }
