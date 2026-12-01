@@ -315,6 +315,8 @@ final class ConstantTest extends TestCase
                         /** @var string */
                         public const string KIND_A = "base";
 
+                        public const string KIND_C = "third";
+
                         /** @var self::KIND_* */
                         public const string KIND = self::KIND_A;
                     }
@@ -336,14 +338,14 @@ final class ConstantTest extends TestCase
 
                         public function read(): void {
                             $kind = static::KIND;
-                            /** @psalm-check-type-exact $kind = "base" */;
+                            /** @psalm-check-type-exact $kind = "base"|"third" */;
 
                             $mode = static::MODE;
                             /** @psalm-check-type-exact $mode = "interface" */;
                         }
 
                         public function readInACondition(): void {
-                            if (static::KIND !== "") {
+                            if (static::KIND !== "third") {
                                 $kind = static::KIND;
                                 /** @psalm-check-type-exact $kind = "base" */;
                             }
@@ -353,7 +355,7 @@ final class ConstantTest extends TestCase
                     class Grandchild extends Child {
                         public function readInherited(): void {
                             $kind = static::KIND;
-                            /** @psalm-check-type-exact $kind = "base" */;
+                            /** @psalm-check-type-exact $kind = "base"|"third" */;
                         }
                     }',
                 'assertions' => [],
