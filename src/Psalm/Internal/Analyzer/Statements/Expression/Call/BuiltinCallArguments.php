@@ -310,11 +310,29 @@ final class BuiltinCallArguments
                 continue;
             }
 
+            // a closure may write the variables it takes by reference
+            if ($call instanceof PhpParser\Node\Expr\FuncCall
+                && !$call->name instanceof PhpParser\Node\Name
+                && $read_names !== []
+            ) {
+                return true;
+            }
+
+            $written = [];
+
             foreach ($call->getArgs() as $arg) {
-                foreach ($finder->findInstanceOf([$arg->value], PhpParser\Node\Expr\Variable::class) as $variable) {
-                    if (!is_string($variable->name) || isset($read_names[$variable->name])) {
-                        return true;
-                    }
+                $written[] = $arg->value;
+            }
+
+            if ($call instanceof PhpParser\Node\Expr\MethodCall
+                || $call instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $written[] = $call->var;
+            }
+
+            foreach ($finder->findInstanceOf($written, PhpParser\Node\Expr\Variable::class) as $variable) {
+                if (!is_string($variable->name) || isset($read_names[$variable->name])) {
+                    return true;
                 }
             }
         }

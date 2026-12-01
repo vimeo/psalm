@@ -12540,6 +12540,31 @@ final class TaintTest extends TestCase
                     }));',
                 'error_message' => 'TaintedHtml',
             ],
+            'namedArgumentReadAfterAClosureWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    $subject = "x";
+                    $fill = function () use (&$subject): string {
+                        $subject = (string) $_GET["a"];
+                        return "a";
+                    };
+                    echo str_replace(search: $fill(), replace: "b", subject: $subject);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterAMethodOfItsObjectWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Holder {
+                        public string $text = "x";
+
+                        public function fill(): string {
+                            $this->text = (string) $_GET["a"];
+                            return "a";
+                        }
+                    }
+
+                    $holder = new Holder();
+                    echo str_replace(search: $holder->fill(), replace: "b", subject: $holder->text);',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {
