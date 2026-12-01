@@ -9495,6 +9495,14 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
             ],
+            'comparisonOfABoolConstantWithTheLiteralKeepsTheConstantAsTheSubject' => [
+                'code' => '<?php
+                    const NO = false;
+
+                    if (NO === true) {}',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - false does not contain true',
+            ],
         ];
     }
 }
