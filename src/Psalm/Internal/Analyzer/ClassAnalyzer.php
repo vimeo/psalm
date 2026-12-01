@@ -929,7 +929,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         );
                     }
 
+                    // a readonly property may implement an abstract (get-only hooked) one
                     if ($property_storage->native_readonly !== $guide_property_storage->native_readonly
+                        && !$guide_property_storage->is_abstract
                         && $property_class_name === $fq_class_name
                         && $guide_class_storage->user_defined
                         && $property_storage->location

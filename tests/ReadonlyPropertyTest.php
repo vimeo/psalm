@@ -108,10 +108,26 @@ final class ReadonlyPropertyTest extends TestCase
 
                     final class Q extends P {
                         public function __construct(public readonly int $both) {}
+                    }
+
+                    abstract class AbstractHooked {
+                        abstract public int $x { get; }
+                    }
+
+                    final class ReadonlyImpl extends AbstractHooked {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    interface HasY {
+                        public int $y { get; }
+                    }
+
+                    final class ReadonlyInterfaceImpl implements HasY {
+                        public function __construct(public readonly int $y) {}
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.1',
+                'php_version' => '8.4',
             ],
             'promotedPropertyOfReadonlyClassSetInConstructorAndNormalClassUntouched' => [
                 'code' => '<?php
