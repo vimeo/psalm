@@ -71,6 +71,7 @@ use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function assert;
@@ -139,12 +140,51 @@ final class TypeCombiner
             return new Union([$types[0]]);
         }
 
+        $combined = self::combineUnrelated($types, $codebase) ?? self::combineRelated(
+            $types,
+            $codebase,
+            $overwrite_empty_array,
+            $allow_mixed_union,
+            $literal_limit,
+            $overwrite_array_values,
+        );
+
+        foreach ($types as $type) {
+            if ($type->isFromTypeVariable()) {
+                return $combined->setFromTypeVariable(true);
+            }
+        }
+
+        return $combined;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     * @param  non-empty-list<Atomic>    $types
+     */
+    private static function combineRelated(
+        array $types,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+        bool $allow_mixed_union,
+        int $literal_limit,
+        bool $overwrite_array_values,
+    ): Union {
         $combination = new TypeCombination();
 
         $from_docblock = false;
 
+        // whether every array combined is a shape or a list only a docblock gives over a native `array`
+        $arrays_refine_native_array = null;
+
         foreach ($types as $type) {
             $from_docblock = $from_docblock || $type->from_docblock;
+
+            if ($type instanceof TArray || $type instanceof TKeyedArray) {
+                $arrays_refine_native_array = ($arrays_refine_native_array ?? true)
+                    && $type instanceof TKeyedArray
+                    && $type->refines_native_array;
+            }
 
             /** @psalm-suppress ImpureMethodCall */
             $result = self::scrapeTypeProperties(
@@ -385,6 +425,15 @@ final class TypeCombiner
 
         $new_types = self::setIterablePurity($new_types, $combination);
 
+        if ($arrays_refine_native_array === true) {
+            $new_types = array_map(
+                static fn(Atomic $type): Atomic => $type instanceof TKeyedArray
+                    ? $type->setRefinesNativeArray(true)
+                    : $type,
+                $new_types,
+            );
+        }
+
         if (!$new_types) {
             if (!$has_never) {
                 throw new UnexpectedValueException('There should be types here');
@@ -409,6 +458,72 @@ final class TypeCombiner
         }
 
         return $union_type;
+    }
+
+    /**
+     * @param non-empty-list<Atomic> $types
+     * @psalm-pure
+     */
+    private static function combineUnrelated(array $types, ?Codebase $codebase): ?Union
+    {
+        $value_types = [];
+        $named_object_types = [];
+        $from_docblock = false;
+
+        foreach ($types as $type) {
+            $class = $type::class;
+
+            if ($type instanceof TNamedObject && $class === TNamedObject::class) {
+                if ($codebase !== null
+                    || $type->extra_types
+                    // The general combiner sets explicit_never for this legacy class name.
+                    || $type->value === 'never'
+                    || isset($value_types[$type->value])
+                    || isset($named_object_types[$type->value])
+                ) {
+                    return null;
+                }
+
+                $named_object_types[$type->value] = $type;
+            } elseif ($class === TString::class
+                || $class === TInt::class
+                || $class === TNull::class
+                || $class === TFalse::class
+                || $class === TBool::class
+                || $class === TFloat::class
+            ) {
+                $type_key = $type->getKey();
+
+                if (isset($value_types[$type_key]) || isset($named_object_types[$type_key])) {
+                    return null;
+                }
+
+                $value_types[$type_key] = $type;
+            } else {
+                return null;
+            }
+
+            $from_docblock = $from_docblock || $type->from_docblock;
+        }
+
+        if (isset($value_types['bool'])
+            && (isset($value_types['false'])
+                || isset($value_types['string'], $value_types['int'], $value_types['float']))
+        ) {
+            return null;
+        }
+
+        $new_types = [];
+        foreach ($value_types as $type) {
+            $new_types[] = $type->setFromDocblock($from_docblock);
+        }
+
+        // Keep the combiner's ordering of named objects after value types.
+        foreach ($named_object_types as $type) {
+            $new_types[] = $type->setFromDocblock($from_docblock);
+        }
+
+        return $new_types === [] ? null : new Union($new_types);
     }
 
     /**
