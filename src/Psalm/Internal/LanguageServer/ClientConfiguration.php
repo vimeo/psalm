@@ -61,6 +61,10 @@ final class ClientConfiguration
          */
         public ?bool $provideSignatureHelp = null,
         /**
+         * Provide Document Symbols or not
+         */
+        public ?bool $provideDocumentSymbols = null,
+        /**
          * Provide Code Actions or not
          */
         public ?bool $provideCodeActions = null,
