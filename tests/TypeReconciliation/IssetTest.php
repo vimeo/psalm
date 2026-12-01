@@ -3441,7 +3441,67 @@ final class IssetTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-        ];
+            'issetOfANullsafePropertyOffsetNarrowsTheReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function fromIsset(?Box $box): int {
+                        if (isset($box?->items["k"])) {
+                            return $box->items["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    function fromNotEmpty(?Box $box): int {
+                        if (!empty($box?->items["k"])) {
+                            return $box->items["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    function fromEmpty(?Box $box): int {
+                        if (empty($box?->items["k"])) {
+                            return 0;
+                        }
+
+                        return $box->items["k"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafeChainNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function f(?Node $node): int {
+                        if (isset($node?->next?->items["k"])) {
+                            return $node->next->items["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    function g(?Node $node): int {
+                        if (!empty($node?->next?->items["k"])) {
+                            return $node->next->items["k"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],        ];
     }
 
     /**
@@ -4303,6 +4363,41 @@ final class IssetTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-        ];
+            'emptyOfANullsafePropertyOffsetKeepsTheReceiverNullableWhereItIsEmpty' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function f(?Box $box): int {
+                        if (empty($box?->items["k"])) {
+                            return $box->items["k"];
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafePropertyOffsetDoesNotNarrowTheReceiverElsewhere' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function f(?Box $box): int {
+                        if (isset($box?->items["k"]) || rand(0, 1)) {
+                            return $box->items["k"];
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],        ];
     }
 }
