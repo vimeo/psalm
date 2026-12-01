@@ -877,10 +877,10 @@ final class FunctionCallReturnTypeFetcher
     ): array {
         // a function with a parameter for the callable and one for the value, of this call alone
         $storage = new FunctionStorage();
-        $storage->params = [
+        $storage->setParams([
             new FunctionLikeParameter('callback', false, new Union([new TCallable()])),
             new FunctionLikeParameter('value', false),
-        ];
+        ]);
         $storage->callable_param_argument_sources = [0 => [1 => '=']];
         $id = strtolower($id) . ' ' . $location->getHash();
 
