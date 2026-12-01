@@ -11,6 +11,7 @@ use Amp\TimeoutCancellation;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\DiagnosticSeverity;
 use LanguageServerProtocol\DocumentSymbolClientCapabilities;
+use LanguageServerProtocol\DocumentSymbolClientCapabilitiesSymbolKind;
 use LanguageServerProtocol\MessageType;
 use LanguageServerProtocol\Range;
 use LanguageServerProtocol\SymbolInformation;
@@ -53,6 +54,7 @@ use function json_decode;
 use function json_encode;
 use function ltrim;
 use function rand;
+use function range;
 use function str_repeat;
 use function str_replace;
 use function sys_get_temp_dir;
@@ -641,7 +643,7 @@ final class DiagnosticTest extends AsyncTestCase
             12 NS\f 38:0-38:21 38:9-38:10
 
             SYMBOLS,
-            $this->documentSymbols(self::DOCUMENT_SYMBOL_CODE, true),
+            $this->documentSymbols(self::DOCUMENT_SYMBOL_CODE, true, range(1, 26)),
         );
     }
 
@@ -659,7 +661,7 @@ final class DiagnosticTest extends AsyncTestCase
             7 $promoted 15:32-15:52 NS\A
             6 i 17:4-24:5 NS\A
             10 NS\E 27:0-31:1
-            22 One 29:4-29:21 NS\E
+            14 One 29:4-29:21 NS\E
             14 D 30:10-30:23 NS\E
             5 NS\T 33:0-36:1
             6 t 35:4-35:32 NS\T
@@ -668,6 +670,31 @@ final class DiagnosticTest extends AsyncTestCase
             SYMBOLS,
             $this->documentSymbols(self::DOCUMENT_SYMBOL_CODE, false),
         );
+    }
+
+    public function testDocumentSymbolsLeaveOutTheInheritedConstants(): void
+    {
+        $this->assertSame(
+            <<<'SYMBOLS'
+            11 I 1:0-1:28 1:10-1:11
+              14 A 1:20-1:25 1:20-1:21
+            5 P 2:0-2:24 2:6-2:7
+              14 X 2:16-2:21 2:16-2:17
+            5 C 3:0-3:33 3:6-3:7
+
+            SYMBOLS,
+            $this->documentSymbols(<<<'PHP'
+                <?php
+                interface I { const A = 1; }
+                class P { const X = 1; }
+                class C extends P implements I {}
+                PHP, true),
+        );
+    }
+
+    public function testDocumentSymbolsCanBeDisabled(): void
+    {
+        $this->assertSame('', $this->documentSymbols("<?php\nclass A {}", true, enabled: false));
     }
 
     public function testADocumentSymbolRequestReadsThePendingChange(): void
@@ -688,9 +715,15 @@ final class DiagnosticTest extends AsyncTestCase
 
     /**
      * Analyzes the code as src/a.php and renders its document symbols, one per line
+     *
+     * @param ?list<int> $symbol_kinds the symbol kinds the client supports
      */
-    private function documentSymbols(string $code, bool $hierarchical): string
-    {
+    private function documentSymbols(
+        string $code,
+        bool $hierarchical,
+        ?array $symbol_kinds = null,
+        bool $enabled = true,
+    ): string {
         $file_path = self::filePath('a.php');
         $this->codebase->config->throw_exception = false;
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
@@ -701,13 +734,14 @@ final class DiagnosticTest extends AsyncTestCase
             new MockProtocolStream(),
             $this->project_analyzer,
             $this->codebase,
-            new ClientConfiguration(),
+            new ClientConfiguration(provideDocumentSymbols: $enabled),
             new Progress,
             new PathMapper((string) getcwd(), (string) getcwd()),
         );
         $server->initialize(new ClientCapabilities(
             textDocument: new TextDocumentClientCapabilities(
                 documentSymbol: new DocumentSymbolClientCapabilities(
+                    symbolKind: new DocumentSymbolClientCapabilitiesSymbolKind($symbol_kinds),
                     hierarchicalDocumentSymbolSupport: $hierarchical,
                 ),
             ),
@@ -782,6 +816,7 @@ final class DiagnosticTest extends AsyncTestCase
         $clientConfiguration->provideHover = true;
         $clientConfiguration->provideCompletion = true;
         $clientConfiguration->provideSignatureHelp = true;
+        $clientConfiguration->provideDocumentSymbols = true;
         $clientConfiguration->logLevel = MessageType::ERROR;
 
         $read = new MockProtocolStream();

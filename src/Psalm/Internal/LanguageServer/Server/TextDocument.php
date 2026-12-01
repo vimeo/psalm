@@ -33,6 +33,7 @@ use UnexpectedValueException;
 use function array_filter;
 use function array_values;
 use function count;
+use function in_array;
 use function preg_match;
 use function str_contains;
 use function substr_count;
@@ -454,6 +455,10 @@ final class TextDocument
             return null;
         }
 
+        if (!$this->server->client->clientConfiguration->provideDocumentSymbols) {
+            return null;
+        }
+
         $this->server->logDebug(
             'textDocument/documentSymbol',
         );
@@ -525,13 +530,21 @@ final class TextDocument
     {
         $children = [];
 
+        // without a value set, clients only have to support the kinds up to Array (18)
+        $case_kind = in_array(
+            DocumentSymbol::KIND_ENUM_MEMBER,
+            $this->server->clientCapabilities->textDocument->documentSymbol->symbolKind->valueSet ?? [],
+            true,
+        ) ? DocumentSymbol::KIND_ENUM_MEMBER : DocumentSymbol::KIND_CONSTANT;
+
         foreach ($storage->enum_cases as $name => $case_storage) {
             $children[] = self::getSymbol(
                 $name,
-                DocumentSymbol::KIND_ENUM_MEMBER,
+                $case_kind,
                 $case_storage->stmt_location,
                 $case_storage->stmt_location,
                 $file_path,
+                $storage->stmt_location,
             );
         }
 
@@ -542,6 +555,7 @@ final class TextDocument
                 $constant_storage->stmt_location,
                 $constant_storage->location,
                 $file_path,
+                $storage->stmt_location,
             );
         }
 
@@ -552,6 +566,7 @@ final class TextDocument
                 $property_storage->stmt_location,
                 $property_storage->location,
                 $file_path,
+                $storage->stmt_location,
             );
         }
 
@@ -562,6 +577,7 @@ final class TextDocument
                 $method_storage->stmt_location,
                 $method_storage->location,
                 $file_path,
+                $storage->stmt_location,
             );
         }
 
@@ -579,14 +595,16 @@ final class TextDocument
             $storage->stmt_location,
             $storage->location,
             $file_path,
-            self::sortByPosition(array_values(array_filter($children))),
+            children: self::sortByPosition(array_values(array_filter($children))),
         );
     }
 
     /**
-     * Symbols declared in another file, e.g. the methods of a used trait, are left out
+     * Symbols declared outside the file or outside their class-like are left out: a class-like's storage also has the
+     * constants of its parent, interfaces and traits, with their location
      *
      * @param DocumentSymbol::KIND_* $kind
+     * @param ?CodeLocation $parent the declaration of the class-like of a member
      * @param list<DocumentSymbol> $children
      * @psalm-pure
      */
@@ -596,6 +614,7 @@ final class TextDocument
         ?CodeLocation $stmt_location,
         ?CodeLocation $location,
         string $file_path,
+        ?CodeLocation $parent = null,
         array $children = [],
     ): ?DocumentSymbol {
         $stmt_location ??= $location;
@@ -604,6 +623,13 @@ final class TextDocument
         if ($stmt_location === null || $location === null
             || $stmt_location->file_path !== $file_path
             || $location->file_path !== $file_path
+        ) {
+            return null;
+        }
+
+        if ($parent !== null
+            && ($stmt_location->raw_file_start < $parent->raw_file_start
+                || $stmt_location->raw_file_end > $parent->raw_file_end)
         ) {
             return null;
         }

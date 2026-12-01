@@ -79,6 +79,7 @@ final class LanguageServer
             'enable-provide-diagnostics::',
             'enable-provide-hover::',
             'enable-provide-signature-help::',
+            'enable-provide-document-symbols::',
             'enable-provide-definition::',
             'show-diagnostic-warnings::',
             'in-memory::',
@@ -174,6 +175,9 @@ final class LanguageServer
 
                 --enable-provide-signature-help[=BOOL]
                     Enables or disables providing signature help. Default is true.
+
+                --enable-provide-document-symbols[=BOOL]
+                    Enables or disables providing document symbols. Default is true.
 
                 --enable-provide-definition[=BOOL]
                     Enables or disables providing definition. Default is true.
@@ -297,6 +301,10 @@ final class LanguageServer
         $clientConfiguration->provideSignatureHelp = !isset($options['enable-provide-signature-help'])
             || !is_string($options['enable-provide-signature-help'])
             || strtolower($options['enable-provide-signature-help']) !== 'false';
+
+        $clientConfiguration->provideDocumentSymbols = !isset($options['enable-provide-document-symbols'])
+            || !is_string($options['enable-provide-document-symbols'])
+            || strtolower($options['enable-provide-document-symbols']) !== 'false';
 
         $clientConfiguration->provideHover = !isset($options['enable-provide-hover'])
             || !is_string($options['enable-provide-hover'])
