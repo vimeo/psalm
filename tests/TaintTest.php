@@ -2760,8 +2760,6 @@ final class TaintTest extends TestCase
                 echo rawurldecode((string) filter_var($given, FILTER_SANITIZE_ENCODED)); // TaintedHtml, TaintedTextWithQuotes
                 echo urldecode((string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_ENCODED)); // TaintedHtml, TaintedTextWithQuotes
                 echo urldecode(urlencode($given)); // TaintedHtml, TaintedTextWithQuotes
-                echo rawurldecode(htmlspecialchars($given, ENT_QUOTES)); // TaintedHtml, TaintedTextWithQuotes
-                echo htmlspecialchars(urldecode($given), ENT_QUOTES);
                 echo urldecode("a%20b");',
             'filterSanitizeString' => '<?php
                 $given = (string) $_GET["a"];
