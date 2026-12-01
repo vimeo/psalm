@@ -32,7 +32,12 @@ use function strtolower;
  * out of the object a method of a builtin class is called on is described by
  * dictionaries/InternalTaintObjectFlowMap.php, and follows the object as it would an array.
  *
- * @psalm-type ObjectFlow = array{in?: non-empty-array<int, non-empty-string>, out?: non-empty-string, key?: int, keeps?: true}
+ * @psalm-type ObjectFlow = array{
+ *     in?: non-empty-array<int, non-empty-string>,
+ *     out?: non-empty-string,
+ *     key?: int,
+ *     keeps?: true,
+ * }
  * @internal
  */
 final class NativeClassTaintAnalyzer

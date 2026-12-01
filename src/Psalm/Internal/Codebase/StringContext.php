@@ -270,7 +270,9 @@ final class StringContext
      */
     public function getPositionRemovedTaints(): int
     {
-        return $this->after_query ? TaintKind::INPUT_REDIRECT | TaintKind::INPUT_URL_PATH : 0;
+        return $this->after_query
+            ? TaintKind::INPUT_REDIRECT | TaintKind::INPUT_URL_PATH | TaintKind::SHADOW_REDIRECT_HOST
+            : 0;
     }
 
     /**

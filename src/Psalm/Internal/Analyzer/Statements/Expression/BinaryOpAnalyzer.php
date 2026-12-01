@@ -47,7 +47,6 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_all;
 use function array_pop;
 use function array_values;
 use function strlen;
@@ -726,12 +725,10 @@ final class BinaryOpAnalyzer
         // fixed holds only if nothing is put before it (see TaintShadows).
         $right_position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes)
             | $left_context->getPositionRemovedTaints();
-        $left_type = $statements_analyzer->node_data->getType($stmt->left);
-        $right_restored_taints = $left_type
-            && $left_type->allStringLiterals()
-            && array_all(ConcatAnalyzer::getLiteralValues($left_type), static fn(string $value): bool => $value === '')
-                ? 0
-                : TaintShadows::BEFORE_VALUE;
+        $right_restored_taints = TaintShadows::restoredBy(
+            ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $stmt->left),
+            $statements_analyzer->node_data->getType($stmt->left)?->allStringLiterals() ?? false,
+        );
 
         // an object operand is concatenated as what its __toString returns
         foreach ([$stmt->left, $stmt->right] as $offset => $operand) {

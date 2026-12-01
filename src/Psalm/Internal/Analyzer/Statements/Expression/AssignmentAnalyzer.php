@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -39,6 +40,7 @@ use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
@@ -269,7 +271,16 @@ final class AssignmentAnalyzer
             : [];
 
         if (!$keys) {
-            return self::analyzeAfterTheKeys(
+            $loop_var_id = $context->loop_scope !== null
+                && $assign_var instanceof PhpParser\Node\Expr\Variable
+                && is_string($assign_var->name)
+                ? '$' . $assign_var->name
+                : null;
+            $is_unchanged_by_loop = $loop_var_id !== null
+                && $assign_value !== null
+                && !ArithmeticOpAnalyzer::isChangeableByLoop($assign_value, $context, false);
+
+            $assigned_type = self::analyzeAfterTheKeys(
                 $statements_analyzer,
                 $assign_var,
                 $assign_value,
@@ -279,6 +290,16 @@ final class AssignmentAnalyzer
                 $not_ignored_docblock_var_ids,
                 $assign_expr,
             );
+
+            if ($loop_var_id !== null && $context->loop_scope !== null) {
+                if ($is_unchanged_by_loop && isset($context->vars_in_scope[$loop_var_id])) {
+                    $context->loop_scope->pass_assigned_types[$loop_var_id] = $context->vars_in_scope[$loop_var_id];
+                } else {
+                    unset($context->loop_scope->pass_assigned_types[$loop_var_id]);
+                }
+            }
+
+            return $assigned_type;
         }
 
         $was_in_assignment = $context->inside_assignment;
@@ -1021,7 +1042,6 @@ final class AssignmentAnalyzer
                 $assign_value_type,
                 $context,
                 $doc_comment,
-                $extended_var_id,
                 $var_comments,
                 $removed_taints,
             );
@@ -2232,6 +2252,21 @@ final class AssignmentAnalyzer
             return;
         }
 
+        if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
+            && !$stmt->name instanceof PhpParser\Node\Identifier
+            && ($object_type = $statements_analyzer->node_data->getType($stmt->var)) !== null
+        ) {
+            DynamicPropertyTaints::taintAssignment(
+                $statements_analyzer,
+                $stmt,
+                $stmt->name,
+                $object_type,
+                null,
+                $by_ref_out_type,
+                $context,
+            );
+        }
+
         $var_id = ExpressionIdentifier::getVarId(
             $stmt,
             $statements_analyzer->getFQCLN(),
@@ -2615,12 +2650,12 @@ final class AssignmentAnalyzer
         PhpParser\Node\Expr $var,
         Atomic $assign_value_atomic_type,
         Union $assign_value_type,
-        ?string $extended_var_id,
+        ?string $array_id,
     ): bool {
         if ($assign_value_atomic_type instanceof TMixed) {
             IssueBuffer::maybeAdd(
                 new MixedArrayAccess(
-                    'Cannot access array value on mixed variable ' . $extended_var_id,
+                    'Cannot access array value on mixed variable ' . ($array_id ?? '(expression)'),
                     new CodeLocation($statements_analyzer->getSource(), $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2638,7 +2673,7 @@ final class AssignmentAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidArrayAccess(
                             'Cannot access array value on non-array variable '
-                            . $extended_var_id . ' of type ' . $assign_value_atomic_type->getId(),
+                            . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId(),
                             new CodeLocation($statements_analyzer->getSource(), $var),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
@@ -2648,7 +2683,7 @@ final class AssignmentAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidArrayAccess(
                         'Cannot access array value on non-array variable '
-                        . $extended_var_id . ' of type ' . $assign_value_atomic_type->getId(),
+                        . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId(),
                         new CodeLocation($statements_analyzer->getSource(), $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -2998,7 +3033,6 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         Context $context,
         ?PhpParser\Comment\Doc $doc_comment,
-        ?string $extended_var_id,
         array $var_comments,
         int $removed_taints,
     ): void {
@@ -3030,15 +3064,13 @@ final class AssignmentAnalyzer
 
         // the items are fetched from what $assign_value_type holds, located at $assign_value if it is what's assigned
         $array = $assign_value ?? $assign_var;
-        $array_id = null;
-
-        if ($assign_value && $statements_analyzer->data_flow_graph) {
-            $array_id = ExpressionIdentifier::getExtendedVarId(
+        $array_id = $assign_value
+            ? ExpressionIdentifier::getExtendedVarId(
                 $assign_value,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
-            );
-        }
+            )
+            : null;
 
         foreach ($assign_var->items as $offset => $assign_var_item) {
             // $assign_var_item can be null e.g. list($a, ) = ['a', 'b']
@@ -3142,7 +3174,7 @@ final class AssignmentAnalyzer
                     $var,
                     $assign_value_atomic_type,
                     $assign_value_type,
-                    $extended_var_id,
+                    $array_id,
                 )) {
                     $has_null = true;
                 }
@@ -3217,7 +3249,7 @@ final class AssignmentAnalyzer
             if (!$assigned && $has_null && !$has_shape_with_key) {
                 IssueBuffer::maybeAdd(
                     new PossiblyNullArrayAccess(
-                        'Cannot access array value on null variable ' . $extended_var_id,
+                        'Cannot access array value on null variable ' . ($array_id ?? '(expression)'),
                         new CodeLocation($statements_analyzer->getSource(), $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -3352,6 +3384,20 @@ final class AssignmentAnalyzer
             if ($assigned_var_id !== null) {
                 $context->remove($assigned_var_id);
                 $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
+            }
+
+            if (!$assign_var->name instanceof PhpParser\Node\Identifier
+                && ($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))
+            ) {
+                DynamicPropertyTaints::taintAssignment(
+                    $statements_analyzer,
+                    $assign_var,
+                    $assign_var->name,
+                    $assign_var_type,
+                    $assign_value,
+                    $assign_value_type,
+                    $context,
+                );
             }
 
             if (($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))

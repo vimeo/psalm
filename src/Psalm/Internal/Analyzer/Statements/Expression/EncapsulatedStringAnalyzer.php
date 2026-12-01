@@ -156,9 +156,7 @@ final class EncapsulatedStringAnalyzer
                         // After the start of a URL fixing its server, the part can't choose it. What the part's own
                         // start fixed holds only if nothing is before it (see TaintShadows).
                         $position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes);
-                        $restored_taints = $literal_prefixes_extendable && $literal_prefixes === ['']
-                            ? 0
-                            : TaintShadows::BEFORE_VALUE;
+                        $restored_taints = TaintShadows::restoredBy($literal_prefixes, $literal_prefixes_extendable);
 
                         if ($string_context !== null) {
                             $removed_taints |= $string_context->getRemovedTaints();
