@@ -50,6 +50,14 @@ final class MethodStorage extends FunctionLikeStorage
      */
     public ?MethodStorage $own_signature = null;
 
+    /**
+     * The docblock return types of the methods it overrides, by method id, with the templates it declares again with
+     * the same names (see MethodSignatureInheritor)
+     *
+     * @var array<string, Union>
+     */
+    public array $inherited_return_types = [];
+
     public bool $has_docblock_return_type = false;
 
     /**

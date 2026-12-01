@@ -25,11 +25,10 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_key_first;
-use function strtolower;
 
 /**
- * Replaces the templates of an overridden method in the types that the overriding method inherits by templates of the
- * overriding method, as if it repeated their `@template` tags: those it declares with the same name, or else new ones
+ * Gives the overriding method the templates of an overridden method that the types it inherits name, as if it repeated
+ * their `@template` tags: replaced in these types by the templates it declares with the same name
  *
  * @internal
  */
@@ -130,19 +129,10 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
 
         $own_defining_class = array_key_first($this->own_signature->template_types[$name] ?? []);
 
-        if ($own_defining_class !== null) {
-            $new_defining_class = $this->isDeclaredForAnotherParameter($name) ? $defining_class : $own_defining_class;
-        } else {
-            $new_defining_class = 'fn-' . strtolower(
-                ($this->own_signature->defining_fqcln ?? $this->class_name) . '::'
-                    . ($this->own_signature->cased_name ?? ''),
-            );
-
-            // the template of another overridden method
-            if (isset($this->storage->template_types[$name][$new_defining_class])) {
-                $new_defining_class = $defining_class;
-            }
-        }
+        // one the override doesn't declare stays the one of the overridden method, as in the return type it inherits
+        $new_defining_class = $own_defining_class === null || $this->isDeclaredForAnotherParameter($name)
+            ? $defining_class
+            : $own_defining_class;
 
         $bound = $this->storage->template_types[$name][$new_defining_class] ?? null;
 

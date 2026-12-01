@@ -687,14 +687,16 @@ final class Methods
             }
 
             $overridden_storage = $this->getStorage($overridden_method_id);
+            $overridden_return_type = $storage->inherited_return_types[(string) $overridden_method_id]
+                ?? $overridden_storage->return_type;
 
             // a method that only documents its params says nothing more of the return type than its signature, which
             // the signature of the overriding method already fits
-            if ($overridden_storage->return_type
+            if ($overridden_return_type
                 && ($overridden_storage->has_docblock_return_type || !$candidate_type)
             ) {
                 // a docblock `@return null` stands for void, a native `null` return type is a type of its own
-                if ($overridden_storage->return_type->isNull()
+                if ($overridden_return_type->isNull()
                     && !$overridden_storage->signature_return_type?->isNull()
                 ) {
                     return Type::getVoid();
@@ -703,10 +705,10 @@ final class Methods
                 if (!$candidate_type || !$source_analyzer) {
                     $self_class = $overridden_method_id->fq_class_name;
 
-                    return $overridden_storage->return_type;
+                    return $overridden_return_type;
                 }
 
-                if ($candidate_type->getId() === $overridden_storage->return_type->getId()) {
+                if ($candidate_type->getId() === $overridden_return_type->getId()) {
                     $self_class = $appearing_fq_class_storage->name;
 
                     return $candidate_type;
@@ -717,7 +719,7 @@ final class Methods
 
                 $overridden_storage_return_type = TypeExpander::expandUnion(
                     $codebase,
-                    $overridden_storage->return_type,
+                    $overridden_return_type,
                     $overridden_method_id->fq_class_name,
                     $appearing_fq_class_name,
                     $overridden_class_storage->parent_class,
@@ -849,7 +851,8 @@ final class Methods
                 $overridden_class_storage =
                     $this->classlike_storage_provider->get($fq_overridden_class);
 
-                $overridden_return_type = $overridden_storage->return_type;
+                $overridden_return_type = $storage->inherited_return_types[(string) $overridden_method_id]
+                    ?? $overridden_storage->return_type;
 
                 $self_class = $overridden_class_storage->name;
 

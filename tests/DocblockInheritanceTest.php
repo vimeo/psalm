@@ -260,6 +260,60 @@ final class DocblockInheritanceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'theInheritedReturnTypeHasTheTemplateTheOverrideRedeclares' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param list<T> $list
+                         * @return T
+                         */
+                        public function first($value, array $list);
+                    }
+
+                    final class AllParams implements P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param list<T> $list
+                         */
+                        #[Override]
+                        public function first($value, array $list) {
+                            return $value;
+                        }
+                    }
+
+                    final class OneParam implements P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         */
+                        #[Override]
+                        public function first($value, array $list) {
+                            return $value;
+                        }
+                    }
+
+                    final class OtherParam implements P {
+                        /** @param list<mixed> $list */
+                        #[Override]
+                        public function first($value, array $list) {
+                            return $value;
+                        }
+                    }
+
+                    $all = (new AllParams())->first("a", [1]);
+                    $one = (new OneParam())->first("a", [1]);
+                    $other = (new OtherParam())->first("a", [1]);',
+                'assertions' => [
+                    '$all===' => "'a'|1",
+                    '$one===' => "'a'|1",
+                    '$other===' => "'a'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'aConditionalReturnTypeOnAParameterOfATemplateOfTheMethod' => [
                 'code' => '<?php
                     interface P {

@@ -18,6 +18,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_intersect_key;
 use function strtolower;
 
 /**
@@ -26,9 +27,8 @@ use function strtolower;
  * method without a docblock (see Populator), and none when unrelated methods document it differently.
  *
  * A method with a docblock of its own then has what it would have if it repeated, for these parameters, the `@param`,
- * `@param-out` and `@template` tags of the overridden method, and its `@psalm-assert` tags naming these templates:
- * the templates become its own (see OverriddenTemplateReplacer). A method without one keeps the templates of the
- * method documenting it, whose return type it takes too.
+ * `@param-out` and `@template` tags of the overridden method, and its `@psalm-assert` tags naming these templates
+ * (see OverriddenTemplateReplacer).
  *
  * The storage of a trait method is shared by the classes using it: a class gets a copy of it (see
  * Methods::getTraitMethodInClass()).
@@ -66,6 +66,7 @@ final class MethodSignatureInheritor
             $storage->assertions = $own_signature->assertions;
             $storage->if_true_assertions = $own_signature->if_true_assertions;
             $storage->if_false_assertions = $own_signature->if_false_assertions;
+            $storage->inherited_return_types = [];
             $storage->own_signature = null;
         }
     }
@@ -152,12 +153,7 @@ final class MethodSignatureInheritor
             $documenting_method_id = null;
         }
 
-        if ($overridden_method_ids === [] && $documenting_method_id === null) {
-            return;
-        }
-
         $own_signature = clone $storage;
-        $has_docblock = $storage->has_docblock_param_types || $storage->has_docblock_return_type;
 
         /** @var array<string, OverriddenTemplateReplacer> $replacers */
         $replacers = [];
@@ -248,21 +244,13 @@ final class MethodSignatureInheritor
                 )
                 : $param->out_type;
 
-            if ($has_docblock) {
-                $replacer = $replacers[(string) $inherited_method_id] ??= new OverriddenTemplateReplacer(
-                    $this->codebase,
-                    $class_storage->name,
-                    $storage,
-                    $own_signature,
-                    $methods->getStorage($inherited_method_id),
-                    $this->codebase->classlike_storage_provider->get($inherited_method_id->fq_class_name)->name,
-                );
+            $replacer = $replacers[(string) $inherited_method_id]
+                ??= $this->getReplacer($class_storage, $storage, $own_signature, $inherited_method_id);
 
-                $inherited_type = $replacer->replace($inherited_type);
-                $out_type = $out_type === $param->out_type || $out_type === null
-                    ? $out_type
-                    : $replacer->replace($out_type);
-            }
+            $inherited_type = $replacer->replace($inherited_type);
+            $out_type = $out_type === $param->out_type || $out_type === null
+                ? $out_type
+                : $replacer->replace($out_type);
 
             // the template a conditional return type of the method makes of the parameter (see
             // FunctionLikeDocblockScanner) is bounded by the parameter's type, as it is when the docblock repeats it
@@ -281,11 +269,31 @@ final class MethodSignatureInheritor
             $params[$i]->out_type = $out_type;
         }
 
-        if ($params === $storage->params) {
+        // the return types it inherits have the templates it declares with the same names
+        $inherited_return_types = [];
+
+        foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $id) {
+            $overridden_storage = $methods->hasStorage($id) ? $methods->getStorage($id) : null;
+
+            if (!$storage->has_docblock_return_type
+                && $overridden_storage?->return_type !== null
+                && array_intersect_key(
+                    $own_signature->template_types ?? [],
+                    $overridden_storage->template_types ?? [],
+                ) !== []
+            ) {
+                $replacer = $replacers[(string) $id]
+                    ?? $this->getReplacer($class_storage, $storage, $own_signature, $id);
+                $inherited_return_types[(string) $id] = $replacer->replace($overridden_storage->return_type);
+            }
+        }
+
+        if ($params === $storage->params && $inherited_return_types === []) {
             return;
         }
 
         $storage->own_signature = $own_signature;
+        $storage->inherited_return_types = $inherited_return_types;
         $storage->setParams($params);
 
         // the assertions naming the templates it takes, as the ones it doesn't declare are taken anyway (see
@@ -296,6 +304,25 @@ final class MethodSignatureInheritor
             $storage->if_false_assertions
                 = $replacer->addAssertions($storage->if_false_assertions, 'if_false_assertions');
         }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function getReplacer(
+        ClassLikeStorage $class_storage,
+        MethodStorage $storage,
+        MethodStorage $own_signature,
+        MethodIdentifier $overridden_method_id,
+    ): OverriddenTemplateReplacer {
+        return new OverriddenTemplateReplacer(
+            $this->codebase,
+            $class_storage->name,
+            $storage,
+            $own_signature,
+            $this->codebase->methods->getStorage($overridden_method_id),
+            $this->codebase->classlike_storage_provider->get($overridden_method_id->fq_class_name)->name,
+        );
     }
 
     /**

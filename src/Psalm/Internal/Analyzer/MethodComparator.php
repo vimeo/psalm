@@ -221,13 +221,16 @@ final class MethodComparator
             );
         }
 
-        foreach ($guide_method_storage->params as $i => $guide_param) {
-            if (!isset($implementer_method_storage->params[$i])) {
+        $guide_params = self::getComparedParams($guide_method_storage);
+        $implementer_params = self::getComparedParams($implementer_method_storage);
+
+        foreach ($guide_params as $i => $guide_param) {
+            if (!isset($implementer_params[$i])) {
                 // a variadic parameter takes every argument after the ones before it, so it has to accept
                 // each of the parameters of the guide that it covers
-                $variadic_index = array_key_last($implementer_method_storage->params);
+                $variadic_index = array_key_last($implementer_params);
 
-                if ($variadic_index !== null && $implementer_method_storage->params[$variadic_index]->is_variadic) {
+                if ($variadic_index !== null && $implementer_params[$variadic_index]->is_variadic) {
                     self::compareMethodParams(
                         $codebase,
                         $stmt,
@@ -237,7 +240,7 @@ final class MethodComparator
                         $guide_method_storage,
                         $implementer_method_storage,
                         $guide_param,
-                        $implementer_method_storage->params[$variadic_index],
+                        $implementer_params[$variadic_index],
                         $variadic_index,
                         $cased_guide_method_id,
                         $cased_implementer_method_id,
@@ -285,7 +288,7 @@ final class MethodComparator
                     $guide_param,
                     $i,
                 ),
-                $implementer_method_storage->params[$i],
+                $implementer_params[$i],
                 $i,
                 $cased_guide_method_id,
                 $cased_implementer_method_id,
@@ -932,6 +935,22 @@ final class MethodComparator
     {
         return $classlike_storage->user_defined
             || ($classlike_storage->stubbed && !InternalCallMapHandler::inCallMap($cased_method_id));
+    }
+
+    /**
+     * The parameters of a method as another one is compared with: those of a method without a docblock have the types
+     * it declares, whatever it inherits
+     *
+     * @return list<FunctionLikeParameter>
+     * @psalm-mutation-free
+     */
+    private static function getComparedParams(MethodStorage $method_storage): array
+    {
+        return $method_storage->own_signature === null
+            || $method_storage->has_docblock_param_types
+            || $method_storage->has_docblock_return_type
+            ? $method_storage->params
+            : $method_storage->own_signature->params;
     }
 
     /**
