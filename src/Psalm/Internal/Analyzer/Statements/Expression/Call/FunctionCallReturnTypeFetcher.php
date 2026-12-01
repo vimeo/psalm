@@ -76,6 +76,7 @@ use function ltrim;
 use function preg_match;
 use function preg_match_all;
 use function range;
+use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_replace;
@@ -639,7 +640,15 @@ final class FunctionCallReturnTypeFetcher
                 }
 
                 foreach ($arg_type->parent_nodes as $parent_node) {
-                    $graph->addPath($parent_node, $return_node, $path_type);
+                    $graph->addPath(
+                        $parent_node,
+                        $return_node,
+                        $path_type,
+                        0,
+                        0,
+                        0,
+                        self::getRestoredTaints($target_id, $args),
+                    );
                 }
             }
         }
@@ -1010,8 +1019,9 @@ final class FunctionCallReturnTypeFetcher
 
             $graph->addPath($argument_node, $param_node, 'arg');
 
+            // preg_replace_callback() passes the parts of the subject a pattern matches
             foreach ($argument_source_nodes as [$source_node, $path_type]) {
-                $graph->addPath($source_node, $argument_node, $path_type);
+                $graph->addPath($source_node, $argument_node, $path_type, 0, 0, 0, TaintShadows::ALL);
             }
         }
     }
@@ -1589,6 +1599,8 @@ final class FunctionCallReturnTypeFetcher
                         $path_type,
                         0,
                         $removed_taints | $arg_type->getTaintsToRemove($input_taints),
+                        0,
+                        self::getRestoredTaints($function_id, $args),
                     );
                 }
             }
@@ -2271,6 +2283,115 @@ final class FunctionCallReturnTypeFetcher
     private const MAX_IMPLODED_ELEMENTS = 9;
 
     /**
+     * The builtins returning the strings given to them, or one of them, with the start they had: one changing the case
+     * of letters, escaping characters as longer text, removing some at the end, or returning a value of an array or
+     * one of its keys, and the constructors of the containers and iterators giving back what they are built from as it
+     * is. A value after a literal start fixing the server of a URL is still after it in what they return (see
+     * TaintShadows).
+     */
+    private const START_KEEPING_FLOWS = [
+        'strtolower' => true,
+        'strtoupper' => true,
+        'mb_strtolower' => true,
+        'mb_strtoupper' => true,
+        'mb_convert_case' => true,
+        'mb_lcfirst' => true,
+        'mb_ucfirst' => true,
+        'mb_rtrim' => true,
+        'ucfirst' => true,
+        'lcfirst' => true,
+        'ucwords' => true,
+        'rtrim' => true,
+        'chop' => true,
+        'htmlspecialchars' => true,
+        'htmlentities' => true,
+        'str_repeat' => true,
+        'strval' => true,
+        'array_change_key_case' => true,
+        'array_chunk' => true,
+        'array_column' => true,
+        'array_combine' => true,
+        'array_count_values' => true,
+        'array_diff' => true,
+        'array_diff_assoc' => true,
+        'array_diff_key' => true,
+        'array_diff_uassoc' => true,
+        'array_diff_ukey' => true,
+        'array_fill' => true,
+        'array_fill_keys' => true,
+        'array_filter' => true,
+        'array_find' => true,
+        'array_find_key' => true,
+        'array_first' => true,
+        'array_flip' => true,
+        'array_intersect' => true,
+        'array_intersect_assoc' => true,
+        'array_intersect_key' => true,
+        'array_intersect_uassoc' => true,
+        'array_intersect_ukey' => true,
+        'array_key_first' => true,
+        'array_key_last' => true,
+        'array_keys' => true,
+        'array_last' => true,
+        'array_merge' => true,
+        'array_merge_recursive' => true,
+        'array_pad' => true,
+        'array_pop' => true,
+        'array_rand' => true,
+        'array_replace' => true,
+        'array_replace_recursive' => true,
+        'array_reverse' => true,
+        'array_search' => true,
+        'array_shift' => true,
+        'array_slice' => true,
+        'array_splice' => true,
+        'array_udiff' => true,
+        'array_udiff_assoc' => true,
+        'array_udiff_uassoc' => true,
+        'array_uintersect' => true,
+        'array_uintersect_assoc' => true,
+        'array_uintersect_uassoc' => true,
+        'array_unique' => true,
+        'array_values' => true,
+        'current' => true,
+        'end' => true,
+        'get_object_vars' => true,
+        'iterator_to_array' => true,
+        'key' => true,
+        'max' => true,
+        'min' => true,
+        'next' => true,
+        'pos' => true,
+        'prev' => true,
+        'reset' => true,
+        'arrayiterator::__construct' => true,
+        'arrayobject::__construct' => true,
+        'cachingiterator::__construct' => true,
+        'callbackfilteriterator::__construct' => true,
+        'filteriterator::__construct' => true,
+        'infiniteiterator::__construct' => true,
+        'iteratoriterator::__construct' => true,
+        'limititerator::__construct' => true,
+        'norewinditerator::__construct' => true,
+        'parentiterator::__construct' => true,
+        'recursivearrayiterator::__construct' => true,
+        'recursivecachingiterator::__construct' => true,
+        'recursivecallbackfilteriterator::__construct' => true,
+        'recursivefilteriterator::__construct' => true,
+        'recursiveiteratoriterator::__construct' => true,
+    ];
+
+    /**
+     * The filters filter_var() gives the value back with as it is, but for whitespace around it
+     */
+    private const START_KEEPING_FILTERS = [
+        'FILTER_DEFAULT' => true,
+        'FILTER_UNSAFE_RAW' => true,
+        'FILTER_VALIDATE_REGEXP' => true,
+        'FILTER_VALIDATE_URL' => true,
+    ];
+
+    /**
      * The builtins putting text before some of the strings given to them, without cutting them
      */
     private const TEXT_PREPENDING_FLOWS = [
@@ -2363,8 +2484,7 @@ final class FunctionCallReturnTypeFetcher
                     $added_taints,
                     $arg_removed_taints[$arg_index] ?? 0,
                     $position_removed_taints,
-                    $arg_restored_taints[$arg_index]
-                        ?? (isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : 0),
+                    $arg_restored_taints[$arg_index] ?? self::getRestoredTaints($function_id, $args),
                 );
             }
         }
@@ -2425,7 +2545,7 @@ final class FunctionCallReturnTypeFetcher
         int $added_taints = 0,
         int $arg_removed_taints = 0,
         int $position_removed_taints = 0,
-        int $restored_taints = 0,
+        int $restored_taints = TaintShadows::ALL,
     ): void {
         $param_name = $function_storage->params[$param_offset]->name;
         $path_removed_taints = isset(self::UNESCAPED_RETURN_FLOWS[$function_id][$param_name])
@@ -2453,6 +2573,50 @@ final class FunctionCallReturnTypeFetcher
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * The taints the flows through a `@psalm-flow` of $function_id get back of the shadows they have (see
+     * TaintShadows): what follows a URL start can choose its server again once a builtin cuts the string, or puts
+     * text before it. trim(), ltrim() and their multibyte versions keep the start of a URL when they only remove
+     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    public static function getRestoredTaints(string $function_id, array $args): int
+    {
+        $function_id = strtolower($function_id);
+
+        if (isset(self::START_KEEPING_FLOWS[$function_id])
+            || (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true)
+                && count($args) === 1
+                && !reset($args)->unpack)
+            || ($function_id === 'filter_var' && self::isStartKeepingFilter(array_values($args)))
+        ) {
+            return 0;
+        }
+
+        return isset(self::TEXT_PREPENDING_FLOWS[$function_id]) ? TaintShadows::BEFORE_VALUE : TaintShadows::ALL;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Arg> $args the arguments given to filter_var()
+     * @psalm-mutation-free
+     */
+    private static function isStartKeepingFilter(array $args): bool
+    {
+        if (!isset($args[0]) || $args[0]->unpack || $args[0]->name) {
+            return false;
+        }
+
+        $filter = $args[1] ?? null;
+
+        return $filter === null
+            || (!$filter->unpack
+                && ($filter->name === null || $filter->name->name === 'filter')
+                && $filter->value instanceof PhpParser\Node\Expr\ConstFetch
+                && isset(self::START_KEEPING_FILTERS[$filter->value->name->name]));
     }
 
     /**
@@ -2492,6 +2656,9 @@ final class FunctionCallReturnTypeFetcher
                 // what the native return type cannot hold, since PHP enforces it
                 $removed_taints
                     | ($function_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
+                0,
+                // preg_replace_callback() puts what the callback returns after a part of the subject
+                TaintShadows::ALL,
             );
         }
     }
