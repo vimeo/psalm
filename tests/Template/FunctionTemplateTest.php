@@ -111,6 +111,41 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureParamWithTemplatesNamingKeyOfAnotherTemplateNotInItsType' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of TInput
+                     * @template TInput of array
+                     * @template TDict of array<TKey, mixed>
+                     * @param callable(string): void $c
+                     * @param TArr $arr
+                     * @param TDict $dict
+                     */
+                    function unrelated(callable $c, array $arr, array $dict): void {}
+
+                    unrelated(function ($s): void {
+                        /** @psalm-check-type-exact $s = string */
+                    }, ["a" => 1], ["a" => 2]);',
+            ],
+            'keyOfTemplateBoundByAnotherTemplateWithoutLowerBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of key-of<TArr>
+                     * @template TArr of TInput
+                     * @template TInput of array<string, int>
+                     * @param callable(TKey, TArr): void $c
+                     */
+                    function codex2(callable $c): void {}
+
+                    codex2(function ($k, $a): void {
+                        /** @psalm-check-type-exact $k = string */
+                        /** @psalm-check-type-exact $a = array<string, int> */
+                        $_ = 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'offsetOfATemplateBoundByAUnionReadsEachTypeOfTheBound' => [
                 'code' => '<?php
                     /**
@@ -515,6 +550,23 @@ final class FunctionTemplateTest extends TestCase
                         }
 
                         throw $exception ?? new RuntimeException("No value");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'isCallableKeepsATemplateOfANonFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    /**
+                     * @template E of Exception
+                     * @param E $exception
+                     */
+                    function check($exception): bool {
+                        if (is_callable($exception)) {
+                            return (bool) $exception();
+                        }
+
+                        return false;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -3726,6 +3778,60 @@ final class FunctionTemplateTest extends TestCase
                     '$cars===' => 'list<Car>',
                 ],
             ],
+            'methodTemplateBoundTakesAConstructedGenericOfASubtype' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+                    class A {}
+                    class B extends A {}
+                    final class C extends B {}
+
+                    final class Finder {
+                        /**
+                         * @template TB of B
+                         * @param Coll<TB> $coll
+                         * @return TB
+                         */
+                        public function first(Coll $coll): B { return $coll->items[0]; }
+                    }
+
+                    $c = (new Finder)->first(new Coll([new C()]));
+                    $b = (new Finder)->first(new Coll([new B()]));',
+                'assertions' => [
+                    '$c===' => 'C',
+                    '$b===' => 'B',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateBoundTakesATypeVariableFilledWithinItLater' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        public array $items = [];
+                        /** @param T $x */
+                        public function add($x): void { $this->items[] = $x; }
+                    }
+
+                    final class Taker {
+                        /**
+                         * @template TX of int
+                         * @param Box<TX> $box
+                         */
+                        public function take(Box $box): void {}
+                    }
+
+                    $box = new Box();
+                    (new Taker)->take($box);
+                    $box->add(5);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'conditionalReturnOnArgumentOnlyCoercedToTheBoundKeepsTheBoundPartsItContains' => [
                 'code' => '<?php
                     /** @return array|scalar */
@@ -4187,6 +4293,216 @@ final class FunctionTemplateTest extends TestCase
                         $same(fn() => $x);
                     }',
             ],
+            'templateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @return T&array{user_id: int}
+                     */
+                    function appendUser(array $data): array {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $data
+                     * @return T&array{user_id: int}
+                     */
+                    function appendUserToAnything($data): array {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array<string, int> */
+                    $generic = [];
+
+                    $a = appendUser(["name" => "x"]);
+                    $b = appendUser($generic);
+                    $c = appendUserToAnything(["name" => "x"]);',
+                'assertions' => [
+                    '$a===' => "array{name: 'x', user_id: int}",
+                    '$b===' => 'array{user_id: int, ...<string, int>}',
+                    '$c===' => "array{name: 'x', user_id: int}",
+                ],
+            ],
+            'templateOfEmptyOrGenericArrayIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @return T&array{user_id: int}
+                     */
+                    function appendUser(array $data): array {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @return T&array{id?: int}
+                     */
+                    function maybeId(array $data): array {
+                        throw new RuntimeException();
+                    }
+
+                    /** @var array<string, string> */
+                    $strings = [];
+
+                    $a = appendUser([]);
+                    $b = maybeId($strings);',
+                'assertions' => [
+                    '$a===' => 'array{user_id: int}',
+                    '$b===' => 'array{id?: never, ...<string, string>}',
+                ],
+            ],
+            'templateIntersectedWithArrayShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $data
+                     * @return T&array{a: int}&array{b: string}
+                     */
+                    function addAB($data): array {
+                        throw new RuntimeException();
+                    }
+
+                    $a = addAB(["c" => 1.0]);',
+                'assertions' => [
+                    '$a===' => 'array{a: int, b: string, c: float(1)}',
+                ],
+            ],
+            'paramOfTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T&array{id: int} $data
+                     * @return T&array{id: int}
+                     */
+                    function withId(array $data): array {
+                        $id = $data["id"];
+                        echo $id + 1;
+
+                        return $data;
+                    }
+
+                    $a = withId(["id" => 2, "name" => "x"]);',
+                'assertions' => [
+                    '$a===' => "array{id: 2, name: 'x'}",
+                ],
+            ],
+            'propertyOfTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     */
+                    final class Holder {
+                        /** @var T&array{id: int} */
+                        public array $v;
+
+                        /** @param T&array{id: int} $v */
+                        public function __construct(array $v) {
+                            $this->v = $v;
+                        }
+
+                        public function id(): int {
+                            return $this->v["id"];
+                        }
+                    }
+
+                    $a = (new Holder(["id" => 1, "n" => "x"]))->v;
+
+                    /** @var Holder<array{z: bool}> $holder */
+                    $holder = new Holder(["id" => 1, "z" => true]);
+                    $b = $holder->v;',
+                'assertions' => [
+                    '$a===' => "array{id: 1, n: 'x'}",
+                    '$b===' => 'array{id: int, z: bool}',
+                ],
+            ],
+            'docblockVarOfTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @param list<T> $list
+                     * @return Generator<int, int>
+                     */
+                    function ids(array $data, array $list): Generator {
+                        /** @var T&array{id: int} $data */
+                        $a = $data;
+                        yield $a["id"];
+
+                        /** @var T&array{id: int} $item */
+                        foreach ($list as $item) {
+                            yield $item["id"];
+                        }
+
+                        /** @var T&array{id: int} $b */
+                        $b = $data;
+                        yield $b["id"];
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     */
+                    function id(array $data): int {
+                        /** @var T&array{id: int} $data */
+                        return $data["id"];
+                    }',
+            ],
+            'nestedTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param list<T&array{id: int}> $rows
+                     */
+                    function firstId(array $rows): int {
+                        return $rows[0]["id"] ?? 0;
+                    }
+
+                    /**
+                     * @template T of array
+                     */
+                    final class Rows {
+                        /** @var array<array-key, T&array{id: int}> */
+                        public array $rows = [];
+
+                        public function firstId(): int {
+                            foreach ($this->rows as $row) {
+                                return $row["id"];
+                            }
+
+                            return 0;
+                        }
+                    }',
+            ],
+            'classTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     */
+                    final class Row {
+                        /** @param T $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return T&array{id: int} */
+                        public function withId(): array {
+                            throw new RuntimeException();
+                        }
+
+                        public function id(): int {
+                            return $this->withId()["id"];
+                        }
+                    }
+
+                    $a = (new Row(["name" => "x"]))->withId();',
+                'assertions' => [
+                    '$a===' => "array{id: int, name: 'x'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -4316,10 +4632,12 @@ final class FunctionTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'isCallableOfATemplateOfAClassWithoutInvoke' => [
+            'isCallableOfATemplateOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
+                    final class Failure {}
+
                     /**
-                     * @template E of Exception
+                     * @template E of Failure
                      * @param E $exception
                      */
                     function check($exception): void {
@@ -5393,6 +5711,141 @@ final class FunctionTemplateTest extends TestCase
                     (new Garage)->find(Countable::class);',
                 'error_message' => 'InvalidArgument',
             ],
+            'methodTemplateBoundRejectsAConstructedGenericOutsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+                    class A {}
+                    final class B extends A {}
+
+                    final class Taker {
+                        /**
+                         * @template TB of B
+                         * @param Coll<TB> $coll
+                         */
+                        public function take(Coll $coll): void {}
+                    }
+
+                    (new Taker)->take(new Coll([new A()]));',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateBoundRejectsATypeVariableFilledOutsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        public array $items = [];
+                        /** @param T $x */
+                        public function add($x): void { $this->items[] = $x; }
+                    }
+
+                    final class Taker {
+                        /**
+                         * @template TX of int
+                         * @param Box<TX> $box
+                         */
+                        public function take(Box $box): void {}
+                    }
+
+                    $box = new Box();
+                    $box->add("x");
+                    (new Taker)->take($box);',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodTemplateBoundRejectsATypeVariableFilledOutsideItLater' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        public array $items = [];
+                        /** @param T $x */
+                        public function add($x): void { $this->items[] = $x; }
+                    }
+
+                    final class Taker {
+                        /**
+                         * @template TX of int
+                         * @param Box<TX> $box
+                         */
+                        public function take(Box $box): void {}
+                    }
+
+                    $box = new Box();
+                    (new Taker)->take($box);
+                    $box->add("x");',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overridingMethodTemplateBoundRejectsAConstructedGenericOutsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+                    class A {}
+                    final class B extends A {}
+
+                    /** @template T of A */
+                    class Foo {
+                        /**
+                         * @template TSub of T
+                         * @param Coll<TSub> $coll
+                         */
+                        public function take(Coll $coll): void {}
+                    }
+
+                    /** @extends Foo<B> */
+                    final class Bar extends Foo {
+                        /**
+                         * @template TSub of B
+                         * @param Coll<TSub> $coll
+                         */
+                        public function take(Coll $coll): void {}
+                    }
+
+                    (new Bar)->take(new Coll([new A()]));',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedMethodTemplateBoundByAClassTemplateRejectsAConstructedGenericOutsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Coll {
+                        /** @param list<T> $items */
+                        public function __construct(public array $items) {}
+                    }
+                    class A {}
+                    final class B extends A {}
+
+                    /** @template T of A */
+                    class Foo {
+                        /**
+                         * @template TSub of T
+                         * @param Coll<TSub> $coll
+                         */
+                        public function take(Coll $coll): void {}
+                    }
+
+                    /** @extends Foo<B> */
+                    final class Bar extends Foo {
+                        public function take($coll): void {}
+                    }
+
+                    (new Bar)->take(new Coll([new A()]));',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'templateBoundedByIntCannotBeIdenticalToAString' => [
                 'code' => '<?php
                     /**
@@ -5405,6 +5858,44 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'returnTemplateWithoutIntersectedArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $data
+                     * @return T&array{id: int}
+                     */
+                    function withId(array $data): array {
+                        return $data;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'argumentWithoutKeyOfIntersectedArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T&array{id: int} $data
+                     * @return T
+                     */
+                    function withId(array $data): array {
+                        return $data;
+                    }
+
+                    withId(["name" => "x"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'objectTemplateIntersectedWithArrayShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $o
+                     * @return T&array{id: int}
+                     */
+                    function withId(object $o): array {
+                        throw new RuntimeException();
+                    }',
+                'error_message' => 'No value has all the types of the intersection',
             ],
         ];
     }

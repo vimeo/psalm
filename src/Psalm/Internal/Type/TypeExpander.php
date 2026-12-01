@@ -80,6 +80,8 @@ use const ARRAY_FILTER_USE_BOTH;
 final class TypeExpander
 {
     /**
+     * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or
+     *                    the object a method is called on isn't late static itself
      * @psalm-suppress InaccessibleProperty We just created the type
      */
     public static function expandUnion(
@@ -267,7 +269,8 @@ final class TypeExpander
             return false;
         }
 
-        $type_aliases = $codebase->classlike_storage_provider->get($declaring_fq_classlike_name)->type_aliases;
+        // null for a class that exists but is not scanned yet
+        $type_aliases = $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)?->type_aliases;
 
         if (!isset($type_aliases[$atomic->alias_name])) {
             return false;
@@ -456,10 +459,14 @@ final class TypeExpander
                     $self_class,
                 );
             }
-            if (is_string($static_class_type) || $self_class) {
+            $static_class = $static_class_type instanceof TNamedObject
+                ? $static_class_type->value
+                : $static_class_type;
+
+            if (is_string($static_class) || $self_class) {
                 $return_type = $return_type->replaceClassLike(
                     'static',
-                    is_string($static_class_type) ? $static_class_type : $self_class,
+                    is_string($static_class) ? $static_class : $self_class,
                 );
             }
 
@@ -733,7 +740,11 @@ final class TypeExpander
                     $evaluate_class_constants,
                     $evaluate_conditional_types,
                     $final,
-                    $expand_generic,
+                    // a bare `Bar` in `Foo<Bar>` holds any `Bar`, unlike `Bar<bound>` of a template that is not
+                    // covariant
+                    $expand_generic
+                        && !($return_type instanceof TGenericObject
+                            && self::hasBareInvariantClass($codebase, $type_param)),
                     $expand_templates,
                     $throw_on_unresolvable_constant,
                 );
@@ -804,6 +815,26 @@ final class TypeExpander
                     $expand_templates,
                     $throw_on_unresolvable_constant,
                 ));
+            }
+        } elseif ($return_type instanceof TKeyedArray && $return_type->disjoint_shapes !== null) {
+            $shapes = [];
+            foreach ($return_type->disjoint_shapes as $shape) {
+                $shapes = [...$shapes, ...self::expandAtomic(
+                    $codebase,
+                    $shape,
+                    $self_class,
+                    $static_class_type,
+                    $parent_class,
+                    $evaluate_class_constants,
+                    $evaluate_conditional_types,
+                    $final,
+                    $expand_generic,
+                    $expand_templates,
+                    $throw_on_unresolvable_constant,
+                )];
+            }
+            if ($shapes !== $return_type->disjoint_shapes) {
+                return array_values(TypeCombiner::combine($shapes, $codebase)->getAtomicTypes());
             }
         } elseif ($return_type instanceof TKeyedArray) {
             $properties = $return_type->properties;
@@ -995,6 +1026,46 @@ final class TypeExpander
     }
 
     /**
+     * Whether a class of the type is used without arguments for a bounded template that is not covariant
+     */
+    private static function hasBareInvariantClass(Codebase $codebase, Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ([$atomic_type, ...array_values($atomic_type->extra_types)] as $class_type) {
+                if ($class_type::class !== TNamedObject::class
+                    || !$codebase->classOrInterfaceExists($class_type->value)
+                ) {
+                    continue;
+                }
+
+                // null for a class that exists but is not scanned yet
+                $storage = $codebase->classlikes->getStorageFor($class_type->value);
+
+                if ($storage === null) {
+                    continue;
+                }
+
+                foreach (array_values($storage->template_types ?? []) as $offset => $type_map) {
+                    $bound = reset($type_map);
+
+                    if (!$bound->hasMixed()
+                        && !Capabilities::isPurityType($bound)
+                        && $storage->getTemplateVariance($offset) !== TemplateVariance::Covariant
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param-out TNamedObject|TTemplateParam $return_type
      */
     private static function expandNamedObject(
@@ -1014,12 +1085,12 @@ final class TypeExpander
             && !($return_type->is_static && !$return_type->is_static_resolved)
             && $codebase->classOrInterfaceExists($return_type->value)
         ) {
-            $value = $codebase->classlikes->getUnAliasedName($return_type->value);
-            $container_class_storage = $codebase->classlike_storage_provider->get(
-                $value,
-            );
+            // null for a class that exists but is not scanned yet
+            $container_class_storage = $codebase->classlikes->getStorageFor($return_type->value);
 
-            if ($container_class_storage->template_types
+            if ($container_class_storage !== null
+                && $container_class_storage->template_types !== null
+                && $container_class_storage->template_types !== []
                 && array_any(
                     $container_class_storage->template_types,
                     static fn($type_map): bool => !reset($type_map)->hasMixed(),
@@ -1130,20 +1201,21 @@ final class TypeExpander
                 || $static_class_type instanceof TTemplateParam)
         ) {
             $return_type_types = $return_type->getIntersectionTypes();
-            $cloned_static = $static_class_type->setIntersectionTypes([]);
-            $extra_static = $static_class_type->extra_types;
 
-            if ($cloned_static->getKey(false) !== $return_type->getKey(false)) {
-                $return_type_types[$cloned_static->getKey()] = $cloned_static;
-            }
-
-            foreach ($extra_static as $extra_static_type) {
-                if ($extra_static_type->getKey(false) !== $return_type->getKey(false)) {
-                    $return_type_types[$extra_static_type->getKey()] = $extra_static_type;
+            foreach ([$static_class_type->setIntersectionTypes([]), ...$static_class_type->extra_types] as $added) {
+                if ($added->getKey(false) === $return_type->getKey(false)) {
+                    continue;
                 }
+
+                // the called class's `static` is bound here, a later call on another receiver must not rebind it
+                if ($added instanceof TNamedObject && $added->is_static) {
+                    $added = $added->setIsStatic(true, true);
+                }
+
+                $return_type_types[$added->getKey()] = $added;
             }
             $return_type = $return_type->setIntersectionTypes($return_type_types)
-                ->setIsStatic(true, true);
+                ->setIsStatic(!$final, true);
         } elseif ($return_type->is_static
             && !$return_type->is_static_resolved
             && $return_type::class === TNamedObject::class
@@ -1559,21 +1631,18 @@ final class TypeExpander
 
         $class_storage = null;
         if ($codebase->classExists($return_type->classlike_type->value)) {
-            $class_storage = $codebase->classlike_storage_provider->get(
-                $codebase->classlikes->getUnAliasedName($return_type->classlike_type->value),
-            );
+            $class_storage = $codebase->classlikes->getStorageFor($return_type->classlike_type->value);
         } else {
             foreach ($return_type->classlike_type->extra_types as $type) {
                 if ($type instanceof TNamedObject && $codebase->classExists($type->value)) {
-                    $class_storage = $codebase->classlike_storage_provider->get(
-                        $codebase->classlikes->getUnAliasedName($type->value),
-                    );
+                    $class_storage = $codebase->classlikes->getStorageFor($type->value);
                     break;
                 }
             }
         }
 
-        if (!$class_storage) {
+        // a class that exists but is not scanned (or populated) yet
+        if (!$class_storage?->populated) {
             return [$return_type];
         }
 

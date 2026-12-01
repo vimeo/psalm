@@ -42,6 +42,7 @@ use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpureMethodCall;
@@ -237,6 +238,7 @@ final class ForeachAnalyzer
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
             );
+            $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
 
             $type_location = null;
 
@@ -493,6 +495,7 @@ final class ForeachAnalyzer
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
             );
+            $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
 
             if (isset($foreach_context->vars_in_scope[$var_comment->var_id])) {
                 $existing_var_type = $foreach_context->vars_in_scope[$var_comment->var_id];
@@ -512,6 +515,8 @@ final class ForeachAnalyzer
         $loop_scope->protected_var_ids = $context->protected_var_ids;
 
         $stmt->setAttribute('alwaysEntered', $iterator_type !== null && $always_non_empty_array);
+
+        $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
 
         $loop_result = LoopAnalyzer::analyze(
             $statements_analyzer,
@@ -564,6 +569,13 @@ final class ForeachAnalyzer
             ...$foreach_context->vars_possibly_in_scope,
             ...$context->vars_possibly_in_scope,
         ];
+
+        LoopAnalyzer::addVarsPossiblyDefinedInLoop(
+            $context,
+            $inner_loop_context,
+            $loop_scope,
+            $vars_possibly_in_scope_before_loop,
+        );
 
         if ($context->collect_exceptions) {
             $context->mergeExceptions($foreach_context);

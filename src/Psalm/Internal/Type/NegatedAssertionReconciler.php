@@ -202,7 +202,8 @@ final class NegatedAssertionReconciler extends Reconciler
 
         $codebase = $statements_analyzer->getCodebase();
 
-        if ($assertion_type instanceof TNamedObject
+        if (!$is_equality
+            && $assertion_type instanceof TNamedObject
             && strtolower($assertion_type->value) === 'traversable'
             && isset($existing_var_atomic_types['iterable'])
         ) {
@@ -406,8 +407,9 @@ final class NegatedAssertionReconciler extends Reconciler
             }
 
             if ($key && $code_location && !$is_equality) {
+                // the type before the negation removed its atoms tells where they come from
                 self::triggerIssueForImpossible(
-                    $existing_var_type,
+                    $original_var_type,
                     $old_var_type_string,
                     $key,
                     $assertion,

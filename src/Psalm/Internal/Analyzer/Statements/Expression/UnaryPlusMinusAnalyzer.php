@@ -94,7 +94,11 @@ final class UnaryPlusMinusAnalyzer
             }
 
 
-            $statements_analyzer->node_data->setType($stmt, new Union($acceptable_types));
+            // an operand that may already be a float from an overflow stays one after the sign change
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                new Union($acceptable_types, ['from_calculation' => $stmt_expr_type->from_calculation]),
+            );
         }
 
         self::addDataFlow(

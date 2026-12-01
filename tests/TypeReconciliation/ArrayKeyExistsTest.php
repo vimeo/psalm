@@ -274,6 +274,8 @@ final class ArrayKeyExistsTest extends TestCase
                             /** @psalm-check-type-exact $foo = array{retry_in: int} */
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
             ],
             'negatedIssetOfANestedOffsetKeepsTheOuterShape' => [
                 'code' => '<?php
@@ -1059,6 +1061,20 @@ final class ArrayKeyExistsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayKeyExistsOnTheRightOfAnOrDoesNotReportTheNegatedLeft' => [
+                'code' => '<?php
+                    /** @param bool|list<string>|array{fields: list<string>} $facets */
+                    function f($facets): bool {
+                        return $facets === true || (is_array($facets) && array_key_exists("fields", $facets));
+                    }
+
+                    function g(bool|array $x): bool {
+                        return $x === true || (is_array($x) && array_key_exists("a", $x));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetMakesATemplateOfAnyTypeArrayAccessible' => [
                 'code' => '<?php
                     /**
@@ -1275,7 +1291,7 @@ final class ArrayKeyExistsTest extends TestCase
                     if (array_key_exists("a", $a)) {
                         echo $a[0];
                     }',
-                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'possiblyUndefinedArrayAccessWithArrayKeyExistsOnMissingKey' => [
                 'code' => '<?php
@@ -1288,7 +1304,7 @@ final class ArrayKeyExistsTest extends TestCase
                     if (array_key_exists("b", $a)) {
                         echo $a[0];
                     }',
-                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_message' => 'NoValue',
             ],
             'dontCreateWeirdString' => [
                 'code' => '<?php

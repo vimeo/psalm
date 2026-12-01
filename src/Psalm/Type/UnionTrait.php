@@ -34,6 +34,7 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -58,6 +59,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 
+use function array_any;
 use function array_diff;
 use function array_filter;
 use function array_keys;
@@ -163,6 +165,10 @@ trait UnionTrait
 
         if ($this->from_global_state) {
             $properties['from_global_state'] = true;
+        }
+
+        if ($this->possibly_filled_by_include) {
+            $properties['possibly_filled_by_include'] = true;
         }
 
         if (!$this->initialized) {
@@ -573,6 +579,18 @@ trait UnionTrait
     public function hasType(string $type_string): bool
     {
         return isset($this->types[$type_string]);
+    }
+
+    /**
+     * Whether the type holds a union of array shapes that are kept apart.
+     *
+     * @psalm-mutation-free
+     */
+    public function hasDisjointShapes(): bool
+    {
+        return isset($this->types['array'])
+            && $this->types['array'] instanceof TKeyedArray
+            && $this->types['array']->disjoint_shapes !== null;
     }
 
     /**
@@ -988,6 +1006,11 @@ trait UnionTrait
                     }
                 }
             }
+            if ($t instanceof TIntersection
+                && array_any($t->types, static fn(Union $type): bool => $type->hasTemplate())
+            ) {
+                return true;
+            }
         }
         return false;
     }
@@ -1023,6 +1046,11 @@ trait UnionTrait
                         return true;
                     }
                 }
+            }
+            if ($t instanceof TIntersection
+                && array_any($t->types, static fn(Union $type): bool => $type->hasTemplateOrStatic())
+            ) {
+                return true;
             }
         }
         return false;
@@ -1698,6 +1726,10 @@ trait UnionTrait
         }
 
         if ($this->initialized !== $other_type->initialized) {
+            return false;
+        }
+
+        if ($this->possibly_filled_by_include !== $other_type->possibly_filled_by_include) {
             return false;
         }
 

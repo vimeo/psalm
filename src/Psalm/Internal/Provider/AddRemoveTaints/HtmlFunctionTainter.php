@@ -24,9 +24,18 @@ use const ENT_QUOTES;
  */
 final class HtmlFunctionTainter implements RemoveTaintsInterface
 {
+    /** What urldecode() and rawurldecode() give back: what urlencode() and rawurlencode() escape */
+    private const URL_DECODED_TAINTS = TaintKind::INPUT_HTML
+        | TaintKind::INPUT_HAS_QUOTES
+        | TaintKind::INPUT_URL_COMPONENT
+        | TaintKind::INPUT_HEADER
+        | TaintKind::INPUT_HTML_ATTRIBUTE
+        | TaintKind::INPUT_URL_SCHEME;
+
     /**
      * html_entity_decode() and htmlspecialchars_decode() give back the html taint, and the has_quotes one unless no
-     * flags they may have decode a quote: ENT_COMPAT decodes &quot;, ENT_QUOTES &#039; too.
+     * flags they may have decode a quote: ENT_COMPAT decodes &quot;, ENT_QUOTES &#039; too. urldecode() and
+     * rawurldecode() give back what urlencode() and rawurlencode() escape.
      */
     public static function getGivenBackTaints(
         StatementsAnalyzer $statements_analyzer,
@@ -42,10 +51,16 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
 
         $function_id = strtolower($item->name->getFirst());
 
-        if (($function_id !== 'html_entity_decode' && $function_id !== 'htmlspecialchars_decode')
+        $is_url_decoder = $function_id === 'urldecode' || $function_id === 'rawurldecode';
+
+        if ((!$is_url_decoder && $function_id !== 'html_entity_decode' && $function_id !== 'htmlspecialchars_decode')
             || !ConstantFlags::isBuiltin($statements_analyzer, $item->name, $function_id)
         ) {
             return 0;
+        }
+
+        if ($is_url_decoder) {
+            return self::URL_DECODED_TAINTS;
         }
 
         $flags_arg = self::getFlagsArg($item);
@@ -139,6 +154,10 @@ final class HtmlFunctionTainter implements RemoveTaintsInterface
                     : TaintKind::INPUT_HTML | TaintKind::INPUT_HAS_QUOTES,
                 0,
             ];
+        }
+
+        if ($function_id === 'urldecode' || $function_id === 'rawurldecode') {
+            return [self::URL_DECODED_TAINTS, 0];
         }
 
         if ($function_id === 'htmlentities' || $function_id === 'htmlspecialchars') {

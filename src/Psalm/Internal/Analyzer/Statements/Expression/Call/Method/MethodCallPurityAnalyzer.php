@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -31,6 +32,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
@@ -877,11 +879,14 @@ final class MethodCallPurityAnalyzer
             );
         }
 
+        $this_property_mutations = $method_storage->this_property_mutations
+            ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
+
         if (!$config->remember_property_assignments_after_call
             && ($method_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0
         ) {
             $context->removeMutableObjectVars(false, $method_capabilities);
-        } elseif ($method_storage->this_property_mutations) {
+        } elseif ($this_property_mutations !== null && $this_property_mutations !== []) {
             if (!$config->remember_property_assignments_after_call) {
                 // the method cannot write properties here, but may still write static ones
                 $context->removeMutableObjectVars(false, $method_capabilities);
@@ -899,7 +904,7 @@ final class MethodCallPurityAnalyzer
                         $codebase,
                         $lhs_var_id,
                         $class_storage,
-                        $method_storage->this_property_mutations,
+                        $this_property_mutations,
                     )
                     : [],
             );
@@ -912,6 +917,7 @@ final class MethodCallPurityAnalyzer
                     $result,
                     $lhs_var_id,
                     $method_storage,
+                    $this_property_mutations,
                     $class_storage,
                     $class_template_params,
                 );
@@ -936,15 +942,45 @@ final class MethodCallPurityAnalyzer
         }
 
         if ($context->inside_conditional && $lhs_var_id !== null) {
-            foreach ($method_storage->this_property_mutations ?? [] as $name => $_) {
+            foreach ($this_property_mutations ?? [] as $name => $_) {
                 $context->assigned_var_ids[$lhs_var_id . '->' . $name] ??= 0;
             }
         }
     }
 
     /**
+     * A builtin has no body telling which properties of its receiver it writes: one that may write them may write
+     * any, as the engine does those of an XMLReader when it reads
+     *
+     * @param CapabilitySet $callee_capabilities
+     * @return ?array<string, true>
+     * @psalm-mutation-free
+     */
+    private static function getBuiltinPropertyMutations(
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        int $callee_capabilities,
+    ): ?array {
+        if (!$method_storage->builtin
+            || $method_storage->is_static
+            || ($callee_capabilities & Capabilities::WRITE_THIS_PROPS) === 0
+        ) {
+            return null;
+        }
+
+        $mutations = [];
+
+        foreach ($class_storage->declaring_property_ids as $name => $_) {
+            $mutations[$name] = true;
+        }
+
+        return $mutations;
+    }
+
+    /**
      * Resets what is known of the properties of the receiver the method writes, and of what they hold
      *
+     * @param array<string, bool> $this_property_mutations
      * @param array<string, array<string, Union>> $class_template_params
      */
     private static function resetWrittenProperties(
@@ -953,10 +989,11 @@ final class MethodCallPurityAnalyzer
         AtomicMethodCallAnalysisResult $result,
         string $lhs_var_id,
         MethodStorage $method_storage,
+        array $this_property_mutations,
         ClassLikeStorage $class_storage,
         array $class_template_params,
     ): void {
-        foreach ($method_storage->this_property_mutations ?? [] as $name => $writes_property) {
+        foreach ($this_property_mutations as $name => $writes_property) {
             $mutation_var_id = $lhs_var_id . '->' . $name;
             $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
 
@@ -1143,6 +1180,115 @@ final class MethodCallPurityAnalyzer
         }
 
         return $kept_types ? new Union($kept_types) : $declared_type;
+    }
+
+    /**
+     * The memoized results a call of the method through the callable array `[$object, 'method']` cannot change, as
+     * a call `$object->method()` keeps them (see getUnaffectedPropertyGetters()): none when the object isn't
+     * written in the array or isn't of a single class
+     *
+     * @return array<string, true>
+     */
+    public static function getMemoizedResultsKeptByCallableCall(
+        Context $context,
+        Codebase $codebase,
+        Atomic $callable,
+        Expr $function_name,
+        MethodStorage $method_storage,
+    ): array {
+        $object_type = $callable instanceof TKeyedArray
+            && isset($callable->properties[0])
+            && $callable->properties[0]->isSingleAtomic()
+                ? $callable->properties[0]->getSingleAtomic()
+                : null;
+
+        $receiver_id = $function_name instanceof Expr\Array_
+            && isset($function_name->items[0])
+            && !$function_name->items[0]->unpack
+                ? ExpressionIdentifier::getExtendedVarId($function_name->items[0]->value, null)
+                : null;
+
+        if ($method_storage->this_property_mutations === null
+            || $method_storage->this_property_mutations === []
+            || !$method_storage->writes_only_this_properties
+            || $method_storage->overridden_downstream
+            || !$object_type instanceof TNamedObject
+            || $receiver_id === null
+            || !$codebase->classlike_storage_provider->has($object_type->value)
+        ) {
+            return [];
+        }
+
+        return self::getUnaffectedPropertyGetters(
+            $context,
+            $codebase,
+            $receiver_id,
+            $codebase->classlike_storage_provider->get($object_type->value),
+            $method_storage->this_property_mutations,
+        );
+    }
+
+    /**
+     * What calling a closure created in this scope forgets of the memoized results, as the calls and writes of its
+     * body would where it is called: calling a named function forgets nothing, writing a property of `$this` or
+     * calling a method of `$this` that writes only those forgets what such a method call does (see analyze()). Null
+     * when its body may do anything else.
+     *
+     * @return array{CapabilitySet, array<string, true>}|null the capabilities to forget for, and the results kept
+     */
+    public static function getMemoizedResultsKeptByClosureCall(
+        Context $context,
+        Codebase $codebase,
+        FunctionStorage $closure_storage,
+    ): ?array {
+        if (!$closure_storage->writes_only_this_properties) {
+            return null;
+        }
+
+        $written_properties = $closure_storage->this_property_mutations ?? [];
+
+        if ($closure_storage->this_method_calls !== []) {
+            if ($context->self === null || !isset($context->vars_in_scope['$this'])) {
+                return null;
+            }
+
+            foreach ($closure_storage->this_method_calls as $method_name => $_) {
+                $declaring_method_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($context->self, $method_name),
+                );
+
+                if ($declaring_method_id === null) {
+                    return null;
+                }
+
+                $method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+                if (!$method_storage->writes_only_this_properties || $method_storage->overridden_downstream) {
+                    return null;
+                }
+
+                $written_properties += $method_storage->this_property_mutations ?? [];
+            }
+        }
+
+        if ($written_properties === []) {
+            return [Capabilities::NONE, []];
+        }
+
+        if ($context->self === null || !$codebase->classlike_storage_provider->has($context->self)) {
+            return null;
+        }
+
+        return [
+            Capabilities::WRITE_PROPS,
+            self::getUnaffectedPropertyGetters(
+                $context,
+                $codebase,
+                '$this',
+                $codebase->classlike_storage_provider->get($context->self),
+                $written_properties,
+            ),
+        ];
     }
 
     /**
