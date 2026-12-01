@@ -16,13 +16,19 @@ use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
+use function array_intersect_key;
 use function count;
 use function is_array;
 use function is_int;
+use function is_string;
 use function ksort;
 use function strtolower;
 
@@ -113,7 +119,7 @@ final class BuiltinCallArguments
             // the arguments before it may write the variable it unpacks
             if ($arg->unpack
                 && !$arg->value instanceof PhpParser\Node\Expr\Array_
-                && self::mayWriteWhatOthersRead($args, $arg)
+                && self::mayWriteWhatOthersRead($args, $context, $arg)
             ) {
                 return null;
             }
@@ -133,7 +139,7 @@ final class BuiltinCallArguments
 
         if ($statements_analyzer->getCodebase()->analysis_php_version_id < 8_00_00
             // the arguments are analysed, and evaluated, in their order
-            || self::mayWriteWhatOthersRead($unpacked_args)
+            || self::mayWriteWhatOthersRead($unpacked_args, $context)
         ) {
             return null;
         }
@@ -210,8 +216,11 @@ final class BuiltinCallArguments
      *
      * @param array<int, PhpParser\Node\Arg> $args
      */
-    private static function mayWriteWhatOthersRead(array $args, ?PhpParser\Node\Arg $reader = null): bool
-    {
+    private static function mayWriteWhatOthersRead(
+        array $args,
+        Context $context,
+        ?PhpParser\Node\Arg $reader = null,
+    ): bool {
         $finder = new NodeFinder();
 
         foreach ($args as $writer) {
@@ -250,7 +259,7 @@ final class BuiltinCallArguments
                         static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\PropertyFetch
                             || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch,
                     ) !== null
-                        || self::mayWriteVariablesOf($calls, $read))
+                        || self::mayWriteVariablesOf($calls, $read, $context))
                 ) {
                     return true;
                 }
@@ -273,6 +282,20 @@ final class BuiltinCallArguments
 
         $nodes = [$node];
 
+        foreach (self::getSubNodes($node) as $sub_node) {
+            $nodes = [...$nodes, ...self::getEvaluatedNodes($sub_node)];
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * @return list<PhpParser\Node>
+     */
+    private static function getSubNodes(PhpParser\Node $node): array
+    {
+        $nodes = [];
+
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed */
             $sub_nodes = $node->$name;
@@ -280,7 +303,7 @@ final class BuiltinCallArguments
             /** @var mixed $sub_node */
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
                 if ($sub_node instanceof PhpParser\Node) {
-                    $nodes = [...$nodes, ...self::getEvaluatedNodes($sub_node)];
+                    $nodes[] = $sub_node;
                 }
             }
         }
@@ -289,22 +312,26 @@ final class BuiltinCallArguments
     }
 
     /**
-     * Whether the calls may write a variable the argument reads: one given to them, or one that a closure given to
-     * them, or called, takes by reference
+     * Whether the calls may write a variable the argument reads: one given to them, or any if they may run a closure,
+     * which may take it by reference
      *
      * @param list<PhpParser\Node\Expr\CallLike> $calls
      */
-    private static function mayWriteVariablesOf(array $calls, PhpParser\Node\Arg $read): bool
+    private static function mayWriteVariablesOf(array $calls, PhpParser\Node\Arg $read, Context $context): bool
     {
-        $finder = new NodeFinder();
+        $read_names = self::getReadNames($read->value);
 
-        if ($finder->findFirstInstanceOf([$read->value], PhpParser\Node\Expr\Variable::class) === null) {
+        if ($read_names === []) {
             return false;
         }
 
         foreach ($calls as $call) {
             if ($call->isFirstClassCallable()) {
                 continue;
+            }
+
+            if ($call instanceof PhpParser\Node\Expr\FuncCall && !$call->name instanceof PhpParser\Node\Name) {
+                return true;
             }
 
             $given = [];
@@ -317,22 +344,89 @@ final class BuiltinCallArguments
                 || $call instanceof PhpParser\Node\Expr\NullsafeMethodCall
             ) {
                 $given[] = $call->var;
-            } elseif ($call instanceof PhpParser\Node\Expr\FuncCall
-                && $call->name instanceof PhpParser\Node\Expr
-            ) {
-                $given[] = $call->name;
             }
 
-            if ($finder->findFirst(
-                $given,
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
-                    || $node instanceof PhpParser\Node\FunctionLike,
-            ) !== null) {
-                return true;
+            foreach ($given as $expr) {
+                $given_names = self::getReadNames($expr);
+
+                if (isset($read_names['']) || isset($given_names[''])
+                    || !self::holdsNoClosure($expr, $context)
+                    || array_intersect_key($given_names, $read_names) !== []
+                ) {
+                    return true;
+                }
             }
         }
 
         return false;
+    }
+
+    /**
+     * The names of the variables an expression reads when it is evaluated, of those of a closure what it captures: ''
+     * for one whose name isn't known
+     *
+     * @return array<string, true>
+     */
+    private static function getReadNames(PhpParser\Node $node): array
+    {
+        if ($node instanceof PhpParser\Node\Expr\Variable) {
+            return is_string($node->name) ? [$node->name => true] : ['' => true];
+        }
+
+        $names = [];
+
+        if ($node instanceof PhpParser\Node\Expr\Closure) {
+            foreach ($node->uses as $use) {
+                $names += self::getReadNames($use->var);
+            }
+
+            return $names;
+        }
+
+        foreach (self::getSubNodes($node) as $sub_node) {
+            $names += self::getReadNames($sub_node);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\ArrowFunction) {
+            foreach ($node->params as $param) {
+                if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
+                    unset($names[$param->var->name]);
+                }
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Whether the value of an expression is known to hold no closure, nor an object running one
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function holdsNoClosure(PhpParser\Node\Expr $expr, Context $context): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            $type = is_string($expr->name) ? $context->vars_in_scope['$' . $expr->name] ?? null : null;
+
+            return $type !== null && !$type->hasMixed() && array_all(
+                $type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof Scalar || $atomic instanceof TNull,
+            );
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Array_) {
+            return array_all(
+                $expr->items,
+                static fn(PhpParser\Node\ArrayItem $item): bool => self::holdsNoClosure($item->value, $context),
+            );
+        }
+
+        return $expr instanceof PhpParser\Node\Scalar
+            || $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            || $expr instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr instanceof PhpParser\Node\Expr\Cast\Int_
+            || $expr instanceof PhpParser\Node\Expr\Cast\String_
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Concat;
     }
 
     /**
