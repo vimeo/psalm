@@ -27,9 +27,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Symfony\Component\Filesystem\Path;
 
-use function array_diff_key;
 use function assert;
-use function count;
 use function defined;
 use function dirname;
 use function explode;
@@ -243,8 +241,6 @@ final class ExpressionScanner
         $callables = InternalCallMapHandler::getCallablesFromCallMap($function_id);
 
         if ($callables) {
-            $referenced_classlikes = $file_storage->referenced_classlikes;
-
             foreach ($callables as $callable) {
                 assert($callable->params !== null);
 
@@ -257,17 +253,7 @@ final class ExpressionScanner
                         );
                     }
                 }
-            }
 
-            if (count($file_storage->referenced_classlikes) !== count($referenced_classlikes)) {
-                $file_storage->builtin_param_classlikes += array_diff_key(
-                    $file_storage->referenced_classlikes,
-                    $referenced_classlikes,
-                );
-                $file_storage->referenced_classlikes = $referenced_classlikes;
-            }
-
-            foreach ($callables as $callable) {
                 if ($callable->return_type && !$callable->return_type->hasMixed()) {
                     /** @psalm-suppress UnusedMethodCall */
                     $callable->return_type->queueClassLikesForScanning($codebase, $file_storage);

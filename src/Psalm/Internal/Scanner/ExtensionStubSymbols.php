@@ -22,7 +22,6 @@ use function basename;
 use function dirname;
 use function file_get_contents;
 use function glob;
-use function in_array;
 use function ksort;
 use function ltrim;
 use function sort;
@@ -39,9 +38,6 @@ use function substr;
  */
 final class ExtensionStubSymbols
 {
-    /** The only class whose name is spelled as that of its extension */
-    private const CLASS_NAMED_AS_ITS_EXTENSION = 'mysqli';
-
     /** A longer string is no name of a symbol */
     private const MAX_NAME_LENGTH = 100;
 
@@ -79,12 +75,7 @@ final class ExtensionStubSymbols
 
         $end = strpos($value, '::');
 
-        $extensions = self::getExtensions(
-            strtolower(ltrim($end === false ? $value : substr($value, 0, $end), '\\')),
-        );
-
-        // `'redis'` is the name of the extension or of a driver rather than of the class `Redis`
-        return in_array($value, $extensions, true) && $value !== self::CLASS_NAMED_AS_ITS_EXTENSION ? [] : $extensions;
+        return self::getExtensions(strtolower(ltrim($end === false ? $value : substr($value, 0, $end), '\\')));
     }
 
     /**

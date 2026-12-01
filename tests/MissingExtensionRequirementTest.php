@@ -12,12 +12,8 @@ use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
-use function basename;
 use function dirname;
-use function file_get_contents;
 use function getcwd;
-use function glob;
-use function preg_match;
 use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
@@ -352,29 +348,12 @@ final class MissingExtensionRequirementTest extends TestCase
         $this->assertSame($symbols, require dirname(__DIR__) . '/dictionaries/ExtensionStubSymbols.php');
     }
 
-    /**
-     * The name of an extension in a string isn't taken for that of a class spelled otherwise, but is for one spelled so
-     */
-    public function testClassesNamedAsTheirExtension(): void
-    {
-        $extensions = [];
-        foreach ((array) glob(dirname(__DIR__) . '/stubs/extensions/*.phpstub') as $stub_path) {
-            $extension = basename((string) $stub_path, '.phpstub');
-            $stub = (string) file_get_contents((string) $stub_path);
-            if (preg_match('/^\s*(?:(?:final|abstract|readonly) )*(?:class|interface) ' . $extension . '\b/m', $stub)) {
-                $extensions[] = $extension;
-                $this->assertSame([$extension], ExtensionStubSymbols::getExtensionsOfString($extension));
-            }
-        }
-        $this->assertSame(['mysqli'], $extensions);
-    }
-
     public function testExtensionsOfAString(): void
     {
         $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('\\PDO'));
         $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('PDO::query'));
         $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('Pdo'));
-        $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString('pdo'));
+        $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('pdo'));
         $this->assertSame(['mysqli'], ExtensionStubSymbols::getExtensionsOfString('mysqli'));
         $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString('a PDO query'));
         $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString(''));
