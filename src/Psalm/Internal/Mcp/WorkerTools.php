@@ -132,7 +132,7 @@ final class WorkerTools implements Tools
     private function callShared(string $name, array $arguments): ?string
     {
         // references need the analysis of the whole project, which would block the language server for long
-        if ($this->shared_path === null || $name === 'psalm_references' || $this->worker !== null) {
+        if ($this->shared_path === null || $name === 'psalm_references') {
             return null;
         }
 

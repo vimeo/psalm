@@ -18,6 +18,7 @@ use function hash;
 use function hash_file;
 use function in_array;
 use function is_dir;
+use function is_file;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -169,6 +170,47 @@ class FileProvider
     {
         self::$open_files[$file_path] = $this->getContents($file_path, true);
         $this->open_files_paths[$file_path] = $file_path;
+    }
+
+    /**
+     * Replaces the text that an editor has for its open files by the one on disk, where they differ
+     *
+     * @return array<string, array{string, array{version: ?int, content: string}|null}> for restoreEditorContents()
+     */
+    public function useDiskContents(): array
+    {
+        $replaced = [];
+
+        foreach ($this->open_files_paths as $file_path) {
+            if (!is_file($file_path)) {
+                continue;
+            }
+
+            $contents = (string) file_get_contents($file_path);
+
+            if ($contents !== $this->getContents($file_path)) {
+                $replaced[$file_path] = [self::$open_files[$file_path], $this->temp_files[$file_path] ?? null];
+                self::$open_files[$file_path] = $contents;
+                unset($this->temp_files[$file_path]);
+            }
+        }
+
+        return $replaced;
+    }
+
+    /**
+     * @param array<string, array{string, array{version: ?int, content: string}|null}> $replaced
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public function restoreEditorContents(array $replaced): void
+    {
+        foreach ($replaced as $file_path => [$contents, $temporary]) {
+            self::$open_files[$file_path] = $contents;
+
+            if ($temporary !== null) {
+                $this->temp_files[$file_path] = $temporary;
+            }
+        }
     }
 
     /**

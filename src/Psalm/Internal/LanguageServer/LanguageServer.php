@@ -613,6 +613,12 @@ final class LanguageServer extends Dispatcher
                 $config->error_baseline === null ? [] : ProjectBootstrap::readBaselineFile($config->error_baseline),
                 Mcp::getSetupFiles($config, $config->base_dir, CliUtils::getVendorDir($config->base_dir)),
                 $config->base_dir,
+                // after the answer, so that the editor gets the hovers of its own text again
+                function (array $files): void {
+                    EventLoop::queue(function () use ($files): void {
+                        $this->doVersionedAnalysis(array_combine($files, array_map($this->pathToUri(...), $files)));
+                    });
+                },
             );
         } catch (ProjectBootstrapException) {
             return null;

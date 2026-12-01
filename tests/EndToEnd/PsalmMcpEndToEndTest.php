@@ -14,7 +14,9 @@ use SplFileInfo;
 use Symfony\Component\Process\Process;
 
 use function basename;
+use function count;
 use function dirname;
+use function exec;
 use function extension_loaded;
 use function fclose;
 use function fgets;
@@ -33,6 +35,7 @@ use function mkdir;
 use function posix_kill;
 use function preg_match;
 use function proc_close;
+use function proc_get_status;
 use function proc_open;
 use function proc_terminate;
 use function realpath;
@@ -43,6 +46,8 @@ use function str_replace;
 use function stream_select;
 use function stream_set_blocking;
 use function strlen;
+use function strrpos;
+use function substr;
 use function time;
 use function touch;
 use function trim;
@@ -431,9 +436,21 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         try {
             $this->startServer();
 
-            // the text that the editor has, not the one on disk
+            // the text on disk, not the unsaved one of the editor
+            $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+            $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+
+            // also if the editor wasn't told of the change
+            file_put_contents($file, str_replace("return 'bar';", 'return 1;', $contents));
             $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
             $this->assertStringContainsString('No issues found in 1 file.', $output);
+            $this->readDiagnostics($pipes[1]);
+            file_put_contents($file, str_replace("return 'bar';", "return 'baz';", $contents));
+            $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+            $this->assertStringContainsString("inferred type ''baz''", $output);
+
+            // the editor gets the diagnostics of its own text
+            $this->assertStringContainsString('"diagnostics":[]', $this->readDiagnostics($pipes[1]));
 
             $output = $this->callTool('psalm_inspect', ['file' => 'src/Greeter.php', 'line' => 8, 'text' => 'getName']);
             $this->assertStringContainsString('type: string', $output);
@@ -442,6 +459,8 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             file_put_contents(self::$tmpDir . '/src/Greeter.php', str_replace('?User', 'User', self::GREETER));
             $output = $this->callTool('psalm_check', ['paths' => ['src/Greeter.php']]);
             $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+            $this->assertSame(0, $this->countWorkers());
 
             // in a process of its own
             $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User::getName']);
@@ -479,6 +498,33 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             fclose($pipes[1]);
             proc_close($language_server);
         }
+    }
+
+    /**
+     * The messages that the language server sent, up to its last diagnostics
+     *
+     * @param resource $output
+     */
+    private function readDiagnostics(mixed $output): string
+    {
+        $messages = '';
+        $this->waitFor(static function () use ($output, &$messages): bool {
+            $messages .= (string) fread($output, 65_536);
+            return str_contains($messages, '"diagnostics":');
+        }, 60);
+
+        return substr($messages, (int) strrpos($messages, 'publishDiagnostics'));
+    }
+
+    /**
+     * The processes that the server runs
+     */
+    private function countWorkers(): int
+    {
+        $status = is_resource($this->process) ? proc_get_status($this->process) : ['pid' => 0];
+        exec('pgrep -P ' . $status['pid'], $pids);
+
+        return count($pids);
     }
 
     /**
@@ -523,12 +569,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         // a message doesn't end with a line break
         stream_set_blocking($pipes[1], false);
-        $output = '';
-        $this->waitFor(static function () use ($pipes, &$output): bool {
-            $output .= (string) fread($pipes[1], 65_536);
-            return str_contains($output, 'publishDiagnostics');
-        }, 60);
-        $this->assertStringContainsString('publishDiagnostics', $output);
+        $this->assertStringContainsString('"diagnostics":[]', $this->readDiagnostics($pipes[1]));
 
         return [$process, [$pipes[0], $pipes[1]]];
     }

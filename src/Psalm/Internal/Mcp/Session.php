@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Mcp;
 
+use Closure;
 use InvalidArgumentException;
 use LanguageServerProtocol\Position;
 use LanguageServerProtocol\Range;
@@ -84,6 +85,9 @@ final class Session
     private readonly Config $config;
 
     private bool $ready = false;
+
+    /** @var Closure(list<string>): void|null */
+    private ?Closure $on_restore = null;
 
     private readonly FileStates $file_states;
 
@@ -210,14 +214,18 @@ final class Session
      *
      * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
      * @param list<string> $setup_files
+     * @param Closure(list<string>): void $on_restore called with the files whose text in the editor is used again after
+     *                                                that on disk was
      */
     public static function createShared(
         ProjectAnalyzer $project_analyzer,
         array $issue_baseline,
         array $setup_files,
         string $base_dir,
+        Closure $on_restore,
     ): self {
         $session = new self($project_analyzer, $issue_baseline, $setup_files, $base_dir, time());
+        $session->on_restore = $on_restore;
 
         foreach ($session->getProjectFiles() as $file_path) {
             $session->file_states->record($file_path);
@@ -230,6 +238,39 @@ final class Session
     public function setReady(): void
     {
         $this->ready = true;
+    }
+
+    /**
+     * Runs the work on the files as they are on disk, which is what the agent works with, also those that an editor has
+     * open with another text
+     *
+     * @template T
+     * @param Closure(): T $work
+     * @return T
+     */
+    private function onDisk(Closure $work): mixed
+    {
+        $replaced = $this->codebase->file_provider->useDiskContents();
+
+        if ($replaced === []) {
+            return $work();
+        }
+
+        $files = array_keys($replaced);
+        $this->codebase->reloadFiles($this->project_analyzer, $files);
+        $this->generation++;
+
+        try {
+            return $work();
+        } finally {
+            $this->codebase->file_provider->restoreEditorContents($replaced);
+            $this->codebase->reloadFiles($this->project_analyzer, $files);
+            $this->generation++;
+
+            if ($this->on_restore !== null) {
+                ($this->on_restore)($files);
+            }
+        }
     }
 
     /**
@@ -298,6 +339,15 @@ final class Session
      * @param string $report_path where to write all the issues to if they are too many to return
      */
     public function check(array $paths, bool $show_info, array $types, string $report_path): string
+    {
+        return $this->onDisk(fn(): string => $this->checkFiles($paths, $show_info, $types, $report_path));
+    }
+
+    /**
+     * @param list<string> $paths
+     * @param list<string> $types
+     */
+    private function checkFiles(array $paths, bool $show_info, array $types, string $report_path): string
     {
         $this->sync();
 
@@ -369,6 +419,11 @@ final class Session
      * and location of the class, function, method, property or constant it refers to
      */
     public function inspect(string $file, int $line, ?int $column, ?string $text): string
+    {
+        return $this->onDisk(fn(): string => $this->inspectPosition($file, $line, $column, $text));
+    }
+
+    private function inspectPosition(string $file, int $line, ?int $column, ?string $text): string
     {
         $file_path = $this->resolveFile($file);
         $this->analyzeForQuery($file_path);
@@ -783,11 +838,8 @@ final class Session
         $changed = [];
         $current = $this->getProjectFiles();
 
-        $open_files = $this->codebase->file_provider->getOpenFilesPath();
-
         foreach ($current as $file_path) {
-            // the language server reloads the files that are open in the editor, whose contents can be unsaved
-            if ($this->file_states->record($file_path) && !in_array($file_path, $open_files, true)) {
+            if ($this->file_states->record($file_path)) {
                 $changed[] = $file_path;
             }
         }
@@ -810,8 +862,11 @@ final class Session
         $file_provider = $this->codebase->file_provider;
 
         foreach ([...$changed, ...$deleted] as $file_path) {
-            // the file provider keeps what it read, which is now out of date
-            $file_provider->closeFile($file_path);
+            // the file provider keeps what it read, which is now out of date, except the files open in an editor, see
+            // onDisk()
+            if (!in_array($file_path, $file_provider->getOpenFilesPath(), true)) {
+                $file_provider->closeFile($file_path);
+            }
         }
 
         foreach ($deleted as $file_path) {
