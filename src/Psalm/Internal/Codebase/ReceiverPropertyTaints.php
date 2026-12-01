@@ -400,123 +400,19 @@ final class ReceiverPropertyTaints
         $sets_any = false;
 
         foreach ($storage->taint_named_property_writes as $index => $write) {
-            $write_node = DataFlowNode::getForAssignment(
-                '$this->' . $write['property'] . ' write ' . $index,
-                $call_location,
-            );
-
-            $names = [[true, $write['property']]];
-            $is_bag = self::isPropertyBag($codebase, $class_storage, $write['property']);
-
-            // `foreach ($values as $name => $value) $object->set($name, $value)` (see below)
-            $copied_array_nodes = $is_bag && is_int($write['element']) && !$class_storage->specialize_instance
-                ? self::getElementCopySource(
-                    $statements_analyzer,
-                    $context,
-                    $args_by_param,
-                    ['name' => $write['element'], 'params' => $write['params'], 'path_type' => $write['path_type']],
-                )
-                : null;
-            if ($copied_array_nodes !== null) {
-                $graph->addNode($write_node);
-                foreach ($copied_array_nodes as $array_node) {
-                    $graph->addPath($array_node, $write_node, '=');
-                }
-
-                self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
-                self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
-
-                continue;
-            }
-
-            if (!self::addValuePaths(
+            $sets_any = self::taintNamedWrite(
                 $statements_analyzer,
                 $graph,
+                $class_storage,
+                $write,
+                $index,
                 $args,
                 $args_by_param,
-                $write['params'],
-                $write_node,
+                $var_id,
+                $object_node,
+                $context,
                 $call_location,
-                self::getElementPathTypes(
-                    $statements_analyzer,
-                    'assignment',
-                    $write['element'],
-                    $write['path_type'],
-                    $args_by_param,
-                ),
-            )) {
-                continue;
-            }
-
-            $sets_any = true;
-            $instance_node = null;
-
-            if ($class_storage->specialize_instance) {
-                $instance_node = self::addInstanceWrite(
-                    $graph,
-                    $context,
-                    $var_id,
-                    $object_node,
-                    '$this->' . $write['property'] . ' write ' . $index,
-                    $names,
-                    $write_node,
-                    $call_location,
-                );
-            } else {
-                self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
-            }
-
-            if (!$is_bag) {
-                continue;
-            }
-
-            if ($write['element'] === null) {
-                if (!$class_storage->specialize_instance) {
-                    self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
-                } elseif ($instance_node !== null) {
-                    foreach (self::getInstanceBagNames($codebase, $class_storage, [[false, '']]) as [, $name]) {
-                        $element_node = DataFlowNode::getForAssignment(
-                            '$this->' . $name . ' bag write ' . $index,
-                            $call_location,
-                        );
-                        $graph->addNode($element_node);
-                        $graph->addPath($write_node, $element_node, 'arrayvalue-fetch-\'' . $name . '\'');
-                        $graph->addPath($element_node, $instance_node, 'property-assignment-' . $name);
-                    }
-                }
-
-                continue;
-            }
-
-            $element_node = DataFlowNode::getForAssignment('bag property write ' . $index, $call_location);
-            self::addValuePaths(
-                $statements_analyzer,
-                $graph,
-                $args,
-                $args_by_param,
-                $write['params'],
-                $element_node,
-                $call_location,
-            );
-
-            $bag_names = $write['element'] === '*'
-                ? [[false, '']]
-                : self::getNames($statements_analyzer, $write['element'], $args_by_param);
-
-            if (!$class_storage->specialize_instance) {
-                self::addWrite($codebase, $graph, $class_storage, $bag_names, $element_node, true);
-            } elseif ($instance_node !== null) {
-                self::addPaths(
-                    $graph,
-                    $element_node,
-                    $instance_node,
-                    self::getNamePathTypes(
-                        'assignment',
-                        self::getInstanceBagNames($codebase, $class_storage, $bag_names),
-                    ),
-                    $call_location,
-                );
-            }
+            ) || $sets_any;
         }
 
         foreach ($storage->taint_property_writes as $index => $write) {
@@ -611,6 +507,181 @@ final class ReceiverPropertyTaints
         }
 
         return $sets_any;
+    }
+
+    /**
+     * Connects what a call sets to a property its annotation names, or to an element of it (see taintWrites())
+     *
+     * @param array{property: string, element: int|'*'|null, params: list<int>, path_type: string} $write
+     * @param array<array-key, Arg> $args
+     * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     */
+    private static function taintNamedWrite(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        ClassLikeStorage $class_storage,
+        array $write,
+        int $index,
+        array $args,
+        ?array $args_by_param,
+        ?string $var_id,
+        ?DataFlowNode $object_node,
+        ?Context $context,
+        CodeLocation $call_location,
+    ): bool {
+        $codebase = $statements_analyzer->getCodebase();
+        $write_node = DataFlowNode::getForAssignment(
+            '$this->' . $write['property'] . ' write ' . $index,
+            $call_location,
+        );
+
+        $names = [[true, $write['property']]];
+        $is_bag = self::isPropertyBag($codebase, $class_storage, $write['property']);
+
+        // `foreach ($values as $name => $value) $object->set($name, $value)` (see taintWrites())
+        $copied_array_nodes = $is_bag && is_int($write['element']) && !$class_storage->specialize_instance
+            ? self::getElementCopySource(
+                $statements_analyzer,
+                $context,
+                $args_by_param,
+                ['name' => $write['element'], 'params' => $write['params'], 'path_type' => $write['path_type']],
+            )
+            : null;
+        if ($copied_array_nodes !== null) {
+            $graph->addNode($write_node);
+            foreach ($copied_array_nodes as $array_node) {
+                $graph->addPath($array_node, $write_node, '=');
+            }
+
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+            self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
+
+            return false;
+        }
+
+        if (!self::addValuePaths(
+            $statements_analyzer,
+            $graph,
+            $args,
+            $args_by_param,
+            $write['params'],
+            $write_node,
+            $call_location,
+            self::getElementPathTypes(
+                $statements_analyzer,
+                'assignment',
+                $write['element'],
+                $write['path_type'],
+                $args_by_param,
+            ),
+        )) {
+            return false;
+        }
+
+        $instance_node = null;
+
+        if ($class_storage->specialize_instance) {
+            $instance_node = self::addInstanceWrite(
+                $graph,
+                $context,
+                $var_id,
+                $object_node,
+                '$this->' . $write['property'] . ' write ' . $index,
+                $names,
+                $write_node,
+                $call_location,
+            );
+        } else {
+            self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+        }
+
+        if ($is_bag) {
+            self::addBagWrite(
+                $statements_analyzer,
+                $graph,
+                $class_storage,
+                $write,
+                $index,
+                $args,
+                $args_by_param,
+                $write_node,
+                $instance_node,
+                $call_location,
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * Sets the properties the write of a property bag, reaching $write_node, or of one of its elements may set, of the
+     * object in $instance_node when their taints are kept per instance
+     *
+     * @param array{property: string, element: int|'*'|null, params: list<int>, path_type: string} $write
+     * @param array<array-key, Arg> $args
+     * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     */
+    private static function addBagWrite(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        ClassLikeStorage $class_storage,
+        array $write,
+        int $index,
+        array $args,
+        ?array $args_by_param,
+        DataFlowNode $write_node,
+        ?DataFlowNode $instance_node,
+        CodeLocation $call_location,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($write['element'] === null) {
+            if (!$class_storage->specialize_instance) {
+                self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
+            } elseif ($instance_node !== null) {
+                foreach (self::getInstanceBagNames($codebase, $class_storage, [[false, '']]) as [, $name]) {
+                    $element_node = DataFlowNode::getForAssignment(
+                        '$this->' . $name . ' bag write ' . $index,
+                        $call_location,
+                    );
+                    $graph->addNode($element_node);
+                    $graph->addPath($write_node, $element_node, 'arrayvalue-fetch-\'' . $name . '\'');
+                    $graph->addPath($element_node, $instance_node, 'property-assignment-' . $name);
+                }
+            }
+
+            return;
+        }
+
+        $element_node = DataFlowNode::getForAssignment('bag property write ' . $index, $call_location);
+        self::addValuePaths(
+            $statements_analyzer,
+            $graph,
+            $args,
+            $args_by_param,
+            $write['params'],
+            $element_node,
+            $call_location,
+        );
+
+        $bag_names = $write['element'] === '*'
+            ? [[false, '']]
+            : self::getNames($statements_analyzer, $write['element'], $args_by_param);
+
+        if (!$class_storage->specialize_instance) {
+            self::addWrite($codebase, $graph, $class_storage, $bag_names, $element_node, true);
+        } elseif ($instance_node !== null) {
+            self::addPaths(
+                $graph,
+                $element_node,
+                $instance_node,
+                self::getNamePathTypes(
+                    'assignment',
+                    self::getInstanceBagNames($codebase, $class_storage, $bag_names),
+                ),
+                $call_location,
+            );
+        }
     }
 
     /**
