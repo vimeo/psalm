@@ -14,13 +14,20 @@ use LanguageServerProtocol\Range;
  */
 final class DocumentSymbol
 {
-    /**
-     * The kind of an enum case, missing from LanguageServerProtocol\SymbolKind
-     */
+    // The symbol kinds of the protocol. LanguageServerProtocol\SymbolKind lacks enum members, and its NAMESPACE
+    // constant is deprecated since PHP 8.6.
+    public const KIND_CLASS = 5;
+    public const KIND_METHOD = 6;
+    public const KIND_PROPERTY = 7;
+    public const KIND_CONSTRUCTOR = 9;
+    public const KIND_ENUM = 10;
+    public const KIND_INTERFACE = 11;
+    public const KIND_FUNCTION = 12;
+    public const KIND_CONSTANT = 14;
     public const KIND_ENUM_MEMBER = 22;
 
     /**
-     * @param int $kind a LanguageServerProtocol\SymbolKind constant, or KIND_ENUM_MEMBER
+     * @param self::KIND_* $kind
      * @param Range $range the whole declaration
      * @param Range $selectionRange the name, revealed when the symbol is selected
      * @param list<DocumentSymbol> $children
