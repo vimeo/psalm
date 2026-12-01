@@ -1651,15 +1651,8 @@ class Reconciler
             $late_static_binding,
         );
 
-        // the declared type may name other constants (`Foo::ROLE_*`)
         return $late_static_binding && $constant_type !== null
-            ? TypeExpander::expandUnion(
-                $codebase,
-                $constant_type,
-                $fq_class_name,
-                $fq_class_name,
-                $class_storage->parent_class,
-            )
+            ? ClassConstAnalyzer::expandDeclaredType($codebase, $constant_type, $class_storage, $const_name)
             : $constant_type;
     }
 

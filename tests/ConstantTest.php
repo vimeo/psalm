@@ -309,6 +309,87 @@ final class ConstantTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'lateStaticBoundConstantDeclaredTypeNamingConstantsOfSelfIsExpandedInTheClassDeclaringIt' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var string */
+                        public const string KIND_A = "base";
+
+                        /** @var self::KIND_* */
+                        public const string KIND = self::KIND_A;
+                    }
+
+                    interface HasMode {
+                        public const string MODE_A = "interface";
+
+                        /** @var self::MODE_* */
+                        public const string MODE = self::MODE_A;
+                    }
+
+                    class Child extends Base implements HasMode {
+                        /** @var string */
+                        public const string KIND_A = "child";
+
+                        public const string KIND_B = "other";
+
+                        public const string MODE_B = "class";
+
+                        public function read(): void {
+                            $kind = static::KIND;
+                            /** @psalm-check-type-exact $kind = "base" */;
+
+                            $mode = static::MODE;
+                            /** @psalm-check-type-exact $mode = "interface" */;
+                        }
+
+                        public function readInACondition(): void {
+                            if (static::KIND !== "") {
+                                $kind = static::KIND;
+                                /** @psalm-check-type-exact $kind = "base" */;
+                            }
+                        }
+                    }
+
+                    class Grandchild extends Child {
+                        public function readInherited(): void {
+                            $kind = static::KIND;
+                            /** @psalm-check-type-exact $kind = "base" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'lateStaticBoundConstantDeclaredTypeInATraitIsExpandedInTheClassesUsingIt' => [
+                'code' => '<?php
+                    trait Reads {
+                        public function read(): void {
+                            $kind = static::KIND;
+                            /** @psalm-check-type-exact $kind = "a"|"b" */;
+                        }
+                    }
+
+                    class A {
+                        use Reads;
+
+                        public const string KIND_A = "a";
+
+                        /** @var self::KIND_* */
+                        public const string KIND = self::KIND_A;
+                    }
+
+                    class B {
+                        use Reads;
+
+                        public const string KIND_B = "b";
+
+                        /** @var self::KIND_* */
+                        public const string KIND = self::KIND_B;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'lateStaticBoundConstantDeclaredTypeNamingOtherConstantsIsExpanded' => [
                 'code' => '<?php
                     final class VoiceText {

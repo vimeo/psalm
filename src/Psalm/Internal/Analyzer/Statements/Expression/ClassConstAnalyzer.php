@@ -120,7 +120,9 @@ final class ClassConstAnalyzer
             }
 
             $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
-            $types[] = $type;
+            $types[] = $binds_late
+                ? self::expandDeclaredType($codebase, $type, $user_storage, $constant_name)
+                : $type;
         }
 
         if ($types === []) {
@@ -130,6 +132,56 @@ final class ClassConstAnalyzer
         $is_declared = $all_declared;
 
         return Type::combineUnionTypeArray($types, $codebase);
+    }
+
+    /**
+     * The declared type $type of the constant of $class_storage, which may name other constants (`self::ROLE_*`), with
+     * its `self` and `parent` resolved in the class that declares the constant
+     */
+    public static function expandDeclaredType(
+        Codebase $codebase,
+        Union $type,
+        ClassLikeStorage $class_storage,
+        string $constant_name,
+    ): Union {
+        $declaring_storage = self::getDeclaringClass($codebase, $class_storage, $constant_name);
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            $declaring_storage->name,
+            $class_storage->name,
+            $declaring_storage->parent_class,
+        );
+    }
+
+    /**
+     * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
+     */
+    private static function getDeclaringClass(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $constant_name,
+    ): ClassLikeStorage {
+        $constant_storage = $class_storage->constants[$constant_name] ?? null;
+        $ancestors = [
+            ...$class_storage->parent_classes,
+            ...$class_storage->class_implements,
+            ...$class_storage->parent_interfaces,
+        ];
+
+        foreach ($ancestors as $ancestor) {
+            $ancestor_storage = $codebase->classlikes->getStorageFor($ancestor);
+
+            if ($constant_storage !== null
+                && $ancestor_storage !== null
+                && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
+            ) {
+                return self::getDeclaringClass($codebase, $ancestor_storage, $constant_name);
+            }
+        }
+
+        return $class_storage;
     }
 
     /**
@@ -818,6 +870,7 @@ final class ClassConstAnalyzer
 
         $is_declared = $class_constant_type->from_docblock || self::hasDeclaredType($const_storage);
         $may_be_overridden = $late_static_binding;
+        $using_classes_type = null;
 
         // a trait is analysed for each class using it, and each class gives the constant its own value: what the
         // code of the trait can rely on is the values they give it together
@@ -844,14 +897,12 @@ final class ClassConstAnalyzer
             return true;
         }
 
-        if ($may_be_overridden) {
-            // the declared type may name other constants (`Foo::ROLE_*`)
-            $class_constant_type = TypeExpander::expandUnion(
+        if ($may_be_overridden && $using_classes_type === null) {
+            $class_constant_type = self::expandDeclaredType(
                 $codebase,
                 $class_constant_type,
-                $fq_class_name,
-                $fq_class_name,
-                $const_class_storage->parent_class,
+                $const_class_storage,
+                $const_name,
             );
         }
 
