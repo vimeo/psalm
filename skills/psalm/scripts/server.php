@@ -19,7 +19,8 @@ TXT;
 /**
  * The project root: the closest directory from the start up that has a composer.json or a psalm.xml. It stays in the
  * Git repository of the start, so that the Psalm of a directory above the project never runs, and in the directories
- * of the start's owner, so that neither does the one another user put in a shared directory.
+ * of the start's owner, so that neither does the one another user put in a shared directory. It is no root directory
+ * above the start either, since PHP doesn't know the owners on Windows.
  */
 function findProjectRoot(string $start): string
 {
@@ -31,6 +32,7 @@ function findProjectRoot(string $start): string
 
         if (file_exists($dir . '/.git')
             || dirname($dir) === $dir
+            || dirname($dir, 2) === dirname($dir)
             || !isInGitRepository(dirname($dir))
             || fileowner(dirname($dir)) !== fileowner($start)
         ) {
@@ -47,14 +49,21 @@ function isProject(string $dir): bool
 }
 
 /**
- * @return list<string> the directories of the same owner up to two levels below that have a psalm.xml
+ * @return list<string> the directories of the same owner up to two levels below that have a psalm.xml, only in the
+ *                      root of a Git repository: other directories, such as one for downloads, hold unrelated projects
  */
 function findProjectsBelow(string $dir): array
 {
+    if (!file_exists($dir . '/.git')) {
+        return [];
+    }
+
     $projects = [];
     foreach (['/*', '/*/*'] as $level) {
         foreach (glob($dir . $level, GLOB_ONLYDIR) ?: [] as $project) {
-            if ((is_file($project . '/psalm.xml') || is_file($project . '/psalm.xml.dist'))
+            // realpath: not through a symlink
+            if (strtr((string) realpath($project), '\\', '/') === strtr($project, '\\', '/')
+                && (is_file($project . '/psalm.xml') || is_file($project . '/psalm.xml.dist'))
                 && fileowner($project) === fileowner($dir)
                 && fileowner(dirname($project)) === fileowner($dir)
                 && preg_match('#/(?:vendor|node_modules)(?:/|$)#', substr($project, strlen($dir))) !== 1

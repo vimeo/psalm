@@ -492,10 +492,30 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->writeProject($repository . '/backend', 'backend');
         // not the repository's
         $this->writeProject($repository . '/backend/vendor', 'a dependency');
+        mkdir($repository . '/.git');
 
         $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $repository]);
 
         $this->assertSame("backend\n", $this->readLine());
+    }
+
+    public function testTheLauncherOfTheSkillDoesNotRunThePsalmOfAProjectBelowADirectoryThatIsNoRepository(): void
+    {
+        $downloads = self::$tmpDir . '/src/downloads';
+        $this->writeProject($downloads . '/archive', 'archive');
+        $nowhere = self::$tmpDir . '/nowhere';
+
+        $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $downloads], [
+            'PATH' => '',
+            'HOME' => $nowhere,
+            'USERPROFILE' => $nowhere,
+            'APPDATA' => $nowhere,
+            'COMPOSER_HOME' => $nowhere,
+        ]);
+
+        $result = $this->request('tools/call', ['name' => 'psalm_check', 'arguments' => (object) []]);
+        $this->assertTrue(self::at($result, 'isError'));
+        $this->assertStringContainsString('Psalm is not installed in', self::string($result, 'content', 0, 'text'));
     }
 
     public function testTheLauncherOfTheSkillAsksWhichProjectOfARepository(): void
@@ -503,6 +523,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $repository = self::$tmpDir . '/src/repository';
         $this->writeProject($repository . '/backend', 'backend');
         $this->writeProject($repository . '/apps/api', 'api');
+        mkdir($repository . '/.git');
 
         $this->startServer([__DIR__ . '/../../skills/psalm/scripts/server.php', 'mcp', $repository]);
 
