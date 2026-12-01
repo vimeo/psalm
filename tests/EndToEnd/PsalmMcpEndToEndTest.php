@@ -157,15 +157,8 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->notify('notifications/initialized');
 
         $tools = $this->request('tools/list');
-        $this->assertSame(
-            ['psalm_check', 'psalm_inspect', 'psalm_references', 'psalm_explain'],
-            [
-                self::at($tools, 'tools', 0, 'name'),
-                self::at($tools, 'tools', 1, 'name'),
-                self::at($tools, 'tools', 2, 'name'),
-                self::at($tools, 'tools', 3, 'name'),
-            ],
-        );
+        $this->assertSame('psalm_check', self::at($tools, 'tools', 0, 'name'));
+        $this->assertSame('psalm_explain', self::at($tools, 'tools', 10, 'name'));
     }
 
     public function testAFileIsCheckedAgainAfterItChangesOnDisk(): void
@@ -369,6 +362,296 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No references to Acme\SampleProject\User::getName found.', $output);
     }
 
+    private const SHAPES = <<<'PHP'
+    <?php
+    namespace Acme\SampleProject;
+
+    interface Shape
+    {
+        public function area(): int;
+    }
+
+    /**
+     * @template T
+     * @method T last()
+     * @property-read T $top
+     */
+    abstract class Collection implements Shape
+    {
+        /** @var list<T> */
+        protected array $items = [];
+
+        /** @return T|null */
+        public function first(int $skip = 0): mixed
+        {
+            return $this->items[$skip] ?? null;
+        }
+
+        public function area(): int
+        {
+            return 1;
+        }
+
+        private function hidden(): void
+        {
+        }
+    }
+
+    /** @extends Collection<User> */
+    final class Users extends Collection
+    {
+        public const LIMIT = 5;
+
+        public function area(): int
+        {
+            return 2;
+        }
+    }
+
+    enum Suit: string
+    {
+        case Hearts = 'h';
+    }
+
+    function show(Users $users): int
+    {
+        return $users->area();
+    }
+
+    PHP;
+
+    private function writeShapes(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/Shapes.php', self::SHAPES);
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
+        $this->initPsalm();
+        $this->startServer([__DIR__ . '/../../psalm-mcp', '--php-version=8.3']);
+    }
+
+    public function testTheSymbolsAreFoundByAPartOfTheirName(): void
+    {
+        $this->writeShapes();
+        $namespace = 'Acme\SampleProject\\';
+
+        $this->assertStringStartsWith(
+            $namespace . 'Users (class, src/Shapes.php:',
+            $this->callTool('psalm_symbols', ['query' => 'users']),
+        );
+        $this->assertStringStartsWith(
+            $namespace . "User (class, src/Greeter.php:12)\n" . $namespace . 'Users (class, src/Shapes.php:',
+            $this->callTool('psalm_symbols', ['query' => 'user']),
+        );
+        $this->assertSame(
+            $namespace . 'Collection::first (method, src/Shapes.php:20)',
+            $this->callTool('psalm_symbols', ['query' => 'collection::fir']),
+        );
+        $this->assertSame(
+            $namespace . 'Suit::Hearts (case, src/Shapes.php:48)',
+            $this->callTool('psalm_symbols', ['query' => 'hearts']),
+        );
+        $this->assertStringContainsString(
+            $namespace . 'show (function, src/Shapes.php:51)',
+            $this->callTool('psalm_symbols', ['query' => '\\acme\\sampleproject\\show']),
+        );
+        $this->assertStringContainsString(
+            'Nothing named like `nowhere` found',
+            $this->callTool('psalm_symbols', ['query' => 'nowhere']),
+        );
+
+        // a file changed on disk
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', str_replace('User', 'Nowhere', self::GREETER));
+        $this->assertSame(
+            $namespace . 'Nowhere (class, src/Greeter.php:12)',
+            $this->callTool('psalm_symbols', ['query' => 'nowhere']),
+        );
+    }
+
+    public function testTheMembersOfATypeAreListedWithItsTypeArguments(): void
+    {
+        $this->writeShapes();
+        $expected = <<<'TEXT'
+        Acme\SampleProject\Users (final class, src/Shapes.php:36) extends Acme\SampleProject\Collection implements Acme\SampleProject\Shape
+
+        Constants:
+        public const LIMIT: 5
+
+        Properties:
+        protected list<Acme\SampleProject\User> $items  // Acme\SampleProject\Collection
+        @property-read Acme\SampleProject\User $top
+
+        Methods:
+        final public function area(): int  // line 40
+        public function first(int $skip = 0): Acme\SampleProject\User|null  // Acme\SampleProject\Collection
+        @method public function last(): Acme\SampleProject\User
+        TEXT;
+
+        $this->assertSame($expected, $this->callTool('psalm_members', ['type' => 'Acme\SampleProject\Users']));
+        $this->assertSame($expected, $this->callTool(
+            'psalm_members',
+            ['file' => 'src/Shapes.php', 'line' => 53, 'text' => '$users'],
+        ));
+        $this->assertStringEndsWith(
+            "Methods:\npublic function first(int \$skip = 0): int|null  // line 20",
+            $this->callTool('psalm_members', ['type' => 'Acme\SampleProject\Collection<int>', 'name' => 'first']),
+        );
+        $this->assertStringContainsString(
+            "Constants:\ncase Hearts",
+            $this->callTool('psalm_members', ['type' => 'Acme\SampleProject\Suit']),
+        );
+        $this->assertStringContainsString(
+            'it is not the type of an object',
+            $this->callFailingTool('psalm_members', ['type' => 'int']),
+        );
+        $this->assertStringContainsString(
+            'is not a class that the project declares or uses',
+            $this->callFailingTool('psalm_members', ['type' => 'Nope']),
+        );
+    }
+
+    public function testTheImplementationsAndOverridesAreListed(): void
+    {
+        $this->writeShapes();
+        $namespace = 'Acme\SampleProject\\';
+
+        $this->assertSame(
+            '2 classes extend, implement or use ' . $namespace . "Shape:\n"
+                . $namespace . "Collection (abstract class, implements it, src/Shapes.php:14)\n"
+                . $namespace . 'Users (class, implements it, src/Shapes.php:36)',
+            $this->callTool('psalm_implementations', ['symbol' => 'Acme\SampleProject\Shape']),
+        );
+        $this->assertSame(
+            '1 method overrides or implements ' . $namespace . "Collection::area (class, src/Shapes.php:25):\n"
+                . $namespace . "Users::area (class, src/Shapes.php:40)\n\nIt overrides or implements:\n"
+                . $namespace . 'Shape::area (interface, src/Shapes.php:6)',
+            $this->callTool(
+                'psalm_implementations',
+                ['file' => 'src/Shapes.php', 'line' => 25, 'text' => 'area'],
+            ),
+        );
+        $this->assertStringContainsString(
+            'has no method `nope`',
+            $this->callFailingTool('psalm_implementations', ['symbol' => 'Acme\SampleProject\Users::nope']),
+        );
+    }
+
+    public function testTheStepsOfTaintIssuesAreShown(): void
+    {
+        file_put_contents(
+            self::$tmpDir . '/src/Tainted.php',
+            "<?php\n\$name = (string) \$_GET['name'];\n\necho \$name;\n",
+        );
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_trace', ['file' => 'src/Tainted.php', 'types' => ['TaintedHtml']]);
+        $this->assertStringContainsString('TaintedHtml - src/Tainted.php:4:1 - ', $output);
+        $this->assertStringContainsString("  1. \$_GET at src/Tainted.php:2:18\n", $output);
+        $this->assertStringContainsString('call to echo at src/Tainted.php:4:6', $output);
+        $this->assertStringEndsWith("\n1 taint issue.", $output);
+
+        $this->assertSame(
+            'No taint issue found there.',
+            $this->callTool('psalm_trace', ['file' => 'src/Tainted.php', 'line' => 2]),
+        );
+    }
+
+    public function testTheFixesAreShownAndWritten(): void
+    {
+        $file = self::$tmpDir . '/src/Fixed.php';
+        $code = "<?php\nfinal class Fixed\n{\n    public function one()\n    {\n        return 1;\n    }\n}\n";
+        file_put_contents($file, $code);
+        $this->initPsalm();
+        $this->startServer();
+        $arguments = ['types' => ['MissingReturnType'], 'paths' => ['src/Fixed.php']];
+
+        $output = $this->callTool('psalm_fix', $arguments);
+        $this->assertStringContainsString("-    public function one()\n+    public function one(): int", $output);
+        $this->assertStringContainsString('Nothing is written yet.', $output);
+        $this->assertStringEqualsFile($file, $code);
+
+        $output = $this->callTool('psalm_fix', [...$arguments, 'apply' => true]);
+        $this->assertStringContainsString('The files are written.', $output);
+        $this->assertStringEqualsFile($file, str_replace('one()', 'one(): int', $code));
+
+        $this->assertStringContainsString('There is nothing to change.', $this->callTool('psalm_fix', $arguments));
+        $this->assertStringContainsString(
+            'No issues found in 1 file.',
+            $this->callTool('psalm_check', ['paths' => ['src/Fixed.php'], 'types' => ['MissingReturnType']]),
+        );
+
+        $this->assertStringContainsString(
+            'is not one of the files that psalm.xml includes',
+            $this->callFailingTool(
+                'psalm_fix',
+                ['types' => ['MissingReturnType'], 'paths' => ['vendor/autoload.php']],
+            ),
+        );
+        $this->assertStringContainsString(
+            'MissingReturnType',
+            $this->callFailingTool('psalm_fix', ['types' => ['--config=other.xml']]),
+        );
+    }
+
+    public function testARenameIsShownAndWritten(): void
+    {
+        $this->writeShapes();
+        $file = self::$tmpDir . '/src/Shapes.php';
+        $arguments = ['symbol' => 'Acme\SampleProject\Users::area', 'to' => 'size'];
+
+        // before the rename, so that the server has to load the changed file again
+        $this->callTool('psalm_check', ['paths' => ['src/Shapes.php']]);
+
+        $output = $this->callTool('psalm_rename', $arguments);
+        $this->assertStringContainsString("-    return \$users->area();\n+    return \$users->size();", $output);
+        $this->assertStringContainsString('Nothing is written yet.', $output);
+        $this->assertStringEqualsFile($file, self::SHAPES);
+
+        $output = $this->callTool('psalm_rename', [...$arguments, 'apply' => true]);
+        $this->assertStringContainsString('The files are written.', $output);
+        $this->assertStringEqualsFile($file, str_replace('area', 'size', self::SHAPES));
+        $this->assertStringContainsString(
+            'final public function size(): int',
+            $this->callTool('psalm_members', ['type' => 'Acme\SampleProject\Users']),
+        );
+
+        foreach (['--config=other.xml', 'a b', 'A::b::c', 'A,B', ''] as $symbol) {
+            $this->assertStringContainsString(
+                '`symbol` must have names such as',
+                $this->callFailingTool('psalm_rename', ['symbol' => $symbol, 'to' => 'x']),
+            );
+        }
+        $this->assertStringContainsString(
+            'Psalm failed (exit code 1)',
+            $this->callFailingTool('psalm_rename', ['symbol' => 'Nope::x', 'to' => 'y']),
+        );
+    }
+
+    public function testAMoveIsShownAndWritten(): void
+    {
+        $this->writeShapes();
+        $file = self::$tmpDir . '/src/Greeter.php';
+        $moved = self::$tmpDir . '/src/Model/User.php';
+        $arguments = ['symbols' => ['Acme\SampleProject\User'], 'into' => 'Acme\SampleProject\Model'];
+
+        $output = $this->callTool('psalm_move', $arguments);
+        $this->assertStringContainsString('+    public function name(?Model\User $user): string', $output);
+        $this->assertStringContainsString('Nothing is written yet.', $output);
+        $this->assertStringEqualsFile($file, self::GREETER);
+        $this->assertFileDoesNotExist($moved);
+
+        $output = $this->callTool('psalm_move', [...$arguments, 'apply' => true]);
+        $this->assertStringContainsString('The files are written.', $output);
+        $this->assertStringContainsString('?Model\User $user', (string) file_get_contents($moved));
+        $this->assertFileDoesNotExist($file);
+        unlink($moved);
+        rmdir(dirname($moved));
+
+        $this->assertStringContainsString(
+            '`symbols` is required',
+            $this->callFailingTool('psalm_move', ['symbols' => [], 'into' => 'A']),
+        );
+    }
+
     public function testAClassThatIsDeletedIsUndefined(): void
     {
         $this->initPsalm();
@@ -465,6 +748,23 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             file_put_contents(self::$tmpDir . '/src/Greeter.php', str_replace('?User', 'User', self::GREETER));
             $output = $this->callTool('psalm_check', ['paths' => ['src/Greeter.php']]);
             $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+            $this->assertStringContainsString(
+                'public function getName(): string',
+                $this->callTool('psalm_members', ['type' => 'Acme\SampleProject\User']),
+            );
+            $this->assertStringContainsString(
+                'User::getName (method, src/Greeter.php:14)',
+                $this->callTool('psalm_symbols', ['query' => 'getname']),
+            );
+            $this->assertStringContainsString(
+                'Nothing extends, implements or uses',
+                $this->callTool('psalm_implementations', ['symbol' => 'Acme\SampleProject\User']),
+            );
+            $this->assertStringContainsString(
+                'There is nothing to change.',
+                $this->callTool('psalm_fix', ['types' => ['RedundantCast'], 'paths' => ['src/Greeter.php']]),
+            );
 
             $this->assertSame(0, $this->countWorkers());
 
@@ -977,6 +1277,18 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         // the separator in paths depends on how Psalm found the file, not only on the system
         return str_replace(['src\\', 'vendor\\'], ['src/', 'vendor/'], $text);
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    private function callFailingTool(string $name, array $arguments): string
+    {
+        $result = $this->request('tools/call', ['name' => $name, 'arguments' => (object) $arguments]);
+        $text = self::string($result, 'content', 0, 'text');
+        $this->assertTrue(self::at($result, 'isError'), $text);
+
+        return $text;
     }
 
     /**

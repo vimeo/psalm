@@ -538,6 +538,113 @@ final class Session
             . ($count > self::MAX_REFERENCES ? "\n(" . ($count - self::MAX_REFERENCES) . ' more not shown)' : '');
     }
 
+    /**
+     * The classes, functions and members whose name has the query in it
+     */
+    public function symbols(string $query): string
+    {
+        return $this->onDisk(function () use ($query): string {
+            $this->sync();
+
+            return (new SymbolIndex($this->codebase))->search($query);
+        });
+    }
+
+    /**
+     * The methods, properties and constants of a type, or of the type of the code at a position
+     */
+    public function members(
+        ?string $type,
+        ?string $file,
+        ?int $line,
+        ?int $column,
+        ?string $text,
+        ?string $name,
+    ): string {
+        return $this->onDisk(function () use ($type, $file, $line, $column, $text, $name): string {
+            $this->sync();
+            $type ??= $file === null || $line === null
+                ? throw new ToolError('Give either `type` or `file` and `line` (with `column` or `text`).')
+                : $this->getTypeAt($file, $line, $column, $text);
+
+            return (new SymbolIndex($this->codebase))->members($type, $name);
+        });
+    }
+
+    /**
+     * What extends, implements or uses a class, or overrides a method
+     */
+    public function implementations(
+        ?string $symbol,
+        ?string $file,
+        ?int $line,
+        ?int $column,
+        ?string $text,
+    ): string {
+        return $this->onDisk(function () use ($symbol, $file, $line, $column, $text): string {
+            $this->sync();
+            $symbol ??= $file === null || $line === null
+                ? throw new ToolError('Give either `symbol` or `file` and `line` (with `column` or `text`).')
+                : $this->getSymbolAt($file, $line, $column, $text);
+
+            return (new SymbolIndex($this->codebase))->implementations($symbol);
+        });
+    }
+
+    /**
+     * The absolute paths of files and directories that the config includes in the project
+     *
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    public function resolveProjectPaths(array $paths): array
+    {
+        $resolved = [];
+
+        foreach ($paths as $path) {
+            $files = $this->resolveProjectFiles($path);
+            $real_path = $this->resolvePath($path);
+            $resolved = [...$resolved, ...(is_dir($real_path) ? [$real_path] : $files)];
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * The type of the innermost expression at the position, or the class that is named there
+     */
+    private function getTypeAt(string $file, int $line, ?int $column, ?string $text): string
+    {
+        $file_path = $this->resolveFile($file);
+        $this->analyzeForQuery($file_path);
+
+        [$line_start, $line_end] = $this->getLineBounds($file_path, $line);
+        [$from, $to] = $this->getSpan($file_path, $line, $line_start, $line_end, $column, $text);
+
+        if ($from === null) {
+            throw new ToolError('Point at an expression with `column` or `text`.');
+        }
+
+        [$reference_map, $type_map] = $this->codebase->analyzer->getMapsForFile($file_path);
+        $reference_map += $this->getDeclarationMap($file_path);
+        $type = null;
+
+        foreach ($this->getEntries($type_map, $reference_map, $from, $to, $line_start, $line_end) as $entry) {
+            [, , $value, $is_type] = $entry;
+
+            if ($is_type) {
+                $type = $value;
+            } elseif (self::isExpressionSymbol($value)) {
+                $type = (string) preg_replace('/^[^:]*:/', '', $value);
+            } elseif ($this->codebase->classlike_storage_provider->has($value)) {
+                $type = $value;
+            }
+        }
+
+        return $type ?? throw new ToolError('Psalm has no type at ' . $this->config->shortenFileName($file_path) . ':'
+            . $line . '.');
+    }
+
     private function getSymbolAt(string $file, int $line, ?int $column, ?string $text): string
     {
         $file_path = $this->resolveFile($file);

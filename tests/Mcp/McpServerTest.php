@@ -18,6 +18,7 @@ use function Amp\delay;
 use function count;
 use function define;
 use function defined;
+use function in_array;
 use function json_decode;
 use function json_encode;
 
@@ -155,10 +156,26 @@ final class McpServerTest extends TestCase
             $this->assertSame('object', self::at($tool, 'inputSchema', 'type'), $name);
             $this->assertNotEmpty(self::at($tool, 'inputSchema', 'properties'), $name);
             $this->assertNotEmpty(self::string($tool, 'description'), $name);
-            $this->assertTrue(self::at($tool, 'annotations', 'readOnlyHint'), $name);
+            $this->assertSame(
+                !in_array($name, ['psalm_fix', 'psalm_rename', 'psalm_move'], true),
+                self::at($tool, 'annotations', 'readOnlyHint'),
+                $name,
+            );
         }
 
-        $this->assertSame(['psalm_check', 'psalm_inspect', 'psalm_references', 'psalm_explain'], $names);
+        $this->assertSame([
+            'psalm_check',
+            'psalm_inspect',
+            'psalm_references',
+            'psalm_symbols',
+            'psalm_members',
+            'psalm_implementations',
+            'psalm_trace',
+            'psalm_fix',
+            'psalm_rename',
+            'psalm_move',
+            'psalm_explain',
+        ], $names);
     }
 
     public function testTheToolsThatNeedTheProjectSayWhyItIsUnavailable(): void

@@ -118,6 +118,11 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             }',
             'Cannot rename Ns\A::count: Countable::count, which is not in the project files, has to be renamed with it',
         ];
+        yield 'is inherited' => [
+            'class Base { public function count(): int { return 0; } }
+            class A extends Base {}',
+            'Ns\A::count is declared in Ns\Base: rename it there',
+        ];
         yield 'an override has the new name' => [
             'class A { public function count(): int { return 0; } }
             class B extends A {

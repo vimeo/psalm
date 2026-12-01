@@ -32,6 +32,9 @@ final class Worker
     /** Starts the lines that hold an answer: plugins and the project's autoloader can print others */
     public const ANSWER = 'psalm-mcp-answer:';
 
+    /** Not a tool: psalm-mcp asks for it before a tool runs `psalm` on paths */
+    public const RESOLVE_PATHS = 'resolve_paths';
+
     public const TEXT = 'text';
     public const ERROR = 'error';
     public const OUTDATED = 'outdated';
@@ -138,6 +141,28 @@ final class Worker
                 Arguments::getInt($arguments, 'line'),
                 Arguments::getInt($arguments, 'column'),
                 Arguments::getString($arguments, 'text'),
+            ),
+            'psalm_symbols' => $this->session->symbols(
+                Arguments::getString($arguments, 'query') ?? throw new ToolError('`query` is required.'),
+            ),
+            'psalm_members' => $this->session->members(
+                Arguments::getString($arguments, 'type'),
+                Arguments::getString($arguments, 'file'),
+                Arguments::getInt($arguments, 'line'),
+                Arguments::getInt($arguments, 'column'),
+                Arguments::getString($arguments, 'text'),
+                Arguments::getString($arguments, 'name'),
+            ),
+            'psalm_implementations' => $this->session->implementations(
+                Arguments::getString($arguments, 'symbol'),
+                Arguments::getString($arguments, 'file'),
+                Arguments::getInt($arguments, 'line'),
+                Arguments::getInt($arguments, 'column'),
+                Arguments::getString($arguments, 'text'),
+            ),
+            self::RESOLVE_PATHS => json_encode(
+                $this->session->resolveProjectPaths(Arguments::getPaths($arguments)),
+                JSON_THROW_ON_ERROR,
             ),
             default => throw new ToolError('Unknown tool: ' . $name),
         };
