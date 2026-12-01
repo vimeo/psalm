@@ -12,16 +12,14 @@ use Psalm\Type\TaintKind;
  * @var array<lowercase-string, non-empty-list<key-of<TaintKind::TAINT_NAMES>>>
  */
 return [
-    // letters and digits
+    // letters and digits: they can name a function or a command
     'base_convert' => [
         'cookie',
-        'eval',
         'has_quotes',
         'header',
         'html',
         'html_attribute',
         'ldap',
-        'shell',
         'sql',
         'unserialize',
         'url_component',
