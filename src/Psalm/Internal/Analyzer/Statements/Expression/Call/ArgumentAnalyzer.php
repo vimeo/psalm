@@ -1292,6 +1292,26 @@ final class ArgumentAnalyzer
                 $context->has_returned = false;
             }
 
+            if ($cased_method_id !== null && $input_type->isFromTypeVariable()) {
+                self::processTaintedness(
+                    $statements_analyzer,
+                    $cased_method_id,
+                    $method_id,
+                    $argument_offset,
+                    $arg_location,
+                    $function_call_location,
+                    $function_storage,
+                    $function_param,
+                    $input_type,
+                    $input_expr,
+                    $context,
+                    $specialize_taint,
+                    $in_call_map,
+                    $argument_name,
+                    $unpack ? $unpacked_argument_offset : null,
+                );
+            }
+
             return null;
         }
 

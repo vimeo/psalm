@@ -143,7 +143,12 @@ final class ConcatAnalyzer
         $opening_type = $statements_analyzer->node_data->getType($left->left);
         $value_type = $statements_analyzer->node_data->getType($left->right);
 
-        if (!$opening_type || !$opening_type->allStringLiterals() || !$value_type || $value_type->allStringLiterals()) {
+        if (!$opening_type
+            || !$opening_type->allStringLiterals()
+            || $opening_type->isFromTypeVariable()
+            || !$value_type
+            || $value_type->allStringLiterals()
+        ) {
             return false;
         }
 
@@ -305,7 +310,7 @@ final class ConcatAnalyzer
         $type = $statements_analyzer->node_data->getType($expr);
 
         if ($type && $type->allStringLiterals()) {
-            return self::getLiteralValues($type);
+            return $type->isFromTypeVariable() ? [] : self::getLiteralValues($type);
         }
 
         // the start of a concatenation or of an interpolated string, recorded when it was analyzed
@@ -325,7 +330,7 @@ final class ConcatAnalyzer
     ): array {
         $left_type = $statements_analyzer->node_data->getType($left);
 
-        if (!$left_type || !$left_type->allStringLiterals()) {
+        if (!$left_type || !$left_type->allStringLiterals() || $left_type->isFromTypeVariable()) {
             return self::getLiteralPrefixes($statements_analyzer, $left);
         }
 
@@ -586,6 +591,10 @@ final class ConcatAnalyzer
             $known_operand = $right_type ?? $left_type;
 
             $result_type = self::getResultTypeFromKnownOperand($known_operand) ?? $result_type;
+        }
+
+        if ($left_type?->isFromTypeVariable() === true || $right_type?->isFromTypeVariable() === true) {
+            $result_type = $result_type?->setFromTypeVariable(true);
         }
     }
 

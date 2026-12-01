@@ -527,7 +527,9 @@ final class ArrayFetchAnalyzer
             return;
         }
 
-        $key = $offset_type->isSingleStringLiteral() ? $offset_type->getSingleStringLiteral()->value : null;
+        $key = $offset_type->isSingleStringLiteral() && !$offset_type->isFromTypeVariable()
+            ? $offset_type->getSingleStringLiteral()->value
+            : null;
         if ($var instanceof PhpParser\Node\Expr\Variable && $var->name === '_SERVER') {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
@@ -656,9 +658,10 @@ final class ArrayFetchAnalyzer
 
             $graph->addNode($new_parent_node);
 
-            $dim_value = $offset_type->isSingleStringLiteral()
+            $is_known_key = !$offset_type->isFromTypeVariable();
+            $dim_value = $is_known_key && $offset_type->isSingleStringLiteral()
                 ? $offset_type->getSingleStringLiteral()->value
-                : ($offset_type->isSingleIntLiteral()
+                : ($is_known_key && $offset_type->isSingleIntLiteral()
                     ? $offset_type->getSingleIntLiteral()->value
                     : null);
 
@@ -683,7 +686,9 @@ final class ArrayFetchAnalyzer
 
             // a key that is one of a few literals fetches what is under one of them (see getFetchedKeys()): the
             // variable use graph, and an assignment through a reference, only know the key is one of them
-            $fetched_keys = $dim_value === null && !$marks_elements ? self::getFetchedKeys($offset_type) : null;
+            $fetched_keys = $dim_value === null && $is_known_key && !$marks_elements
+                ? self::getFetchedKeys($offset_type)
+                : null;
 
             $parent_nodes = $stmt_var_type->parent_nodes;
 
@@ -780,6 +785,10 @@ final class ArrayFetchAnalyzer
 
             $stmt_type = $stmt_type->setParentNodes([$new_parent_node->id => $new_parent_node]);
 
+            if (!$is_known_key || $stmt_var_type->isFromTypeVariable()) {
+                $stmt_type = $stmt_type->setFromTypeVariable(true);
+            }
+
             if ($array_key_node) {
                 $offset_type = $offset_type->setParentNodes([$array_key_node->id => $array_key_node]);
             }
@@ -798,6 +807,7 @@ final class ArrayFetchAnalyzer
     public static function mayBeCharacterOffset(Union $type, Union $offset_type): bool
     {
         if ($offset_type->allStringLiterals()
+            && !$offset_type->isFromTypeVariable()
             && array_all(
                 $offset_type->getLiteralStrings(),
                 static fn(TLiteralString $offset): bool => preg_match('/^[a-z_]/i', $offset->value) === 1,
@@ -873,7 +883,7 @@ final class ArrayFetchAnalyzer
         $type = $statements_analyzer->node_data->getType($expr);
 
         if ($type !== null && $type->isSingleStringLiteral()) {
-            return $type->getSingleStringLiteral()->value;
+            return $type->isFromTypeVariable() ? null : $type->getSingleStringLiteral()->value;
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Concat) {

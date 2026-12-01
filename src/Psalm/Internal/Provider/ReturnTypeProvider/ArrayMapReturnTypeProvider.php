@@ -605,7 +605,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             // what the keys cannot hold, given their type
-            $removed_taints = $key_type?->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()) ?? 0;
+            $removed_taints = $key_type === null || $array_type->containsFromTypeVariable()
+                ? 0
+                : $key_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
 
             foreach ($array_type->parent_nodes as $parent_node) {
                 $graph->addPath($parent_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
