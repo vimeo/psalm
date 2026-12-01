@@ -9,6 +9,7 @@ use Amp\Cancellation;
 use Amp\CancelledException;
 use Amp\DeferredCancellation;
 use Amp\Future;
+use Closure;
 use JsonException;
 use Psalm\Internal\Cli\IssueDocs;
 use Revolt\EventLoop;
@@ -71,9 +72,26 @@ final class McpServer
      */
     private array $requests = [];
 
+    /**
+     * Sends a notification to the client
+     *
+     * @var Closure(string): void|null
+     */
+    private ?Closure $notify = null;
+
     public function __construct(
         private readonly Tools $tools,
+        private readonly float $progress_interval = 5,
     ) {
+    }
+
+    /**
+     * @param Closure(string): void $notify
+     * @psalm-external-mutation-free
+     */
+    public function setNotify(Closure $notify): void
+    {
+        $this->notify = $notify;
     }
 
     /**
@@ -94,6 +112,13 @@ final class McpServer
 
         $input = getStdin();
         $output = getStdout();
+        $this->setNotify(static function (string $notification) use ($output): void {
+            try {
+                $output->write($notification . "\n");
+            } catch (StreamException) {
+                // the client is gone
+            }
+        });
 
         // on Windows, a read from a pipe blocks the event loop until the next message comes, so a response could only
         // be written after it: each message is handled before the next one is read
@@ -307,6 +332,8 @@ final class McpServer
             throw new McpError(McpError::INVALID_PARAMS, 'Unknown tool: ' . $name);
         }
 
+        $progress = $this->startProgress($params);
+
         try {
             $text = $this->runTool($name, $arguments, $cancellation);
             $is_error = false;
@@ -319,12 +346,50 @@ final class McpServer
             $text = 'Psalm crashed, this says nothing about the code: ' . $e::class . ': ' . $e->getMessage()
                 . "\n" . $e->getTraceAsString();
             $is_error = true;
+        } finally {
+            if ($progress !== null) {
+                EventLoop::cancel($progress);
+            }
         }
 
         return [
             'content' => [['type' => 'text', 'text' => $text]],
             'isError' => $is_error,
         ];
+    }
+
+    /**
+     * Tells the client that the call still runs, if it asks for that, so that its timeout starts again
+     *
+     * @param array<array-key, mixed> $params
+     * @return string|null the timer
+     */
+    private function startProgress(array $params): ?string
+    {
+        /** @var mixed $meta */
+        $meta = $params['_meta'] ?? null;
+        /** @var mixed $token */
+        $token = is_array($meta) ? $meta['progressToken'] ?? null : null;
+        $notify = $this->notify;
+
+        if ($notify === null || (!is_int($token) && !is_string($token))) {
+            return null;
+        }
+
+        $count = 0;
+
+        return EventLoop::repeat($this->progress_interval, function () use ($notify, $token, &$count): void {
+            $count++;
+            $notify(self::encode([
+                'jsonrpc' => '2.0',
+                'method' => 'notifications/progress',
+                'params' => [
+                    'progressToken' => $token,
+                    'progress' => $count,
+                    'message' => 'Psalm is running (' . (int) ((float) $count * $this->progress_interval) . ' s)',
+                ],
+            ]));
+        });
     }
 
     /**

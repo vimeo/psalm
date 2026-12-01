@@ -324,6 +324,33 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('No references to Acme\SampleProject\User::getName found.', $output);
     }
 
+    public function testTheImportsOfAClassAreListedWithSeveralThreads(): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            file_put_contents(
+                self::$tmpDir . "/src/Import$i.php",
+                "<?php\nnamespace Acme\\Importer;\nuse Acme\\SampleProject\\User;\n"
+                    . "function import$i(User \$user): string { return \$user->getName(); }\n",
+            );
+        }
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
+        $this->initPsalm();
+        $this->startServer([__DIR__ . '/../../psalm-mcp', '--threads=2']);
+
+        $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User']);
+        $this->assertStringContainsString('32 references to Acme\SampleProject\User:', $output);
+        for ($i = 0; $i < 10; $i++) {
+            $this->assertStringContainsString("src/Import$i.php:3:5 use Acme\\SampleProject\\User;", $output);
+            $this->assertStringContainsString("src/Import$i.php:4:18 ", $output);
+        }
+
+        // an import that is gone isn't listed
+        file_put_contents(self::$tmpDir . '/src/Import3.php', "<?php\nnamespace Acme\\Importer;\n");
+        $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User']);
+        $this->assertStringContainsString('29 references to Acme\SampleProject\User:', $output);
+        $this->assertStringNotContainsString('src/Import3.php', $output);
+    }
+
     public function testTheWholeProjectIsCheckedWithPsalm(): void
     {
         $this->initPsalm();
