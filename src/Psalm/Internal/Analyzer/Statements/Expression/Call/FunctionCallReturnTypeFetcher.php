@@ -69,11 +69,13 @@ use function array_any;
 use function array_values;
 use function count;
 use function explode;
+use function implode;
 use function in_array;
 use function is_string;
 use function ltrim;
 use function preg_match;
 use function preg_match_all;
+use function range;
 use function reset;
 use function str_contains;
 use function str_ends_with;
@@ -1965,6 +1967,9 @@ final class FunctionCallReturnTypeFetcher
                 $arg_removed_taints,
                 $position_removed_taints,
                 $arg_restored_taints,
+                $function_id === 'implode' || $function_id === 'join'
+                    ? self::getImplodedListFlows($statements_analyzer, $args)
+                    : [],
             );
         }
 
@@ -2167,6 +2172,61 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * The paths of the elements of a list implode() is given, and the taints they give back (see TaintShadows): nothing
+     * is before the first one, and what is before the second one may be known. None if its elements aren't known.
+     *
+     * @param array<PhpParser\Node\Arg> $args
+     * @return array<string, int>
+     * @psalm-capabilities read-props
+     */
+    private static function getImplodedListFlows(StatementsAnalyzer $statements_analyzer, array $args): array
+    {
+        $args = array_values($args);
+
+        if (count($args) !== 2 || array_any(
+            $args,
+            static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack || $arg->name !== null,
+        )) {
+            return [];
+        }
+
+        $list_type = $statements_analyzer->node_data->getType($args[1]->value);
+        $list = $list_type && $list_type->isSingleAtomic() ? $list_type->getSingleAtomic() : null;
+
+        if (!$list instanceof TKeyedArray
+            || !$list->is_list
+            || $list->fallback_params !== null
+            || count($list->properties) > self::MAX_IMPLODED_ELEMENTS
+            || array_any($list->properties, static fn(Union $property): bool => $property->possibly_undefined)
+        ) {
+            return [];
+        }
+
+        $flows = ["arrayvalue-fetch-'0'" => 0];
+        $count = count($list->properties);
+
+        if ($count > 1) {
+            $first_type = $list->properties[0] ?? null;
+            $separator_type = $statements_analyzer->node_data->getType($args[0]->value);
+
+            $starts = $first_type && $first_type->allStringLiterals()
+                ? ConcatAnalyzer::concatLiterals(
+                    ConcatAnalyzer::getLiteralValues($first_type),
+                    ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $args[0]->value),
+                )
+                : null;
+
+            $other_keys = "'" . implode("'|'", range(1, $count - 1)) . "'";
+            $flows['arrayvalue-fetch-' . $other_keys] = TaintShadows::restoredBy(
+                $starts ?? [],
+                $count === 2 && $separator_type && $separator_type->allStringLiterals(),
+            );
+        }
+
+        return $flows;
+    }
+
+    /**
      * The parameters of builtins whose taints the return value holds as they are given, though the builtin escapes
      * those of its other parameters: http_build_query() encodes the keys and values of $data, but neither the prefix
      * it adds to numeric keys nor the separator.
@@ -2174,6 +2234,9 @@ final class FunctionCallReturnTypeFetcher
     private const UNESCAPED_RETURN_FLOWS = [
         'http_build_query' => ['numeric_prefix' => true, 'arg_separator' => true],
     ];
+
+    /** As many as the keys a path can tell (see ArrayFetchAnalyzer::getFetchedKeys()), and the first one */
+    private const MAX_IMPLODED_ELEMENTS = 9;
 
     /**
      * The builtins returning the strings given to them, or one of them, with the start they had: one changing the case
@@ -2302,6 +2365,8 @@ final class FunctionCallReturnTypeFetcher
      *   of them (see TaintShadows)
      * @param array<int, int> $arg_restored_taints the taints the flows of some of $args get back of their shadows, by
      *   index
+     * @param array<string, int> $element_flows for an array whose elements are known, the taints each of the paths of
+     *   some of them gives back
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public static function taintUsingFlows(
@@ -2317,6 +2382,7 @@ final class FunctionCallReturnTypeFetcher
         array $arg_removed_taints = [],
         int $position_removed_taints = 0,
         array $arg_restored_taints = [],
+        array $element_flows = [],
     ): void {
         foreach ($function_storage->return_source_params as $i => $path_type) {
             $arg_indices = self::callableArgIndices($function_storage->params, $args, $i);
@@ -2324,6 +2390,39 @@ final class FunctionCallReturnTypeFetcher
             // the node of an argument is that of its parameter, unless it is one of those a variadic one is given
             if (!$function_storage->params[$i]->is_variadic) {
                 $arg_indices = $arg_indices === [] ? [] : [$i];
+            }
+
+            if ($path_type === 'arrayvalue-fetch' && $element_flows !== [] && $specialization_location) {
+                foreach ($element_flows as $element_path_type => $restored_taints) {
+                    // two paths between the same nodes are one
+                    $element_node = DataFlowNode::getForAssignment(
+                        $function_call_node->id . ' ' . $element_path_type,
+                        $specialization_location,
+                    );
+                    $graph->addNode($element_node);
+                    $graph->addPath($element_node, $function_call_node, '=');
+
+                    foreach ($arg_indices as $arg_index) {
+                        self::addReturnFlow(
+                            $function_storage,
+                            $graph,
+                            $function_id,
+                            $i,
+                            $arg_index,
+                            $element_path_type,
+                            $specialization_location,
+                            $element_node,
+                            $input_taints,
+                            $removed_taints,
+                            $added_taints,
+                            $arg_removed_taints[$arg_index] ?? 0,
+                            $position_removed_taints,
+                            $restored_taints,
+                        );
+                    }
+                }
+
+                continue;
             }
 
             foreach ($arg_indices as $arg_index) {
