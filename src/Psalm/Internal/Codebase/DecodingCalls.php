@@ -99,7 +99,10 @@ final class DecodingCalls
         'htmlspecialchars_decode' => ['flags'],
         'iconv' => ['from_encoding', 'to_encoding'],
         'mb_convert_encoding' => ['from_encoding', 'to_encoding'],
+        'mb_ereg_replace' => ['pattern', 'replacement'],
+        'mb_eregi_replace' => ['pattern', 'replacement'],
         'pack' => ['format'],
+        'preg_filter' => ['pattern', 'replacement'],
         'preg_replace' => ['pattern', 'replacement'],
         'str_ireplace' => ['search', 'replace'],
         'str_replace' => ['search', 'replace'],
@@ -110,7 +113,7 @@ final class DecodingCalls
         '<' => '~&lt;|&#0*60;|&#x0*3c;|%3c|x3c|u003c~i',
         '>' => '~&gt;|&#0*62;|&#x0*3e;|%3e|x3e|u003e~i',
         '"' => '~&quot;|&#0*34;|&#x0*22;|%22|x22|u0022|\\\\"|""~i',
-        "'" => "~&apos;|&#0*39;|&#x0*27;|%27|x27|u0027|\\\\\\\\'|''~i",
+        "'" => "~&apos;|&#0*39;|&#x0*27;|%27|x27|u0027|\\\\'|''~i",
     ];
 
     /**
@@ -189,8 +192,8 @@ final class DecodingCalls
             return self::getReplacementPathType($types['search'] ?? null, $types['replace'] ?? null);
         }
 
-        if ($function_id === 'preg_replace') {
-            return self::getReplacementPathType($types['pattern'] ?? null, $types['replacement'] ?? null);
+        if (isset($types['pattern'])) {
+            return self::getReplacementPathType($types['pattern'], $types['replacement'] ?? null, true);
         }
 
         if ($function_id === 'pack') {
@@ -225,26 +228,31 @@ final class DecodingCalls
      *
      * @psalm-pure
      */
-    public static function getReplacementPathType(?Union $search, ?Union $replace): ?string
+    private static function getReplacementPathType(?Union $search, ?Union $replace, bool $is_regex = false): ?string
     {
         return array_any(
             self::getReplacements($search, $replace),
             /** @param array{string, string} $replacement */
-            static fn(array $replacement): bool => self::isDecoding(...$replacement),
+            static fn(array $replacement): bool => self::isDecoding($replacement[0], $replacement[1], $is_regex),
         ) ? DataFlowGraph::HTML_DECODING_PATH_TYPE : null;
     }
 
     /**
-     * Whether a text replaced by another gives a special character that wasn't there
+     * Whether a text, or what a regex matches, replaced by another gives a special character that wasn't there
      *
      * @psalm-pure
      */
-    private static function isDecoding(string $searched, string $replacement): bool
+    private static function isDecoding(string $searched, string $replacement, bool $is_regex = false): bool
     {
+        // a regex may match anything but if it is only special characters, or a class of them
+        $matches_special_character = $is_regex
+            ? preg_match('~^[^\w\s]?\[?[<>"\']+\]?\+?(?:[^\w\s][a-z]*)?$~iD', $searched) === 1
+            : strpbrk($searched, '<>"\'') !== false;
+
         foreach (self::ENCODED_CHARACTERS as $character => $encoded) {
             if (str_contains($replacement, $character)
-                && (preg_match($encoded, $searched)
-                    || ($replacement === $character && strpbrk($searched, '<>"\'') === false))
+                && (preg_match($encoded, $searched) === 1
+                    || ($replacement === $character && !$matches_special_character))
             ) {
                 return true;
             }

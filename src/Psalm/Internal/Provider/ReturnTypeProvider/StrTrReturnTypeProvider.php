@@ -53,10 +53,17 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             );
 
             $statements_source->data_flow_graph->addNode($function_return_sink);
-            $path_type = DecodingCalls::getTranslationPathType(
-                isset($call_args[1]) ? $statements_source->node_data->getType($call_args[1]->value) : null,
-                isset($call_args[2]) ? $statements_source->node_data->getType($call_args[2]->value) : null,
-            ) ?? 'arg';
+            $types = [];
+
+            foreach ($call_args as $i => $arg) {
+                $name = $arg->unpack ? null : ($arg->name ? $arg->name->name : ['string', 'from', 'to'][$i] ?? null);
+
+                if ($name !== null) {
+                    $types[$name] = $statements_source->node_data->getType($arg->value);
+                }
+            }
+
+            $path_type = DecodingCalls::getTranslationPathType($types['from'] ?? null, $types['to'] ?? null) ?? 'arg';
 
             foreach ($call_args as $i => $_) {
                 $function_param_sink = DataFlowNode::getForCallableArg(

@@ -11237,6 +11237,21 @@ final class TaintTest extends TestCase
                     echo strtr(htmlspecialchars((string) $_GET["x"]), ["&lt;" => "<"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'charactersTranslatedToSpecialOnesWithNamedArguments' => [
+                'code' => '<?php
+                    echo strtr(string: htmlspecialchars((string) $_GET["x"]), to: "<>", from: "[]");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesReplacedByTheirCharactersWithAFilteringRegex' => [
+                'code' => '<?php
+                    echo implode("", (array) preg_filter("~&lt;~", "<", htmlspecialchars((string) $_GET["x"])));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReplacedByASpecialCharacterWithARegexExcludingOthers' => [
+                'code' => '<?php
+                    echo (string) preg_replace("~[^a-z<>]~", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
             'charactersTranslatedToSpecialOnes' => [
                 'code' => '<?php
                     echo strtr(htmlspecialchars((string) $_GET["x"]), "[]", "<>");',
