@@ -1710,6 +1710,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     . 'methods called in the constructor',
                                 $error_location,
                                 $property_id,
+                                $class_storage->name . '::$' . $property_name,
                             ),
                             $storage->suppressed_issues + $this->getSuppressedIssues(),
                         );
