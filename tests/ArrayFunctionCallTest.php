@@ -190,6 +190,21 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayMultisortMovesTheValuesOfAllItsArrays' => [
+                'code' => '<?php
+                    $a = ["b", rand()];
+                    $b = ["x", rand()];
+                    $c = ["k" => "x", "l" => rand()];
+                    $d = ["k" => "x", 3 => rand()];
+                    array_multisort($a, SORT_DESC, $b);
+                    array_multisort($c, $d);',
+                'assertions' => [
+                    '$a===' => "non-empty-list<'b'|int>",
+                    '$b===' => "non-empty-list<'x'|int>",
+                    '$c===' => "array{k: 'x', l: int}",
+                    '$d===' => "non-empty-array<'k'|int, 'x'|int>",
+                ],
+            ],
             'arrayMapClosureParamsOfSeveralArrays' => [
                 'code' => '<?php
                     /**

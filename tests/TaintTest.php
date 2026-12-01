@@ -12249,6 +12249,22 @@ final class TaintTest extends TestCase
                     }, ["a"], [$input]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'arrayMultisortRenumbersTheElementsOfItsOtherArrays' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $keys = ["b", "a"];
+                    $list = ["x", $input];
+                    array_multisort($keys, $list);
+                    echo $list[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayValuesOfAnArrayInAnyOrderRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $map = rand(0, 1) ? ["a" => $input, "b" => "c"] : ["b" => "c", "a" => $input];
+                    echo array_values($map)[1];',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {

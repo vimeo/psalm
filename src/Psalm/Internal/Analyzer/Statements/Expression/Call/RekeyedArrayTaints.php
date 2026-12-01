@@ -23,6 +23,7 @@ use function array_reverse;
 use function array_slice;
 use function count;
 use function is_int;
+use function strtolower;
 
 /**
  * The builtins that put the values and the keys of arrays under other keys: the taints go with them. The other flows of
@@ -96,6 +97,8 @@ final class RekeyedArrayTaints
         Context $context,
         Union $stmt_type,
     ): Union {
+        $function_id = strtolower($function_id);
+
         if ((!isset(self::RETURNS[$function_id]) && !isset(self::CHANGES[$function_id]))
             || $stmt->isFirstClassCallable()
             || !$graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()
@@ -131,20 +134,27 @@ final class RekeyedArrayTaints
             );
         }
 
-        if (isset(self::CHANGES[$function_id], $args[0]) && !$args[0]->unpack) {
-            self::addNodesToArgument(
-                $statements_analyzer,
-                $args[0]->value,
-                self::getNodes(
+        if (isset(self::CHANGES[$function_id])) {
+            // array_multisort() sorts all of its arguments
+            foreach ($function_id === 'array_multisort' ? $args : array_slice($args, 0, 1) as $i => $arg) {
+                if ($arg->unpack) {
+                    continue;
+                }
+
+                self::addNodesToArgument(
                     $statements_analyzer,
-                    $graph,
-                    $function_id . '(&)',
-                    self::CHANGES[$function_id],
-                    $args,
-                    $location,
-                ),
-                $context,
-            );
+                    $arg->value,
+                    self::getNodes(
+                        $statements_analyzer,
+                        $graph,
+                        $function_id . '(&' . $i . ')',
+                        self::CHANGES[$function_id],
+                        $i === 0 ? $args : [$arg],
+                        $location,
+                    ),
+                    $context,
+                );
+            }
         }
 
         return $stmt_type;
@@ -429,7 +439,8 @@ final class RekeyedArrayTaints
     }
 
     /**
-     * The keys of the array given, in their order, if it has no others
+     * The keys of the array given, in their order, if it has no others: the order of those of a list, and of an array
+     * written in the call, is known
      *
      * @return list<array-key>|null
      * @psalm-capabilities read-props
@@ -444,6 +455,7 @@ final class RekeyedArrayTaints
             || !$type->isSingleAtomic()
             || $type->containsFromTypeVariable()
             || !($array = $type->getSingleAtomic()) instanceof TKeyedArray
+            || (!$array->is_list && !$arg->value instanceof PhpParser\Node\Expr\Array_)
             || $array->fallback_params !== null
             || array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
         ) {
