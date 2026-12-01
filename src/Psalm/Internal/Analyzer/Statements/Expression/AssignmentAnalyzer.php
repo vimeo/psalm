@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAn
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -1064,11 +1065,14 @@ final class AssignmentAnalyzer
                 $var_id,
             );
         } elseif ($assign_var instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write
+            // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
+            // property that is not defined
+            $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
             $capabilities = $context->capabilities;
             $context->capabilities |= Capabilities::READ_GLOBALS;
             $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $assign_var, $context);
             $context->capabilities = $capabilities;
+            $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, false);
 
             if ($analyzed === false) {
                 return false;
