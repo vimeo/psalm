@@ -11197,6 +11197,58 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedItemPushedToAnArrayPassedByReferenceOfTheSameTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $list
+                     * @param T $item
+                     */
+                    function push(array &$list, $item): void {
+                        $list[] = $item;
+                    }
+
+                    $list = ["a"];
+                    push($list, (string) ($_GET["item"] ?? ""));
+                    echo implode(",", $list);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedValueSwappedWithALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param T $b
+                     */
+                    function swap(&$a, &$b): void {
+                        $c = $a;
+                        $a = $b;
+                        $b = $c;
+                    }
+
+                    $a = "a";
+                    $b = (string) ($_GET["b"] ?? "");
+                    swap($a, $b);
+                    echo $a;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedResultOfACallableWrittenToAByRefParamOfTheSameTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param callable(T): T $callback
+                     */
+                    function apply(&$value, callable $callback): void {
+                        $value = $callback($value);
+                    }
+
+                    $value = "a";
+                    /** @psalm-suppress ArgumentTypeCoercion */
+                    apply($value, static fn(string $s): string => $s . (string) ($_GET["b"] ?? ""));
+                    echo $value;',
+                'error_message' => 'TaintedHtml',
+            ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
                     interface P {

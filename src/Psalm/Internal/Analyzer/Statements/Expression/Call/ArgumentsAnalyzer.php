@@ -1765,7 +1765,7 @@ final class ArgumentsAnalyzer
             }
         }
 
-        // the out type of these by-ref params reads templates that later params bind: handled once they are bound
+        // the type of these by-ref params names templates that later arguments bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
             if (self::handlePossiblyMatchingByRefParam(
                 $statements_analyzer,
@@ -1988,8 +1988,8 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The offsets of the by-ref arguments whose out type reads templates that only a later parameter binds, and
-     * whose own parameter type doesn't (the `TOutput` of exec() is bound by the by-ref argument itself)
+     * The offsets of the by-ref arguments whose type after the call names templates that a later argument or parameter
+     * binds too
      *
      * @param array<int, non-empty-array<int, FunctionLikeParameter>> $arg_function_params
      * @param array<int, FunctionLikeParameter> $function_params
@@ -2009,17 +2009,14 @@ final class ArgumentsAnalyzer
 
         foreach ($arg_function_params as $argument_offset => $params) {
             $param = $params[array_key_first($params)];
-            $out_type = $param->by_ref ? $param->out_type : null;
 
-            if ($out_type === null) {
+            if (!$param->by_ref) {
                 continue;
             }
 
-            $out_template_names = self::getTemplateNames($out_type);
+            $template_names = self::getTemplateNames($param->out_type ?? $param->type);
 
-            if ($out_template_names === []
-                || array_intersect_key($out_template_names, self::getTemplateNames($param->type)) !== []
-            ) {
+            if ($template_names === []) {
                 continue;
             }
 
@@ -2034,7 +2031,16 @@ final class ArgumentsAnalyzer
                 }
             }
 
-            if (array_intersect_key($out_template_names, $later_template_names) !== []) {
+            // named arguments and those of a variadic parameter
+            foreach ($arg_function_params as $other_argument_offset => $other_params) {
+                if ($other_argument_offset > $argument_offset) {
+                    foreach ($other_params as $other_param) {
+                        $later_template_names += self::getTemplateNames($other_param->type);
+                    }
+                }
+            }
+
+            if (array_intersect_key($template_names, $later_template_names) !== []) {
                 $offsets[$argument_offset] = true;
             }
         }
