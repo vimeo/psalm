@@ -11294,11 +11294,10 @@ final class TaintTest extends TestCase
             ],
             'taintedXmlReader' => [
                 'code' => '<?php
-                    $reader = XMLReader::XML((string) $_GET["x"]);
-                    if ($reader instanceof XMLReader) {
-                        $reader->read();
-                        echo $reader->readString();
-                    }',
+                    $reader = new XMLReader();
+                    $reader->XML((string) $_GET["x"]);
+                    $reader->read();
+                    echo $reader->readString();',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedXmlWritten' => [
