@@ -3578,6 +3578,75 @@ final class TaintTest extends TestCase
                     $item->name = (string) $_GET["x"];
                     echo get_object_vars($item)["kind"];',
             ],
+            'overrideOptingOutOfASourceIsNoSource' => [
+                'code' => '<?php
+                    abstract class Request {
+                        /** @psalm-taint-source input */
+                        abstract public function get(string $name): string;
+                    }
+
+                    final class QueuedRequest extends Request {
+                        /** @param array<string, string> $vars */
+                        public function __construct(private array $vars) {}
+
+                        /** @psalm-taint-source none */
+                        public function get(string $name): string {
+                            return $this->vars[$name] ?? "";
+                        }
+                    }
+
+                    function show(QueuedRequest $request): void {
+                        echo $request->get("a");
+                    }',
+            ],
+            'implementationOptingOutOfASourceIsNoSource' => [
+                'code' => '<?php
+                    interface Input {
+                        /** @psalm-taint-source input */
+                        public function get(): string;
+                    }
+
+                    final class ConstantInput implements Input {
+                        /** @psalm-taint-source none */
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    function show(ConstantInput $input): void {
+                        echo $input->get();
+                    }',
+            ],
+            'overrideOfAnOverrideOptingOutOfASourceIsNoSource' => [
+                'code' => '<?php
+                    interface Input {
+                        /** @psalm-taint-source input */
+                        public function get(): string;
+                    }
+
+                    class Request implements Input {
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    class QueuedRequest extends Request {
+                        /** @psalm-taint-source none */
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    final class RetriedRequest extends QueuedRequest {
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    function show(RetriedRequest $request): void {
+                        echo $request->get();
+                    }',
+            ],
             'arrayObjectUksortOfTaintedValuesPassesSafeKeys' => [
                 'code' => '<?php
                     $values = new ArrayObject(["key" => (string) $_GET["a"]]);
@@ -13995,6 +14064,108 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'callThroughTheParentTypeOfAnOverrideOptingOutOfASourceIsASource' => [
+                'code' => '<?php
+                    abstract class Request {
+                        /** @psalm-taint-source input */
+                        abstract public function get(): string;
+                    }
+
+                    final class QueuedRequest extends Request {
+                        /** @psalm-taint-source none */
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Request $request): void {
+                        echo $request->get();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'siblingOfAnOverrideOptingOutOfASourceIsASource' => [
+                'code' => '<?php
+                    abstract class Request {
+                        /** @psalm-taint-source input */
+                        abstract public function get(): string;
+                    }
+
+                    final class QueuedRequest extends Request {
+                        /** @psalm-taint-source none */
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    final class WebRequest extends Request {
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    function show(QueuedRequest $queued, WebRequest $http): void {
+                        echo $queued->get();
+                        echo $http->get();
+                    }',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:25',
+            ],
+            'overrideOptingOutOfASourceStillReturnsWhatItsBodyReturns' => [
+                'code' => '<?php
+                    abstract class Request {
+                        /** @psalm-taint-source input */
+                        abstract public function get(): string;
+                    }
+
+                    final class QueuedRequest extends Request {
+                        /** @psalm-taint-source none */
+                        public function get(): string {
+                            return (string) $_GET["a"];
+                        }
+                    }
+
+                    function show(QueuedRequest $request): void {
+                        echo $request->get();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'overrideWithItsOwnSourceOfAnOverrideOptingOutIsASource' => [
+                'code' => '<?php
+                    abstract class Request {
+                        /** @psalm-taint-source input */
+                        abstract public function get(): string;
+                    }
+
+                    class QueuedRequest extends Request {
+                        /** @psalm-taint-source none */
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    final class ForwardedRequest extends QueuedRequest {
+                        /** @psalm-taint-source input */
+                        public function get(): string {
+                            return "";
+                        }
+                    }
+
+                    function show(ForwardedRequest $request): void {
+                        echo $request->get();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'noTaintSourceNextToATaintSourceIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source none
+                     */
+                    function get(): string {
+                        return "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:21 - '
+                    . '@psalm-taint-source none can\'t be combined with another source',
+            ],
             'taintOfAnArgumentAfterTheFirstOneReachesAVariadicOverrideCalledThroughTheParentType' => [
                 'code' => '<?php
                     /** @psalm-taint-source input */
@@ -17363,11 +17534,14 @@ final class TaintTest extends TestCase
                     function show(string $text): void {}',
                 'error_message' => 'names $txt, which is not a parameter',
             ],
-            'taintSourceOfNoTaint' => [
+            'taintSourceOfNoTaintUnderAKey' => [
                 'code' => '<?php
-                    /** @psalm-taint-source none */
-                    function read(): string {
-                        return "";
+                    /**
+                     * @return array{key: string}
+                     * @psalm-taint-source none return[\'key\']
+                     */
+                    function read(): array {
+                        return ["key" => ""];
                     }',
                 'error_message' => 'is not a taint: it means no taint',
             ],
