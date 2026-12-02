@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
@@ -373,6 +374,13 @@ final class ExistingAtomicStaticCallAnalyzer
                 $own_capabilities,
                 false,
                 $method_storage,
+            );
+
+            ObjectHandOffAnalyzer::analyzeCall(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
             );
 
             // the callee's level does not include what its purity templates are bound to here

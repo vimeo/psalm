@@ -489,7 +489,7 @@ final class LanguageServer extends Dispatcher
          * The server provides document symbol support.
          * Support "Find all symbols"
          */
-        $serverCapabilities->documentSymbolProvider = false;
+        $serverCapabilities->documentSymbolProvider = true;
         /**
          * The server provides workspace symbol support.
          * Support "Find all symbols in workspace"
@@ -634,14 +634,6 @@ final class LanguageServer extends Dispatcher
     public function queueOpenFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
         $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onOpenDebounceMs);
-    }
-
-    /**
-     * Queue Closed File Analysis
-     */
-    public function queueClosedFileAnalysis(string $file_path, string $uri): void
-    {
-        $this->doVersionedAnalysis([$file_path => $uri]);
     }
 
     /**
