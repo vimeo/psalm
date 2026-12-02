@@ -248,6 +248,32 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testComparisonWithABoolConstantIsNoRedundantIdentityWithTrue(): void
+    {
+        $config = Config::getInstance();
+        $config->allow_bool_to_literal_bool_comparison = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                const YES = true;
+                const NO = false;
+
+                final class Flags {
+                    public const ON = true;
+                }
+
+                function f(bool $b, int $i): void {
+                    if ($b === YES) {}
+                    if ($b !== NO) {}
+                    if (Flags::ON === $b) {}
+                    if (($i > 0) === YES) {}
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDifferingNumericLiteralTypesAdditionInStrictMode(): void
     {
         $config = Config::getInstance();

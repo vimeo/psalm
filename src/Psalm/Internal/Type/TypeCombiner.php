@@ -140,11 +140,36 @@ final class TypeCombiner
             return new Union([$types[0]]);
         }
 
-        $unrelated_union = self::combineUnrelated($types, $codebase);
-        if ($unrelated_union !== null) {
-            return $unrelated_union;
+        $combined = self::combineUnrelated($types, $codebase) ?? self::combineRelated(
+            $types,
+            $codebase,
+            $overwrite_empty_array,
+            $allow_mixed_union,
+            $literal_limit,
+            $overwrite_array_values,
+        );
+
+        foreach ($types as $type) {
+            if ($type->isFromTypeVariable()) {
+                return $combined->setFromTypeVariable(true);
+            }
         }
 
+        return $combined;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     * @param  non-empty-list<Atomic>    $types
+     */
+    private static function combineRelated(
+        array $types,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+        bool $allow_mixed_union,
+        int $literal_limit,
+        bool $overwrite_array_values,
+    ): Union {
         $combination = new TypeCombination();
 
         $from_docblock = false;

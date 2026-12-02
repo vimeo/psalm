@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -61,10 +62,15 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
 
                 $statements_source->data_flow_graph->addNode($function_param_sink);
 
+                // it can remove text before a value, or put some there
                 $statements_source->data_flow_graph->addPath(
                     $function_param_sink,
                     $function_return_sink,
                     'arg',
+                    0,
+                    0,
+                    0,
+                    TaintShadows::ALL,
                 );
             }
 

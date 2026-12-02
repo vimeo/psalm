@@ -643,6 +643,23 @@ final class IncludeTest extends TestCase
                 ],
                 'hoist_constants' => true,
             ],
+            'hoistedNamespacedConstantDoesNotShadowTheGlobalConstant' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        namespace Lib {
+                            const PHP_INT_SIZE = 2;
+                        }
+
+                        namespace Other {
+                            /** @psalm-check-type-exact $size = int<1, max> */
+                            $size = PHP_INT_SIZE;
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => true,
+            ],
             'hoistConstantsSkipsFirstClassCallableDefine' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
