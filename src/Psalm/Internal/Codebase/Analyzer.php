@@ -29,6 +29,7 @@ use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\Fork\TaskCrashedException;
 use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
+use Psalm\Internal\MemoryBreakdown;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileProvider;
@@ -306,10 +307,13 @@ final class Analyzer
             $this->file_provider->fileExists(...),
         );
 
+        MemoryBreakdown::measure('after_scan');
         Perf\Collector::stage('analysis.files');
         $this->doAnalysis($project_analyzer, $pool_size, $in_copy);
 
         $scanned_files = $codebase->scanner->getScannedFiles();
+
+        MemoryBreakdown::measure('before_taint');
 
         if ($codebase->taint_flow_graph) {
             Perf\Collector::stage('taint');

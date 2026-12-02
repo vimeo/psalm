@@ -312,6 +312,9 @@ write_result() {
         if count="$(php "$SCRIPT_DIR/perf.php" normalize "$report" "$PROJ" "$OUT/$rev/$NAME.issues.json")"; then
             result="$(jq --argjson c "$count" '.issue_count = $c' <<< "$result")"
             if [ -s "$RUNDIR/$rev-1.profile.json" ]; then
+                for memory in "$RUNDIR/$rev-1.profile.json".*.memory.json; do
+                    if [ -f "$memory" ]; then cp "$memory" "$OUT/$rev/$NAME.${memory##*.profile.json.}" || true; fi
+                done
                 cp "$RUNDIR/$rev-1.profile.json" "$OUT/$rev/$NAME.profile.json" \
                     || echo "run-shard: $NAME: cannot keep the $rev profile" >&2
             elif [ -n "$PROFILING" ]; then
