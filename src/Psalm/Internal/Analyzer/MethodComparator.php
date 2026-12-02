@@ -50,7 +50,6 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
-use function array_intersect_key;
 use function array_key_last;
 use function array_values;
 use function in_array;
@@ -222,13 +221,16 @@ final class MethodComparator
             );
         }
 
-        foreach ($guide_method_storage->params as $i => $guide_param) {
-            if (!isset($implementer_method_storage->params[$i])) {
+        $guide_params = self::getComparedParams($guide_method_storage);
+        $implementer_params = self::getComparedParams($implementer_method_storage);
+
+        foreach ($guide_params as $i => $guide_param) {
+            if (!isset($implementer_params[$i])) {
                 // a variadic parameter takes every argument after the ones before it, so it has to accept
                 // each of the parameters of the guide that it covers
-                $variadic_index = array_key_last($implementer_method_storage->params);
+                $variadic_index = array_key_last($implementer_params);
 
-                if ($variadic_index !== null && $implementer_method_storage->params[$variadic_index]->is_variadic) {
+                if ($variadic_index !== null && $implementer_params[$variadic_index]->is_variadic) {
                     self::compareMethodParams(
                         $codebase,
                         $stmt,
@@ -238,7 +240,7 @@ final class MethodComparator
                         $guide_method_storage,
                         $implementer_method_storage,
                         $guide_param,
-                        $implementer_method_storage->params[$variadic_index],
+                        $implementer_params[$variadic_index],
                         $variadic_index,
                         $cased_guide_method_id,
                         $cased_implementer_method_id,
@@ -286,7 +288,7 @@ final class MethodComparator
                     $guide_param,
                     $i,
                 ),
-                $implementer_method_storage->params[$i],
+                $implementer_params[$i],
                 $i,
                 $cased_guide_method_id,
                 $cased_implementer_method_id,
@@ -884,18 +886,9 @@ final class MethodComparator
             }
         }
 
-        $implementer_param_type = self::getInheritedTypeWithRedeclaredTemplates(
-            $codebase,
-            $implementer_called_class_name,
-            $guide_method_storage,
-            $implementer_method_storage,
-            $implementer_param,
-            $i,
-        ) ?? $implementer_param->type;
-
-        if ($implementer_param_type
+        if ($implementer_param->type
             && $guide_param->type
-            && $implementer_param_type->getId() !== $guide_param->type->getId()
+            && $implementer_param->type->getId() !== $guide_param->type->getId()
         ) {
             self::compareMethodDocblockParams(
                 $codebase,
@@ -908,7 +901,7 @@ final class MethodComparator
                 $cased_guide_method_id,
                 $cased_implementer_method_id,
                 $guide_param->type,
-                $implementer_param_type,
+                $implementer_param->type,
                 $code_location,
                 $suppressed_issues,
             );
@@ -945,41 +938,19 @@ final class MethodComparator
     }
 
     /**
-     * The type a parameter inherits when it names a template that the implementer redeclares, which may be narrower
+     * The parameters of a method as another one is compared with: those of a method without a docblock have the types
+     * it declares, whatever it inherits
+     *
+     * @return list<FunctionLikeParameter>
+     * @psalm-mutation-free
      */
-    private static function getInheritedTypeWithRedeclaredTemplates(
-        Codebase $codebase,
-        string $implementer_called_class_name,
-        MethodStorage $guide_method_storage,
-        MethodStorage $implementer_method_storage,
-        FunctionLikeParameter $implementer_param,
-        int $i,
-    ): ?Union {
-        $redeclared_templates = $implementer_param->has_docblock_type
-            ? []
-            : array_intersect_key(
-                $implementer_method_storage->template_types ?? [],
-                $guide_method_storage->template_types ?? [],
-            );
-
-        if ($redeclared_templates === [] || $implementer_method_storage->cased_name === null) {
-            return null;
-        }
-
-        $inherited_type = $codebase->methods->getMethodParams(
-            new MethodIdentifier(
-                $implementer_called_class_name,
-                strtolower($implementer_method_storage->cased_name),
-            ),
-        )[$i]->type ?? null;
-
-        foreach ($inherited_type?->getTemplateTypes() ?? [] as $template_type) {
-            if (isset($redeclared_templates[$template_type->param_name][$template_type->defining_class])) {
-                return $inherited_type;
-            }
-        }
-
-        return null;
+    private static function getComparedParams(MethodStorage $method_storage): array
+    {
+        return $method_storage->own_signature === null
+            || $method_storage->has_docblock_param_types
+            || $method_storage->has_docblock_return_type
+            ? $method_storage->params
+            : $method_storage->own_signature->params;
     }
 
     /**
@@ -1749,7 +1720,8 @@ final class MethodComparator
             ) {
                 $builder->removeType($k);
 
-                foreach ($t->as->getAtomicTypes() as $as_t) {
+                // a bound may be another template of the method
+                foreach (self::replaceFunctionTemplatesWithBounds($t->as)->getAtomicTypes() as $as_t) {
                     $builder->addType($as_t);
                 }
             }

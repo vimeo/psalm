@@ -135,13 +135,13 @@ use const PHP_VERSION_ID;
 final class Codebase
 {
     /**
-     * A map of fully-qualified use declarations to the files
-     * that reference them (keyed by filename).
+     * A map of fully-qualified use declarations to the locations
+     * that reference them (keyed by their hash).
      *
      * Separated from the CodeUseGraph because a use import does not
      * automatically mean a class is actually used.
      *
-     * @var array<lowercase-string, array<int, CodeLocation>>
+     * @var array<lowercase-string, array<string, CodeLocation>>
      */
     public array $use_referencing_locations = [];
 
@@ -824,7 +824,7 @@ final class Codebase
             throw new AssertionError("A taint called $taint_type is already registered!");
         }
 
-        if ($alias & TaintShadows::ALL) {
+        if ($alias & TaintShadows::INTERNAL) {
             throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 
@@ -1259,11 +1259,7 @@ final class Codebase
             CodeUseGraph::classNode($fq_class_name_lc),
         );
 
-        foreach ($this->use_referencing_locations[$fq_class_name_lc] ?? [] as $location) {
-            $refs[$location->getHash()] = $location;
-        }
-
-        return $refs;
+        return $refs + ($this->use_referencing_locations[$fq_class_name_lc] ?? []);
     }
 
     /**
@@ -1711,6 +1707,14 @@ final class Codebase
     public function invalidateInformationForFile(string $file_path): void
     {
         $this->scanner->removeFile($file_path);
+
+        foreach ($this->use_referencing_locations as $fq_class_name_lc => $locations) {
+            foreach ($locations as $hash => $location) {
+                if ($location->file_path === $file_path) {
+                    unset($this->use_referencing_locations[$fq_class_name_lc][$hash]);
+                }
+            }
+        }
 
         try {
             $file_storage = $this->file_storage_provider->get($file_path);

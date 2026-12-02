@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAn
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -1064,11 +1065,14 @@ final class AssignmentAnalyzer
                 $var_id,
             );
         } elseif ($assign_var instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write
+            // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
+            // property that is not defined
+            $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
             $capabilities = $context->capabilities;
             $context->capabilities |= Capabilities::READ_GLOBALS;
             $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $assign_var, $context);
             $context->capabilities = $capabilities;
+            $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, false);
 
             if ($analyzed === false) {
                 return false;
@@ -1089,6 +1093,39 @@ final class AssignmentAnalyzer
             }
         }
         return null;
+    }
+
+    /**
+     * Collects the ids of the variables written by a (possibly nested) destructuring target.
+     *
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    public static function getDestructuredVarIds(PhpParser\Node $target): array
+    {
+        $var_ids = [];
+
+        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
+            return $var_ids;
+        }
+
+        $stack = [$target];
+
+        while ($list = array_pop($stack)) {
+            foreach ($list->items as $item) {
+                $value = $item?->value;
+
+                if ($value instanceof PhpParser\Node\Expr\Variable && is_string($value->name)) {
+                    $var_ids['$' . $value->name] = true;
+                } elseif ($value instanceof PhpParser\Node\Expr\List_
+                    || $value instanceof PhpParser\Node\Expr\Array_
+                ) {
+                    $stack[] = $value;
+                }
+            }
+        }
+
+        return $var_ids;
     }
 
     /**
@@ -1279,6 +1316,10 @@ final class AssignmentAnalyzer
                 && !$var_comment->from_phpstan
                 && (!$not_ignored_docblock_var_ids || isset($not_ignored_docblock_var_ids[$var_comment->var_id]))
                 && isset($context->vars_in_scope[$var_comment->var_id])
+                // a destructuring assignment overwrites its targets, so the @var narrows the earlier type
+                && !isset(self::getDestructuredVarIds($stmt)[$var_comment->var_id])
+                // a possibly undefined variable is defined by the annotation
+                && !$context->vars_in_scope[$var_comment->var_id]->possibly_undefined
                 && $context->vars_in_scope[$var_comment->var_id]->getId() === $var_comment_type->getId()
                 && !$var_comment_type->isMixed()
             ) {

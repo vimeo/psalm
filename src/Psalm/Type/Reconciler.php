@@ -625,9 +625,10 @@ class Reconciler
             }
 
             $taints_to_remove = $result_type->getTaintsToRemove($input_taints) | $taints_removed_by_checks;
-            $can_carry_taints = $taints_to_remove !== $input_taints
+            $input_taints_to_remove = $taints_to_remove & $input_taints;
+            $can_carry_taints = $input_taints_to_remove !== $input_taints
                 && ($result_type->hasArray()
-                    || ($taints_to_remove | TaintKind::NUMERIC_ONLY | TaintKind::BOOL_ONLY) !== $input_taints);
+                    || ($input_taints_to_remove | TaintKind::NUMERIC_ONLY | TaintKind::BOOL_ONLY) !== $input_taints);
 
             if ($graph = $statements_analyzer->data_flow_graph) {
                 $parent_nodes = null;
@@ -1853,7 +1854,18 @@ class Reconciler
                             if (($has_isset || $has_inverted_isset || $has_inverted_key_exists || $has_empty)
                                 && isset($new_assertions[$new_base_key])
                             ) {
-                                if (($has_inverted_isset || $has_empty) && $new_base_key === $key) {
+                                if ($has_inverted_isset && !$has_empty && $new_base_key === $key) {
+                                    // an offset of a generic array that is not set has no value, whatever the
+                                    // value type: unlike an optional key of an array shape, it cannot hold a null
+                                    if ($new_base_type_candidate->isNull()) {
+                                        $new_base_type_candidate = Type::getNever();
+                                    } else {
+                                        $new_base_type_candidate = $new_base_type_candidate->getBuilder();
+                                        $new_base_type_candidate->removeType('null');
+                                        $new_base_type_candidate = $new_base_type_candidate->freeze();
+                                    }
+                                    $new_base_type_candidate = $new_base_type_candidate->setPossiblyUndefined(true);
+                                } elseif (($has_inverted_isset || $has_empty) && $new_base_key === $key) {
                                     $new_base_type_candidate = $new_base_type_candidate->getBuilder();
                                     $new_base_type_candidate->addType(new TNull);
                                     $new_base_type_candidate->possibly_undefined = true;
