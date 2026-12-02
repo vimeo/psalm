@@ -7666,9 +7666,16 @@ final class ConditionalTest extends TestCase
                     }
 
                     function atTheLimit(int $x): void {
-                        if ($x++ === PHP_INT_MAX) {
+                        if ($x++ === 9223372036854775807) {
                             /** @psalm-check-type-exact $x = int */
                         }
+                    }
+
+                    function writtenByTheOtherOperand(int $i): void {
+                        if ($i++ !== ($i = 0)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $i = 0 */
                     }',
             ],
             'typeChecksOfAnEmptyOrNonEmptyScalarGiveTheExactPartsOfEachKind' => [

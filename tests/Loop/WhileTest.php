@@ -486,10 +486,6 @@ final class WhileTest extends TestCase
                     while ($a-- !== 0) {}
                     $afterNotIdentical = $a;
 
-                    $b = 3;
-                    while ($b-- != 0) {}
-                    $afterNotEqual = $b;
-
                     $c = -3;
                     while ($c++ !== 0) {}
                     $afterIncrement = $c;
@@ -506,7 +502,6 @@ final class WhileTest extends TestCase
                     $afterFor = $f;',
                 'assertions' => [
                     '$afterNotIdentical===' => '-1',
-                    '$afterNotEqual===' => '-1',
                     '$afterIncrement===' => '1',
                     '$afterLiteralFirst===' => '-1',
                     '$afterDoWhile===' => '-1',

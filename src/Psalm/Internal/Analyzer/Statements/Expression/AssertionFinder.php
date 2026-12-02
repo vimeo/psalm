@@ -703,8 +703,8 @@ final class AssertionFinder
     }
 
     /**
-     * `$a-- !== 0` compares the value `$a` had before: when it is an integer and is compared with an integer, what
-     * `$a` holds afterwards is compared with the integer shifted by one
+     * `$a-- !== 0` compares the value `$a` had before: what `$a` holds afterwards is compared with the integer shifted
+     * by one (see getComparedVarId())
      *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
@@ -715,39 +715,32 @@ final class AssertionFinder
         StatementsAnalyzer $source,
         bool $negated,
     ): array {
-        foreach ([
-            [$conditional->left, $conditional->right],
-            [$conditional->right, $conditional->left],
-        ] as [$step, $value]) {
-            if (!$step instanceof PhpParser\Node\Expr\PostInc && !$step instanceof PhpParser\Node\Expr\PostDec) {
-                continue;
-            }
-
-            $old_type = $source->node_data->getType($step);
-            $value_type = $source->node_data->getType($value);
-            $var_id = ExpressionIdentifier::getExtendedVarId($step->var, $this_class_name, $source);
-
-            if ($old_type === null
-                || !$old_type->isInt()
-                || $value_type === null
-                || !$value_type->isSingleIntLiteral()
-                || $var_id === null
-            ) {
-                continue;
-            }
-
-            $shifted_value = $value_type->getSingleIntLiteral()->value
-                + ($step instanceof PhpParser\Node\Expr\PostInc ? 1 : -1);
-
-            // beyond the integers, the value before was not an integer
-            if (!is_int($shifted_value)) {
-                return [];
-            }
-
-            return [[$var_id => [[self::withPolarity(new IsIdentical(new TLiteralInt($shifted_value)), $negated)]]]];
+        if ($conditional->left instanceof PhpParser\Node\Expr\PostInc
+            || $conditional->left instanceof PhpParser\Node\Expr\PostDec
+        ) {
+            [$step, $value, $later_operand] = [$conditional->left, $conditional->right, $conditional->right];
+        } elseif ($conditional->right instanceof PhpParser\Node\Expr\PostInc
+            || $conditional->right instanceof PhpParser\Node\Expr\PostDec
+        ) {
+            [$step, $value, $later_operand] = [$conditional->right, $conditional->left, null];
+        } else {
+            return [];
         }
 
-        return [];
+        $value_type = $source->node_data->getType($value);
+
+        if ($value_type === null || !$value_type->isSingleIntLiteral()) {
+            return [];
+        }
+
+        $compared_value = $value_type->getSingleIntLiteral()->value;
+        $var_id = self::getComparedVarId($step, $later_operand, $this_class_name, $source, $compared_value);
+
+        if ($var_id === null) {
+            return [];
+        }
+
+        return [[$var_id => [[self::withPolarity(new IsIdentical(new TLiteralInt($compared_value)), $negated)]]]];
     }
 
     /**
