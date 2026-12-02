@@ -2314,6 +2314,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return;
         }
 
+        if ($this->this_exit_node !== null) {
+            $graph->addThisExitEntries($this->this_exit_node, $entry_ids);
+        }
+
         if ($this instanceof ClosureAnalyzer || !$this instanceof MethodAnalyzer || $context->self === null) {
             $graph->addFunctionEntries($function_id, null, $this instanceof ClosureAnalyzer, $entry_ids);
 
@@ -3669,8 +3673,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     $codebase->taint_flow_graph->addNode($new_parent_node);
                     $props['parent_nodes'] = [$new_parent_node->id => $new_parent_node];
 
-                    $this->addTaintEntries($codebase, $context, (string) $method_id, [$new_parent_node->id]);
-
                     // a method with `@psalm-taint-specialize` leaves the object through `$this out of`
                     $this->this_exit_node = $storage->specialize_call
                         ? null
@@ -3678,6 +3680,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             ReceiverPropertyTaints::THIS_EXIT . ' ' . $method_id,
                             $storage->location,
                         );
+
+                    $this->addTaintEntries($codebase, $context, (string) $method_id, [$new_parent_node->id]);
                 }
 
                 if ($this->storage instanceof MethodStorage && $this->storage->if_this_is_type) {

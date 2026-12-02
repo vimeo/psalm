@@ -10716,6 +10716,39 @@ final class TaintTest extends TestCase
                     $tainted = (new Query())->where((string) $_GET["x"]);
                     echo (new Query())->where("a = 1")->sql();',
             ],
+            'propertyOfAnObjectHeldInAStaticPropertyKeepsTheCallWritingIt' => [
+                'code' => '<?php
+                    final class Formatter {
+                        private static ?self $instance = null;
+
+                        public function __construct(private string $text) {}
+
+                        public static function run(string $text): string {
+                            self::$instance ??= new self($text);
+                            self::$instance->text = $text;
+                            return self::$instance->format();
+                        }
+
+                        private function trim(): void {
+                            $this->text = trim($this->text);
+                        }
+
+                        public function format(): string {
+                            $this->trim();
+                            return $this->text;
+                        }
+                    }
+
+                    final class Text {
+                        /** @psalm-taint-specialize */
+                        public static function format(string $text): string {
+                            return Formatter::run($text);
+                        }
+                    }
+
+                    $tainted = Text::format((string) $_GET["x"]);
+                    echo Text::format("safe");',
+            ],
             'propertyBagElementsSetAndGotByNameKeepTheOtherPropertiesApart' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
@@ -20441,6 +20474,27 @@ final class TaintTest extends TestCase
                         call_user_func($callback, "");
                     }
                     (new Box())->showY();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnObjectThatEscapesIsThatOfEveryCallOfItsMethods' => [
+                'code' => '<?php
+                    final class Accumulator {
+                        private string $last = "";
+
+                        public function push(string $value): string {
+                            $previous = $this->last;
+                            $this->last = $value;
+                            return $previous;
+                        }
+                    }
+
+                    $tainted = new Accumulator();
+                    register_shutdown_function([$tainted, "push"], "");
+                    $tainted->push((string) $_GET["x"]);
+
+                    $other = new Accumulator();
+                    register_shutdown_function([$other, "push"], "");
+                    echo $other->push("safe");',
                 'error_message' => 'TaintedHtml',
             ],
             'propertyOfAnObjectFromACallNotAnalyzedHasWhatIsSetToAnyObject' => [

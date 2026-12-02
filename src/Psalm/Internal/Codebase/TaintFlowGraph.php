@@ -325,21 +325,47 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The writes to the properties of objects tracked per object (see addObjectWrite()): [the node of what is written,
-     * the nodes writing it through the class, the nodes of the object, whether it links into the objects]
+     * the nodes writing it through the class, the nodes of the object, the node through which it leaves the calls of
+     * the method writing it to `$this`, if it doesn't link into the objects]
      *
-     * @var list<array{string, list<string>, list<string>, bool}>
+     * @var list<array{string, list<string>, list<string>, ?string}>
      */
     private array $object_writes = [];
 
     /**
      * The function-likes (see CodeUseGraph::functionLikeNodeForStorage()) of methods of classes tracked per object (see
      * ReceiverPropertyTaints), whose calls stay specialized when they write the properties of their object: what they
-     * write goes into the object of the call (see ReceiverPropertyTaints::getThisExitNode()), and through the class,
-     * which is shared state (see addPath()).
+     * write goes into the object of the call (see ReceiverPropertyTaints::getThisExitNode()), and leaves the call to
+     * the class (see shareThisWrites()) => whether it is a constructor, whose calls aren't specialized otherwise
+     *
+     * @var array<string, bool>
+     */
+    private array $object_methods = [];
+
+    /**
+     * The calls specialized only as calls of methods writing the properties of their object (see $object_methods):
+     * a flow getting to the body otherwise than through the call leaves it as it would if it weren't specialized (see
+     * TaintFlowResolution::walk())
      *
      * @var array<string, true>
      */
-    private array $object_methods = [];
+    private array $object_calls = [];
+
+    /**
+     * The nodes through which the flows in a call of a method leave it, to go on in the calls entering it => the nodes
+     * the method's body takes its parameters and `$this` from, which the call enters (see shareThisWrites())
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $call_state = [];
+
+    /**
+     * The nodes through which what the body of a method writes to the properties of `$this` leaves its calls (see
+     * ReceiverPropertyTaints::getThisExitNode()) => the nodes the body takes its parameters and `$this` from
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $this_exit_entries = [];
 
     /**
      * The reads of the properties of objects tracked per object (see addObjectRead()): [the node reading them through
@@ -408,7 +434,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $codebase->classlike_storage_provider->get($storage->defining_fqcln),
             )
         ) {
-            $graph->object_methods[$function_node_id] = true;
+            $graph->object_methods[$function_node_id] = $storage->cased_name === '__construct';
         }
 
         return true;
@@ -571,12 +597,22 @@ final class TaintFlowGraph extends DataFlowGraph
                 // call gives it to another: its call stays specialized, and what it reads still flows out of all
                 // its calls (see the exits reached through shared state in TaintFlowResolution). What it writes
                 // through its by-reference parameters only reaches the variables of the call passing them, like
-                // its return (see ArgumentsAnalyzer::getByRefParamOutNode()).
-                if ((($mutation_levels[$function_node_id] ?? Capabilities::ALL)
-                        & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS
-                            | (isset($this->object_methods[$function_node_id]) ? Capabilities::WRITE_THIS_PROPS : 0)))
-                    !== 0
+                // its return (see ArgumentsAnalyzer::getByRefParamOutNode()). What a method writes to the properties
+                // of its object leaves its call into the object (see $object_methods).
+                $mutation_level = ($mutation_levels[$function_node_id] ?? Capabilities::ALL)
+                    & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS);
+
+                if (isset($this->object_methods[$function_node_id])
+                    && ($mutation_level & ~Capabilities::WRITE_THIS_PROPS) === 0
                 ) {
+                    if ($mutation_level !== 0 || $this->object_methods[$function_node_id]) {
+                        $this->object_calls[$specialization_key] = true;
+                    }
+
+                    continue;
+                }
+
+                if ($mutation_level !== 0) {
                     $this->despecialized_calls[$specialization_key] = true;
                     break;
                 }
@@ -629,12 +665,6 @@ final class TaintFlowGraph extends DataFlowGraph
             || $to->id === DataFlowNode::getForClosureUse()->id
         ) {
             return;
-        }
-
-        // what is written to a property through its class (`Class::$name`), any call may read: a call writing the
-        // properties of its object then stays specialized (see despecializeImpureCalls())
-        if ($path_type === 'property-assignment' && $to->specialization_key === null && str_contains($to->id, '::$')) {
-            $this->shared_state[$to->id] = true;
         }
 
         // a key or a name in a path type can have a + too
@@ -802,10 +832,10 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * Records a write to the properties of an object tracked per object, of the nodes $object_nodes: what reaches
      * $properties_node is written to the properties of the object, as an array of them under their names. Once the
-     * graph is built, it goes into the objects the write may be to (see linkObjects()), from any call, unless it
-     * doesn't $link into them (a write to `$this` goes into them through the exits of the calls of its method, see
-     * ReceiverPropertyTaints::getThisExitNode()). The nodes $class_write_nodes write it through the class (see
-     * ReceiverPropertyTaints), for every object.
+     * graph is built, it goes into the objects the write may be to (see linkObjects()), from any call, unless a
+     * method writes it to `$this`: it goes into them through $this_exit_node then, the exit of the calls of the
+     * method (see ReceiverPropertyTaints::getThisExitNode()). The nodes $class_write_nodes write it through the class
+     * (see ReceiverPropertyTaints), for every object.
      *
      * @param list<DataFlowNode> $class_write_nodes
      * @param array<string, DataFlowNode> $object_nodes
@@ -815,15 +845,30 @@ final class TaintFlowGraph extends DataFlowGraph
         DataFlowNode $properties_node,
         array $class_write_nodes,
         array $object_nodes,
-        bool $link = true,
+        ?DataFlowNode $this_exit_node = null,
     ): void {
         $this->addNode($properties_node);
         $this->object_writes[] = [
             $properties_node->id,
             array_map(static fn(DataFlowNode $node): string => $node->id, $class_write_nodes),
             array_keys($object_nodes),
-            $link,
+            $this_exit_node?->id,
         ];
+    }
+
+    /**
+     * Records the nodes $entry_ids the body of a method takes its parameters and `$this` from, which its calls enter,
+     * for $this_exit_node, the exit of what it writes to the properties of `$this` (see
+     * ReceiverPropertyTaints::getThisExitNode())
+     *
+     * @param list<string> $entry_ids
+     * @psalm-external-mutation-free
+     */
+    public function addThisExitEntries(DataFlowNode $this_exit_node, array $entry_ids): void
+    {
+        foreach ($entry_ids as $entry_id) {
+            $this->this_exit_entries[$this_exit_node->id][$entry_id] = true;
+        }
     }
 
     /**
@@ -1493,6 +1538,10 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->object_escapes += $other->object_escapes;
         $this->object_methods += $other->object_methods;
 
+        foreach ($other->this_exit_entries as $exit_id => $entry_ids) {
+            $this->this_exit_entries[$exit_id] = ($this->this_exit_entries[$exit_id] ?? []) + $entry_ids;
+        }
+
         foreach ($other->function_entries as $key => [$class, $called_unseen, $entry_ids]) {
             $entries = $this->function_entries[$key] ?? [$class, false, []];
             $this->function_entries[$key] = [$class, $entries[1] || $called_unseen, $entries[2] + $entry_ids];
@@ -1645,6 +1694,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $this->linkObjects($reverse);
             unset($reverse);
+            $this->shareThisWrites();
         }
 
         // Remove all specializations without an outgoing edge
@@ -1676,7 +1726,9 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->specializations,
             $this->specialized_calls,
             $this->despecialized_calls,
+            $this->object_calls,
             $this->shared_state,
+            $this->call_state,
             $this->table,
             Config::getInstance(),
             $project_analyzer,
@@ -1946,7 +1998,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $origins_cache = [];
         $escape_ids = $this->object_escapes;
 
-        foreach ($this->object_writes as [$properties_id, , $object_ids, $link]) {
+        foreach ($this->object_writes as [$properties_id, , $object_ids, $this_exit_id]) {
             $origins = $this->getObjectOrigins($reverse, $object_ids, [], $origins_cache);
 
             if ($origins === null) {
@@ -1956,7 +2008,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 continue;
             }
 
-            if (!$link) {
+            if ($this_exit_id !== null) {
                 continue;
             }
 
@@ -2033,6 +2085,50 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
 
                 $this->mergePath($untracked_id, $this->nodes[$untracked_id], $class_read_id, $path);
+            }
+        }
+    }
+
+    /**
+     * What a method writes to the properties of `$this` through the class (see addObjectWrite()), any call of it may
+     * read, while the calls writing it stay specialized (see despecializeImpureCalls()): it leaves the call writing it
+     * before it gets to the class, through a node of its own, and goes on in the calls entering that call (see
+     * TaintFlowResolution::walk()), as if that call weren't specialized.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function shareThisWrites(): void
+    {
+        foreach ($this->object_writes as [, $class_write_ids, , $this_exit_id]) {
+            if ($this_exit_id === null) {
+                continue;
+            }
+
+            foreach ($class_write_ids as $class_write_id) {
+                $shared_id = $class_write_id . ' via calls';
+
+                if (isset($this->call_state[$shared_id])) {
+                    continue;
+                }
+
+                foreach ($this->forward_edges[$class_write_id] ?? [] as $to_id => $path) {
+                    if ($path->type !== 'property-assignment') {
+                        continue;
+                    }
+
+                    if (!isset($this->call_state[$shared_id])) {
+                        $this->nodes[$shared_id] = $this->table->getPathVariant(
+                            $class_write_id,
+                            $this->nodes[$class_write_id] ?? null,
+                            'calls',
+                        );
+                        $this->call_state[$shared_id] = $this->this_exit_entries[$this_exit_id] ?? [];
+                        $this->forward_edges[$class_write_id][$shared_id] = $this->getPath('=', 0);
+                    }
+
+                    unset($this->forward_edges[$class_write_id][$to_id]);
+                    $this->forward_edges[$shared_id][$to_id] = $path;
+                }
             }
         }
     }

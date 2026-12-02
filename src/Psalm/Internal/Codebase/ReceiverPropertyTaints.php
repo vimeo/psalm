@@ -708,7 +708,7 @@ final class ReceiverPropertyTaints
         if ($this_exit_node !== null) {
             $graph->addNode($this_exit_node);
             $graph->addPath($properties_node, $this_exit_node, '=');
-            $graph->addObjectWrite($properties_node, $class_write_nodes, $object_nodes, false);
+            $graph->addObjectWrite($properties_node, $class_write_nodes, $object_nodes, $this_exit_node);
 
             return;
         }

@@ -368,6 +368,11 @@ final class TaintFlowResolution
     private array $open_assignment_ids = [];
 
     /**
+     * The id of the path type of the writes to the properties of an object (see holdsObjectProperties())
+     */
+    private ?int $object_properties_path_type = null;
+
+    /**
      * Open assignments key => [
      *     for each expression type, the open assignments the flow made from the outermost to the innermost,
      *     as path type ids, or as minus the depth of one of the call entering its context it put back (see
@@ -976,7 +981,9 @@ final class TaintFlowResolution
      * @param array<string, array<string, string>> $specializations
      * @param array<string, true> $specialized_calls
      * @param array<string, true> $despecialized_calls
+     * @param array<string, true> $object_calls see TaintFlowGraph::$object_calls
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
+     * @param array<string, array<string, true>> $call_state see TaintFlowGraph::shareThisWrites()
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -988,7 +995,9 @@ final class TaintFlowResolution
         private array $specializations,
         private readonly array $specialized_calls,
         private readonly array $despecialized_calls,
+        private readonly array $object_calls,
         private readonly array $shared_state,
+        private readonly array $call_state,
         private readonly NodeTable $table,
         private readonly Config $config,
         private readonly ProjectAnalyzer $project_analyzer,
@@ -2267,9 +2276,32 @@ final class TaintFlowResolution
     {
         $id = $this->state_nodes[$state];
 
+        if (isset($this->call_state[$id])
+            && isset($this->forward_edges[$id])
+            && !$this->isOutsideOfCalls($this->state_contexts[$state])
+            && isset($this->call_state[$id][$this->entry_nodes[$this->state_contexts[$state]]])
+        ) {
+            // What one call of a method leaves in the properties of its object through the class, another call of
+            // it may read (see TaintFlowGraph::shareThisWrites()): the flow leaves that call there, as if it weren't
+            // specialized, and goes on in the calls entering it (see exitThroughCaller()). A flow that got into the
+            // body otherwise (through the class) isn't in a call of it, and goes on as it is.
+            $this->addEntryExit(
+                $this->state_contexts[$state],
+                $id,
+                $this->state_open_assignments[$state],
+                $state,
+                0,
+                $this->state_kept[$state],
+                $this->state_added[$state],
+            );
+
+            return;
+        }
+
         if (isset($this->shared_state[$id])
             && isset($this->forward_edges[$id])
             && !$this->isOutsideOfCalls($this->state_contexts[$state])
+            && !$this->holdsObjectProperties($state)
         ) {
             // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other call
             // may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call until it
@@ -2359,9 +2391,16 @@ final class TaintFlowResolution
         }
 
         $has_specialized_calls = false;
+        $is_exit_of_entered = null;
 
         foreach ($this->specializations[$id] as $specialization_key => $specialized_id) {
-            if ($outside_of_calls || isset($this->despecialized_calls[$specialization_key])) {
+            // a call specialized only to keep what it writes to its object in it (see TaintFlowGraph::$object_calls)
+            // is followed as one that isn't when the flow didn't get there through it
+            if ($outside_of_calls
+                || isset($this->despecialized_calls[$specialization_key])
+                || (isset($this->object_calls[$specialization_key])
+                    && !($is_exit_of_entered ??= $this->isExitOfEntered($id, $this->entry_nodes[$context])))
+            ) {
                 $this->reach(
                     $specialized_id,
                     $context,
@@ -2891,6 +2930,26 @@ final class TaintFlowResolution
         $this->entry_leaving_states[$this->state_contexts[$state]][$state] = [$id, $open_assignments];
 
         $this->reach($id, -1, $open_assignments, 0, $this->getUnionTaints($state), $state, 0, -1);
+    }
+
+    /**
+     * Whether the flows of state $state are the properties of an object, written to it (see
+     * TaintFlowGraph::linkObjects()): they keep the calls they are in through shared state, as they do through the
+     * nodes of the properties of the class, which aren't shared state
+     *
+     * @psalm-external-mutation-free
+     */
+    private function holdsObjectProperties(int $state): bool
+    {
+        $this->object_properties_path_type ??= $this->getPathTypeId(
+            'property-assignment-' . TaintFlowGraph::OBJECT_PROPERTIES,
+        );
+
+        return in_array(
+            $this->object_properties_path_type,
+            $this->open_assignments[$this->state_open_assignments[$state]][0][self::PROPERTY_FAMILY],
+            true,
+        );
     }
 
     /**
@@ -3947,12 +4006,17 @@ final class TaintFlowResolution
         int $caller,
         ?string $specialization_key,
     ): void {
-        if ($specialization_key === null || !isset($this->specializations[$exit_id][$specialization_key])) {
+        // a node leaving the call goes on as it is (see walk())
+        if (isset($this->call_state[$exit_id])) {
+            $next_id = $exit_id;
+        } elseif ($specialization_key !== null && isset($this->specializations[$exit_id][$specialization_key])) {
+            $next_id = $this->specializations[$exit_id][$specialization_key];
+        } else {
             return;
         }
 
         $this->reach(
-            $this->specializations[$exit_id][$specialization_key],
+            $next_id,
             $this->state_contexts[$caller],
             $this->composeOpenAssignments($this->state_open_assignments[$caller], $open_assignments),
             $this->getPassedTaints($entry, $this->state_kept[$caller]) & $kept,
