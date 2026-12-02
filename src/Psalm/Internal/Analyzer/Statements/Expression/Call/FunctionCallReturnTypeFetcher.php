@@ -2324,13 +2324,35 @@ final class FunctionCallReturnTypeFetcher
                     $function_id === 'vsprintf',
                 ) as $i) {
                     $arg_type = $statements_analyzer->node_data->getType($args[$i]->value);
-                    foreach ($arg_type?->parent_nodes ?? [] as $parent_node) {
+
+                    if ($arg_type === null || $arg_type->parent_nodes === []) {
+                        continue;
+                    }
+
+                    $character_node = DataFlowNode::getForAssignment(
+                        $function_id . ' character',
+                        new CodeLocation($statements_analyzer->getSource(), $args[$i]->value),
+                    );
+                    $taint_flow_graph->addNode($character_node);
+
+                    foreach ($arg_type->parent_nodes as $parent_node) {
                         $taint_flow_graph->addPath(
                             $parent_node,
-                            $function_call_node,
+                            $character_node,
                             DataFlowGraph::BINARY_DECODING_PATH_TYPE,
                         );
                     }
+
+                    // what it can't be where it is embedded
+                    $arg_context = $arg_contexts[$function_id === 'vsprintf' ? 1 : $i] ?? StringContext::getUnknown();
+                    $taint_flow_graph->addPath(
+                        $character_node,
+                        $function_call_node,
+                        '=',
+                        0,
+                        $position_removed_taints | $arg_context->getRemovedTaints()
+                            | $arg_context->getPositionRemovedTaints(),
+                    );
                 }
             }
         }

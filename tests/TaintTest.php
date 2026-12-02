@@ -1682,7 +1682,12 @@ final class TaintTest extends TestCase
             'urldecode',
         ] as $decoder) {
             $cases['echo ' . $decoder . '(htmlspecialchars($x, ENT_QUOTES));'] = $html;
-            $cases['echo ' . $decoder . '((string) (int) $x);'] = [];
+            // those decoding any byte decode one from digits too
+            $cases['echo ' . $decoder . '((string) (int) $x);'] = in_array(
+                $decoder,
+                ['base64_decode', 'convert_uudecode', 'gzdecode', 'gzinflate', 'gzuncompress', 'hex2bin'],
+                true,
+            ) ? $html : [];
             $cases['echo htmlspecialchars((string) ' . $decoder . '($x), ENT_QUOTES);'] = [];
         }
 
