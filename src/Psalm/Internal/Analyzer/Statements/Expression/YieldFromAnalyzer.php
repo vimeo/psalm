@@ -74,6 +74,15 @@ final class YieldFromAnalyzer
 
             self::checkForwardedSendType($statements_analyzer, $stmt, $stmt_expr_type);
 
+            ObjectHandOffAnalyzer::forgetFreshness(
+                $statements_analyzer,
+                $context,
+                $stmt->expr,
+                $key_type !== null && $value_type !== null
+                    ? Type::combineUnionTypes($key_type, $value_type, $statements_analyzer->getCodebase())
+                    : null,
+            );
+
             $yield_from_type = null;
 
             foreach ($stmt_expr_type->getAtomicTypes() as $atomic_type) {
