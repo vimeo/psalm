@@ -1355,6 +1355,24 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyNamedByOneOfSeveralLiteralsSurvivesAnUnrelatedWrite' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                        public ?string $m = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"m" $p */
+                    function f(A $o, string $p): void {
+                        if ($o->{$p} !== null) {
+                            $o->n = null;
+                            takesString($o->{$p});
+                        }
+                    }',
+            ],
             'issetGuardsAMagicPropertyNamedByOneOfSeveralLiterals' => [
                 'code' => '<?php
                     /**
