@@ -59,16 +59,13 @@ use Psalm\Type;
 use ReflectionProperty;
 use UnexpectedValueException;
 
-use function array_combine;
 use function array_diff;
 use function array_fill_keys;
 use function array_filter;
 use function array_key_first;
 use function array_keys;
 use function array_map;
-use function array_merge;
 use function array_pop;
-use function array_shift;
 use function array_unique;
 use function array_values;
 use function count;
@@ -1283,29 +1280,34 @@ final class ProjectAnalyzer
      */
     public function getReferencedFilesFromDiff(array $diff_files, bool $include_referencing_files = true): array
     {
-        $all_inherited_files_to_check = $diff_files;
+        $inherited = array_values($diff_files);
+        $seen = array_fill_keys($inherited, -1);
+        for ($head = 0; isset($inherited[$head]); ++$head) {
+            foreach ($this->file_reference_provider->getFilesInheritingFromFile($inherited[$head]) as $dependent) {
+                if (($seen[$dependent] ?? $head) < $head) {
+                    continue;
+                }
 
-        while ($diff_files) {
-            $diff_file = array_shift($diff_files);
-
-            $dependent_files = $this->file_reference_provider->getFilesInheritingFromFile($diff_file);
-
-            $new_dependent_files = array_diff($dependent_files, $all_inherited_files_to_check);
-
-            $all_inherited_files_to_check = array_merge($all_inherited_files_to_check, $new_dependent_files);
-            $diff_files = array_merge($diff_files, $new_dependent_files);
-        }
-
-        $all_files_to_check = $all_inherited_files_to_check;
-
-        if ($include_referencing_files) {
-            foreach ($all_inherited_files_to_check as $file_name) {
-                $dependent_files = $this->file_reference_provider->getFilesReferencingFile($file_name);
-                $all_files_to_check = array_merge($dependent_files, $all_files_to_check);
+                // a file listed twice by one lookup stays queued twice: its last position orders the referencing files
+                $seen[$dependent] = $head;
+                $inherited[] = $dependent;
             }
         }
 
-        return array_combine($all_files_to_check, $all_files_to_check);
+        $files = [];
+        if ($include_referencing_files) {
+            for ($i = count($inherited) - 1; $i >= 0; --$i) {
+                foreach ($this->file_reference_provider->getFilesReferencingFile($inherited[$i]) as $dependent) {
+                    $files[$dependent] = $dependent;
+                }
+            }
+        }
+
+        foreach ($inherited as $name) {
+            $files[$name] = $name;
+        }
+
+        return $files;
     }
 
     public function fileExists(string $file_path): bool

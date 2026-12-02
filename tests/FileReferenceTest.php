@@ -399,6 +399,41 @@ final class FileReferenceTest extends TestCase
         self::assertSame([$host_path], $provider->getFilesInheritingFromFile($mid_path));
     }
 
+    public function testReferencedFilesFromDiffFollowInheritanceOnceAndKeepTheirOrder(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $files = [
+            'a' => '<?php class A {}',
+            'b' => '<?php class B extends A {}',
+            'c' => '<?php class C extends B {}',
+            'i' => '<?php interface I {}',
+            'd' => '<?php class D extends C implements I {}',
+            'uses_a' => '<?php function usesA(A $a): void {}',
+            'uses_c' => '<?php function usesC(C $c): D { return new D(); }',
+            'uses_i' => '<?php function usesI(I $i): void {}',
+        ];
+        $paths = [];
+        $files_to_analyze = [];
+        foreach ($files as $name => $contents) {
+            $paths[$name] = self::$src_dir_path . $name . '.php';
+            $files_to_analyze[$paths[$name]] = $paths[$name];
+            $this->file_provider->registerFile($paths[$name], $contents);
+        }
+        $codebase->addFilesToAnalyze($files_to_analyze);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        // D inherits from both changed files, through I and through A, B and C
+        $expected = [];
+        foreach (['d', 'uses_c', 'c', 'b', 'uses_a', 'uses_i', 'i', 'a'] as $name) {
+            $expected[$paths[$name]] = $paths[$name];
+        }
+        self::assertSame(
+            $expected,
+            $this->project_analyzer->getReferencedFilesFromDiff([$paths['i'], $paths['a']]),
+        );
+    }
+
     private function scanFileWithReferenceCache(FileReferenceCacheProvider $cache): string
     {
         $this->file_provider = new FakeFileProvider();
