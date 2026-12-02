@@ -11146,6 +11146,30 @@ final class TaintTest extends TestCase
                     $t = f($_GET["a"]);
                     echo f("safe");',
             ],
+            'aDespecializedCallInASpecializedCallReturnsOnlyToItsCaller' => [
+                'code' => '<?php // --taint-analysis
+                    final class Log {
+                        public array $lines = [];
+
+                        public function pass(string $s): string {
+                            $this->lines[] = "x";
+                            return $s;
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function wrap(Log $l, string $s): string {
+                        return $l->pass($s);
+                    }
+
+                    function other(Log $l): void {
+                        echo $l->pass("safe");
+                    }
+
+                    $log = new Log();
+                    wrap($log, (string) $_GET["x"]);
+                    other($log);',
+            ],
             'specializedCallsStayApartThroughNestedDespecializedHelpers' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -31644,6 +31668,52 @@ final class TaintTest extends TestCase
 
                     f($_GET["a"]);
                     echo html("other");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aDespecializedMethodCalledInASpecializedCallReturnsToALaterCallWhatItKeptInAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    final class Memo {
+                        private string $v = "";
+
+                        public function swap(string $s): string {
+                            $old = $this->v;
+                            $this->v = $s;
+                            return $old;
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function first(Memo $m, string $s): void {
+                        $m->swap($s);
+                    }
+
+                    $m = new Memo();
+                    first($m, (string) $_GET["x"]);
+                    echo $m->swap("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aPropertySetByADespecializedMethodInASpecializedCallReachesAGetterCalledElsewhere' => [
+                'code' => '<?php // --taint-analysis
+                    final class Cache {
+                        private string $last = "";
+
+                        public function put(string $s): void {
+                            $this->last = $s;
+                        }
+
+                        public function get(): string {
+                            return $this->last;
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function store(Cache $c, string $s): void {
+                        $c->put($s);
+                    }
+
+                    $c = new Cache();
+                    store($c, (string) $_GET["x"]);
+                    echo $c->get();',
                 'error_message' => 'TaintedHtml',
             ],
             'aDespecializedHelperReturnsWhatReachedItThroughASpecializedFunctionInALaterRound' => [

@@ -838,6 +838,21 @@ final class TaintFlowResolution
     private array $entry_leaving_states = [];
 
     /**
+     * The function-likes whose calls are despecialized (see TaintFlowGraph::despecializeImpureCalls()): what one call
+     * leaves in a property or a global variable, another call can read
+     *
+     * @var array<string, true>
+     */
+    private array $impure_functions = [];
+
+    /**
+     * Node id => whether it is the node of a property or of a global variable (see DataFlowNode::isPropertyOrGlobal())
+     *
+     * @var array<string, bool>
+     */
+    private array $properties_and_globals = [];
+
+    /**
      * Entry => how many filters were made for it (see MAX_FILTERS)
      *
      * @var array<int, int>
@@ -1149,6 +1164,13 @@ final class TaintFlowResolution
             if (count($specializations) > 1) {
                 ksort($specializations, SORT_STRING);
                 $this->specializations[$id] = $specializations;
+            }
+
+            foreach ($specializations as $specialization_key => $_) {
+                if (isset($this->despecialized_calls[$specialization_key])) {
+                    $this->impure_functions[DataFlowNode::getFunctionLikeOfArgument($id) ?? $id] = true;
+                    break;
+                }
             }
         }
 
@@ -2267,12 +2289,17 @@ final class TaintFlowResolution
     {
         $id = $this->state_nodes[$state];
 
-        if (isset($this->shared_state[$id])
-            && isset($this->forward_edges[$id])
+        if (isset($this->forward_edges[$id])
             && !$this->isOutsideOfCalls($this->state_contexts[$state])
+            && (isset($this->shared_state[$id])
+                || (($this->properties_and_globals[$id] ??= DataFlowNode::isPropertyOrGlobal($id))
+                    && isset($this->impure_functions[
+                        $this->entry_functions[$this->entry_bases[$this->state_contexts[$state]]]
+                    ])))
         ) {
             // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other call
-            // may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call until it
+            // may read, and so for what the call of an impure function-like leaves in a property or a global
+            // variable: the flow leaves the calls there (see leaveCalls()), rather than staying in the call until it
             // reaches an exit of it, which would then only lead back to the call site.
             $this->leaveCalls($state, $id);
 
@@ -2315,9 +2342,11 @@ final class TaintFlowResolution
                 return;
             }
 
-            if (isset($this->despecialized_calls[$specialization_key])) {
-                // A despecialized call is entered like an unspecialized one: the body is walked in the
-                // context of the flow, and it is exited through all of its call sites.
+            if (isset($this->despecialized_calls[$specialization_key])
+                && $this->isOutsideOfCalls($this->state_contexts[$state])
+            ) {
+                // Outside of any specialized call, a despecialized call is entered like an unspecialized one: the
+                // body is walked in the context of the flow, and it is exited through all of its call sites.
                 $this->reach(
                     $unspecialized_id,
                     $this->state_contexts[$state],
@@ -2360,8 +2389,8 @@ final class TaintFlowResolution
 
         $has_specialized_calls = false;
 
-        foreach ($this->specializations[$id] as $specialization_key => $specialized_id) {
-            if ($outside_of_calls || isset($this->despecialized_calls[$specialization_key])) {
+        foreach ($this->specializations[$id] as $specialized_id) {
+            if ($outside_of_calls) {
                 $this->reach(
                     $specialized_id,
                     $context,
@@ -2859,8 +2888,9 @@ final class TaintFlowResolution
     }
 
     /**
-     * The flows of state $state, in the walk of an entry, reached node $id, shared state or an exit of another
-     * function-like, which any call may read or return: they go on from it outside of any call, with the taints
+     * The flows of state $state, in the walk of an entry, reached node $id, shared state, a property or a global
+     * variable written by the call of an impure function-like, or an exit of another function-like, which any call
+     * may read or return: they go on from it outside of any call, with the taints
      * of all the calls entering the entry that they keep (see getUnionTaints()), and again with those the entry
      * gets later (see addEntryTaints()). They know the open assignments they made, not those of the calls: a fetch
      * only ignores an open assignment the flow knows, so forgetting some only lets the flow go on through more

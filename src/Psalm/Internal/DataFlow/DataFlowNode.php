@@ -16,6 +16,8 @@ use Stringable;
 use function count;
 use function ltrim;
 use function max;
+use function preg_match;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -206,6 +208,23 @@ final class DataFlowNode implements Stringable
             : ($any_following ? ' (...)' : '');
 
         return self::make(strtolower($label) . $arguments, $label . $arguments, null);
+    }
+
+    /**
+     * Whether $id is the id of the node of a property (see getForPropertyFetch() and getForInheritedProperty()), which
+     * the objects of its class share, or of a global variable (see getForGlobalVariable() and getForGlobals())
+     *
+     * @psalm-pure
+     */
+    public static function isPropertyOrGlobal(string $id): bool
+    {
+        if (str_contains($id, ' from ') || str_contains($id, ' specialized in ')) {
+            return false;
+        }
+
+        return $id === '$GLOBALS'
+            || str_starts_with($id, '$GLOBALS[')
+            || preg_match('/^[^ ]+::\$[^ ]+(?: inherited)?$/D', $id) === 1;
     }
 
     /**
