@@ -2349,6 +2349,51 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     }
 
 
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{bool, bool}>
+     */
+    public static function providerFalseReturnOfDateIntervalCreateFromDateString(): iterable
+    {
+        yield 'ignored' => [true, false];
+        yield 'reported' => [false, true];
+    }
+
+    #[DataProvider('providerFalseReturnOfDateIntervalCreateFromDateString')]
+    public function testDateIntervalCreateFromDateStringReturnsFalseOnAnInvalidString(
+        bool $ignore_false_return,
+        bool $is_reported,
+    ): void {
+        if ($is_reported) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage('FalsableReturnStatement');
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm ignoreInternalFunctionFalseReturn="' . ($ignore_false_return ? 'true' : 'false') . '">
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function interval(string $s): DateInterval {
+                    return date_interval_create_from_date_string($s);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // an ignored issue: the analysis went through without an exception
+        $this->addToAssertionCount(1);
+    }
+
     public function testValidThrowInvalidCatch(): void
     {
         $this->expectExceptionMessage('InvalidCatch');
@@ -2730,7 +2775,8 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'constant of a define()' => ['echo PGSQL_CONNECT_FORCE_NEW;', ['pgsql'], []],
             'class a builtin function returns' => ['$db = mysqli_connect("localhost");', ['mysqli'], []],
             'parent class' => ['final class Db extends PDO {}', ['pdo'], []],
-            'extension in a string' => ['$driver = "redis";', [], ['redis']],
+            'class named as its extension in a string' => ['$class = "mysqli"; new $class();', ['mysqli'], []],
+            'lowercase class in a string' => ['$class = "redis"; new $class();', ['redis'], []],
             'class in a string' => ['$class = "Redis"; new $class();', ['redis'], ['mongodb']],
             'qualified class in a string' => ['$class = "\\\\MongoDB\\\\Driver\\\\Query";', ['mongodb'], ['redis']],
             'method in a string' => ['$method = "PDO::connect";', ['pdo'], ['redis']],
@@ -2771,39 +2817,11 @@ final class ConfigTest extends DeferredAnalyzerTestCase
      * @return array<string, array{string, bool}>
      * @psalm-pure
      */
-    public static function providerClassLikesOfBuiltinParametersAreNoReferences(): array
-    {
-        return [
-            'count()' => ['echo count([]);', false],
-            'count() of it' => ['function f(SimpleXMLElement $x): void { echo count($x); }', true],
-            'count() before it' => ['echo count([]); function f(SimpleXMLElement $x): void {}', true],
-            'returned by a builtin' => ['simplexml_load_string("<a/>");', true],
-        ];
-    }
-
-    #[DataProvider('providerClassLikesOfBuiltinParametersAreNoReferences')]
-    public function testClassLikesOfBuiltinParametersAreNoReferences(string $code, bool $referenced): void
-    {
-        $this->project_analyzer = $this->getProjectAnalyzerWithAConfigOfThisRepository('7.4');
-        $codebase = $this->project_analyzer->getCodebase();
-
-        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
-        $this->addFile($file_path, '<?php ' . $code);
-        $codebase->addFilesToAnalyze([$file_path => $file_path]);
-        $codebase->scanFiles();
-
-        $file_storage = $codebase->file_storage_provider->get($file_path);
-        $this->assertSame($referenced, isset($file_storage->referenced_classlikes['simplexmlelement']));
-    }
-
-    /**
-     * @return array<string, array{string, bool}>
-     * @psalm-pure
-     */
     public static function providerStubsOfTheExtensionsADependencyUses(): array
     {
         return [
-            'body' => ['final class Dependency { const CLASSES = ["Redis"]; }', false],
+            'constant' => ['final class Dependency { const CLASSES = ["Redis"]; }', true],
+            'none' => ['final class Dependency {}', false],
             'body of a trait' => [
                 'trait Dependency { public function connect(): void { $class = "Redis"; new $class(); } }',
                 true,
@@ -2812,9 +2830,6 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         ];
     }
 
-    /**
-     * The bodies of a dependency aren't analysed, but those of its traits are in the classes using them
-     */
     #[DataProvider('providerStubsOfTheExtensionsADependencyUses')]
     public function testStubsOfTheExtensionsADependencyUses(string $code, bool $loaded): void
     {

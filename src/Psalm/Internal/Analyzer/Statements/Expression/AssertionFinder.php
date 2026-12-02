@@ -40,6 +40,7 @@ use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\TypeExpander;
@@ -541,7 +542,8 @@ final class AssertionFinder
             );
         }
 
-        $false_position = self::hasFalseVariable($conditional);
+        $node_data = $source instanceof StatementsAnalyzer ? $source->node_data : null;
+        $false_position = self::hasFalseVariable($conditional, $node_data);
 
         if ($false_position) {
             return self::getBoolComparisonAssertions(
@@ -557,7 +559,7 @@ final class AssertionFinder
             );
         }
 
-        $true_position = self::hasTrueVariable($conditional);
+        $true_position = self::hasTrueVariable($conditional, $node_data);
 
         if ($true_position) {
             return self::getBoolComparisonAssertions(
@@ -827,7 +829,7 @@ final class AssertionFinder
     /**
      * @psalm-pure
      */
-    private static function isNonNumericStringLiteral(Union $type): bool
+    public static function isNonNumericStringLiteral(Union $type): bool
     {
         return $type->isSingleStringLiteral() && !is_numeric($type->getSingleStringLiteral()->value);
     }
@@ -1937,20 +1939,89 @@ final class AssertionFinder
     }
 
     /**
+     * Whether the expression is the literal `true` or `false` (either if `$value` is null)
+     */
+    private static function isBoolLiteral(PhpParser\Node\Expr $expr, ?bool $value = null): bool
+    {
+        if (!$expr instanceof PhpParser\Node\Expr\ConstFetch) {
+            return false;
+        }
+
+        $name = strtolower($expr->name->getFirst());
+
+        return $value === null ? $name === 'true' || $name === 'false' : $name === ($value ? 'true' : 'false');
+    }
+
+    /**
+     * Whether the expression is a constant whose value is known to be `true` (or `false`)
+     *
+     * @psalm-pure
+     */
+    private static function isBoolConstant(
+        PhpParser\Node\Expr $expr,
+        bool $value,
+        NodeDataProvider $node_data,
+    ): bool {
+        if (!$expr instanceof PhpParser\Node\Expr\ConstFetch
+            && !$expr instanceof PhpParser\Node\Expr\ClassConstFetch
+        ) {
+            return false;
+        }
+
+        $type = $node_data->getType($expr);
+
+        return $type !== null && ($value ? $type->isTrue() : $type->isFalse());
+    }
+
+    /**
+     * The name of a constant as written, for messages
+     *
+     * @psalm-mutation-free
+     */
+    private static function getConstantName(PhpParser\Node\Expr $expr, bool $value): string
+    {
+        if ($expr instanceof PhpParser\Node\Expr\ConstFetch) {
+            return $expr->name->toString();
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && $expr->name instanceof PhpParser\Node\Identifier
+        ) {
+            return $expr->class->toString() . '::' . $expr->name->name;
+        }
+
+        return $value ? 'true' : 'false';
+    }
+
+    /**
+     * The position of `true` (or `false`) in the comparison: a literal on either side first, then a constant whose
+     * value is known to be it, unless the comparison has a literal bool on its other side
+     *
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      */
-    public static function hasFalseVariable(
+    private static function getBoolPosition(
         PhpParser\Node\Expr\BinaryOp $conditional,
+        bool $value,
+        ?NodeDataProvider $node_data,
     ): ?int {
-        if ($conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->right->name->getFirst()) === 'false'
-        ) {
+        if (self::isBoolLiteral($conditional->right, $value)) {
             return self::ASSIGNMENT_TO_RIGHT;
         }
 
-        if ($conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->left->name->getFirst()) === 'false'
-        ) {
+        if (self::isBoolLiteral($conditional->left, $value)) {
+            return self::ASSIGNMENT_TO_LEFT;
+        }
+
+        if (!$node_data) {
+            return null;
+        }
+
+        if (!self::isBoolLiteral($conditional->left) && self::isBoolConstant($conditional->right, $value, $node_data)) {
+            return self::ASSIGNMENT_TO_RIGHT;
+        }
+
+        if (!self::isBoolLiteral($conditional->right) && self::isBoolConstant($conditional->left, $value, $node_data)) {
             return self::ASSIGNMENT_TO_LEFT;
         }
 
@@ -1960,22 +2031,21 @@ final class AssertionFinder
     /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      */
+    public static function hasFalseVariable(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?NodeDataProvider $node_data = null,
+    ): ?int {
+        return self::getBoolPosition($conditional, false, $node_data);
+    }
+
+    /**
+     * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     */
     public static function hasTrueVariable(
         PhpParser\Node\Expr\BinaryOp $conditional,
+        ?NodeDataProvider $node_data = null,
     ): ?int {
-        if ($conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->right->name->getFirst()) === 'true'
-        ) {
-            return self::ASSIGNMENT_TO_RIGHT;
-        }
-
-        if ($conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->left->name->getFirst()) === 'true'
-        ) {
-            return self::ASSIGNMENT_TO_LEFT;
-        }
-
-        return null;
+        return self::getBoolPosition($conditional, true, $node_data);
     }
 
     /**
@@ -2825,7 +2895,7 @@ final class AssertionFinder
         // `=== true` and `!== false` hold when the operand holds, `=== false` and `!== true` when it doesn't
         $operand_holds = $value !== $negated;
 
-        [$base_conditional] = self::getOperands($conditional, $bool_position);
+        [$base_conditional, $bool_expr] = self::getOperands($conditional, $bool_position);
 
         $call_var_id = ExpressionIdentifier::getExtendedVarId(
             $base_conditional,
@@ -2929,7 +2999,11 @@ final class AssertionFinder
             && $source instanceof StatementsAnalyzer
             && ($var_type = $source->node_data->getType($base_conditional))
         ) {
+            // a comparison with a named flag (`$b === YES`) is no literal `=== true`
+            $is_literal = self::isBoolLiteral($bool_expr);
+
             if ($operand_holds
+                && $is_literal
                 && !$codebase->config->allow_bool_to_literal_bool_comparison
                 && $var_type->isSingleAtomic()
                 && $var_type->hasBool()
@@ -2952,7 +3026,7 @@ final class AssertionFinder
                 $conditional,
                 $var_type,
                 $value ? Type::getTrue() : Type::getFalse(),
-                $value ? 'true' : 'false',
+                $is_literal ? ($value ? 'true' : 'false') : self::getConstantName($bool_expr, $value),
                 $negated,
             );
         }
@@ -3097,8 +3171,9 @@ final class AssertionFinder
         [$string_expr, $gettype_expr] = self::getOperands($conditional, $gettype_position);
 
         /** @var PhpParser\Node\Expr\FuncCall $gettype_expr */
+        $argument = $gettype_expr->getArgs()[0]->value;
         $var_name = ExpressionIdentifier::getExtendedVarId(
-            $gettype_expr->getArgs()[0]->value,
+            $argument,
             $this_class_name,
             $source,
         );
@@ -3119,7 +3194,24 @@ final class AssertionFinder
 
         $atomic = self::getGettypeAtomic($type_name);
 
-        if ($var_name === null || $atomic === null) {
+        if ($atomic === null) {
+            return [];
+        }
+
+        if ($var_name === null) {
+            if ($source instanceof StatementsAnalyzer
+                && ($argument_type = $source->node_data->getType($argument))
+            ) {
+                self::processIrreconcilableTypeCheck(
+                    $argument_type,
+                    new IsType($atomic),
+                    $gettype_expr,
+                    $source,
+                    $source->getCodebase(),
+                    $negated,
+                );
+            }
+
             return [];
         }
 
@@ -3140,8 +3232,9 @@ final class AssertionFinder
         [$whichclass_expr, $get_debug_type_expr] = self::getOperands($conditional, $get_debug_type_position);
 
         /** @var PhpParser\Node\Expr\FuncCall $get_debug_type_expr */
+        $argument = $get_debug_type_expr->getArgs()[0]->value;
         $var_name = ExpressionIdentifier::getExtendedVarId(
-            $get_debug_type_expr->getArgs()[0]->value,
+            $argument,
             $this_class_name,
             $source,
         );
@@ -3163,7 +3256,7 @@ final class AssertionFinder
         }
 
         // get_debug_type() never returns ""
-        if ($var_name === null || $type_name === '') {
+        if ($type_name === '') {
             return [];
         }
 
@@ -3180,6 +3273,26 @@ final class AssertionFinder
                 // not a type name, like "1": get_debug_type() never returns it either
                 return [];
             }
+        }
+
+        if ($var_name === null) {
+            // the class get_debug_type() returns is the exact one, which a type check of a subclass doesn't tell
+            if ($assertion instanceof IsType
+                && !$assertion->type instanceof TNamedObject
+                && $source instanceof StatementsAnalyzer
+                && ($argument_type = $source->node_data->getType($argument))
+            ) {
+                self::processIrreconcilableTypeCheck(
+                    $argument_type,
+                    $assertion,
+                    $get_debug_type_expr,
+                    $source,
+                    $source->getCodebase(),
+                    $negated,
+                );
+            }
+
+            return [];
         }
 
         return [[$var_name => [[self::withPolarity($assertion, $negated)]]]];

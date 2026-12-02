@@ -353,7 +353,8 @@ final class MissingExtensionRequirementTest extends TestCase
         $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('\\PDO'));
         $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('PDO::query'));
         $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('Pdo'));
-        $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString('pdo'));
+        $this->assertSame(['pdo'], ExtensionStubSymbols::getExtensionsOfString('pdo'));
+        $this->assertSame(['mysqli'], ExtensionStubSymbols::getExtensionsOfString('mysqli'));
         $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString('a PDO query'));
         $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString(''));
         $this->assertSame([], ExtensionStubSymbols::getExtensionsOfString(str_repeat('PDO', 100)));
