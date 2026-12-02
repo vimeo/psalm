@@ -255,6 +255,17 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             }
         }
 
+        if ($node instanceof PhpParser\Node\Expr\Yield_ || $node instanceof PhpParser\Node\Expr\YieldFrom) {
+            // the next iteration finds objects in them that something else holds too
+            $yielded = $node instanceof PhpParser\Node\Expr\Yield_ ? [$node->key, $node->value] : [$node->expr];
+
+            foreach ($yielded as $yielded_expr) {
+                foreach ($yielded_expr !== null ? $this->getReadVarIds([$yielded_expr]) : [] as $var_id => $_) {
+                    $this->assignment_map[$var_id][$var_id] = true;
+                }
+            }
+        }
+
         if ($node instanceof PhpParser\Node\Expr\MethodCall) {
             $var_id = ExpressionIdentifier::getRootVarId($node->var, $this->this_class_name);
 
