@@ -30,10 +30,12 @@ final class TemplateTypeCollector extends TypeVisitor
     /**
      * @param bool $with_derived whether the templates of `key-of<T>`, `value-of<T>`, `properties-of<T>` and `T[K]`
      *     count too
+     * @param bool $with_bounds whether the templates in the bound (`as`) of a template count too
      * @psalm-mutation-free
      */
     public function __construct(
         private readonly bool $with_derived = false,
+        private readonly bool $with_bounds = true,
     ) {
     }
 
@@ -76,6 +78,10 @@ final class TemplateTypeCollector extends TypeVisitor
                 Type::getMixed(),
                 $type->defining_class,
             );
+        }
+
+        if (!$this->with_bounds && ($type instanceof TTemplateParam || $type instanceof TTemplateParamClass)) {
+            return self::DONT_TRAVERSE_CHILDREN;
         }
 
         return null;
