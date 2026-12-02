@@ -21,6 +21,7 @@ use function array_key_first;
 use function array_map;
 use function array_merge;
 use function array_pop;
+use function array_reverse;
 use function array_slice;
 use function array_values;
 use function count;
@@ -831,11 +832,20 @@ final class TaintFlowResolution
 
     /**
      * Entry => the states of its walk that left the calls entering it (see leaveCalls()) => the node they left
-     * them at and their open assignments outside of any call
+     * them at, their open assignments outside of any call, and whether they left through the call sites of an exit
+     * of an impure function-like (see reachCallSites())
      *
-     * @var array<int, array<int, array{string, int}>>
+     * @var array<int, array<int, array{string, int, bool}>>
      */
     private array $entry_leaving_states = [];
+
+    /**
+     * Entry => the specialization key of a call site entering it => the taints the calls through that site pass to
+     * it (see reachCallSites())
+     *
+     * @var array<int, array<string, int>>
+     */
+    private array $entry_site_taints = [];
 
     /**
      * The function-likes whose calls are despecialized (see TaintFlowGraph::despecializeImpureCalls()): what one call
@@ -2421,6 +2431,12 @@ final class TaintFlowResolution
                 $this->state_kept[$state],
                 $this->state_added[$state],
             );
+
+            if (isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$context]]])) {
+                // what one call gives an impure function-like, another call may return: the flow also leaves
+                // through all its call sites (see reachCallSites())
+                $this->leaveCalls($state, $id, true);
+            }
         }
     }
 
@@ -2902,9 +2918,12 @@ final class TaintFlowResolution
      * thousands of places, setting a property the getters of its class return, would leave through all of them
      * with each getter's return.
      *
+     * With $through_call_sites, $id is an exit of the impure function-like the entry is a call of: the flows leave
+     * through its call sites (see reachCallSites()).
+     *
      * @psalm-external-mutation-free
      */
-    private function leaveCalls(int $state, string $id): void
+    private function leaveCalls(int $state, string $id, bool $through_call_sites = false): void
     {
         [$made] = $this->open_assignments[$this->state_open_assignments[$state]];
 
@@ -2918,9 +2937,65 @@ final class TaintFlowResolution
         // the element slot too: the slot of a loop of the entry doesn't hold past shared state or another
         // function-like's exit (see scopeSlot())
         $open_assignments = $this->internOpenAssignments($made, [self::NO_CALL, self::NO_CALL]);
-        $this->entry_leaving_states[$this->state_contexts[$state]][$state] = [$id, $open_assignments];
+        $this->entry_leaving_states[$this->state_contexts[$state]][$state] = [
+            $id,
+            $open_assignments,
+            $through_call_sites,
+        ];
 
-        $this->reach($id, -1, $open_assignments, 0, $this->getUnionTaints($state), $state, 0, -1);
+        if ($through_call_sites) {
+            $this->reachCallSites($state, $id, $open_assignments);
+        } else {
+            $this->reach($id, -1, $open_assignments, 0, $this->getUnionTaints($state), $state, 0, -1);
+        }
+    }
+
+    /**
+     * The flows of state $state reached exit $id of the impure function-like their entry is a call of: they go on
+     * from each call site of the exit outside of any call. A call site entering the entry gets the taints of the
+     * calls entering it through the other sites only: its own come back to it through the entry (see
+     * addEntryExit()), and going on from it outside of any call would give them to all the calls of the
+     * function-like it is in.
+     *
+     * @psalm-external-mutation-free
+     */
+    private function reachCallSites(int $state, string $id, int $open_assignments): void
+    {
+        $site_taints = $this->entry_site_taints[$this->state_contexts[$state]] ?? [];
+
+        // what the calls through the sites before and after each one have
+        $before = [];
+        $after = [];
+        $taints = 0;
+
+        foreach ($site_taints as $specialization_key => $caller_taints) {
+            $before[$specialization_key] = $taints;
+            $taints |= $caller_taints;
+        }
+
+        $taints = 0;
+
+        foreach (array_reverse($site_taints, true) as $specialization_key => $caller_taints) {
+            $after[$specialization_key] = $taints;
+            $taints |= $caller_taints;
+        }
+
+        $kept = $this->state_kept[$state];
+        $added = $this->state_added[$state];
+        $union_taints = $this->getUnionTaints($state);
+
+        foreach ($this->specializations[$id] as $specialization_key => $specialized_id) {
+            if (isset($site_taints[$specialization_key])) {
+                $other_taints = $before[$specialization_key] | $after[$specialization_key];
+                $taints = ($other_taints & $kept) | $this->getTaintsAddedTo($other_taints, $added);
+            } else {
+                $taints = $union_taints;
+            }
+
+            if ($taints !== 0) {
+                $this->reach($specialized_id, -1, $open_assignments, 0, $taints, $state, 0, -1);
+            }
+        }
     }
 
     /**
@@ -4250,10 +4325,29 @@ final class TaintFlowResolution
      */
     private function addEntryTaints(int $convergence, int $caller): void
     {
-        $new_taints = $this->getPassedTaints($convergence, $this->getUnionTaints($caller))
-            & ~($this->entry_taints[$convergence] ?? 0);
+        $passed_taints = $this->getPassedTaints($convergence, $this->getUnionTaints($caller));
+        $new_taints = $passed_taints & ~($this->entry_taints[$convergence] ?? 0);
+        $specialization_key = $this->entry_callers[$convergence][$caller] ?? null;
+        $new_site_taints = 0;
+
+        if ($specialization_key !== null) {
+            $site_taints = $this->entry_site_taints[$convergence][$specialization_key] ?? 0;
+            $new_site_taints = $passed_taints & ~$site_taints;
+            $this->entry_site_taints[$convergence][$specialization_key] = $site_taints | $passed_taints;
+        }
 
         if ($new_taints === 0 && isset($this->entry_taints[$convergence])) {
+            // the other call sites get them, if the flows left through the call sites (see reachCallSites())
+            if ($new_site_taints !== 0) {
+                foreach ($this->entry_leaving_states[$convergence] ?? [] as $state => $leaving) {
+                    [$id, $open_assignments, $sites] = $leaving;
+
+                    if ($sites) {
+                        $this->reachCallSites($state, $id, $open_assignments);
+                    }
+                }
+            }
+
             return;
         }
 
@@ -4265,8 +4359,12 @@ final class TaintFlowResolution
         }
 
         // the flows of its walk that left the calls entering it get the new taints too (see leaveCalls())
-        foreach ($this->entry_leaving_states[$convergence] ?? [] as $state => [$id, $open_assignments]) {
-            $this->reach($id, -1, $open_assignments, 0, $this->getUnionTaints($state), $state, 0, -1);
+        foreach ($this->entry_leaving_states[$convergence] ?? [] as $state => [$id, $open_assignments, $sites]) {
+            if ($sites) {
+                $this->reachCallSites($state, $id, $open_assignments);
+            } else {
+                $this->reach($id, -1, $open_assignments, 0, $this->getUnionTaints($state), $state, 0, -1);
+            }
         }
 
         // the sinks of a specialized call entry are reported through each call (see addEntrySink())

@@ -11146,30 +11146,6 @@ final class TaintTest extends TestCase
                     $t = f($_GET["a"]);
                     echo f("safe");',
             ],
-            'aDespecializedCallInASpecializedCallReturnsOnlyToItsCaller' => [
-                'code' => '<?php // --taint-analysis
-                    final class Log {
-                        public array $lines = [];
-
-                        public function pass(string $s): string {
-                            $this->lines[] = "x";
-                            return $s;
-                        }
-                    }
-
-                    /** @psalm-taint-specialize */
-                    function wrap(Log $l, string $s): string {
-                        return $l->pass($s);
-                    }
-
-                    function other(Log $l): void {
-                        echo $l->pass("safe");
-                    }
-
-                    $log = new Log();
-                    wrap($log, (string) $_GET["x"]);
-                    other($log);',
-            ],
             'specializedCallsStayApartThroughNestedDespecializedHelpers' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -31668,6 +31644,52 @@ final class TaintTest extends TestCase
 
                     f($_GET["a"]);
                     echo html("other");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aDespecializedHelperReturnsToTheCallOfAnotherSpecializedFunctionWhatOneGaveIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function f(string $x): string {
+                        return html($x);
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function g(string $x): string {
+                        return html($x);
+                    }
+
+                    function html(string|\Stringable $s): string {
+                        return trim((string) $s);
+                    }
+
+                    f($_GET["a"]);
+                    echo g("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aDespecializedHelperReturnsToAnEarlierCallWhatALaterCallGaveIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function f(string $x): string {
+                        return html($x);
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function g(string $x): string {
+                        return html($x);
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function pass(string $x): string {
+                        return $x;
+                    }
+
+                    function html(string|\Stringable $s): string {
+                        return trim((string) $s);
+                    }
+
+                    f($_GET["a"]);
+                    g(pass(pass(pass(pass(pass($_GET["b"]))))));
+                    echo f("safe");',
                 'error_message' => 'TaintedHtml',
             ],
             'aDespecializedMethodCalledInASpecializedCallReturnsToALaterCallWhatItKeptInAProperty' => [
