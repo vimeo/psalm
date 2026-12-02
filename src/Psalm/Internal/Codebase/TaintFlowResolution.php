@@ -27,6 +27,7 @@ use function count;
 use function explode;
 use function implode;
 use function in_array;
+use function intdiv;
 use function is_array;
 use function ksort;
 use function max;
@@ -270,6 +271,9 @@ final class TaintFlowResolution
     private const NO_REACH = -1;
     private const FIRST_REACH = -2;
 
+    /** The ints of a later reach of a state (see $later_reaches) */
+    private const LATER_REACH_SIZE = 6;
+
     /** @var array<string, true> */
     private array $sink_reachable = [];
 
@@ -504,23 +508,13 @@ final class TaintFlowResolution
     private array $state_sequence = [];
 
     /**
-     * State => how the flows that gave it more taints reached it:
-     * list of [predecessor, caller link, path type, sequence number, kept taints added, added taints added]
+     * State => how the flows that gave it more taints reached it, LATER_REACH_SIZE ints each, in order: predecessor,
+     * caller link, path type, sequence number, kept taints added and added taints added (see getLaterReach()). As a
+     * list of arrays per state, they took a sixth of the memory of the resolution.
      *
-     * @var array<int, non-empty-list<array{int, int, int, int, int, int}>>
+     * @var array<int, non-empty-list<int>>
      */
     private array $later_reaches = [];
-
-    /**
-     * State => the kept and the added taints its later reaches gave it (see $later_reaches): the rest of its taints
-     * are those of its first reach
-     *
-     * @var array<int, int>
-     */
-    private array $state_later_kept = [];
-
-    /** @var array<int, int> */
-    private array $state_later_added = [];
 
     /**
      * The clock of the resolution: it ticks whenever a state is reached, and whenever an entry gets its first caller
@@ -2256,9 +2250,12 @@ final class TaintFlowResolution
 
         $this->state_kept[$state] |= $new_kept;
         $this->state_added[$state] |= $new_added;
-        $this->later_reaches[$state][] = [$predecessor, $link, $path_type, $this->sequence++, $new_kept, $new_added];
-        $this->state_later_kept[$state] = ($this->state_later_kept[$state] ?? 0) | $new_kept;
-        $this->state_later_added[$state] = ($this->state_later_added[$state] ?? 0) | $new_added;
+        $this->later_reaches[$state][] = $predecessor;
+        $this->later_reaches[$state][] = $link;
+        $this->later_reaches[$state][] = $path_type;
+        $this->later_reaches[$state][] = $this->sequence++;
+        $this->later_reaches[$state][] = $new_kept;
+        $this->later_reaches[$state][] = $new_added;
 
         if (!isset($this->queued[$state])) {
             $this->queue[] = $state;
@@ -3043,7 +3040,7 @@ final class TaintFlowResolution
         // A filter is one of each filter it is a filter of (see addEntry()): a call enters it through each of them.
         // What it gets only depends on its taints, and for a copy on the positions it was copied for: what the walks
         // of an entry reach later is applied to the calls entering it then.
-        $version = count($this->later_reaches[$caller] ?? []);
+        $version = $this->countLaterReaches($caller);
         $version_key = $caller;
 
         if ($as_copy) {
@@ -4541,10 +4538,10 @@ final class TaintFlowResolution
         int $calls,
         int $before,
     ): ?int {
-        $later_reaches = $this->later_reaches[$state] ?? null;
-        $last_sequence = $later_reaches === null
+        $later_reach_count = $this->countLaterReaches($state);
+        $last_sequence = $later_reach_count === 0
             ? $this->state_sequence[$state]
-            : $later_reaches[count($later_reaches) - 1][3];
+            : $this->getLaterReachSequence($state, $later_reach_count - 1);
 
         if (($before !== PHP_INT_MAX && $before <= $last_sequence) || $state >= 1 << 25 || $calls >= 1 << 31) {
             return null;
@@ -4629,9 +4626,7 @@ final class TaintFlowResolution
             return false;
         }
 
-        $later_reaches = $this->later_reaches[$state] ?? null;
-
-        return $later_reaches === null || $later_reaches[0][3] >= $before;
+        return !isset($this->later_reaches[$state]) || $this->getLaterReachSequence($state, 0) >= $before;
     }
 
     /**
@@ -4693,9 +4688,17 @@ final class TaintFlowResolution
             return 0;
         }
 
-        $added = $this->state_added[$state] & ~($this->state_later_added[$state] ?? 0);
+        $later_reach_count = $this->countLaterReaches($state);
 
-        foreach ($this->later_reaches[$state] ?? [] as [, , , $sequence, , $later_added]) {
+        if ($later_reach_count === 0) {
+            return $this->state_added[$state];
+        }
+
+        $added = $this->state_added[$state] & ~$this->getLaterTaints($state, self::TRACE_ADDED);
+
+        for ($index = 0; $index < $later_reach_count; ++$index) {
+            [, , , $sequence, , $later_added] = $this->getLaterReach($state, $index);
+
             if ($sequence >= $before) {
                 break;
             }
@@ -5052,7 +5055,7 @@ final class TaintFlowResolution
             ];
         }
 
-        [$predecessor, $link, $path_type, $sequence] = $this->later_reaches[$state][$reach];
+        [$predecessor, $link, $path_type, $sequence] = $this->getLaterReach($state, $reach);
 
         return [$predecessor, $link, $path_type, $sequence];
     }
@@ -5219,7 +5222,7 @@ final class TaintFlowResolution
 
         $sequence = $reach === self::FIRST_REACH
             ? $this->state_sequence[$state]
-            : $this->later_reaches[$state][$reach][3];
+            : $this->getLaterReachSequence($state, $reach);
 
         if ($sequence < $time) {
             return $reach;
@@ -5245,9 +5248,9 @@ final class TaintFlowResolution
 
         if ($which === self::TRACE_ANY
             || ($which === self::TRACE_KEPT
-                && ($this->state_kept[$state] & ~($this->state_later_kept[$state] ?? 0) & $taint) !== 0)
+                && ($this->state_kept[$state] & ~$this->getLaterTaints($state, self::TRACE_KEPT) & $taint) !== 0)
             || ($which === self::TRACE_ADDED
-                && ($this->state_added[$state] & ~($this->state_later_added[$state] ?? 0) & $taint) !== 0)
+                && ($this->state_added[$state] & ~$this->getLaterTaints($state, self::TRACE_ADDED) & $taint) !== 0)
         ) {
             return self::FIRST_REACH;
         }
@@ -5255,12 +5258,75 @@ final class TaintFlowResolution
         // each taint comes to a state once, as a kept or as an added one
         $offset = $which === self::TRACE_KEPT ? 4 : 5;
 
-        foreach ($this->later_reaches[$state] ?? [] as $index => $reach) {
+        $later_reach_count = $this->countLaterReaches($state);
+
+        for ($index = 0; $index < $later_reach_count; ++$index) {
+            $reach = $this->getLaterReach($state, $index);
+
             if (($reach[$offset] & $taint) !== 0) {
                 return $reach[3] < $before ? $index : self::NO_REACH;
             }
         }
 
         return self::NO_REACH;
+    }
+
+    /**
+     * How many times state $state got more taints (see $later_reaches)
+     *
+     * @psalm-mutation-free
+     */
+    private function countLaterReaches(int $state): int
+    {
+        return isset($this->later_reaches[$state])
+            ? intdiv(count($this->later_reaches[$state]), self::LATER_REACH_SIZE)
+            : 0;
+    }
+
+    /**
+     * The kept (TRACE_KEPT) or the added (TRACE_ADDED) taints the later reaches of state $state gave it
+     *
+     * @param self::TRACE_KEPT|self::TRACE_ADDED $which
+     * @psalm-mutation-free
+     */
+    private function getLaterTaints(int $state, int $which): int
+    {
+        $taints = 0;
+        $later_reaches = $this->later_reaches[$state] ?? [];
+        $count = count($later_reaches);
+
+        for ($i = $which === self::TRACE_KEPT ? 4 : 5; $i < $count; $i += self::LATER_REACH_SIZE) {
+            $taints |= $later_reaches[$i];
+        }
+
+        return $taints;
+    }
+
+    /**
+     * The later reach $index of state $state: predecessor, caller link, path type, sequence number, kept taints
+     * added and added taints added (see $later_reaches)
+     *
+     * @return list{int, int, int, int, int, int}
+     * @psalm-mutation-free
+     */
+    private function getLaterReach(int $state, int $index): array
+    {
+        $later_reaches = $this->later_reaches[$state];
+        $offset = $index * self::LATER_REACH_SIZE;
+
+        return [
+            $later_reaches[$offset],
+            $later_reaches[$offset + 1],
+            $later_reaches[$offset + 2],
+            $later_reaches[$offset + 3],
+            $later_reaches[$offset + 4],
+            $later_reaches[$offset + 5],
+        ];
+    }
+
+    /** @psalm-mutation-free */
+    private function getLaterReachSequence(int $state, int $index): int
+    {
+        return $this->later_reaches[$state][$index * self::LATER_REACH_SIZE + 3];
     }
 }
