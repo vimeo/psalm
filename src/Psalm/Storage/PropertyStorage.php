@@ -40,6 +40,11 @@ final class PropertyStorage implements HasAttributesInterface
      */
     public bool $is_final = false;
 
+    /**
+     * Whether the property is declared `abstract`
+     */
+    public bool $is_abstract = false;
+
     public ?CodeLocation $location = null;
 
     public ?CodeLocation $stmt_location = null;
