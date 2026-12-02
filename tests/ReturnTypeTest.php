@@ -3102,6 +3102,22 @@ final class ReturnTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'emptyArrayReturnedForAListShapeWithRequiredElements' => [
+                'code' => '<?php
+                    /** @return list{int, int} */
+                    function ret(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'emptyArrayPassedForAListShapeWithRequiredElements' => [
+                'code' => '<?php
+                    /** @param array{int, int} $x */
+                    function arg(array $x): void {}
+
+                    arg([]);',
+                'error_message' => 'InvalidArgument',
+            ],
             'returnTypeDocumentedByTheImplementationIsStillCheckedAgainstTheParent' => [
                 'code' => '<?php
                     final class Message {}
