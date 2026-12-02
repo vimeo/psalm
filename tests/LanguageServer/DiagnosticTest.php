@@ -563,12 +563,20 @@ final class DiagnosticTest extends AsyncTestCase
         string $disk,
         array $expected_issue_types,
     ): void {
-        $published = $this->publishedDiagnostics([
-            $this->didOpen('a.php', 1, $buffer),
-            $this->didOpen('b.php', 1, "\nclass B extends A { public function f(): void { \$this->m(); } }"),
-            $this->didClose('a.php'),
-            $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED),
-        ], 5, null, $times, issue_types: $issue_types, disk: ['a.php' => $disk]);
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $buffer),
+                $this->didOpen('b.php', 1, "\nclass B extends A { public function f(): void { \$this->m(); } }"),
+            ],
+            5,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => $disk],
+            // a file closed during its analysis gets no diagnostics
+            after_published: [$this->didClose('a.php'), $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED)],
+            published_before: 2,
+        );
 
         $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['a.php', null], ['b.php', null]], $published);
         $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
@@ -868,6 +876,7 @@ final class DiagnosticTest extends AsyncTestCase
      * 0.5 s longer for unexpected ones, and returns the file and version of each, in order.
      *
      * @param list<array<string, mixed>> $notifications the notifications and requests
+     * @param list<array<string, mixed>> $after_published sent when $published_before publications arrived
      * @param-out list<float> $times the hrtime() of each publication, in seconds
      * @param-out array<int, mixed> $responses the result of each request, by id
      * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
@@ -882,6 +891,8 @@ final class DiagnosticTest extends AsyncTestCase
         ?array &$responses = null,
         ?array &$issue_types = null,
         array $disk = [],
+        array $after_published = [],
+        int $published_before = 0,
     ): array {
         $times = [];
         $responses = [];
@@ -925,7 +936,17 @@ final class DiagnosticTest extends AsyncTestCase
         $all_published = new DeferredFuture;
         $write->on(
             'message',
-            static function (Message $message) use (&$published, &$times, &$responses, &$issue_types, $expected, $all_published): void {
+            static function (Message $message) use (
+                &$published,
+                &$times,
+                &$responses,
+                &$issue_types,
+                $expected,
+                $all_published,
+                $read,
+                $after_published,
+                $published_before,
+            ): void {
                 if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
                     /** @psalm-suppress MixedAssignment */
                     $responses[$message->body->id] = $message->body->result;
@@ -944,6 +965,11 @@ final class DiagnosticTest extends AsyncTestCase
                     $params->diagnostics ?? [],
                 );
                 $times[] = (float) hrtime(true) / 1e9;
+                if (count($published) === $published_before) {
+                    foreach ($after_published as $notification) {
+                        $read->write(new Message(MessageBody::parseArray($notification)));
+                    }
+                }
                 if (count($published) === $expected && !$all_published->isComplete()) {
                     $all_published->complete(null);
                 }
