@@ -204,7 +204,7 @@ final class DecodingCalls
             return self::getReplacementPathType($types['search'] ?? null, $types['replace'] ?? null);
         }
 
-        if (isset($types['pattern'])) {
+        if (isset(self::PARAMS[$function_id]) && isset($types['pattern'])) {
             return self::getReplacementPathType($types['pattern'], $types['replacement'] ?? null, true);
         }
 
