@@ -4399,6 +4399,46 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $p = ArrayAccess<string, string> */;
                     }',
             ],
+            'writeToAnOffsetOfATemplateBoundedByAnArrayAccessOrAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int}
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+            ],
+            'appendToATemplateBoundedByAnArrayAccessOrAList' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|list<int>
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p[] = 3;
+                    }',
+            ],
+            'writeToANestedOffsetOfATemplateBoundedByAnArrayAccessOrAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, array<string, int>>|array{a?: array<string, int>}
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"]["b"] = 1;
+                    }',
+            ],
+            'writeToAnOffsetOfATemplateBoundedByAnArrayOrNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>|null
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+            ],
         ];
     }
 
@@ -5381,6 +5421,50 @@ final class ArrayAssignmentTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'writeToAnOffsetOfATemplateBoundedByAnArrayOrAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>|int
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Cannot access array value on non-array variable \$p['a'] of type int",
+            ],
+            'writeToAnOffsetOfATemplateBoundedByAnIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<string, int>
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Cannot access array value on non-array variable \$p['a'] of type Traversable",
+            ],
+            'writeOfAWrongValueToATemplateBoundedByAnArrayAccessOrAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int}
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = "s";
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . "somefile.php:7:35 - Argument 2 of ArrayAccess::offsetSet expects int, but 's' provided",
+            ],
+            'writeToAnOffsetOfATemplateBoundedByMixedOrNothing' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+                'error_message' => 'MixedArrayAssignment',
             ],
         ];
     }
