@@ -214,10 +214,11 @@ final class PartialParserVisitor extends PhpParser\NodeVisitorAbstract
                             );
 
                             if ($hacky_class_fix !== $fake_class) {
-                                $replacement_stmts = $this->parser->parse(
+                                $replacement_stmts = BracketRepairer::parse(
+                                    $this->parser,
                                     $hacky_class_fix,
                                     $error_handler,
-                                ) ?: [];
+                                );
                             }
 
                             if (!$replacement_stmts
