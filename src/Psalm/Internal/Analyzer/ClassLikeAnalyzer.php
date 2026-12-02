@@ -24,6 +24,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\InvalidClass;
@@ -276,6 +277,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $trait_file_analyzer,
                 $fq_trait_name,
                 $trait_aliases,
+                $this->parent_fq_class_name,
             );
 
             foreach ($trait_node->stmts as $trait_stmt) {
@@ -367,6 +369,23 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
+     * to be false (`if (interface_exists(...))` for a missing interface) and takes the class from another one, e.g.
+     * in the `else`.
+     */
+    public static function isStorageDeclaration(
+        ClassLikeStorage $storage,
+        PhpParser\Node\Stmt\ClassLike $stmt,
+        string $file_path,
+    ): bool {
+        $stmt_location = $storage->stmt_location;
+
+        return $stmt_location === null
+            || ($stmt_location->file_path === $file_path
+                && $stmt_location->raw_file_start === (int) $stmt->getAttribute('startFilePos'));
     }
 
     /**
@@ -682,7 +701,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         }
 
         return Type::getFQCLNFromString(
-            $class_name->toString(),
+            $class_name->toCodeString(),
             $aliases,
         );
     }
@@ -1150,7 +1169,22 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     if (isset($parent_storage->template_covariants[$i])) {
                         $parent_variance = $parent_storage->getTemplateVariance($i);
 
-                        foreach ($extended_type->getAtomicTypes() as $t) {
+                        // an invariant param is invariant at any depth of its type: `list<T>` too, but not in the
+                        // bound of a template, which an argument for that template doesn't change
+                        if ($parent_variance === TemplateVariance::Invariant) {
+                            $template_collector = new TemplateTypeCollector(with_bounds: false);
+                            $template_collector->traverseArray($extended_type->getAtomicTypes());
+                            $extended_templates = [];
+
+                            foreach ($template_collector->getTemplateTypes() as $template) {
+                                $extended_templates[$template->param_name . ':' . $template->defining_class]
+                                    = $template;
+                            }
+                        } else {
+                            $extended_templates = $extended_type->getAtomicTypes();
+                        }
+
+                        foreach ($extended_templates as $t) {
                             if (!$t instanceof TTemplateParam
                                 || $storage->template_types === null
                                 || ($local_offset

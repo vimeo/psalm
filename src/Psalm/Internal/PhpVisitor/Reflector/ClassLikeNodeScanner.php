@@ -43,6 +43,7 @@ use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\ConstantDeclarationInTrait;
 use Psalm\Issue\DuplicateClass;
@@ -561,7 +562,20 @@ final class ClassLikeNodeScanner
                 foreach ($docblock_info->templates as $i => $template_map) {
                     $template_name = $template_map[0];
 
+                    $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
+
+                    if ($template_map[3] === TemplateVariance::Contravariant) {
+                        $storage->template_contravariants[$i] = true;
+                    }
+
                     if ($template_map[1] !== null && $template_map[2] !== null) {
+                        // an invalid bound is reported, and the template stays declared with its default bound
+                        $storage->template_types[$template_name] = [
+                            $fq_classlike_name => in_array($template_name, $purity_templates, true)
+                                ? Type::parseString('impure')
+                                : Type::getMixed(),
+                        ];
+
                         if (trim($template_map[2])) {
                             $type_string = $template_map[2];
                             try {
@@ -595,6 +609,8 @@ final class ClassLikeNodeScanner
                                 continue;
                             }
 
+                            $template_type = FromDocblockSetter::markResources($template_type);
+
                             $other_templates = array_map(
                                 preg_quote(...),
                                 array_diff(array_column($docblock_info->templates, 0), [$template_name]),
@@ -626,12 +642,6 @@ final class ClassLikeNodeScanner
                     } else {
                         $storage->template_types[$template_name][$fq_classlike_name] = Type::getMixed();
                     }
-
-                    $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
-
-                    if ($template_map[3] === TemplateVariance::Contravariant) {
-                        $storage->template_contravariants[$i] = true;
-                    }
                 }
 
                 // a bound read another template before that template's own bound was final
@@ -656,6 +666,8 @@ final class ClassLikeNodeScanner
                         } catch (TypeParseTreeException) {
                             continue;
                         }
+
+                        $bound = FromDocblockSetter::markResources($bound);
 
                         if ($bound->getId() !== $storage->template_types[$template_name][$fq_classlike_name]->getId()) {
                             $storage->template_types[$template_name] = [$fq_classlike_name => $bound];
@@ -837,7 +849,9 @@ final class ClassLikeNodeScanner
             if ($docblock_info->extension_requirement !== null) {
                 try {
                     $requirement_type = $this->parseRequirement($docblock_info->extension_requirement);
-                    $requirement_atomic = $requirement_type->isSingle() ? $requirement_type->getSingleAtomic() : null;
+                    $requirement_atomic = $requirement_type->isSingleAtomic()
+                        ? $requirement_type->getSingleAtomic()
+                        : null;
 
                     $storage->extension_requirement = $this->getRequirementName($docblock_info->extension_requirement);
                     $storage->extension_requirement_type = $requirement_atomic instanceof TGenericObject
@@ -855,7 +869,9 @@ final class ClassLikeNodeScanner
                 try {
                     $requirement_name = $this->getRequirementName($implementation_requirement);
                     $requirement_type = $this->parseRequirement($implementation_requirement);
-                    $requirement_atomic = $requirement_type->isSingle() ? $requirement_type->getSingleAtomic() : null;
+                    $requirement_atomic = $requirement_type->isSingleAtomic()
+                        ? $requirement_type->getSingleAtomic()
+                        : null;
 
                     $storage->implementation_requirements[] = $requirement_name;
 
@@ -926,10 +942,12 @@ final class ClassLikeNodeScanner
 
                         if ($property['tag'] !== 'property-read' && $property['tag'] !== 'psalm-property-read') {
                             $storage->pseudo_property_set_types[$property['name']] = $pseudo_property_type;
+                            $storage->declared_pseudo_property_set_names[$property['name']] = true;
                         }
 
                         if ($property['tag'] !== 'property-write' && $property['tag'] !== 'psalm-property-write') {
                             $storage->pseudo_property_get_types[$property['name']] = $pseudo_property_type;
+                            $storage->declared_pseudo_property_get_names[$property['name']] = true;
                         }
                     } catch (TypeParseTreeException $e) {
                         $storage->docblock_issues[] = new InvalidDocblock(
@@ -1067,7 +1085,7 @@ final class ClassLikeNodeScanner
                     $storage->template_types ?: [],
                 );
 
-                if ($mixin_type->isSingle()) {
+                if ($mixin_type->isSingleAtomic()) {
                     $mixin_type = $mixin_type->getSingleAtomic();
 
                     if ($mixin_type instanceof TNamedObject) {
@@ -1544,7 +1562,7 @@ final class ClassLikeNodeScanner
         }
 
         // a union is still read member by member, so the parents it names don't also miss their arguments
-        if (!$union_type->isSingle()) {
+        if (!$union_type->isSingleAtomic()) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 $tag . ' cannot be a union type',
                 new CodeLocation($this->file_scanner, $node, null, true),
@@ -1803,7 +1821,7 @@ final class ClassLikeNodeScanner
             if ($inferred_type
                 && !(
                     $const->value instanceof Concat
-                    && $inferred_type->isSingle()
+                    && $inferred_type->isSingleAtomic()
                     && $inferred_type->getSingleAtomic()::class === TString::class
                 )
             ) {
@@ -1860,10 +1878,12 @@ final class ClassLikeNodeScanner
                 ),
             );
 
+            // a docblock type is declared too: an override is checked against it
             if ($this->codebase->analysis_php_version_id >= 8_03_00
                 && !$storage->final
                 && !$stmt->isFinal()
                 && $stmt->type === null
+                && !($var_comment && $var_comment->type !== null)
             ) {
                 $missing_type_issue = new MissingClassConstType(
                     sprintf(
@@ -2165,6 +2185,7 @@ final class ClassLikeNodeScanner
                 $property_storage->internal = [NamespaceAnalyzer::getNameSpaceRoot($fq_classlike_name)];
             }
             $property_storage->native_readonly = $storage->readonly || $stmt->isReadonly();
+            $property_storage->is_abstract = $stmt->isAbstract();
             $property_storage->readonly = $property_storage->native_readonly
                 || ($var_comment && $var_comment->readonly);
             $property_storage->readonly_default = $property_storage->native_readonly
@@ -2897,7 +2918,7 @@ final class ClassLikeNodeScanner
     {
         $type = $this->parseRequirement($docblock_type);
 
-        $atomic_type = $type->isSingle() ? $type->getSingleAtomic() : null;
+        $atomic_type = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
 
         return $atomic_type instanceof TNamedObject ? $atomic_type->value : (string) $type;
     }

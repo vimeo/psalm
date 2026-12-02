@@ -14,6 +14,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
+use function hrtime;
 use function implode;
 use function range;
 use function sort;
@@ -243,6 +244,32 @@ final class BinaryOperationTest extends TestCase
 
         $this->expectException(CodeException::class);
         $this->expectExceptionMessage('RedundantIdentityWithTrue');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testComparisonWithABoolConstantIsNoRedundantIdentityWithTrue(): void
+    {
+        $config = Config::getInstance();
+        $config->allow_bool_to_literal_bool_comparison = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                const YES = true;
+                const NO = false;
+
+                final class Flags {
+                    public const ON = true;
+                }
+
+                function f(bool $b, int $i): void {
+                    if ($b === YES) {}
+                    if ($b !== NO) {}
+                    if (Flags::ON === $b) {}
+                    if (($i > 0) === YES) {}
+                }',
+        );
 
         $this->analyzeFile('somefile.php', new Context());
     }
@@ -727,6 +754,28 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testArithmeticOnLargeUnionsOfLiteralsCombinesTheResultsOnce(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', range(0, 249)) . ' */
+                $a = $GLOBALS["a"];
+
+                $sum = $a + $a;',
+        );
+
+        $context = new Context();
+
+        $start = hrtime(true);
+        $this->analyzeFile('somefile.php', $context);
+        $nanoseconds = hrtime(true) - $start;
+
+        $this->assertSame(implode('|', range(0, 498)), $context->vars_in_scope['$sum']->getId());
+        // combining each of the 62 500 results into the hundreds of results before it takes tens of seconds
+        $this->assertLessThan(5_000_000_000, $nanoseconds);
+    }
+
     /**
      * @param list<int> $suffixes
      * @psalm-pure
@@ -746,6 +795,88 @@ final class BinaryOperationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arithmeticOnUnionsOfLiteralsKeepsEachResult' => [
+                'code' => '<?php
+                    /** @var 1|3 */
+                    $a = $GLOBALS["a"];
+                    /** @var 2|4 */
+                    $b = $GLOBALS["b"];
+                    /** @var 0|-2|5 */
+                    $c = $GLOBALS["c"];
+
+                    $minus = $a - $b;
+                    $times = $c * $a;
+                    $divided = $a / $c;
+                    $modulo = $a % $c;
+                    $shifted = $a << $c;',
+                'assertions' => [
+                    '$minus===' => '-3|-1|1',
+                    '$times===' => '-6|-2|0|5|15',
+                    '$divided===' => 'float(-0.5)|float(-1.5)|float(0.2)|float(0.6)',
+                    '$modulo===' => '1|3',
+                    '$shifted===' => '1|3|32|96',
+                ],
+            ],
+            'arithmeticOnUnionsOfLiteralsAndOfOtherTypes' => [
+                'code' => '<?php
+                    /** @var 1|3 */
+                    $a = $GLOBALS["a"];
+                    /** @var 2|4 */
+                    $b = $GLOBALS["b"];
+                    /** @var 1|9223372036854775807 */
+                    $max = $GLOBALS["max"];
+                    /** @var int */
+                    $i = $GLOBALS["i"];
+
+                    $plusRange = $a + ($i > 0 ? $i : 7);
+                    $minusRange = $a - ($i > 0 ? $b : $i);
+                    $overflow = $max + $a;',
+                'assertions' => [
+                    '$plusRange===' => 'int<2, max>',
+                    '$minusRange===' => 'int<-3, max>',
+                    '$overflow===' => '2|4|float(9.223372036854776E+18)',
+                ],
+            ],
+            'arithmeticOnUnionsOfLiteralsWithMoreResultsThanTheLiteralLimit' => [
+                'code' => '<?php
+                    /** @var ' . implode('|', range(0, 29)) . ' */
+                    $a = $GLOBALS["a"];
+                    /** @var ' . implode('|', range(0, 29 * 30, 30)) . ' */
+                    $b = $GLOBALS["b"];
+
+                    $nonNegative = $a + $b;
+                    $withNegatives = $a - $b;',
+                'assertions' => [
+                    '$nonNegative===' => 'int<0, max>',
+                    '$withNegatives===' => 'literal-int',
+                ],
+            ],
+            'arithmeticOnUnionsOfLiteralsWidensByTheFirstResultsPastTheLiteralLimit' => [
+                'code' => '<?php
+                    /** @var ' . implode('|', [...range(1000, 1028), -5000]) . ' */
+                    $a = $GLOBALS["a"];
+                    /** @var ' . implode('|', range(0, 870, 30)) . ' */
+                    $b = $GLOBALS["b"];
+
+                    $difference = $a - $b;',
+                'assertions' => [
+                    '$difference===' => 'int<-5870, max>',
+                ],
+            ],
+            'concatOfAMixedAndAUnionOfStringLiterals' => [
+                'code' => '<?php
+                    /** @var mixed */
+                    $u = json_decode("1");
+
+                    $a = $u . (rand(0, 1) ? "a" : "b");
+                    $b = $u . (rand(0, 1) ? "a" : "");
+                ',
+                'assertions' => [
+                    '$a===' => 'non-falsy-string',
+                    '$b===' => 'string',
+                ],
+                'ignored_issues' => ['MixedOperand'],
+            ],
             'secondArrayUnionKeepsTheRestOfTheArrayForTheOtherKey' => [
                 'code' => '<?php
                     /** @var array<string, int> $arr */
@@ -2381,6 +2512,20 @@ final class BinaryOperationTest extends TestCase
                     '$a' => 'float',
                 ],
             ],
+            'chainedOperationKeepsPossibleFloatOverflow' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPos(): int { return 1; }
+
+                    function chained(): int {
+                        $s = getPos() + getPos();
+                        $t = $s - 1;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+            ],
             'IntOverflowSub' => [
                 'code' => '<?php
                     $a = (1 << 63) - (1 << 20);',
@@ -3312,6 +3457,37 @@ final class BinaryOperationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'moduloOfAPossibleOverflowIsAnInt' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPos(): int { return 1; }
+
+                    function f(): int {
+                        $s = getPos() + getPos();
+                        return (int) ($s % 10);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'bitwiseAndOfAPossibleOverflowIsAnInt' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPos(): int { return 1; }
+
+                    function f(): int {
+                        $s = getPos() + getPos();
+                        return (int) ($s & 0xff);
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
+            'chainedOperationWithoutOverflowIsAnInt' => [
+                'code' => '<?php
+                    /** @param int<1, 10> $p */
+                    function f(int $p): int {
+                        $t = $p - 1;
+                        return (int) $t;
+                    }',
+                'error_message' => 'RedundantCast',
+            ],
             'possiblyNullOperandShowsTheRefinedType' => [
                 'code' => '<?php
                     /** @param non-empty-string|null $p */

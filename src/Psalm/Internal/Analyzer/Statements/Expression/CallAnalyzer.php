@@ -18,10 +18,12 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -47,7 +49,9 @@ use Psalm\Issue\WrongCaseFunction;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
 use Psalm\StatementsSource;
 use Psalm\Storage\Assertion\Falsy;
@@ -65,10 +69,19 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\Scalar;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -103,6 +116,9 @@ use function substr;
  */
 abstract class CallAnalyzer
 {
+    /** Set on the instance call a static call is analysed as, to the static call */
+    public const FORWARDED_STATIC_CALL_ATTRIBUTE = 'psalmForwardedStaticCall';
+
     public static function collectSpecialInformation(
         FunctionLikeAnalyzer $source,
         string $method_name,
@@ -380,7 +396,12 @@ abstract class CallAnalyzer
                 $declaring_class_storage = $class_storage;
             }
 
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+            // the copy of a trait method that takes parameter types in the class (see MethodSignatureInheritor)
+            $method_storage = $codebase->methods->getTraitMethodInClass($method_id)
+                ?? $codebase->methods->getStorage($declaring_method_id);
+
+            $template_result->self_class = ($class_storage->appearing_method_ids[$method_name]
+                ?? $declaring_method_id)->fq_class_name;
 
             // the class using a trait holds the docblock its method inherits
             $documenting_class_storage = $declaring_class_storage->is_trait ? $class_storage : $declaring_class_storage;
@@ -393,48 +414,15 @@ abstract class CallAnalyzer
 
                 $documenting_method_storage = $codebase->methods->getStorage($documenting_method_id);
 
+                // the inherited parameter types refer to the templates of the documenting method, bound by the call
+                // (by the arguments and by the defaults of the params not passed); the method keeps its own storage
+                // otherwise (its taint sinks, named arguments)
                 if ($documenting_method_storage->template_types) {
-                    $method_storage = $documenting_method_storage;
-
-                    // the inherited parameter types refer to the templates of the documenting method, bound by the call
                     $template_result->template_types += $documenting_method_storage->template_types;
-                }
-            }
 
-            // the parameter types an override inherits from the methods it overrides refer to their templates
-            if ($declaring_class_storage->user_defined) {
-                $inherited_template_types = [];
-
-                foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
-                    $overridden_method_storage = $codebase->methods->hasStorage($overridden_method_id)
-                        ? $codebase->methods->getStorage($overridden_method_id)
-                        : null;
-
-                    if ($overridden_method_storage === null || !$overridden_method_storage->has_docblock_param_types) {
-                        continue;
-                    }
-
-                    foreach ($method_storage->params as $i => $param) {
-                        if (!$param->has_docblock_type
-                            && ($overridden_method_storage->params[$i]->has_docblock_type ?? false)
-                        ) {
-                            foreach ($overridden_method_storage->template_types ?? [] as $name => $by_class) {
-                                $inherited_template_types[$name] = ($inherited_template_types[$name] ?? []) + $by_class;
-                            }
-
-                            break;
-                        }
-                    }
-                }
-
-                if ($inherited_template_types !== []) {
-                    // the templates of the called method stay bound too
-                    foreach ([$method_storage->template_types ?? [], $inherited_template_types] as $template_types) {
-                        foreach ($template_types as $name => $by_class) {
-                            $template_result->template_types[$name] = ($template_result->template_types[$name] ?? [])
-                                + $by_class;
-                        }
-                    }
+                    $method_storage = clone $method_storage;
+                    $method_storage->template_types = $documenting_method_storage->template_types;
+                    $method_storage->template_defaults = $documenting_method_storage->template_defaults;
                 }
             }
 
@@ -1381,8 +1369,11 @@ abstract class CallAnalyzer
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
         if ($appearing_method_id !== null && $declaring_method_id !== null) {
+            /** @var PhpParser\Node\Expr\StaticCall|null $written_stmt set by AtomicStaticCallAnalyzer */
+            $written_stmt = $stmt->getAttribute(self::FORWARDED_STATIC_CALL_ATTRIBUTE);
+
             $event = new AfterMethodCallAnalysisEvent(
-                $stmt,
+                $written_stmt ?? $stmt,
                 (string) $method_id,
                 (string) $appearing_method_id,
                 (string) $declaring_method_id,
@@ -1444,30 +1435,51 @@ abstract class CallAnalyzer
         $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
 
         if ($assertions) {
-            self::applyAssertionsToContext(
+            $var_assertions = self::resolveStaticPropertyAssertionClasses(
+                self::getAssertionsOnArgs(
+                    $assertions,
+                    $method_storage,
+                    $args,
+                    $statements_analyzer->node_data,
+                    $context->strict_types,
+                ),
+                $codebase,
+                $context,
+                $trait_self_class,
+                $static_class,
+                $fq_class_name,
+            );
+
+            $apply_assertions = static function (Context $context) use (
                 $stmt_name,
                 $context_this_var_id,
-                self::resolveStaticPropertyAssertionClasses(
-                    self::getAssertionsOnArgs(
-                        $assertions,
-                        $method_storage,
-                        $args,
-                        $statements_analyzer->node_data,
-                        $context->strict_types,
-                    ),
-                    $codebase,
-                    $context,
-                    $trait_self_class,
-                    $static_class,
-                    $fq_class_name,
-                ),
+                $var_assertions,
                 $args,
                 $template_result,
-                $context,
                 $statements_analyzer,
                 $context_static_type,
                 $trait_self_class,
-            );
+            ): void {
+                self::applyAssertionsToContext(
+                    $stmt_name,
+                    $context_this_var_id,
+                    $var_assertions,
+                    $args,
+                    $template_result,
+                    $context,
+                    $statements_analyzer,
+                    $context_static_type,
+                    $trait_self_class,
+                );
+            };
+
+            $union_receiver_assertions = UnionReceiverAssertions::forCall($stmt, $context);
+
+            if ($union_receiver_assertions !== null) {
+                $union_receiver_assertions->apply($context, $apply_assertions);
+            } else {
+                $apply_assertions($context);
+            }
         }
 
         self::setConditionalAssertions(
@@ -2112,5 +2124,110 @@ abstract class CallAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The methods a call names with an expression (`$object->$name()`, `A::$name()`) whose value is one of known
+     * strings, as the names a call of each of them would have; null when the name isn't such an expression.
+     *
+     * @return non-empty-list<Identifier>|null
+     */
+    public static function getLiteralMethodNames(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+    ): ?array {
+        if (!$stmt->name instanceof PhpParser\Node\Expr) {
+            return null;
+        }
+
+        $name_type = $statements_analyzer->node_data->getType($stmt->name);
+
+        if (!$name_type) {
+            return null;
+        }
+
+        $names = [];
+
+        foreach ($name_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralString) {
+                return null;
+            }
+
+            $names[] = new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
+        }
+
+        return $names;
+    }
+
+    /**
+     * The value naming the method of a call (`$object->$name()`, `A::$name()`) chooses the code it runs, like the name
+     * of `$name()` or the method of `[$object, $name]()`.
+     */
+    public static function addMethodNameSink(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        PhpParser\Node\Expr $name,
+        Context $context,
+    ): void {
+        $taint_flow_graph = $statements_analyzer->taint_flow_graph;
+        $name_type = $statements_analyzer->node_data->getType($name);
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!$taint_flow_graph
+            || $name_type === null
+            || $name_type->parent_nodes === []
+            || !self::canBeMethodName($name_type)
+            || $codebase->config->suppressesIssueType($statements_analyzer->getSuppressedIssues(), 'TaintedInput')
+        ) {
+            return;
+        }
+
+        $sink = DataFlowNode::getForCallableArg(
+            'dynamic-method-call',
+            'variable-method-call',
+            0,
+            new CodeLocation($statements_analyzer->getSource(), $name),
+            TaintKind::INPUT_CALLABLE,
+        );
+
+        $taint_flow_graph->addSink($sink);
+
+        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+
+        $taints = $added_taints & ~$removed_taints;
+        if ($taints !== 0) {
+            $taint_flow_graph->addSource($sink->setTaints($taints));
+        }
+
+        foreach ($name_type->parent_nodes as $parent_node) {
+            $taint_flow_graph->addPath($parent_node, $sink, 'call', $added_taints, $removed_taints);
+        }
+    }
+
+    /**
+     * PHP throws before the call for a method name that is not a string, objects with `__toString()` included.
+     *
+     * @psalm-pure
+     */
+    private static function canBeMethodName(Union $name_type): bool
+    {
+        foreach ($name_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TArray
+                && !$atomic instanceof TKeyedArray
+                && !$atomic instanceof TNamedObject
+                && !$atomic instanceof TObject
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TBool
+                && !$atomic instanceof TInt
+                && !$atomic instanceof TFloat
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

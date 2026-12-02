@@ -41,6 +41,7 @@ final class DoAnalyzer
         PhpParser\Node\Stmt\Do_ $stmt,
         Context $context,
     ): ?bool {
+        $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
         $do_context = clone $context;
         $do_context->break_types[] = 'loop';
         $do_context->inside_loop = true;
@@ -224,6 +225,14 @@ final class DoAnalyzer
             ...$do_context->vars_possibly_in_scope,
         ];
 
+        LoopAnalyzer::addVarsPossiblyDefinedInLoop(
+            $context,
+            $inner_loop_context,
+            $loop_scope,
+            $vars_possibly_in_scope_before_loop,
+            $is_only_left_by_break,
+        );
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($inner_loop_context);
         }
@@ -280,6 +289,8 @@ final class DoAnalyzer
         IssueBuffer::startRecording();
 
         $statements_analyzer->analyze($stmt->stmts, $do_context);
+        // the conditions and the next pass don't run right after what the body assigned
+        $loop_scope->pass_assigned_types = [];
 
         $issues = IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();

@@ -48,10 +48,19 @@ final class TemplateResult
     public ?Union $conditional_return_context = null;
 
     /**
-     * The bindings are the type arguments of the receiver of a call, which replace the templates of the declared
-     * parameter types, even in code of the receiver's class. The argument types stay rigid.
+     * The bindings are in the caller's terms (the type arguments of the receiver of a call, or bounds inferred from
+     * the arguments): they replace the templates of the declared parameter types, even in code of the receiver's
+     * class, and their own templates are not replaced again. The argument types stay rigid.
      */
     public bool $of_receiver = false;
+
+    /**
+     * The templates whose `as` type in $template_types has the receiver's bindings already: the class templates it
+     * names are the caller's
+     *
+     * @var array<string, array<string, true>>
+     */
+    public array $receiver_bound_template_types = [];
 
     /**
      * The class a `new` expression constructs: its templates stand for the new object's type arguments, even in
@@ -96,6 +105,12 @@ final class TemplateResult
     public string|TNamedObject|null $static_class_type = null;
 
     public bool $static_class_is_final = false;
+
+    /**
+     * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
+     * bounds, which is not the class of the caller
+     */
+    public ?string $self_class = null;
 
     /**
      * @param array<string, array<string, Union>> $template_types
@@ -247,6 +262,7 @@ final class TemplateResult
 
         $instance->static_class_type = $result->static_class_type;
         $instance->static_class_is_final = $result->static_class_is_final;
+        $instance->self_class = $result->self_class;
 
         return $instance;
     }

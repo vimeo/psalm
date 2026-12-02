@@ -11,12 +11,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_filter;
+use function array_map;
 use function sort;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 use const PHP_VERSION_ID;
@@ -25,6 +29,62 @@ final class PropertyTypeTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testUndefinedStaticPropertyIsReportedOncePerWrite(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public static int $real = 0;
+                }
+
+                /** @param class-string<K> $class */
+                function f(K $object, string $class): void {
+                    K::$nope = 1;
+                    $object::$nope = 1;
+                    $class::$nope = 1;
+                    K::$other ??= 1;
+                    [K::$list] = [1];
+                    K::$real = 2;
+
+                    for ($i = 0; $i < 3; $i++) {
+                        K::$concatenated .= "a";
+                        K::$incremented++;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => str_starts_with($issue->type, 'UndefinedProperty'),
+            ),
+        );
+        sort($issues);
+
+        self::assertSame(
+            [
+                'UndefinedPropertyAssignment:10',
+                'UndefinedPropertyAssignment:11',
+                'UndefinedPropertyAssignment:12',
+                'UndefinedPropertyAssignment:16',
+                'UndefinedPropertyAssignment:17',
+                'UndefinedPropertyAssignment:8',
+                'UndefinedPropertyAssignment:9',
+                'UndefinedPropertyFetch:16',
+                'UndefinedPropertyFetch:17',
+            ],
+            $issues,
+        );
+    }
 
     public function testForgetPropertyAssignments(): void
     {
@@ -1201,6 +1261,181 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public bool $y = false;
+                    }
+
+                    final class B {
+                        public int $x = 1;
+                        public float $y = 1.2;
+                    }
+
+                    final class C {
+                        public string $x = "";
+                        private int $z = 0;
+
+                        /** @param "x"|"z" $p */
+                        public function own(string $p): int|string {
+                            return $this->{$p};
+                        }
+                    }
+
+                    /** @param "x"|"y" $p */
+                    function get(A|B $o, string $p): bool|float|string|int {
+                        return $o->{$p};
+                    }
+
+                    $p = rand(0, 1) ? "x" : "y";
+                    $value = (new A())->{$p};',
+                'assertions' => [
+                    '$value===' => 'bool|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfAPropertyNamedByOneOfSeveralLiterals' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                    }
+
+                    /** @param "x"|"w" $p */
+                    function coalesce(A $o, string $p): string {
+                        return $o->{$p} ?? "d";
+                    }',
+            ],
+            'issetGuardsThePropertyNamedByOneOfSeveralLiterals' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"w" $p */
+                    function guarded(A $o, string $p): void {
+                        if (isset($o->{$p})) {
+                            takesString($o->{$p});
+                        }
+                    }',
+            ],
+            'notNullNarrowsThePropertyNamedByOneOfSeveralLiterals' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"n" $p */
+                    function narrowed(A $o, string $p): void {
+                        if ($o->{$p} !== null) {
+                            takesString($o->{$p});
+                        }
+                    }
+
+                    /** @param "x"|"n" $p */
+                    function returned(A $o, string $p): string {
+                        if ($o->{$p} === null) {
+                            return "";
+                        }
+
+                        return $o->{$p};
+                    }
+
+                    /** @param "x"|"n" $p */
+                    function otherObjectWritten(A $o, A $o2, string $p): void {
+                        if ($o->{$p} !== null) {
+                            $o2->n = null;
+                            takesString($o->{$p});
+                        }
+                    }',
+            ],
+            'issetGuardsAMagicPropertyNamedByOneOfSeveralLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string|null $primary
+                     * @property-read string|null $unique
+                     */
+                    final class Fluent {
+                        public function __get(string $k): mixed {
+                            return null;
+                        }
+
+                        public function __isset(string $k): bool {
+                            return false;
+                        }
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "primary"|"unique" $index */
+                    function f(Fluent $column, string $index): void {
+                        if (isset($column->{$index})) {
+                            takesString($column->{$index});
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'constructorWritingAPropertyNamedByAForeachKeyKeepsTheParentsInitialisations' => [
+                'code' => '<?php
+                    class Base {
+                        protected string $pluginId;
+                        public function __construct(string $id) { $this->pluginId = $id; }
+                    }
+
+                    final class Source extends Base {
+                        private bool $cacheCounts = false;
+                        private bool $skipCount = false;
+
+                        public function __construct(string $id, array $configuration) {
+                            parent::__construct($id);
+                            foreach (["cacheCounts" => "cache_counts", "skipCount" => "skip_count"] as $property => $key) {
+                                if (isset($configuration[$key])) {
+                                    $this->$property = (bool) $configuration[$key];
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'constructorWritingAPropertyNamedByOneOfSeveralLiteralsKeepsTheOtherInitialisations' => [
+                'code' => '<?php
+                    final class Own {
+                        private string $a;
+                        private bool $x = false;
+                        private bool $y = false;
+
+                        /** @param "x"|"y" $p */
+                        public function __construct(string $p) {
+                            $this->a = "v";
+                            $this->{$p} = true;
+                        }
+                    }',
+            ],
+            'writeOfAPropertyNamedByOneOfSeveralLiteralsKeepsWhatIsKnownOfTheOthers' => [
+                'code' => '<?php
+                    final class Narrow {
+                        public ?string $n = null;
+                        public ?string $m = null;
+                        public bool $x = false;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"m" $p */
+                    function narrowedOther(Narrow $o, string $p): void {
+                        if ($o->n !== null) {
+                            $o->{$p} = null;
+                            takesString($o->n);
+                        }
+                    }',
+            ],
             'finalClassInitialisesThePropertyThroughAnAliasedTraitMethod' => [
                 'code' => '<?php
                     interface H {}
@@ -2281,6 +2516,40 @@ final class PropertyTypeTest extends TestCase
 
                     class B extends A {}',
             ],
+            'readPrivatePropertyOfCurrentClassOnChildInstanceIntersectedWithAnInterface' => [
+                'code' => '<?php
+                    interface Tagged {}
+
+                    class A {
+                        private int $value = 0;
+
+                        public function read(): int {
+                            if ($this instanceof B && $this instanceof Tagged) {
+                                return $this->value;
+                            }
+
+                            return 0;
+                        }
+                    }
+
+                    class B extends A {}',
+            ],
+            'readPrivatePropertyOfCurrentClassOnCallableChildInstance' => [
+                'code' => '<?php
+                    class A {
+                        private int $value = 0;
+
+                        public function read(): int {
+                            if ($this instanceof B && is_callable($this)) {
+                                return $this->value;
+                            }
+
+                            return 0;
+                        }
+                    }
+
+                    class B extends A {}',
+            ],
             'protectedPropertyRedeclaredInASubclassAccessedFromASibling' => [
                 'code' => '<?php
                     class A
@@ -3203,8 +3472,8 @@ final class PropertyTypeTest extends TestCase
                          */
                         final public function setOptions(array $opts): void
                         {
-                            $this->a = $opts["a"] ?? "defaultA";
-                            $this->b = $opts["b"] ?? "defaultB";
+                            $this->a = $opts["a"];
+                            $this->b = $opts["b"];
                         }
                     }',
             ],
@@ -3237,8 +3506,8 @@ final class PropertyTypeTest extends TestCase
                          */
                         public function setOptions(array $opts): void
                         {
-                            $this->a = $opts["a"] ?? "defaultA";
-                            $this->b = $opts["b"] ?? "defaultB";
+                            $this->a = $opts["a"];
+                            $this->b = $opts["b"];
                         }
                     }',
             ],
@@ -5949,6 +6218,152 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedPropertyFetch',
             ],
+            'propertyNamedByOneOfSeveralLiteralsIsUndefinedForOneOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                    }
+
+                    /** @param "x"|"w" $p */
+                    function get(A $o, string $p): string {
+                        return (string) $o->{$p};
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenTheNameChanges' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                        public ?string $m = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /**
+                     * @param "x"|"n" $p
+                     * @param "m"|"n" $q
+                     */
+                    function f(A $o, string $p, string $q): void {
+                        if ($o->{$p} !== null) {
+                            $p = $q;
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenOneOfThemIsWritten' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"n" $p */
+                    function f(A $o, string $p): void {
+                        if ($o->{$p} !== null) {
+                            $o->n = null;
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenOneOfThemIsUnset' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"n" $p */
+                    function f(A $o, string $p): void {
+                        if ($o->{$p} !== null) {
+                            unset($o->n);
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenItIsWritten' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"n" $p */
+                    function f(A $o, string $p): void {
+                        if ($o->{$p} !== null) {
+                            $o->{$p} = null;
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'writeOfAPropertyNamedByOneOfSeveralLiteralsForgetsEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $m = null;
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "m"|"n" $p */
+                    function f(A $o, string $p): void {
+                        if ($o->n !== null) {
+                            $o->{$p} = null;
+                            takesString($o->n);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenTheObjectIsReassigned' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"n" $p */
+                    function reassigned(A $o, A $o2, string $p): void {
+                        if ($o->{$p} !== null) {
+                            $o = $o2;
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyNamedByOneOfSeveralLiteralsIsForgottenAfterAMethodCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+
+                        public function reset(): void {
+                            $this->n = null;
+                        }
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"n" $p */
+                    function called(A $o, string $p): void {
+                        if ($o->{$p} !== null) {
+                            $o->reset();
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'issetOnATypedPropertyOfABuiltinClassWithADefault' => [
                 'code' => '<?php
                     function f(php_user_filter $f): string {
@@ -7178,6 +7593,46 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:3',
+            ],
+            'propertyReadOnlyWhereIssetHoldsIsReportedAtTheEndOfAConstructorWithoutReturn' => [
+                'code' => '<?php
+                    final class Response {
+                        private string $key;
+
+                        public function __construct(bool $pushed) {
+                            if (!$pushed) {
+                                $this->key = "key";
+                            }
+                        }
+
+                        public function key(): ?string {
+                            return isset($this->key) ? $this->key : null;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:3',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
+            ],
+            'propertyReadOnlyWhereIssetHoldsInATraitIsReportedAtTheEndOfAConstructorWithoutReturn' => [
+                'code' => '<?php
+                    trait ReadsTheKey {
+                        public function key(): ?string {
+                            return isset($this->key) ? $this->key : null;
+                        }
+                    }
+
+                    final class Response {
+                        use ReadsTheKey;
+
+                        private string $key;
+
+                        public function __construct(bool $pushed) {
+                            if (!$pushed) {
+                                $this->key = "key";
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:11',
+                'error_levels' => ['RedundantPropertyInitializationCheck'],
             ],
             'notSetInAllBranchesOfIf' => [
                 'code' => '<?php

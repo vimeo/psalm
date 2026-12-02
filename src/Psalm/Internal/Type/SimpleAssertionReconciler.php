@@ -154,7 +154,7 @@ final class SimpleAssertionReconciler extends Reconciler
         // `non-empty-mixed` is only known to be truthy, and the type asserted for it stays truthy
         if ($reconciled_type
             && $assertion instanceof IsType
-            && $existing_var_type->isSingle()
+            && $existing_var_type->isSingleAtomic()
             && $existing_var_type->getSingleAtomic() instanceof TNonEmptyMixed
             && !$reconciled_type->hasMixed()
         ) {
@@ -575,7 +575,7 @@ final class SimpleAssertionReconciler extends Reconciler
             );
         }
 
-        if ($existing_var_type->isSingle()
+        if ($existing_var_type->isSingleAtomic()
             && $existing_var_type->hasTemplate()
         ) {
             $types = $existing_var_type->getAtomicTypes();
@@ -687,6 +687,26 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * A sealed shape with only optional keys that has an item has one of the keys: one shape for each of them.
+     */
+    private static function getShapesWithAnItem(TKeyedArray $shape): Atomic
+    {
+        // more shapes than are kept apart combine back into this one
+        if (count($shape->properties) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+            return $shape;
+        }
+
+        $shapes = [];
+        foreach ($shape->properties as $key => $property) {
+            $properties = $shape->properties;
+            $properties[$key] = $property->setPossiblyUndefined(false);
+            $shapes[] = $shape->setProperties($properties);
+        }
+
+        return TypeCombiner::combine($shapes)->getSingleAtomic();
+    }
+
+    /**
      * @param NonEmptyCountable|HasAtLeastCount $assertion
      * @param   string[]  $suppressed_issues
      */
@@ -779,6 +799,10 @@ final class SimpleAssertionReconciler extends Reconciler
                         $existing_var_type->addType($array_atomic_type);
                     } else {
                         $redundant = false;
+                        if ($prop_min_count === 0) {
+                            $existing_var_type->removeType('array');
+                            $existing_var_type->addType(self::getShapesWithAnItem($array_atomic_type));
+                        }
                     }
                 } elseif ($array_atomic_type->is_list) {
                     if ($count <= $prop_min_count) {
@@ -840,7 +864,11 @@ final class SimpleAssertionReconciler extends Reconciler
             $array_atomic_type = $existing_var_type->getArray();
             $redundant = true;
 
-            if ($array_atomic_type instanceof TArray) {
+            if ($array_atomic_type instanceof TArray && $array_atomic_type->isEmptyArray()) {
+                // Impossible
+                $existing_var_type->removeType('array');
+                $redundant = false;
+            } elseif ($array_atomic_type instanceof TArray) {
                 if (!$array_atomic_type instanceof TNonEmptyArray
                     || $array_atomic_type->count !== $assertion->count
                 ) {
@@ -1466,10 +1494,14 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach ($existing_var_atomic_types as $type) {
             if ($type instanceof Scalar) {
                 $scalar_types[] = $type;
+            } elseif ($type instanceof TCallable) {
+                // only a callable-string is a scalar
+                $scalar_types[] = new TCallableString();
+                $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
                 $bound = self::getTemplateBound($type);
 
-                if (self::hasScalarAtomic($bound) || $bound->hasMixed()) {
+                if (self::hasScalarAtomic($bound) || self::hasCallableAtomic($bound) || $bound->hasMixed()) {
                     $type = $type->replaceAs(self::reconcileScalar(
                         $assertion,
                         $type->as,
@@ -1987,7 +2019,7 @@ final class SimpleAssertionReconciler extends Reconciler
     ): Union {
         $new_var_type = $assertion->type;
 
-        if ($new_var_type->isSingle() && $new_var_type->getSingleAtomic() instanceof TClassConstant) {
+        if ($new_var_type->isSingleAtomic() && $new_var_type->getSingleAtomic() instanceof TClassConstant) {
             // Can't do assertion on const with non-literal type
             return $existing_var_type;
         }
@@ -2144,6 +2176,11 @@ final class SimpleAssertionReconciler extends Reconciler
                 if ($atomic_assertion_type instanceof TNonEmptyArray) {
                     if (!$type instanceof TNonEmptyArray) {
                         $redundant = false;
+                    }
+
+                    // an empty array is never non-empty
+                    if ($type->isEmptyArray()) {
+                        continue;
                     }
 
                     $array_types[] = new TNonEmptyArray(
@@ -2454,9 +2491,9 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $array_types = [];
 
-        foreach ($existing_var_atomic_types as $type) {
+        foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithStringKey($codebase)) {
-                if ($type::class === TArray::class) {
+                if ($type::class === TArray::class && !$type->isEmptyArray()) {
                     $array_types[] = new TNonEmptyArray($type->type_params);
                 } elseif ($type instanceof TKeyedArray && $type->is_list) {
                     $properties = $type->properties;
@@ -2499,7 +2536,7 @@ final class SimpleAssertionReconciler extends Reconciler
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
     private static function reconcileIntArrayAccess(
-        HasIntOrStringArrayAccess $assertion,
+        Assertion $assertion,
         Codebase $codebase,
         Union $existing_var_type,
         ?string $key,
@@ -2514,21 +2551,14 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
         if ($existing_var_type->hasMixed()) {
-            // a string only has characters at int offsets: with a key that may be a string, the parent stays mixed
-            return $assertion->int_key
-                ? new Union([
-                    new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()]),
-                    new TNamedObject('ArrayAccess'),
-                    new TNonEmptyString(),
-                ])
-                : Type::getMixed();
+            return Type::getMixed();
         }
 
         $array_types = [];
 
-        foreach ($existing_var_atomic_types as $type) {
+        foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithIntOrStringKey($codebase)) {
-                if ($type::class === TArray::class) {
+                if ($type::class === TArray::class && !$type->isEmptyArray()) {
                     $array_types[] = new TNonEmptyArray($type->type_params);
                 } elseif ($type::class === TString::class) {
                     // a string with a character at an offset has one
@@ -2604,11 +2634,10 @@ final class SimpleAssertionReconciler extends Reconciler
                 $callable_types[] = new TCallableObject();
                 $redundant = false;
             } elseif ($type instanceof TNamedObject
-                && ($invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type)) !== null
-                && ($codebase->classExists($invoke_member->value)
-                    || $codebase->classlikes->enumExists($invoke_member->value))
+                && ($callable_object = self::getCallableNamedObject($codebase, $type)) !== null
             ) {
-                $callable_types[] = $type;
+                $callable_types[] = $callable_object;
+                $redundant = $redundant && $callable_object === $type;
             } elseif ($type instanceof TString
                 && !$type instanceof TLiteralString
                 // the name of a function is never numeric, but it can be lowercase and a literal
@@ -2727,21 +2756,40 @@ final class SimpleAssertionReconciler extends Reconciler
             return null;
         }
 
-        if ($bound->hasCallableType() || $bound->hasMixed()) {
-            return $type->replaceAs(self::reconcileCallable(
-                $assertion,
-                $codebase,
-                $type->as,
-                null,
-                $negated,
-                null,
-                $suppressed_issues,
-                $failed_reconciliation,
-                $is_equality,
-            ));
+        return $type->replaceAs(self::reconcileCallable(
+            $assertion,
+            $codebase,
+            $type->as,
+            null,
+            $negated,
+            null,
+            $suppressed_issues,
+            $failed_reconciliation,
+            $is_equality,
+        ));
+    }
+
+    /**
+     * The object itself when it has __invoke(), else the object as a callable one, null when it can't be callable
+     */
+    private static function getCallableNamedObject(Codebase $codebase, TNamedObject $type): ?Atomic
+    {
+        $invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type);
+        if ($invoke_member !== null
+            && ($codebase->classExists($invoke_member->value)
+                || $codebase->classlikes->enumExists($invoke_member->value))
+        ) {
+            return $type;
         }
 
-        return $type;
+        if ($codebase->classlike_storage_provider->has($type->value)
+            && !$codebase->classlike_storage_provider->get($type->value)->final
+        ) {
+            // a class or an interface that doesn't declare __invoke() has implementations or children that do
+            return $type->addIntersectionType(new TCallableObject());
+        }
+
+        return null;
     }
 
     /**
@@ -2919,6 +2967,13 @@ final class SimpleAssertionReconciler extends Reconciler
                 $properties = $array_atomic_type->properties;
                 $properties[0] = $properties[0]->setPossiblyUndefined(false);
                 $types [] = $array_atomic_type->setProperties($properties);
+            } elseif ($array_atomic_type instanceof TKeyedArray
+                && !$array_atomic_type->is_list
+                && $array_atomic_type->fallback_params === null
+                && !$array_atomic_type->isNonEmpty()
+            ) {
+                unset($types['array']);
+                $types [] = self::getShapesWithAnItem($array_atomic_type);
             }
         }
 
@@ -3137,6 +3192,22 @@ final class SimpleAssertionReconciler extends Reconciler
         $class_storage = $codebase->classlike_storage_provider->get($type->value);
 
         return !$class_storage->final;
+    }
+
+    /**
+     * Whether a type holds a callable, a part of which is a scalar (`callable-string`)
+     *
+     * @psalm-pure
+     */
+    private static function hasCallableAtomic(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TCallable) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -3368,7 +3439,7 @@ final class SimpleAssertionReconciler extends Reconciler
     {
         $bound = $template->as;
 
-        while ($bound->isSingle()) {
+        while ($bound->isSingleAtomic()) {
             $atomic = $bound->getSingleAtomic();
 
             if (!$atomic instanceof TTemplateParam) {

@@ -50,6 +50,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ImpureFunctionCall;
@@ -127,6 +128,7 @@ use function strtolower;
 use function strval;
 use function substr;
 
+use const ARRAY_FILTER_USE_KEY;
 use const SORT_NUMERIC;
 
 /**
@@ -287,6 +289,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * @var array<string, DataFlowNode>
      */
     public array $param_nodes = [];
+
+    /**
+     * The id the taint nodes of the parameters of the body have (see DataFlowNode::getForMethodArgument())
+     */
+    public ?string $body_taint_id = null;
 
     /**
      * @param TFunction $function
@@ -1640,7 +1647,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         unset(
             $context->bound_globals[$var_id],
             $context->byref_constraints[$var_id],
-            $context->references_rebound_in_blocks[$var_id],
         );
 
         if (isset($context->by_ref_param_out_nodes[$var_id])) {
@@ -2302,6 +2308,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
+        $this->body_taint_id = $cased_method_id
+            ?? ($this instanceof ClosureAnalyzer ? $this->getClosureId() : null);
+
+        // what the function-like declares itself, without the types it takes from the methods it overrides
+        $own_params = ($storage instanceof MethodStorage ? $storage->own_signature?->params : null) ?? $storage->params;
+
         foreach ($params as $offset => $function_param) {
             $function_param_id = '$' . $function_param->name;
             $signature_type = $function_param->signature_type;
@@ -2317,8 +2329,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             // a docblock type inherited from an overridden method keeps the native types the override adds, which
             // are checked where the override declares them
             $inherits_docblock_type = $function_param->has_docblock_type
-                && isset($storage->params[$offset])
-                && !$storage->params[$offset]->has_docblock_type;
+                && isset($own_params[$offset])
+                && !$own_params[$offset]->has_docblock_type;
 
             if ($signature_type && $signature_type_location && $signature_type->hasObjectType()) {
                 $referenced_type = $signature_type;
@@ -2418,7 +2430,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 // `static` is what `$this` is, with the templates of the class, and the class itself in a final one
                 $this_type = $context->vars_in_scope['$this'] ?? null;
-                $this_object = $this_type !== null && $this_type->isSingle() ? $this_type->getSingleAtomic() : null;
+                $this_object = $this_type !== null && $this_type->isSingleAtomic()
+                    ? $this_type->getSingleAtomic()
+                    : null;
 
                 try {
                     $param_type = TypeExpander::expandUnion(
@@ -2450,6 +2464,34 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
 
+                // a method of an ancestor whose properties are collected for a subclass (an inherited constructor)
+                // has `$this` of the subclass: its params have the templates of the class as the subclass binds them,
+                // as for the calls on `$this` in its body
+                if ($context->collect_initializations
+                    && $this_object instanceof TNamedObject
+                    && $context->self !== null
+                    && strtolower($this_object->value) !== strtolower($context->self)
+                    && $codebase->classlike_storage_provider->has($context->self)
+                    && $codebase->classlike_storage_provider->has($this_object->value)
+                ) {
+                    $found_generic_params = ClassTemplateParamCollector::collect(
+                        $codebase,
+                        $codebase->classlike_storage_provider->get($context->self),
+                        $codebase->classlike_storage_provider->get($this_object->value),
+                        null,
+                        $this_object,
+                        true,
+                    );
+
+                    if ($found_generic_params !== null && $found_generic_params !== []) {
+                        $param_type = TemplateInferredTypeReplacer::replace(
+                            $param_type,
+                            new TemplateResult([], $found_generic_params),
+                            $codebase,
+                        );
+                    }
+                }
+
                 $checked_type = $param_type;
 
                 if ($inherits_docblock_type && $signature_type) {
@@ -2458,7 +2500,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
 
                 if ($function_param->type_location && !$inherited_type) {
-                    $own_param = $storage->params[$offset] ?? null;
+                    $own_param = $own_params[$offset] ?? null;
 
                     // a type the parameter takes from the overridden method is checked there, for its templates
                     if ($checked_type
@@ -2504,6 +2546,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
 
                 $param_type = $param_type->addParentNodes($parent_nodes);
+
+                $param_type = TypeParser::narrowIntersectedTemplates($param_type, $codebase);
             } else {
                 $param_type = new Union([new TMixed()], [
                     'by_ref' => $function_param->by_ref,
@@ -3008,6 +3052,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $context->self,
                         $context->self,
                         $this->getParentFQCLN(),
+                        final: $context->self !== null
+                            && $codebase->classlike_storage_provider->has($context->self)
+                            && $codebase->classlike_storage_provider->get($context->self)->final,
                     );
 
                     if (!UnionTypeComparator::isContainedBy(
@@ -3791,6 +3838,30 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $this->getParentFQCLN(),
                     ))
                     : $param;
+            }
+
+            // a closure type has no templates: those generated for the parameters that conditional types are about
+            $generated_templates = array_filter(
+                $storage->template_types ?? [],
+                static fn(string $template_name): bool => str_starts_with($template_name, 'TGeneratedFromParam'),
+                ARRAY_FILTER_USE_KEY,
+            );
+
+            if ($generated_templates !== []) {
+                $template_result = new TemplateResult([], $generated_templates);
+                $closure_return_type = TemplateInferredTypeReplacer::replace(
+                    $closure_return_type,
+                    $template_result,
+                    $codebase,
+                );
+                $closure_params = array_map(
+                    static fn(FunctionLikeParameter $param): FunctionLikeParameter => $param->type !== null
+                        ? $param->setType(
+                            TemplateInferredTypeReplacer::replace($param->type, $template_result, $codebase),
+                        )
+                        : $param,
+                    $closure_params,
+                );
             }
 
             $byref_uses = $storage instanceof FunctionStorage ? $storage->byref_uses : [];

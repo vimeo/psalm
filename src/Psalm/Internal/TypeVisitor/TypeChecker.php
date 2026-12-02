@@ -9,6 +9,7 @@ use Override;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Context;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
@@ -47,6 +48,7 @@ use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
@@ -206,6 +208,8 @@ final class TypeChecker extends TypeVisitor
 
                 return self::DONT_TRAVERSE_CHILDREN;
             }
+        } elseif ($type instanceof TTemplateParamClass) {
+            $this->checkTemplateParam($type);
         } elseif ($type instanceof TResource) {
             $this->checkResource($type);
         } elseif ($type instanceof TIntersection) {
@@ -305,6 +309,12 @@ final class TypeChecker extends TypeVisitor
 
     private function markChecked(Atomic|Union|MutableUnion $type): void
     {
+        // in server mode, the types outlive the analysis of the file: the classes in them can be deleted, and each
+        // analysis records their references
+        if ($this->source->getCodebase()->server_mode) {
+            return;
+        }
+
         /** @psalm-suppress InaccessibleProperty Doesn't affect anything else */
         $type->checked = true;
         $this->checked_types[] = $type;
@@ -612,14 +622,19 @@ final class TypeChecker extends TypeVisitor
 
             $is_defined = true;
         } else {
-            $class_constant_type = $this->source->getCodebase()->classlikes->getClassConstantType(
-                $fq_classlike_name,
-                $atomic->const_name,
-                ReflectionProperty::IS_PRIVATE,
-                null,
-            );
+            try {
+                $class_constant_type = $this->source->getCodebase()->classlikes->getClassConstantType(
+                    $fq_classlike_name,
+                    $atomic->const_name,
+                    ReflectionProperty::IS_PRIVATE,
+                    null,
+                );
 
-            $is_defined = null !== $class_constant_type;
+                $is_defined = null !== $class_constant_type;
+            } catch (CircularReferenceException) {
+                // the constant is defined, and the circular reference is reported where it is declared
+                $is_defined = true;
+            }
         }
 
         if (!$is_defined) {
@@ -729,7 +744,7 @@ final class TypeChecker extends TypeVisitor
         );
     }
 
-    public function checkTemplateParam(TTemplateParam $atomic): void
+    public function checkTemplateParam(TTemplateParam|TTemplateParamClass $atomic): void
     {
         if (str_starts_with($atomic->defining_class, 'fn-')
             || $atomic->defining_class === 'class-string-map'

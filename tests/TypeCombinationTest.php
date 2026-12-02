@@ -10,12 +10,19 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Union;
 
+use function array_keys;
 use function array_reverse;
 use function ini_get;
 use function ini_set;
@@ -75,6 +82,30 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('Exception&static', TypeCombiner::combine([$static, $static])->getId());
     }
 
+    public function testCombiningUnionsPreservesMemberOrderAndDocblockOrigin(): void
+    {
+        $class = new TNamedObject('Record', true, true);
+        $combined = Type::combineUnionTypes(
+            new Union([$class]),
+            new Union([new TInt(), new TFalse(true)]),
+        );
+
+        $members = $combined->getAtomicTypes();
+        $this->assertSame(['int', 'false', 'Record'], array_keys($members));
+        $this->assertTrue($combined->from_docblock);
+        $this->assertTrue($members['int']->from_docblock);
+        $this->assertEquals($class->setFromDocblock(true), $members['Record']);
+    }
+
+    public function testLegacyNeverClassKeepsExplicitNeverFlag(): void
+    {
+        $never = Type::parseString('never', 80_000)->getSingleAtomic();
+        $combined = TypeCombiner::combine([$never, new TNull()]);
+
+        $this->assertInstanceOf(TNamedObject::class, $combined->getAtomicTypes()['never']);
+        $this->assertTrue($combined->explicit_never);
+    }
+
     public function testFloatsThatPrintAlikeAreKeptApart(): void
     {
         $this->assertSame(
@@ -127,6 +158,48 @@ final class TypeCombinationTest extends TestCase
             '(T is int ? string : bool)|(T is string ? int : float)',
             TypeCombiner::combine([$int_conditional, $string_conditional])->getId(),
         );
+    }
+
+    public function testCallableObjectsWithDifferentIntersectionsAreKeptApart(): void
+    {
+        $countable = (new TCallableObject())->addIntersectionType(new TNamedObject('Countable'));
+        $traversable = (new TCallableObject())->addIntersectionType(new TNamedObject('Traversable'));
+
+        $this->assertSame(
+            'callable-object&Countable|callable-object&Traversable',
+            TypeCombiner::combine([$countable, $traversable])->getId(),
+        );
+    }
+
+    public function testCallableObjectsWhoseIntersectionReadsLikeTheirReturnTypeAreKeptApart(): void
+    {
+        $iterator_returning_countable = (new TCallableObject(
+            false,
+            new TCallable([], new Union([new TNamedObject('Countable')])),
+        ))->addIntersectionType(new TNamedObject('Iterator'));
+        $returning_countable_iterator = new TCallableObject(
+            false,
+            new TCallable(
+                [],
+                new Union([(new TNamedObject('Countable'))->addIntersectionType(new TNamedObject('Iterator'))]),
+            ),
+        );
+
+        $this->assertCount(
+            2,
+            TypeCombiner::combine([$iterator_returning_countable, $returning_countable_iterator])->getAtomicTypes(),
+        );
+    }
+
+    public function testCallableAbsorbsCallableObjects(): void
+    {
+        $countable = (new TCallableObject())->addIntersectionType(new TNamedObject('Countable'));
+        $with_signature = new TCallableObject(false, new TCallable([], Type::getInt()));
+
+        $this->assertSame('callable[impure]', TypeCombiner::combine([$countable, new TCallable()])->getId());
+        $this->assertSame('callable[impure]', TypeCombiner::combine([new TCallable(), $countable])->getId());
+        $this->assertSame('callable[impure]', TypeCombiner::combine([$with_signature, new TCallable()])->getId());
+        $this->assertSame('callable[impure]', TypeCombiner::combine([new TCallable(), $with_signature])->getId());
     }
 
     public function testClassStringsOfTemplatesOfDifferentScopesAreKeptApart(): void
@@ -291,6 +364,18 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'boolAbsorbsFalse' => [
+                'bool',
+                ['bool', 'false'],
+            ],
+            'allBuiltinScalarTypesCollapseToScalar' => [
+                'scalar',
+                ['int', 'float', 'bool', 'string'],
+            ],
+            'literalIntIsAbsorbedByInt' => [
+                'int|string',
+                ['string', '3', 'int'],
+            ],
             'unsealedArrayKeyDeclaredInOneAndMissingInTheOtherTakesTheFallback' => [
                 'non-empty-array<array-key, mixed>',
                 [
@@ -898,14 +983,14 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'combineObjectType1' => [
-                'array{a?: int, b?: string}',
+                'array{a: int}|array{b: string}',
                 [
                     'array{a: int}',
                     'array{b: string}',
                 ],
             ],
             'combineObjectType2' => [
-                'array{a: int|string, b?: string}',
+                'array{a: int}|array{a: string, b: string}',
                 [
                     'array{a: int}',
                     'array{a: string,b: string}',
@@ -940,7 +1025,7 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'combinePossiblyUndefinedKeys' => [
-                'array{a: bool, b?: mixed, d?: mixed}',
+                'array{a: false, b: mixed}|array{a: true, d: mixed}',
                 [
                     'array{a: false, b: mixed}',
                     'array{a: true, d: mixed}',
