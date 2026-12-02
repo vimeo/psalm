@@ -2106,6 +2106,9 @@ final class TaintTest extends TestCase
         $this->project_analyzer->trackTaintedInputs();
 
         $handler = new class implements AddTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
             #[Override]
             public static function addTaints(AddRemoveTaintsEvent $event): int
             {
