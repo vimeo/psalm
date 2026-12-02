@@ -50,7 +50,6 @@ use function array_fill;
 use function array_filter;
 use function array_keys;
 use function array_map;
-use function array_merge;
 use function array_search;
 use function array_slice;
 use function array_values;
@@ -766,9 +765,7 @@ final class TemplateStandinTypeReplacer
                 }
             }
 
-            if ($next_results !== []) {
-                $results = $next_results;
-            }
+            $results = $next_results;
         }
 
         if (!$replace || !$changed) {
@@ -934,138 +931,156 @@ final class TemplateStandinTypeReplacer
 
         foreach ($input_type->getAtomicTypes() as $atomic_input_type) {
             foreach (self::getIntersectionAtomics($atomic_input_type) as $part) {
-                $part_key = $part->getKey(false);
-                $part_key = substr($part_key, 0, strcspn($part_key, '<['));
-
-                if ($part_key === $key) {
-                    $matching_atomic_types[$part->getId()] = $part;
-                    continue;
-                }
-
-                if ($part instanceof TClosure && $base_type instanceof TClosure) {
-                    $matching_atomic_types[$part->getId()] = $part;
-                    continue;
-                }
-
-                if ($part instanceof TCallable
-                    && $base_type instanceof TCallable
-                ) {
-                    $matching_atomic_types[$part->getId()] = $part;
-                    continue;
-                }
-
-                if ($part instanceof TClosure && $base_type instanceof TCallable) {
-                    $matching_atomic_types[$part->getId()] = $part;
-                    continue;
-                }
-
-                if (($part instanceof TArray
-                        || $part instanceof TKeyedArray)
-                    && $key === 'iterable'
-                ) {
-                    $matching_atomic_types[$part->getId()] = $part;
-                    continue;
-                }
-
-                if (str_starts_with($part_key, $key . '&')) {
-                    $matching_atomic_types[$part->getId()] = $part;
-                    continue;
-                }
-
-                if ($part instanceof TLiteralClassString
-                    && $base_type instanceof TClassString
-                    && $base_type->as_type
-                ) {
-                    try {
-                        $classlike_storage =
-                            $codebase->classlike_storage_provider->get($part->value);
-
-                        if (!empty($classlike_storage->template_extended_params[$base_type->as_type->value])) {
-                            $matched_class_string = new TClassString(
-                                $base_type->as_type->value,
-                                new TGenericObject(
-                                    $base_type->as_type->value,
-                                    array_values(
-                                        $classlike_storage->template_extended_params[$base_type->as_type->value],
-                                    ),
-                                ),
-                            );
-
-                            $matching_atomic_types[$matched_class_string->getId()] = $matched_class_string;
-                            continue;
-                        }
-                    } catch (InvalidArgumentException) {
-                        // do nothing
-                    }
-                }
-
-                if ($base_type instanceof TCallable) {
-                    $matching_atomic_type = CallableTypeComparator::getCallableFromAtomic(
-                        $codebase,
-                        $part,
-                        null,
-                        $statements_analyzer,
-                    );
-
-                    if ($matching_atomic_type) {
-                        $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;
-                        continue;
-                    }
-                }
-
-                if ($part instanceof TNamedObject
-                    && ($base_type instanceof TNamedObject
-                        || $base_type instanceof TIterable)
-                ) {
-                    $matching_base = $base_type;
-                    if ($matching_base instanceof TIterable) {
-                        if ($part->value === 'Traversable') {
-                            $matching_atomic_types[$part->getId()] = $part;
-                            continue;
-                        }
-
-                        $matching_base = new TGenericObject(
-                            'Traversable',
-                            $matching_base->type_params,
-                        );
-                    }
-
-                    $matching_object = self::getObjectMatchingBase($codebase, $part, $matching_base);
-
-                    if ($matching_object) {
-                        $matching_atomic_types[$matching_object->getId()] = $matching_object;
-                        continue;
-                    }
-                }
-
-                if ($part instanceof TNamedObject
-                    && $base_type instanceof TObjectWithProperties
-                ) {
-                    $matching_atomic_types = [
-                        ...$matching_atomic_types,
-                        ...self::getObjectWithPropertiesMatch($codebase, $part, $base_type),
-                    ];
-
-                    continue;
-                }
-
-                if ($part instanceof TTemplateParam) {
-                    $matching_atomic_types = array_merge(
-                        $matching_atomic_types,
-                        self::findMatchingAtomicTypesForTemplate(
-                            $base_type,
-                            $key,
-                            $codebase,
-                            $statements_analyzer,
-                            $part->as,
-                        ),
-                    );
-                    continue;
-                }
+                self::matchAtomicPartForTemplate(
+                    $base_type,
+                    $key,
+                    $codebase,
+                    $statements_analyzer,
+                    $part,
+                    $matching_atomic_types,
+                );
             }
         }
 
         return array_values($matching_atomic_types);
+    }
+
+    /**
+     * @param array<string, Atomic> $matching_atomic_types
+     */
+    private static function matchAtomicPartForTemplate(
+        Atomic $base_type,
+        string $key,
+        Codebase $codebase,
+        ?StatementsAnalyzer $statements_analyzer,
+        Atomic $atomic_input_type,
+        array &$matching_atomic_types,
+    ): void {
+        $part_key = $atomic_input_type->getKey(false);
+        $part_key = substr($part_key, 0, strcspn($part_key, '<['));
+
+        if ($part_key === $key) {
+            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            return;
+        }
+
+        if ($atomic_input_type instanceof TClosure && $base_type instanceof TClosure) {
+            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            return;
+        }
+
+        if ($atomic_input_type instanceof TCallable
+            && $base_type instanceof TCallable
+        ) {
+            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            return;
+        }
+
+        if ($atomic_input_type instanceof TClosure && $base_type instanceof TCallable) {
+            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            return;
+        }
+
+        if (($atomic_input_type instanceof TArray
+                || $atomic_input_type instanceof TKeyedArray)
+            && $key === 'iterable'
+        ) {
+            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            return;
+        }
+
+        if (str_starts_with($part_key, $key . '&')) {
+            $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+            return;
+        }
+
+        if ($atomic_input_type instanceof TLiteralClassString
+            && $base_type instanceof TClassString
+            && $base_type->as_type
+        ) {
+            try {
+                $classlike_storage =
+                    $codebase->classlike_storage_provider->get($atomic_input_type->value);
+
+                if (!empty($classlike_storage->template_extended_params[$base_type->as_type->value])) {
+                    $matched_class_string = new TClassString(
+                        $base_type->as_type->value,
+                        new TGenericObject(
+                            $base_type->as_type->value,
+                            array_values(
+                                $classlike_storage->template_extended_params[$base_type->as_type->value],
+                            ),
+                        ),
+                    );
+
+                    $matching_atomic_types[$matched_class_string->getId()] = $matched_class_string;
+                    return;
+                }
+            } catch (InvalidArgumentException) {
+                // do nothing
+            }
+        }
+
+        if ($base_type instanceof TCallable) {
+            $matching_atomic_type = CallableTypeComparator::getCallableFromAtomic(
+                $codebase,
+                $atomic_input_type,
+                null,
+                $statements_analyzer,
+            );
+
+            if ($matching_atomic_type) {
+                $matching_atomic_types[$matching_atomic_type->getId()] = $matching_atomic_type;
+                return;
+            }
+        }
+
+        if ($atomic_input_type instanceof TNamedObject
+            && ($base_type instanceof TNamedObject
+                || $base_type instanceof TIterable)
+        ) {
+            $matching_base = $base_type;
+            if ($matching_base instanceof TIterable) {
+                if ($atomic_input_type->value === 'Traversable') {
+                    $matching_atomic_types[$atomic_input_type->getId()] = $atomic_input_type;
+                    return;
+                }
+
+                $matching_base = new TGenericObject(
+                    'Traversable',
+                    $matching_base->type_params,
+                );
+            }
+
+            $matching_object = self::getObjectMatchingBase($codebase, $atomic_input_type, $matching_base);
+
+            if ($matching_object) {
+                $matching_atomic_types[$matching_object->getId()] = $matching_object;
+                return;
+            }
+        }
+
+        if ($atomic_input_type instanceof TNamedObject
+            && $base_type instanceof TObjectWithProperties
+        ) {
+            foreach (self::getObjectWithPropertiesMatch($codebase, $atomic_input_type, $base_type) as $id => $match) {
+                $matching_atomic_types[$id] = $match;
+            }
+
+            return;
+        }
+
+        if ($atomic_input_type instanceof TTemplateParam) {
+            foreach (self::findMatchingAtomicTypesForTemplate(
+                $base_type,
+                $key,
+                $codebase,
+                $statements_analyzer,
+                $atomic_input_type->as,
+            ) as $match) {
+                $matching_atomic_types[$match->getId()] = $match;
+            }
+        }
     }
 
     private static function normalizeStringInput(
@@ -2005,10 +2020,18 @@ final class TemplateStandinTypeReplacer
             }
 
             if (!empty($classlike_storage->template_extended_params[$base_type->value])) {
+                $input_unbound_offsets = [];
                 /** @var non-empty-list<Union> $params */
-                $params = self::getMappedGenericTypeParams($codebase, $atomic_input_type, $base_type);
+                $params = self::getMappedGenericTypeParams(
+                    $codebase,
+                    $atomic_input_type,
+                    $base_type,
+                    input_unbound_offsets: $input_unbound_offsets,
+                );
 
-                return new TGenericObject($base_type->value, $params);
+                return $input_unbound_offsets === []
+                    ? new TGenericObject($base_type->value, $params)
+                    : $atomic_input_type;
             }
 
             if (in_array('Traversable', $classlike_storage->class_implements)

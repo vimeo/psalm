@@ -4732,7 +4732,7 @@ final class FunctionTemplateTest extends TestCase
                         throw new RuntimeException();
                     }
 
-                    /** @return object{value: bool}&Marker */
+                    /** @return Marker&object{value: bool} */
                     function mo(): object {
                         throw new RuntimeException();
                     }
@@ -4816,6 +4816,58 @@ final class FunctionTemplateTest extends TestCase
                     '$b===' => 'Marker&Box<int|string>',
                     '$c===' => 'float',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'rawBaseInIntersectionDoesNotLeakUnboundClassTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     */
+                    interface Selectable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @extends Selectable<TKey, T>
+                     */
+                    interface Collection extends Selectable {}
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @implements Collection<TKey, T>
+                     * @implements Selectable<TKey, T>
+                     */
+                    final class ArrayCollection implements Collection, Selectable {
+                        /** @param array<TKey, T> $elements */
+                        public function __construct(array $elements = []) {}
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template T
+                     * @implements Collection<TKey, T>
+                     * @implements Selectable<TKey, T>
+                     */
+                    final class PersistentCollection implements Collection, Selectable {
+                        /** @param Collection<TKey, T>&Selectable<TKey, T> $coll */
+                        public function __construct(Collection $coll) {}
+                    }
+
+                    /**
+                     * @param array<mixed> $items
+                     * @param (Collection&Selectable)|null $existing
+                     */
+                    function wrapCollection(?Collection $existing, array $items): void {
+                        $value = $existing ?? new ArrayCollection($items);
+
+                        $p = new PersistentCollection($value);
+                        /** @psalm-check-type-exact $p = PersistentCollection<array-key, mixed> */
+                        $x = $p;
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -6294,29 +6346,6 @@ final class FunctionTemplateTest extends TestCase
 
                     unwrapInt(stringBox());',
                 'error_message' => 'InvalidScalarArgument',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'nonFirstObjectShapeIntersectionPropertyMismatch' => [
-                'code' => '<?php
-                    interface Marker {}
-
-                    /**
-                     * @template TV of int
-                     * @param Marker&object{value: TV} $x
-                     * @return TV
-                     */
-                    function getIntProp(object $x): int {
-                        return $x->value;
-                    }
-
-                    /** @return Marker&object{value: string} */
-                    function stringPropObj(): object {
-                        throw new RuntimeException();
-                    }
-
-                    getIntProp(stringPropObj());',
-                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -29,8 +29,8 @@ use function substr;
 final class ObjectComparator
 {
     /**
-     * @param  TNamedObject|TTemplateParam|TIterable|TObjectWithProperties  $input_type_part
-     * @param  TNamedObject|TTemplateParam|TIterable|TObjectWithProperties  $container_type_part
+     * @param  TNamedObject|TTemplateParam|TIterable  $input_type_part
+     * @param  TNamedObject|TTemplateParam|TIterable  $container_type_part
      */
     public static function isShallowlyContainedBy(
         Codebase $codebase,
@@ -139,7 +139,7 @@ final class ObjectComparator
     }
 
     /**
-     * @param TNamedObject|TTemplateParam|TIterable|TObjectWithProperties  $type_part
+     * @param TNamedObject|TTemplateParam|TIterable  $type_part
      * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
      * @psalm-mutation-free
      */
@@ -267,13 +267,6 @@ final class ObjectComparator
                 $atomic_comparison_result,
                 $allow_interface_equality,
             );
-        }
-
-        if ($intersection_container_type instanceof TObjectWithProperties
-            && ($intersection_input_type instanceof TNamedObject
-                || $intersection_input_type instanceof TObjectWithProperties)
-        ) {
-            return true;
         }
 
         $input_was_static = false;

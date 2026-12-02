@@ -10,7 +10,6 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Type\Atomic;
-use Psalm\Type\Union;
 
 use function array_map;
 use function array_merge;
@@ -200,41 +199,19 @@ trait HasIntersectionTrait
             return null;
         }
         $new_types = [];
-        $input_union = $input_type !== null ? new Union([$input_type]) : null;
         foreach ($this->extra_types as $type) {
-            $replaced = TemplateStandinTypeReplacer::replace(
-                new Union([$type]),
+            $type = $type->replaceTemplateTypesWithStandins(
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $input_union,
+                $input_type,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,
                 $replace,
                 $add_lower_bound,
-                null,
                 $depth,
             );
-            $replaced_atomic = $replaced->isSingleAtomic() ? $replaced->getSingleAtomic() : null;
-            $type = $replaced_atomic instanceof TNamedObject
-                || $replaced_atomic instanceof TTemplateParam
-                || $replaced_atomic instanceof TIterable
-                || $replaced_atomic instanceof TObjectWithProperties
-                || $replaced_atomic instanceof TCallableObject
-                ? $replaced_atomic
-                : $type->replaceTemplateTypesWithStandins(
-                    $template_result,
-                    $codebase,
-                    $statements_analyzer,
-                    $input_type,
-                    $input_arg_offset,
-                    $calling_class,
-                    $calling_function,
-                    $replace,
-                    $add_lower_bound,
-                    $depth,
-                );
             $new_types[$type->getKey()] = $type;
         }
 
