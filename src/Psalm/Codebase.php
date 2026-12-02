@@ -621,7 +621,7 @@ final class Codebase
             return $this->getTaintComplement($taint_type, $location);
         }
 
-        // `@psalm-taint-sink none $param`: a parameter without sinks
+        // `@psalm-taint-sink none $param`: a parameter without sinks, `@psalm-taint-source none`: not a source
         if ($taint_type === 'none') {
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
