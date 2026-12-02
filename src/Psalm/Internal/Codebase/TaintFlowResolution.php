@@ -16,7 +16,6 @@ use Psalm\Type\TaintKind;
 
 use function array_filter;
 use function array_key_exists;
-use function array_key_first;
 use function array_map;
 use function array_merge;
 use function array_pop;
@@ -844,6 +843,13 @@ final class TaintFlowResolution
     private array $entry_first_caller_times = [];
 
     /**
+     * Entry => its first caller
+     *
+     * @var array<int, int>
+     */
+    private array $entry_first_callers = [];
+
+    /**
      * Entry => the states of its walk that left the calls entering it (see leaveCalls()) => the node they left
      * them at, their open assignments outside of any call, and whether they left through the call sites of an exit
      * of an impure function-like (see reachCallSites())
@@ -1102,6 +1108,29 @@ final class TaintFlowResolution
                 Perf\Collector::taintRound();
             }
         }
+
+        // the walks back to the origins of the flows (see buildTrace()) only need the states, how they were reached,
+        // and the calls entering the entries first or with new taints: the rest goes before they make theirs
+        $this->state_ids = [];
+        $this->state_copies = [];
+        $this->entry_ids = [];
+        $this->entry_facts = [];
+        $this->entry_callers = [];
+        $this->entry_copy_versions = [];
+        $this->entry_taint_dependents = [];
+        $this->entry_sinks = [];
+        $this->entry_sink_callers = [];
+        $this->entry_exits = [];
+        $this->entry_filters = [];
+        $this->entry_class_filters = [];
+        $this->entry_class_dependents = [];
+        $this->entry_site_taints = [];
+        $this->entry_leaving_states = [];
+        $this->link_ids = [];
+        $this->open_assignments = [];
+        $this->convergence_open_assignments = [];
+        $this->call_entries_reaching = [];
+        $this->reported_pointers = [];
 
         $this->reportFlows();
     }
@@ -3218,7 +3247,10 @@ final class TaintFlowResolution
         }
 
         $this->entry_callers[$entry][$caller] = ($specialization_key_id << 8) | $version;
-        $this->entry_first_caller_times[$entry] ??= $this->sequence++;
+        if (!isset($this->entry_first_caller_times[$entry])) {
+            $this->entry_first_caller_times[$entry] = $this->sequence++;
+            $this->entry_first_callers[$entry] = $caller;
+        }
 
         $caller_context = $this->state_contexts[$caller];
 
@@ -5298,7 +5330,7 @@ final class TaintFlowResolution
         }
 
         if ($at < $time) {
-            return array_key_first($this->entry_callers[$entry]);
+            return $this->entry_first_callers[$entry];
         }
 
         $this->trace_untils[] = $at + 1;
