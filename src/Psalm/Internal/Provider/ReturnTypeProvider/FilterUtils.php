@@ -1767,22 +1767,20 @@ final class FilterUtils
             );
         }
 
-        if ($codebase->analysis_php_version_id <= 8_01_00) {
-            // FILTER_SANITIZE_STRING
-            $sanitize_filters[513] = array(
-                'flags' => array(
-                    FILTER_FLAG_EMPTY_STRING_NULL,
-                    FILTER_FLAG_NO_ENCODE_QUOTES,
-                    FILTER_FLAG_STRIP_LOW,
-                    FILTER_FLAG_STRIP_HIGH,
-                    FILTER_FLAG_STRIP_BACKTICK,
-                    FILTER_FLAG_ENCODE_LOW,
-                    FILTER_FLAG_ENCODE_HIGH,
-                    FILTER_FLAG_ENCODE_AMP,
-                ),
-                'options' => array(),
-            );
-        }
+        // FILTER_SANITIZE_STRING, deprecated in PHP 8.1 but still there
+        $sanitize_filters[513] = array(
+            'flags' => array(
+                FILTER_FLAG_EMPTY_STRING_NULL,
+                FILTER_FLAG_NO_ENCODE_QUOTES,
+                FILTER_FLAG_STRIP_LOW,
+                FILTER_FLAG_STRIP_HIGH,
+                FILTER_FLAG_STRIP_BACKTICK,
+                FILTER_FLAG_ENCODE_LOW,
+                FILTER_FLAG_ENCODE_HIGH,
+                FILTER_FLAG_ENCODE_AMP,
+            ),
+            'options' => array(),
+        );
 
         if ($codebase->analysis_php_version_id >= 7_03_00) {
             // was added as a replacement for FILTER_SANITIZE_MAGIC_QUOTES
