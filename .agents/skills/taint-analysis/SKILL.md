@@ -112,6 +112,9 @@ metadata:
 
 ## Writing tests
 
+- Put a new case right after the TaintTest case closest to it (same sink, function or
+  taint kind), not at the start or end of a provider: many PRs edit TaintTest at once,
+  and cases added at the same spot conflict (see "Tests" in AGENTS.md).
 - An invalid provider case and `DocumentationTest` only see the **first** issue. Which
   kind comes first when one sink reports several depends on the graph. **Whenever a change
   gives a sink more kinds, grep every provider case and docs example reaching it**
