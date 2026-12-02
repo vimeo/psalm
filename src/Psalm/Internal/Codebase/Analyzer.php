@@ -47,7 +47,9 @@ use UnexpectedValueException;
 use function Amp\Future\await;
 use function array_filter;
 use function array_intersect_key;
+use function array_keys;
 use function array_merge;
+use function array_pop;
 use function array_unique;
 use function array_values;
 use function count;
@@ -706,6 +708,8 @@ final class Analyzer
             }
         }
 
+        $inheritors = $changed_members ? self::getInheritors($codebase, $changed_members) : [];
+
         foreach ($changed_members as $file_changed_members) {
             foreach ($file_changed_members as $member_id => $_) {
                 $newly_invalidated_methods[$member_id] = true;
@@ -715,6 +719,18 @@ final class Analyzer
                         $all_referencing_methods[$member_id],
                         $newly_invalidated_methods,
                     );
+                }
+
+                // a use of the member through a class inheriting it, like `self::C` in a subclass, references the
+                // member of that class
+                $member_parts = explode('::', $member_id, 2);
+                if (isset($member_parts[1])) {
+                    foreach ($inheritors[$member_parts[0]] ?? [] as $inheritor) {
+                        $inherited_member_id = $inheritor . '::' . $member_parts[1];
+                        foreach ($all_referencing_methods[$inherited_member_id] ?? [] as $method_id => $_) {
+                            $newly_invalidated_methods[$method_id] = true;
+                        }
+                    }
                 }
 
                 unset(
@@ -887,6 +903,55 @@ final class Analyzer
         foreach ($file_storage->functions as $function_id => $_) {
             $code_use_graph->removeReferencesFrom(CodeUseGraph::functionLikeNode(strtolower($function_id)));
         }
+    }
+
+    /**
+     * @param array<string, array<string, bool>> $changed_members
+     * @return array<string, list<string>> the class-likes that inherit from each class-like with changed members,
+     *                                    through any chain of parent classes, interfaces and traits
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getInheritors(Codebase $codebase, array $changed_members): array
+    {
+        // a class-like's used_traits holds only the traits it uses itself, so the users of each class-like are walked
+        // transitively to reach e.g. the subclasses of a class using a trait
+        $direct_inheritors = [];
+        foreach ($codebase->classlike_storage_provider::getAll() as $fq_class_name_lc => $storage) {
+            $ancestors = $storage->parent_classes
+                + $storage->class_implements
+                + $storage->parent_interfaces
+                + $storage->used_traits;
+
+            foreach ($ancestors as $ancestor => $_) {
+                $direct_inheritors[$ancestor][] = $fq_class_name_lc;
+            }
+        }
+
+        $inheritors = [];
+        foreach ($changed_members as $file_changed_members) {
+            foreach ($file_changed_members as $member_id => $_) {
+                $changed_class = explode('::', $member_id, 2)[0];
+
+                if (isset($inheritors[$changed_class])) {
+                    continue;
+                }
+
+                $found = [];
+                $queue = $direct_inheritors[$changed_class] ?? [];
+                while (($class = array_pop($queue)) !== null) {
+                    if (!isset($found[$class])) {
+                        $found[$class] = true;
+                        foreach ($direct_inheritors[$class] ?? [] as $inheritor) {
+                            $queue[] = $inheritor;
+                        }
+                    }
+                }
+
+                $inheritors[$changed_class] = array_keys($found);
+            }
+        }
+
+        return $inheritors;
     }
 
     public function shiftFileOffsets(StatementsProvider $statements_provider): void
