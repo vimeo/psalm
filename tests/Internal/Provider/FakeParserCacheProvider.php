@@ -64,7 +64,7 @@ final class FakeParserCacheProvider extends ParserCacheProvider
     }
 
     /**
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     #[Override]
     public function evictStatements(string $file_path): void

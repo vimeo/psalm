@@ -1810,8 +1810,9 @@ final class Analyzer
 
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         // the statements of the file are only needed again by the few analyses of other files that look into it, which
-        // fetch them again, whereas an editor analyses the file again on each change
-        if (!$codebase->language_server && !$codebase->server_mode) {
+        // fetch them again. A diff run compares the next version of the file with them, and an editor analyses the file
+        // again on each change.
+        if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
             $codebase->statements_provider->evictStatements($file_path);
         }
 
