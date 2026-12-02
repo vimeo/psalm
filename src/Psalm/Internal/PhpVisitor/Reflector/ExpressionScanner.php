@@ -19,13 +19,16 @@ use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Symfony\Component\Filesystem\Path;
 
+use function array_any;
 use function assert;
 use function defined;
 use function dirname;
@@ -54,6 +57,7 @@ final class ExpressionScanner
     ): void {
         if ($functionlike_storage) {
             self::scanGlobalWrites($node, $aliases, $functionlike_storage);
+            self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
         }
 
         if ($node instanceof PhpParser\Node\Expr\Include_ && !$skip_if_descendants) {
@@ -92,6 +96,10 @@ final class ExpressionScanner
         } elseif ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
             $function_id = $node->name->toString();
 
+            foreach (self::getFunctionIds($node->name, $aliases) as $id) {
+                self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensions($id));
+            }
+
             if (InternalCallMapHandler::inCallMap($function_id)) {
                 self::registerClassMapFunctionCall(
                     $codebase,
@@ -103,6 +111,65 @@ final class ExpressionScanner
                     $functionlike_storage,
                     $skip_if_descendants,
                 );
+            }
+        } elseif ($node instanceof PhpParser\Node\Expr\ConstFetch) {
+            foreach (self::getFunctionIds($node->name, $aliases, true) as $id) {
+                self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensions($id));
+            }
+        } elseif ($node instanceof PhpParser\Node\Scalar\String_) {
+            self::addReferencedExtensions($file_storage, ExtensionStubSymbols::getExtensionsOfString($node->value));
+        }
+    }
+
+    /**
+     * @param list<string> $extensions
+     */
+    private static function addReferencedExtensions(FileStorage $file_storage, array $extensions): void
+    {
+        foreach ($extensions as $extension) {
+            $file_storage->referenced_extensions[$extension] = true;
+        }
+    }
+
+    /**
+     * The calls are told apart by the names of their methods: the type of what a method is called on is not known yet.
+     */
+    private static function scanObjectHandOffs(
+        PhpParser\Node\Expr $node,
+        Aliases $aliases,
+        FunctionLikeStorage $functionlike_storage,
+    ): void {
+        if ($node instanceof PhpParser\Node\Expr\StaticCall) {
+            $is_hand_off = $node->class instanceof PhpParser\Node\Name
+                && $node->name instanceof PhpParser\Node\Identifier
+                && $node->name->toLowerString() === 'suspend'
+                && strtolower(ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $aliases)) === 'fiber';
+        } elseif ($node instanceof PhpParser\Node\Expr\MethodCall
+            || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            $is_hand_off = $node->name instanceof PhpParser\Node\Identifier
+                && in_array($node->name->toLowerString(), ['send', 'throw', 'start', 'resume'], true);
+        } else {
+            return;
+        }
+
+        if (!$is_hand_off || $node->isFirstClassCallable() || $node->getArgs() === []) {
+            return;
+        }
+
+        $functionlike_storage->hands_over_objects = true;
+
+        $variables = (new PhpParser\NodeFinder())->findInstanceOf(
+            $node->getArgs(),
+            PhpParser\Node\Expr\Variable::class,
+        );
+
+        foreach ($variables as $variable) {
+            if (!array_any(
+                $functionlike_storage->params,
+                static fn(FunctionLikeParameter $param): bool => $param->name === $variable->name,
+            )) {
+                $functionlike_storage->hands_over_this = true;
             }
         }
     }
@@ -170,13 +237,16 @@ final class ExpressionScanner
     }
 
     /**
-     * The ids of the functions the name of a function call may refer to: one declared in the namespace, or else
-     * the global one
+     * The ids of the functions the name of a function call may refer to, or of the constants the name of a constant
+     * fetch may: one declared in the namespace, or else the global one
      *
      * @return list<lowercase-string>
      */
-    private static function getFunctionIds(PhpParser\Node\Name $name, Aliases $aliases): array
-    {
+    private static function getFunctionIds(
+        PhpParser\Node\Name $name,
+        Aliases $aliases,
+        bool $is_constant = false,
+    ): array {
         if ($name->isFullyQualified()) {
             return [strtolower($name->toString())];
         }
@@ -187,8 +257,11 @@ final class ExpressionScanner
             : '';
 
         if ($name->isUnqualified()) {
-            if (isset($aliases->functions[$first])) {
-                return [strtolower($aliases->functions[$first])];
+            $imported = $is_constant
+                ? $aliases->constants[$name->toString()] ?? null
+                : $aliases->functions[$first] ?? null;
+            if ($imported !== null) {
+                return [strtolower($imported)];
             }
 
             return $namespace_prefix === '' ? [$first] : [strtolower($namespace_prefix . $name->toString()), $first];

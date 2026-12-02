@@ -111,6 +111,49 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'resourceIsAValidTemplateDefaultOfAFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T = resource
+                     * @param T $t
+                     * @return T
+                     */
+                    function f($t) {
+                        return $t;
+                    }',
+            ],
+            'resourceIsAValidTemplateBoundOfAFunctionAndAMethod' => [
+                'code' => '<?php
+                    /**
+                     * @template T of resource
+                     * @param T $t
+                     * @return T
+                     */
+                    function f($t) {
+                        return $t;
+                    }
+
+                    final class A {
+                        /**
+                         * @template T of resource|null
+                         * @param T $t
+                         * @return T
+                         */
+                        public function m($t) {
+                            return $t;
+                        }
+                    }
+
+                    /**
+                     * @template T of array<TK, resource>
+                     * @template TK of array-key
+                     * @param T $t
+                     * @return T
+                     */
+                    function g($t) {
+                        return $t;
+                    }',
+            ],
             'closureParamWithTemplatesNamingKeyOfAnotherTemplateNotInItsType' => [
                 'code' => '<?php
                     /**
@@ -3136,6 +3179,7 @@ final class FunctionTemplateTest extends TestCase
                         /**
                          * @template T as TypeNode
                          * @param T $type
+                         * @param-out TypeNode $type
                          */
                         abstract protected function enterNode(TypeNode &$type): ?int;
                     }

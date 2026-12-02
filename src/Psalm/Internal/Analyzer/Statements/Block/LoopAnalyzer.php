@@ -2425,7 +2425,8 @@ final class LoopAnalyzer
             $max = $max === null || $bounds === null ? null : self::getBoundBeyond($bounds, $max, true);
         }
 
-        $types[] = $min === null && $max === null ? new TInt() : new TIntRange($min, $max);
+        $types[] = ($min === null && $max === null ? new TInt() : new TIntRange($min, $max))
+            ->setFromTypeVariable($end_type->isFromTypeVariable());
 
         return $end_type->setTypes($types);
     }
@@ -2647,8 +2648,8 @@ final class LoopAnalyzer
     }
 
     /**
-     * Types that read the same may still differ: closures made from different functions or methods do, and so does
-     * an empty array an unanalyzed include may have filled
+     * Types that read the same may still differ: closures made from different functions or methods do, and so do
+     * an empty array an unanalyzed include may have filled and what comes from a type variable
      *
      * @psalm-pure
      */
@@ -2657,6 +2658,9 @@ final class LoopAnalyzer
         return $type->getId() !== $other_type->getId()
             || $type->possibly_undefined !== $other_type->possibly_undefined
             || $type->possibly_filled_by_include !== $other_type->possibly_filled_by_include
+            || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
+            || $type->reference_free !== $other_type->reference_free
+            || $type->closure_state !== $other_type->closure_state
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== [];
     }
