@@ -1032,13 +1032,17 @@ final class ArgumentsAnalyzer
                 $param_storage->type_inferred = true;
             }
 
-            // a call with only the callback is reported as too few arguments
-            if (($method_id === 'array_map' || in_array($method_id, self::ARRAY_FILTERLIKE, true))
-                && isset($args[1 - $argument_offset])
+            // array_map() gives each parameter of its callback the elements of the array after it in the call
+            $element_array = $method_id === 'array_map'
+                ? $args[1 + $closure_param_offset] ?? null
+                : $args[1 - $argument_offset] ?? null;
+
+            if ($element_array !== null
+                && ($method_id === 'array_map' || in_array($method_id, self::ARRAY_FILTERLIKE, true))
             ) {
                 self::taintClosureParamWithArrayElements(
                     $statements_analyzer,
-                    $args[1 - $argument_offset]->value,
+                    $element_array->value,
                     $param_storage,
                     $method_id === 'array_map'
                         ? ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args)
@@ -1891,23 +1895,15 @@ final class ArgumentsAnalyzer
         $f = in_array($method_id, self::ARRAY_FILTERLIKE, true);
         if ($f || $method_id === 'array_map') {
             assert(is_string($method_id));
-            if (!$f && count($args) < 2) {
-                IssueBuffer::maybeAdd(
-                    new TooFewArguments(
-                        'Too few arguments for ' . $method_id,
-                        $code_location,
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($f
-                // the array is the first parameter: it is passed by any positional or unpacked argument, or by name
-                && !array_any(
-                    $args,
-                    static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack
-                        || $arg->name === null
-                        || $arg->name->name === 'array',
-                )
+            if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
+                // only array_filter has an optional callback
+                && (count($args) < ($method_id === 'array_filter' ? 1 : 2)
+                    // the array is the first parameter: it is passed by any positional argument, or by name
+                    || ($f && !array_any(
+                        $args,
+                        static fn(PhpParser\Node\Arg $arg): bool => $arg->name === null
+                            || $arg->name->name === 'array',
+                    )))
             ) {
                 IssueBuffer::maybeAdd(
                     new TooFewArguments(
