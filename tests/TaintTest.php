@@ -12161,6 +12161,12 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'callableNameOfABuiltinThePhpRunningPsalmLacksIsASource' => [
+                'code' => '<?php // --taint-analysis
+                    $name = "apache_request_headers";
+                    echo (string) $name()["X"];',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedTaintedListTaintsAVariadicParameter' => [
                 'code' => '<?php
                     function joined(string ...$parts): string {

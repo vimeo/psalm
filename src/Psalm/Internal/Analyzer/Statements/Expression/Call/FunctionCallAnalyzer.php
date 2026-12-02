@@ -257,10 +257,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // a literal callable string: from here on it is a call of the named function
                 $function_name = $function_call_info->new_function_name;
 
-                if ($codebase->functions->functionExists(
-                    $statements_analyzer,
-                    strtolower(implode('\\', $function_name->getParts())),
-                )) {
+                $named_function_id = strtolower(implode('\\', $function_name->getParts()));
+
+                // also a builtin the PHP running Psalm lacks
+                if ($codebase->functions->functionExists($statements_analyzer, $named_function_id)
+                    || InternalCallMapHandler::inCallMap($named_function_id)
+                ) {
                     $function_call_info = self::handleNamedFunction(
                         $statements_analyzer,
                         $stmt,
