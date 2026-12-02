@@ -823,7 +823,10 @@ final class ProjectAnalyzer
         );
     }
 
-    public function migrateCode(): void
+    /**
+     * @return array<string, string> the new paths of the files it moves
+     */
+    public function migrateCode(): array
     {
         if (!$this->codebase->alter_code) {
             throw new UnexpectedValueException('Should not be checking references');
@@ -858,12 +861,17 @@ final class ProjectAnalyzer
                 }
 
                 if ($existing_contents !== $original_contents) {
-                    $this->codebase->analyzer->markFileChanged($file_path);
+                    $this->codebase->analyzer->setChangedContents(
+                        $file_path,
+                        $original_contents,
+                        $existing_contents,
+                        $this->dry_run,
+                    );
                 }
-
-                $this->codebase->file_provider->setContents($file_path, $existing_contents);
             }
         }
+
+        $moved_files = [];
 
         if ($this->codebase->classes_to_move) {
             foreach ($this->codebase->classes_to_move as $source => $destination) {
@@ -876,6 +884,12 @@ final class ProjectAnalyzer
                 $potential_file_path = $this->config->getPotentialComposerFilePathForClassLike($destination);
 
                 if ($potential_file_path && !file_exists($potential_file_path)) {
+                    $moved_files[$source_class_storage->location->file_path] = $potential_file_path;
+
+                    if ($this->dry_run) {
+                        continue;
+                    }
+
                     $containing_dir = dirname($potential_file_path);
 
                     if (!file_exists($containing_dir)) {
@@ -886,6 +900,8 @@ final class ProjectAnalyzer
                 }
             }
         }
+
+        return $moved_files;
     }
 
     public function findReferencesTo(string $symbol): void
