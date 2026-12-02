@@ -77,6 +77,70 @@ final class ArrayAssignmentTest extends TestCase
             ['$a' => 'array{a: 1, b: \'x\', c: null, ...<\'d\'|\'e\', 3|mixed>}'],
         ];
 
+        yield 'count of a list of at least more items' => [
+            '<?php
+                /** @return list<int> */
+                function getList(): array {
+                    return [];
+                }
+                $a = getList();
+                assert(count($a) >= 65536);
+                $b = getList();
+                assert(count($b) >= 2);',
+            [
+                '$a' => 'list{int, int, ...<int>}',
+                '$b' => 'list{int, int, ...<int>}',
+            ],
+        ];
+
+        yield 'count of a list of exactly more items' => [
+            '<?php
+                /** @return list<int> */
+                function getList(): array {
+                    return [];
+                }
+                $a = getList();
+                assert(count($a) === 65536);
+                $b = getList();
+                assert(count($b) === 2);',
+            [
+                '$a' => 'list{int, int, ...<int>}',
+                '$b' => 'list{int, int}',
+            ],
+        ];
+
+        yield 'count of a list of fewer items' => [
+            '<?php
+                /** @return list<int> */
+                function getList(): array {
+                    return [];
+                }
+                $a = getList();
+                assert(count($a) < 65536);
+                $b = getList();
+                assert(count($b) < 3);',
+            [
+                '$a' => 'list<int>',
+                '$b' => 'list{0?: int, 1?: int}',
+            ],
+        ];
+
+        yield 'count of a list shape longer than the limit' => [
+            '<?php
+                /** @return list{int, int, int, ...<int>} */
+                function getList(): array {
+                    return [1, 2, 3];
+                }
+                $a = getList();
+                assert(count($a) >= 5);
+                $b = getList();
+                assert(count($b) === 5);',
+            [
+                '$a' => 'list{int, int, int, ...<int>}',
+                '$b' => 'list{int, int, int, ...<int>}',
+            ],
+        ];
+
         yield 'constants' => [
             '<?php
                 class C {
