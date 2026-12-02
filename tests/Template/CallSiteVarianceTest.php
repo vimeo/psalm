@@ -68,6 +68,60 @@ final class CallSiteVarianceTest extends TestCase
         final class SubBox extends Box {}
         ';
 
+    public function testAStarArgumentOfABoundedTemplateStandsForItsBound(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                interface Animal {}
+                /** @template T of Animal */
+                class Box {
+                    /** @return T */
+                    public function get() { throw new Exception(); }
+                }
+
+                /** @extends Box<*> */
+                final class StarBounded extends Box {}
+
+                /**
+                 * @template K of array-key
+                 * @template V of list<K>
+                 */
+                class Pair {
+                    /** @return V */
+                    public function values() { throw new Exception(); }
+                }
+
+                /** @extends Pair<int, *> */
+                final class StarDependent extends Pair {}
+
+                function f(StarBounded $box, StarDependent $pair): void {
+                    $animal = $box->get();
+                    /** @psalm-check-type-exact $animal = Animal */;
+                    $values = $pair->values();
+                    /** @psalm-check-type-exact $values = list<int> */;
+                }
+                PHP,
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            [
+                'InvalidDocblock: The * type argument of Box<*> is not allowed in @template-extends',
+                'InvalidDocblock: The * type argument of Pair<int, *> is not allowed in @template-extends',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testARejectedArgumentOfAParentIsNotAMissingTemplateParam(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
