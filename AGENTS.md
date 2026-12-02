@@ -209,7 +209,11 @@ workaround explicitly in the report.
   can drop an entry's `error_message` or duplicate a `],`, and `php -l` still passes.
   Afterwards, check with a script that every 12-space-indented `'name' => [ ... ]` entry
   of both parents appears verbatim in the result, unless the other side changed it on
-  purpose (compare with the merge base).
+  purpose (compare with the merge base). Check the rest of the file too: with the entries
+  removed, every line each side added or removed since the merge base must be added or
+  removed in the result. Rebuilding the file from one side plus the other side's new
+  entries drops the other side's edits to test methods and to entries indented
+  differently (`providerRequestFunctions`), and only CI notices.
 
 ## Code style
 
