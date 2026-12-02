@@ -52,12 +52,15 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_column;
 use function array_flip;
 use function array_keys;
 use function array_pop;
+use function array_slice;
 use function array_unshift;
 use function array_values;
 use function count;
+use function ctype_digit;
 use function end;
 use function get_object_vars;
 use function implode;
@@ -1796,6 +1799,11 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * A call the walk enters through the specialized node of an argument (`f#1 specialized in <call>`) is left through
+     * the specialized node of its return at the same call (`f specialized in <call>`): a secret a function-like is
+     * given and returns, such as a helper hashing it, is as direct as the secret itself. A call entered through a
+     * parameter without knowing the call (`f#1`) returns to every call, which the walk doesn't follow.
+     *
      * @param array<string, non-empty-list<string>> $operands_of_nodes
      * @return array<string, bool>|null null if there are more than $max_states states
      * @psalm-mutation-free
@@ -1813,13 +1821,16 @@ final class TaintFlowGraph extends DataFlowGraph
         /** @var array<string, array<string, int>> $visited */
         $visited = [$start_id => ['0' => $taints]];
         $states = 1;
-        // the keys of the arrays it is in, the innermost last
-        $queue = [[$start_id, [], $taints, self::FOLLOWED_DIRECTLY]];
+        // the keys of the arrays it is in, the innermost last; the calls entered, as the ids of their return nodes and
+        // their specialization keys, the innermost last; the specialization key of the call entered at a parameter
+        /** @var list<array{string, list<string>, int, int, list<array{string, string}>, ?string}> $queue */
+        $queue = [[$start_id, [], $taints, self::FOLLOWED_DIRECTLY, [], null]];
 
         while (($state = array_pop($queue)) !== null) {
-            [$id, $keys, $taints, $followed] = $state;
+            [$id, $keys, $taints, $followed, $calls, $entered_call] = $state;
 
-            foreach ($operands_of_nodes[$id] ?? [] as $operand) {
+            // a call entered only to follow what it returns doesn't compare what it is given
+            foreach ($into_calls || $calls === [] ? $operands_of_nodes[$id] ?? [] : [] as $operand) {
                 foreach ($this->comparison_paths[$operand][$id] as $path_type) {
                     if (self::getKeysAfter($keys, $path_type, $max_keys) === []) {
                         $operands[$operand] = ($operands[$operand] ?? false)
@@ -1829,18 +1840,27 @@ final class TaintFlowGraph extends DataFlowGraph
             }
 
             $is_in_call = $followed > self::FOLLOWED_DIRECTLY && $followed <= self::MAX_FOLLOWED_CALLS;
+            $returned_to = $calls === [] ? null : $calls[count($calls) - 1];
             $next = [];
             foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
                 $to_followed = $followed;
+                $to_calls = $calls;
 
                 if ($path->type === 'param') {
                     $to_followed++;
-                    $to_keys = $into_calls && $to_followed <= self::MAX_FOLLOWED_CALLS ? $keys : null;
+
+                    if ($entered_call !== null && $to_followed <= self::MAX_FOLLOWED_CALLS) {
+                        $to_calls[] = [self::getReturnId($id), $entered_call];
+                        $to_keys = $keys;
+                    } else {
+                        $to_keys = $into_calls && $to_followed <= self::MAX_FOLLOWED_CALLS ? $keys : null;
+                    }
                 } elseif ($path->type === 'return' && $is_in_call) {
-                    // to other calls too
-                    $to_keys = null;
+                    // only to the call it was given at: to other calls too otherwise
+                    $to_keys = $returned_to !== null && $returned_to[0] === $to_id ? $keys : null;
                 } elseif ($path->type === 'property-assignment') {
                     $to_followed = self::FOLLOWED_THROUGH_PROPERTY;
+                    $to_calls = [];
                     $to_keys = $through_properties && $keys === [] && $followed === self::FOLLOWED_DIRECTLY
                         ? $keys
                         : null;
@@ -1854,26 +1874,44 @@ final class TaintFlowGraph extends DataFlowGraph
                     && ($this->isLocalOrReturned($to_id)
                         || ($path->type === 'property-assignment' && isset($this->nodes[$to_id])))
                 ) {
-                    $next[] = [$to_id, $to_keys, $taints & ~$path->removed_taints, $to_followed];
+                    $next[] = [$to_id, $to_keys, $taints & ~$path->removed_taints, $to_followed, $to_calls, null];
                 }
             }
 
             if (!str_contains($id, '#')) {
-                // what a function-like returns goes to its specialized calls
-                foreach ($is_in_call ? [] : $this->specializations[$id] ?? [] as $to_id) {
-                    $next[] = [$to_id, $keys, $taints, $followed];
+                if ($returned_to !== null && $returned_to[0] === $id) {
+                    // what a call returns goes back to the call it was given at
+                    $to_id = $id . self::SPECIALIZATION_SEPARATOR . $returned_to[1];
+
+                    if (in_array($to_id, $this->specializations[$id] ?? [], true)) {
+                        $next[] = [$to_id, $keys, $taints, $followed - 1, array_slice($calls, 0, -1), null];
+                    }
+                } else {
+                    // what a function-like returns goes to its specialized calls
+                    foreach ($is_in_call ? [] : $this->specializations[$id] ?? [] as $to_id) {
+                        $next[] = [$to_id, $keys, $taints, $followed, $calls, null];
+                    }
                 }
-            } elseif ($into_calls && !isset($this->forward_edges[$id])) {
+            } elseif (!isset($this->forward_edges[$id]) && $followed < self::MAX_FOLLOWED_CALLS) {
                 // what a specialized call is given goes to the parameter
                 $separator = strpos($id, self::SPECIALIZATION_SEPARATOR);
 
                 if ($separator !== false) {
-                    $next[] = [substr($id, 0, $separator), $keys, $taints, $followed];
+                    $next[] = [
+                        substr($id, 0, $separator),
+                        $keys,
+                        $taints,
+                        $followed,
+                        $calls,
+                        substr($id, $separator + strlen(self::SPECIALIZATION_SEPARATOR)),
+                    ];
                 }
             }
 
-            foreach ($next as [$to_id, $to_keys, $to_taints, $to_followed]) {
-                $visited_key = $to_followed . implode("\0", $to_keys);
+            foreach ($next as [$to_id, $to_keys, $to_taints, $to_followed, $to_calls, $to_entered_call]) {
+                $visited_key = $to_followed . implode("\0", $to_keys)
+                    . "\1" . implode("\0", array_column($to_calls, 1))
+                    . "\1" . ($to_entered_call ?? '');
                 $known = $visited[$to_id][$visited_key] ?? null;
 
                 if (($to_taints & ~($known ?? 0)) === 0) {
@@ -1885,11 +1923,32 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
 
                 $visited[$to_id][$visited_key] = ($known ?? 0) | $to_taints;
-                $queue[] = [$to_id, $to_keys, $to_taints, $to_followed];
+                $queue[] = [$to_id, $to_keys, $to_taints, $to_followed, $to_calls, $to_entered_call];
             }
         }
 
         return $operands;
+    }
+
+    /**
+     * The id of the return node of the function-like of the parameter node $param_id (`f#1` => `f`)
+     *
+     * @psalm-pure
+     */
+    private static function getReturnId(string $param_id): string
+    {
+        $hash = strpos($param_id, '#');
+
+        if ($hash === false) {
+            return $param_id;
+        }
+
+        $end = $hash + 1;
+        while ($end < strlen($param_id) && ctype_digit($param_id[$end])) {
+            $end++;
+        }
+
+        return substr($param_id, 0, $hash) . substr($param_id, $end);
     }
 
     /**

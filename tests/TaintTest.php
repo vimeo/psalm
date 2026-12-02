@@ -2805,6 +2805,28 @@ final class TaintTest extends TestCase
                     return $hash === $given; // TaintedTimingComparison
                 };
                 $check($given);',
+            // a helper returning what it computes from a secret, such as a hash, returns a secret
+            'secretsReturnedByHelpers' => '
+                final class Hasher {
+                    private static ?bool $sha512 = null;
+                    public static function sha256(string $data): string {
+                        if (self::$sha512 ??= extension_loaded("x")) {
+                            return hash("sha512", $data, true);
+                        }
+                        return hash("sha256", $data, true);
+                    }
+                }
+                /** @psalm-taint-source secret_key */
+                function authKey(): string { return ""; }
+                function verify(string $msgKey, string $plain): bool {
+                    return $msgKey != substr(Hasher::sha256(authKey() . $plain), 8, 16); // TaintedTimingComparison
+                }
+                function verifySafely(string $msgKey, string $plain): bool {
+                    return hash_equals(substr(Hasher::sha256(authKey() . $plain), 8, 16), $msgKey);
+                }
+                function plain(string $msgKey, string $plain): bool {
+                    return $msgKey != substr(Hasher::sha256($plain), 8, 16);
+                }',
             'declaredSecrets' => '
                 /** @psalm-taint-source secret_key */
                 function token(): string { return ""; }
