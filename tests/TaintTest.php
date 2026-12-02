@@ -3567,6 +3567,15 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'escapedTextWithReplacementsThatDecodeNothing' => [
+                'code' => '<?php
+                    $x = htmlspecialchars((string) $_GET["x"], ENT_QUOTES);
+                    echo str_replace(["&nbsp;", "[b]", "[/b]"], [" ", "<b>", "</b>"], $x);
+                    echo str_replace("\n", "<br>", $x);
+                    echo (string) preg_replace("~\[i\]~", "<i>", $x);
+                    echo strtr($x, ["a" => "b"]);
+                    echo strtr($x, "ab", "-_");',
+            ],
             'noTaintOfAComparisonOrALiteralNumber' => [
                 'code' => '<?php
                     /** @psalm-taint-sink sleep $s */
@@ -11434,6 +11443,46 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'entitiesReplacedByTheirCharacters' => [
+                'code' => '<?php
+                    echo str_replace(["&lt;", "&gt;"], ["<", ">"], htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReplacedByASpecialCharacter' => [
+                'code' => '<?php
+                    echo str_replace("[", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesReplacedByTheirCharactersWithARegex' => [
+                'code' => '<?php
+                    echo (string) preg_replace("~&lt;~", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesTranslatedToTheirCharacters' => [
+                'code' => '<?php
+                    echo strtr(htmlspecialchars((string) $_GET["x"]), ["&lt;" => "<"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'charactersTranslatedToSpecialOnesWithNamedArguments' => [
+                'code' => '<?php
+                    echo strtr(string: htmlspecialchars((string) $_GET["x"]), to: "<>", from: "[]");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesReplacedByTheirCharactersWithAFilteringRegex' => [
+                'code' => '<?php
+                    echo implode("", (array) preg_filter("~&lt;~", "<", htmlspecialchars((string) $_GET["x"])));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReplacedByASpecialCharacterWithARegexExcludingOthers' => [
+                'code' => '<?php
+                    echo (string) preg_replace("~[^a-z<>]~", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'charactersTranslatedToSpecialOnes' => [
+                'code' => '<?php
+                    echo strtr(htmlspecialchars((string) $_GET["x"]), "[]", "<>");',
+                'error_message' => 'TaintedHtml',
+            ],
             'sleepTaintOfAnIntNarrowed' => [
                 'code' => '<?php
                     /** @psalm-taint-sink sleep $s */
