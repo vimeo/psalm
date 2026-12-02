@@ -440,10 +440,7 @@ final class Scanner
 
             $file_storage = $this->file_storage_provider->get($file_path);
 
-            $classlikes = $file_storage->referenced_classlikes
-                + $file_storage->builtin_param_classlikes
-                + $file_storage->classlikes_in_file;
-            foreach ($classlikes as $class_lc => $_) {
+            foreach ($file_storage->referenced_classlikes + $file_storage->classlikes_in_file as $class_lc => $_) {
                 if (!$classlike_storage_provider->has($class_lc)) {
                     continue;
                 }
@@ -832,8 +829,7 @@ final class Scanner
                 $this->queueClassLikeForScanning($fq_classlike_name, false, false);
             }
 
-            $classlikes = $file_storage->referenced_classlikes + $file_storage->builtin_param_classlikes;
-            foreach ($classlikes as $fq_classlike_name) {
+            foreach ($file_storage->referenced_classlikes as $fq_classlike_name) {
                 $this->queueClassLikeForScanning($fq_classlike_name, false, false);
             }
 

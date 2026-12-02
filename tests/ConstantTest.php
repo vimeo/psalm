@@ -1550,6 +1550,81 @@ final class ConstantTest extends TestCase
                         $size = \\Lib\\PHP_INT_SIZE;
                     }',
             ],
+            'namespacedConstantDoesNotShadowTheGlobalConstantInAnotherNamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const PHP_INT_SIZE = 2;
+                    }
+
+                    namespace Other {
+                        /** @psalm-check-type-exact $size = int<1, max> */
+                        $size = PHP_INT_SIZE;
+                    }',
+            ],
+            'namespacedConstantDoesNotShadowTheFullyQualifiedGlobalConstant' => [
+                'code' => '<?php
+                    namespace Lib;
+
+                    const PHP_INT_SIZE = 2;
+
+                    /** @psalm-check-type-exact $own = 2 */
+                    $own = PHP_INT_SIZE;
+                    /** @psalm-check-type-exact $global = int<1, max> */
+                    $global = \PHP_INT_SIZE;',
+            ],
+            'namespacedConstantDoesNotShadowTheGlobalConstantInFunctionsOfAnotherNamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const PHP_INT_SIZE = 2;
+                    }
+
+                    namespace Other {
+                        function f(): void {
+                            /** @psalm-check-type-exact $size = int<1, max> */
+                            $size = PHP_INT_SIZE;
+                        }
+
+                        /** @psalm-check-type-exact $size = int<1, max> */
+                        $size = (fn() => PHP_INT_SIZE)();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'namespacedConstantReadFromTheNamespaceInAnotherCase' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const CASED = 1;
+                    }
+
+                    namespace lib {
+                        function f(): void {
+                            /** @psalm-check-type-exact $a = 1 */
+                            $a = CASED;
+                        }
+
+                        /** @psalm-check-type-exact $b = 1 */
+                        $b = CASED;
+                    }',
+            ],
+            'constantsOfTheSameNameInTwoNamespacesOfAFile' => [
+                'code' => '<?php
+                    namespace A {
+                        const VALUE = 1;
+                    }
+
+                    namespace B {
+                        const VALUE = "b";
+
+                        /** @psalm-check-type-exact $b = "b" */
+                        $b = VALUE;
+                    }
+
+                    namespace A {
+                        /** @psalm-check-type-exact $a = 1 */
+                        $a = VALUE;
+                    }',
+            ],
             'fullyQualifiedNativeConstantIgnoresUseConstImport' => [
                 'code' => '<?php
                     namespace Other;
@@ -4835,6 +4910,17 @@ final class ConstantTest extends TestCase
                 'error_message' => 'MixedArgument',
                 'error_levels' => ['MissingClassConstType'],
                 'php_version' => '8.1',
+            ],
+            'constantOfAnotherNamespaceOfTheFileIsUndefined' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const ONLY_LIB = 1;
+                    }
+
+                    namespace Other {
+                        echo ONLY_LIB;
+                    }',
+                'error_message' => 'UndefinedConstant',
             ],
             'undefinedFullyQualifiedNamespacedConstantDoesNotFallBackToGlobal' => [
                 'code' => '<?php

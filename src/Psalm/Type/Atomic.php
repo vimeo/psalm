@@ -14,6 +14,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
+use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -80,8 +81,6 @@ use function array_keys;
 use function count;
 use function is_array;
 use function is_numeric;
-use function str_starts_with;
-use function strpos;
 use function strtolower;
 
 /**
@@ -476,7 +475,7 @@ abstract class Atomic implements TypeNode, Stringable
                 return new TClosure();
         }
 
-        if (strpos($value, '-') && !str_starts_with($value, 'OCI-')) {
+        if (TypeTokenizer::hasInvalidHyphen($value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $value);
         }
 
