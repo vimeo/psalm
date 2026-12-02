@@ -9562,6 +9562,13 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
+            'hexadecimalDigestsAreNotTainted' => [
+                'code' => '<?php
+                    echo md5((string) $_GET["x"]);
+                    echo sha1((string) $_GET["x"]);
+                    echo hash("sha256", (string) $_GET["x"]);
+                    echo hash_hmac("sha256", (string) $_GET["x"], "key");',
+            ],
             'taintFreeByRefParamOverwrittenBeforeReturning' => [
                 'code' => '<?php
                     function fill(string &$out): void {
@@ -11197,6 +11204,17 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedRawMd5InSql' => [
+                'code' => '<?php
+                    $db = new PDO("sqlite::memory:");
+                    $db->query("SELECT * FROM users WHERE password = \'" . md5((string) $_GET["p"], true) . "\'");',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintedRawHash' => [
+                'code' => '<?php
+                    echo hash("sha256", (string) $_GET["x"], true);',
+                'error_message' => 'TaintedHtml',
+            ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
                     interface P {
