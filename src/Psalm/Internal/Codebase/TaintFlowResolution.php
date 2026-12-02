@@ -845,10 +845,11 @@ final class TaintFlowResolution
     private array $entry_filter_counts = [];
 
     /**
-     * Entry => the flows of its walk entering another entry: (state << 32 | that entry) => true. One flat map per
-     * entry: a nested array per state took a third of the memory of the resolution on large code bases.
+     * Entry => the flows of its walk entering another entry, as state << 32 | that entry, in the order they first
+     * entered it. One flat list per entry: a nested array per state took a third of the memory of the resolution on
+     * large code bases.
      *
-     * @var array<int, array<int, true>>
+     * @var array<int, list<int>>
      */
     private array $entry_taint_dependents = [];
 
@@ -3089,8 +3090,8 @@ final class TaintFlowResolution
 
         $caller_context = $this->state_contexts[$caller];
 
-        if ($caller_context !== -1) {
-            $this->entry_taint_dependents[$caller_context][($caller << 32) | $entry] = true;
+        if ($caller_context !== -1 && !$entered) {
+            $this->entry_taint_dependents[$caller_context][] = ($caller << 32) | $entry;
         }
 
         $this->addEntryTaints($entry, $caller);
@@ -4263,7 +4264,7 @@ final class TaintFlowResolution
         }
 
         // so do the flows of its walk entering other convergences
-        foreach ($this->entry_taint_dependents[$convergence] ?? [] as $pair => $_) {
+        foreach ($this->entry_taint_dependents[$convergence] ?? [] as $pair) {
             $this->addEntryTaints($pair & 0xFFFFFFFF, $pair >> 32);
         }
     }
