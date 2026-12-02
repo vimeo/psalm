@@ -13,6 +13,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\TypeVisitor\CanContainObjectTypeVisitor;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
+use Psalm\Internal\TypeVisitor\ContainsFromTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\ContainsLiteralVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -53,6 +54,7 @@ use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -1766,7 +1768,9 @@ trait UnionTrait
                 return false;
             }
 
-            if (!$atomic_type->equals($other_atomic_types[$key], $ensure_source_equality)) {
+            if (!$atomic_type->equals($other_atomic_types[$key], $ensure_source_equality)
+                || $atomic_type->from_type_variable !== $other_atomic_types[$key]->from_type_variable
+            ) {
                 return false;
             }
         }
@@ -1877,6 +1881,37 @@ trait UnionTrait
     }
 
     /**
+     * Whether the value may be something else than the types say (see Atomic::$from_type_variable)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isFromTypeVariable(): bool
+    {
+        foreach ($this->types as $atomic) {
+            if ($atomic->isFromTypeVariable()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the value, or what it holds, may be something else than the types say
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function containsFromTypeVariable(): bool
+    {
+        $visitor = new ContainsFromTypeVariableVisitor();
+        $visitor->traverseArray($this->types);
+
+        return $visitor->matches();
+    }
+
+    /**
      * The taints of user input a value of this type can't hold
      *
      * @param int $input_taints the taints of user input (see Codebase::getInputTaints())
@@ -1900,6 +1935,10 @@ trait UnionTrait
      */
     private static function getAtomicTaintsToRemove(Atomic $atomic, int $input_taints): int
     {
+        if ($atomic->isFromTypeVariable()) {
+            return 0;
+        }
+
         // a value the code wrote, or null, cannot hold what the client sends
         if ($atomic instanceof TLiteralString
             || $atomic instanceof TNonspecificLiteralString
@@ -1914,7 +1953,7 @@ trait UnionTrait
         }
 
         // a numeric string can also hold whitespace, such as a newline
-        if ($atomic instanceof TNumeric) {
+        if ($atomic instanceof TNumeric || $atomic instanceof TNumericString) {
             return $input_taints & ~(TaintKind::NUMERIC_ONLY | TaintKind::INPUT_SHELL | TaintKind::INPUT_HEADER);
         }
 
