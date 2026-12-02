@@ -3576,6 +3576,40 @@ final class TaintTest extends TestCase
                     echo strtr($x, ["a" => "b"]);
                     echo strtr($x, "ab", "-_");',
             ],
+            'noTaintOfAComparisonOrALiteralNumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $a = input();
+                    sleep((int) ($a > 5));
+                    if ($a === 3) {
+                        sleep($a);
+                    }
+                    echo (int) input() + 1;',
+            ],
+            'otherPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["kind"];',
+            ],
             'safeXmlNextToTaintedXml' => [
                 'code' => '<?php
                     $tainted = new SimpleXMLElement((string) $_GET["x"]);
@@ -8011,33 +8045,6 @@ final class TaintTest extends TestCase
                         mysleep($true);
                     }',
             ],
-            'sleepAndCustomTaintsCutByIntOrBoolNarrowing' => [
-                'code' => '<?php
-                    /** @psalm-taint-sink sleep $s */
-                    function mysleep($s): void {}
-
-                    /** @psalm-taint-sink alpha $s */
-                    function sink($s): void {}
-
-                    /**
-                     * @psalm-taint-source input
-                     * @psalm-taint-source alpha
-                     */
-                    function input(): mixed {
-                        return null;
-                    }
-
-                    // a known false negative: following them through every number would cost too much memory
-                    $int = input();
-                    if (is_int($int) || $int === null) {
-                        sleep((int) $int);
-                        sink($int);
-                    }
-                    $bool = input();
-                    if (is_bool($bool)) {
-                        mysleep($bool);
-                    }',
-            ],
             'htmlSinkNotTaintedThroughNumericParam' => [
                 'code' => '<?php
                     /** @psalm-taint-sink html $s */
@@ -11474,6 +11481,153 @@ final class TaintTest extends TestCase
             'charactersTranslatedToSpecialOnes' => [
                 'code' => '<?php
                     echo strtr(htmlspecialchars((string) $_GET["x"]), "[]", "<>");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sleepTaintOfAnIntNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $int = input();
+                    if (is_int($int)) {
+                        sleep($int);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfANumberComputed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    sleep((int) input() * 2 + 1);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfANegatedNumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    sleep(-(int) input());',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfABoolNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $bool = input();
+                    if (is_bool($bool)) {
+                        mysleep($bool);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'customTaintOfAnIntNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $int = input();
+                    if (is_int($int) || $int === null) {
+                        sink($int);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintOfStringsXored' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    echo ((string) input()) ^ "   ";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedPropertyOfAnObjectCastToAnArray' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo ((array) $item)["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["name"];',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedSimpleXmlChild' => [
