@@ -3010,6 +3010,13 @@ final class UnusedVariableTest extends TestCase
                         print_r($source);
                     }',
             ],
+            'printOfAnArgumentThatMayNotBeReturned' => [
+                'code' => '<?php
+                    function show(bool $b, bool $return): void {
+                        print_r($b, $return);
+                        var_export($b, false);
+                    }',
+            ],
             'implicitSpread' => [
                 'code' => '<?php
                     function validate(bool $b, bool $c) : void {
