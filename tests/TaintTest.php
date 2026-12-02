@@ -249,8 +249,8 @@ final class TaintTest extends TestCase
 
         for ($i = 0; $i < TaintKind::BUILTIN_TAINT_COUNT; $i++) {
             $current = 1 << $i;
-            // the shadows are internal: no annotation, plugin or issue names them
-            if ((TaintShadows::ALL & $current) !== 0) {
+            // the shadows and encoded input are internal: no annotation, plugin or issue names them
+            if ((TaintShadows::INTERNAL & $current) !== 0) {
                 continue;
             }
 
@@ -3074,7 +3074,7 @@ final class TaintTest extends TestCase
                 function filtered(int $filter): void {
                     shell_exec((string) filter_input(INPUT_GET, "a", $filter)); // TaintedShell
                 }
-                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT])); // TaintedShell
+                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT]));
                 $options = ["options" => ["default" => (string) $_GET["b"]]];
                 shell_exec((string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_NUMBER_INT, $options)); // TaintedShell
                 filter_input(INPUT_GET, "a");
