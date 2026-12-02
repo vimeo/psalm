@@ -9840,6 +9840,28 @@ final class TaintTest extends TestCase
                         echo $value;
                     }',
             ],
+            'byRefParamOutOfAMethodCountingItsCallsInAStaticPropertyIsNotSharedByItsCalls' => [
+                'code' => '<?php
+                    final class Splitter {
+                        public static int $calls = 0;
+
+                        /** @param-out list<string> $parts */
+                        public static function split(string $subject, ?array &$parts = null): int {
+                            self::$calls++;
+                            $parts = explode(",", $subject);
+                            return count($parts);
+                        }
+                    }
+
+                    function count_input(): int {
+                        return Splitter::split((string) $_GET["x"]);
+                    }
+
+                    function show(string $s): void {
+                        Splitter::split($s, $parts);
+                        echo implode(",", $parts);
+                    }',
+            ],
             'byRefParamOutOfAPureMethodIsNotSharedByItsCalls' => [
                 'code' => '<?php
                     final class Splitter {
@@ -25403,9 +25425,9 @@ final class TaintTest extends TestCase
                     show((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
-            'taintByRefParamOutSharedByTheCallsOfAnImpureMethod' => [
+            'taintByRefParamOutSharedByTheCallsOfAnOverridableMethod' => [
                 'code' => '<?php
-                    final class Splitter {
+                    class Splitter {
                         public static int $calls = 0;
 
                         /** @param-out list<string> $parts */
