@@ -746,6 +746,15 @@ final class ClassConstAnalyzer
             }
 
             if ($class_constant_type) {
+                if ($context->calling_method_id !== null) {
+                    $codebase->addReferenceToClassConstant(
+                        $fq_class_name_lc,
+                        $const_name,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        $context,
+                    );
+                }
+
                 IssueBuffer::maybeAdd(
                     new InaccessibleClassConstant(
                         'Constant ' . $const_id . ' is not visible in this context',

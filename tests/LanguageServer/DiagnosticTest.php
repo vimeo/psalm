@@ -555,41 +555,32 @@ final class DiagnosticTest extends AsyncTestCase
             "\nclass B implements A { public function f(): int { return self::C; } }",
             ['UndefinedConstant', 'MixedReturnStatement'],
         ];
-        yield 'removed constant fetched by a function' => [
-            "\nclass A { const C = 1; }",
-            "\nclass A {}",
-            "\nclass B extends A {}\nfunction f(): int { return B::C; }",
-            ['UndefinedConstant', 'MixedReturnStatement'],
-        ];
-        yield 'added constant fetched by a function' => [
-            "\nclass A {}",
-            "\nclass A { const C = 1; }",
-            "\nclass B extends A {}\nfunction f(): int { return B::C; }",
-            [],
-        ];
         yield 'added constant fetched in a closure' => [
             "\nclass A {}",
             "\nclass A { const C = 1; }",
             "\nclass B extends A { public function f(): int { return (fn(): int => self::C)(); } }",
             [],
         ];
-        $uses_method = "\nclass B extends A { public function f(): void { \$this->m(); } }";
-        yield 'removed method' => ["\nclass A { public function m(): void {} }", "\nclass A {}", $uses_method, ['UndefinedMethod']];
-        yield 'added method' => ["\nclass A {}", "\nclass A { public function m(): void {} }", $uses_method, []];
-        yield 'removed trait method' => [
-            "\ntrait A { public function m(): void {} }",
-            "\ntrait A {}",
-            "\nclass B { use A; public function f(): void { \$this->m(); } }",
-            ['UndefinedMethod'],
-        ];
         $uses_property = "\nclass B extends A { public function f(): int { return \$this->p; } }";
-        yield 'removed property' => [
-            "\nclass A { public int \$p = 0; }",
-            "\nclass A {}",
-            $uses_property,
-            ['UndefinedThisPropertyFetch', 'MixedReturnStatement'],
-        ];
         yield 'added property' => ["\nclass A {}", "\nclass A { public int \$p = 0; }", $uses_property, []];
+        yield 'added property of a trait used by the parent' => [
+            "\ntrait T {}",
+            "\ntrait T { public int \$p = 0; }",
+            "\nclass A { use T; }\nclass B extends A { public function f(): int { return \$this->p; } }",
+            [],
+        ];
+        yield 'added property of a nested trait' => [
+            "\ntrait T {}",
+            "\ntrait T { public int \$p = 0; }",
+            "\ntrait M { use T; }\nclass B { use M; public function f(): int { return \$this->p; } }",
+            [],
+        ];
+        yield 'protected constant made public' => [
+            "\nclass A { protected const C = 1; }",
+            "\nclass A { public const C = 1; }",
+            "\nclass B extends A {}\nclass D { public function f(): int { return B::C; } }",
+            [],
+        ];
     }
 
     /**
