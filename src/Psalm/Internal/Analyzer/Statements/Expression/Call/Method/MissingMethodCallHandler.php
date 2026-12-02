@@ -163,6 +163,8 @@ final class MissingMethodCallHandler
             return null;
         }
 
+        $result->magic_call_classes[(string) $method_id] = $fq_class_name;
+
         $found_method_and_class_storage = self::findPseudoMethodAndClassStorages(
             $codebase,
             $pseudo_method_class_storage,
@@ -241,7 +243,9 @@ final class MissingMethodCallHandler
             // for a method of a mixin
             $static_type = $mixin_type ?? $lhs_type_part;
             $static_is_final = $mixin_type === null ? $class_storage->final : $pseudo_method_class_storage->final;
-            $resolve_return_type = $mixin_type === null;
+            // a return type that binds `static` to the object is expanded after the conditions are resolved
+            $resolve_return_type = $mixin_type === null
+                && !MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part);
 
             $pseudo_method_storage = self::selectOverload(
                 $statements_analyzer,
@@ -341,6 +345,9 @@ final class MissingMethodCallHandler
                     $defining_class_storage->name,
                     $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $fq_class_name,
                     $defining_class_storage->parent_class,
+                    true,
+                    false,
+                    MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
                 );
 
                 if ($all_intersection_return_type) {
@@ -368,12 +375,16 @@ final class MissingMethodCallHandler
         $result->has_valid_method_call_type = true;
         $result->existent_method_ids[$method_id->__toString()] = true;
 
+        // the call of __call() itself
+        unset($result->magic_call_classes[(string) $method_id]);
+
         $array_values = array_map(
             static fn(PhpParser\Node\Arg $arg): PhpParser\Node\ArrayItem => new VirtualArrayItem(
                 $arg->value,
-                null,
+                $arg->name ? new VirtualString($arg->name->name, $arg->name->getAttributes()) : null,
                 false,
                 $arg->getAttributes(),
+                $arg->unpack,
             ),
             $stmt->getArgs(),
         );
@@ -733,6 +744,8 @@ final class MissingMethodCallHandler
                 return;
             }
 
+            $result->magic_call_classes[(string) $method_id] = $fq_class_name;
+
             if (!$context->isSuppressingExceptions($statements_analyzer)) {
                 $context->mergeFunctionExceptions(
                     $pseudo_method_storage,
@@ -813,7 +826,8 @@ final class MissingMethodCallHandler
                     $defining_class_storage->parent_class,
                     true,
                     false,
-                    $class_storage->final,
+                    $class_storage->final
+                        || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
                 );
 
                 $result->return_type = Type::combineUnionTypes($return_type_candidate, $result->return_type);
@@ -913,7 +927,7 @@ final class MissingMethodCallHandler
             $defining_class_storage->name,
             $lhs_type_part instanceof Atomic\TNamedObject ? $lhs_type_part : $method_id->fq_class_name,
             $defining_class_storage->parent_class,
-            $class_storage->final,
+            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $lhs_type_part),
         );
     }
 
