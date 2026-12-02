@@ -433,7 +433,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $widened[$atomic->getKey()] = $atomic;
         }
 
-        return $changed ? $type->setTypes($widened) : $type;
+        if (!$changed) {
+            return $type;
+        }
+
+        $widened_type = $type->setTypes($widened);
+
+        return $type->isFromTypeVariable() ? $widened_type->setFromTypeVariable(true) : $widened_type;
     }
 
     /**

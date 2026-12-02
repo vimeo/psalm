@@ -68,6 +68,26 @@ final class FileProviderContentsHashTest extends TestCase
         self::assertSame(hash('xxh128', 'in the editor'), $this->provider->getContentsHash($this->path));
     }
 
+    public function testForgettingTheContentsReadsTheFileAgain(): void
+    {
+        $this->provider->getContents($this->path);
+        file_put_contents($this->path, 'changed on disk');
+        $this->provider->forgetContents($this->path);
+
+        self::assertSame('changed on disk', $this->provider->getContents($this->path));
+        self::assertSame(hash('xxh128', 'changed on disk'), $this->provider->getContentsHash($this->path));
+    }
+
+    public function testForgettingTheContentsKeepsThoseOfAnOpenFile(): void
+    {
+        $this->provider->openFile($this->path);
+        $this->provider->setOpenContents($this->path, 'in the editor');
+        file_put_contents($this->path, 'changed on disk');
+        $this->provider->forgetContents($this->path);
+
+        self::assertSame('in the editor', $this->provider->getContents($this->path));
+    }
+
     public function testMissingFile(): void
     {
         $this->expectException(UnexpectedValueException::class);
