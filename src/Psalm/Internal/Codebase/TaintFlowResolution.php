@@ -863,7 +863,8 @@ final class TaintFlowResolution
     /**
      * Entry => the calls entering it, as their state, or as -1 minus that of a copy entering it as such (see
      * addEntryCaller()) => how many times they had got more taints (see $later_reaches) when they last did, for a
-     * copy shifted 16 bits up, above the positions it was copied for (see getPositionBit())
+     * copy shifted 16 bits up, above the positions it was copied for (see getPositionBit()). A call in
+     * $entry_callers that isn't here had not got more taints.
      *
      * @var array<int, array<int, int>>
      */
@@ -3044,11 +3045,18 @@ final class TaintFlowResolution
             $version_key = -1 - $caller;
         }
 
-        if (($this->entry_caller_versions[$entry][$version_key] ?? null) === $version) {
+        $entered = !$as_copy && array_key_exists($caller, $this->entry_callers[$entry]);
+        $recorded_version = $entered
+            ? $this->entry_caller_versions[$entry][$version_key] ?? 0
+            : $this->entry_caller_versions[$entry][$version_key] ?? null;
+
+        if ($recorded_version === $version) {
             return;
         }
 
-        $this->entry_caller_versions[$entry][$version_key] = $version;
+        if ($version !== 0 || $as_copy) {
+            $this->entry_caller_versions[$entry][$version_key] = $version;
+        }
 
         if ($as_copy) {
             foreach ($this->entry_filters[$entry] as [$filter, $family, $depth, $fetched_key]) {
