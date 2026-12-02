@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
@@ -98,6 +99,18 @@ final class MethodCallPurityAnalyzer
         // $stmt->var->getAttribute('pure', false)
         return $statements_analyzer->node_data->isPureCompatible($var)
             || $var->getAttribute('external_mutation_free', false);
+    }
+
+    /**
+     * Whether the method may hand over the receiver, which is not `$this`
+     */
+    private static function handsOverReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $var,
+        MethodStorage $method_storage,
+    ): bool {
+        return !self::isReceiverThis($var)
+            && ObjectHandOffAnalyzer::handsOverThis($statements_analyzer, $method_storage);
     }
 
     /**
@@ -637,6 +650,11 @@ final class MethodCallPurityAnalyzer
         );
         $callee_capabilities = $provided_capabilities
             ?? CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
+        // what the method writes to the receiver after handing it over, which is not exclusively the caller's then
+        $callee_capabilities |= ObjectHandOffAnalyzer::getWritesAfterHandOff(
+            self::handsOverReceiver($statements_analyzer, $stmt->var, $method_storage),
+            $callee_capabilities,
+        );
 
         $method_capabilities = self::getMethodCapabilities(
             $statements_analyzer,
@@ -672,6 +690,7 @@ final class MethodCallPurityAnalyzer
             $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
         );
         $method_capabilities |= $template_capabilities;
+
 
         $inferred_template_capabilities = self::getInferredTemplateCapabilities(
             $statements_analyzer,
@@ -741,6 +760,8 @@ final class MethodCallPurityAnalyzer
                 : null,
             self::receiverAllowsInternalMutations($statements_analyzer, $stmt->var),
         );
+
+        ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args, $stmt->var);
 
         // the callee's level does not include what its purity templates are bound to here
         if ($inferred_template_capabilities !== Capabilities::NONE) {

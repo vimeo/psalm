@@ -151,6 +151,13 @@ final class Analyzer
     private array $changed_files = [];
 
     /**
+     * The contents that the files changed by a dry run have on disk
+     *
+     * @var array<string, string>
+     */
+    private array $original_contents = [];
+
+    /**
      * @var array<string, array<string, int>>
      */
     private array $analyzed_methods = [];
@@ -359,7 +366,16 @@ final class Analyzer
                 $this->updateFile($file_path, $project_analyzer->dry_run, $diff_renderer);
             }
 
-            $project_analyzer->migrateCode();
+            $moved_files = $project_analyzer->migrateCode();
+
+            if ($project_analyzer->dry_run) {
+                $this->renderDryRun($diff_renderer);
+
+                foreach ($moved_files as $from => $to) {
+                    echo "\n" . $this->config->shortenFileName($from) . ' would be moved to '
+                        . $this->config->shortenFileName($to) . "\n";
+                }
+            }
         }
     }
 
@@ -1272,6 +1288,41 @@ final class Analyzer
         $this->changed_files[$file_path] = true;
     }
 
+    /**
+     * Writes the contents of a changed file. A dry run keeps them in memory, for the next change of the file and for
+     * renderDryRun().
+     */
+    public function setChangedContents(
+        string $file_path,
+        string $original_contents,
+        string $contents,
+        bool $dry_run,
+    ): void {
+        $this->markFileChanged($file_path);
+
+        if ($dry_run) {
+            $this->original_contents[$file_path] ??= $original_contents;
+            $this->file_provider->setOpenContents($file_path, $contents);
+        } else {
+            $this->file_provider->setContents($file_path, $contents);
+        }
+    }
+
+    private function renderDryRun(UnifiedDiffRenderer $diff_renderer): void
+    {
+        $index = 0;
+
+        foreach ($this->original_contents as $file_path => $original_contents) {
+            echo $diff_renderer->render(
+                ++$index,
+                str_replace('\\', '/', $this->config->shortenFileName($file_path)),
+                $file_path,
+                $original_contents,
+                $this->file_provider->getContents($file_path),
+            );
+        }
+    }
+
     public function updateFile(
         string $file_path,
         bool $dry_run,
@@ -1328,8 +1379,13 @@ final class Analyzer
             return;
         }
 
-        $this->markFileChanged($file_path);
         $relative_path = str_replace('\\', '/', $this->config->shortenFileName($file_path));
+
+        $this->setChangedContents($file_path, $original_contents, $existing_contents, $dry_run);
+
+        if ($dry_run) {
+            return;
+        }
 
         if ($diff_renderer) {
             echo $diff_renderer->render(
@@ -1341,16 +1397,10 @@ final class Analyzer
             );
         }
 
-        if ($dry_run) {
-            return;
-        }
-
         // the title of a shown diff already tells which file is altered
         if (!$diff_renderer?->show_diff) {
             $this->progress->alterFileDone($relative_path);
         }
-
-        $this->file_provider->setContents($file_path, $existing_contents);
     }
 
     /**

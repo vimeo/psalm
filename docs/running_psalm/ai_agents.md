@@ -162,7 +162,11 @@ printf '%s\n' "$output" >&2
 ## Tools
 
 `psalm-mcp` keeps the codebase in memory, like the language server, and reloads the files that changed on disk before
-each call. When `psalm.xml`, the baseline or a dependency changed, it loads the whole project again. Given `src/Greeter.php`:
+each call. When `psalm.xml`, the baseline or a dependency changed, it loads the whole project again. If a
+[language server](language_server.md) of the project runs, such as the one of the Claude Code plugin, `psalm-mcp` uses
+its memory for the tools that only read, except `psalm_references`, `psalm_trace` and checks of the whole project
+(and except on Windows, or with options such as `--config`). The language server answers the editor meanwhile. The
+answers are about the files on disk, not about unsaved text. Given `src/Greeter.php`:
 
 ```php
 <?php
@@ -221,6 +225,61 @@ property or constant:
 ```text
 1 reference to Acme\SampleProject\User::getName:
 src/Greeter.php:8:23 return $user->getName();
+```
+
+`psalm_symbols` with `query: "name"` finds classes, functions and members by a part of their name:
+
+```text
+Acme\SampleProject\Greeter::name (method, src/Greeter.php:6)
+Acme\SampleProject\User::$name (property, src/User.php:11)
+Acme\SampleProject\Named (interface, src/User.php:4)
+…
+```
+
+`psalm_members` with `file: "src/Greeter.php", line: 8, text: "$user"`, or `type: "Acme\SampleProject\User"`, lists what
+the type offers, also the inherited and the magic members, with type arguments filled in:
+
+```text
+Acme\SampleProject\User (final class, src/User.php:9) implements Acme\SampleProject\Named
+
+Properties:
+private string $name  // line 11
+
+Methods:
+final public function getName(): string  // line 14
+```
+
+`psalm_implementations` with `symbol: "Acme\SampleProject\Named::getName"` lists the methods that override or implement
+a method, or what extends, implements or uses a class:
+
+```text
+1 method overrides or implements Acme\SampleProject\Named::getName (interface, src/User.php:6):
+Acme\SampleProject\User::getName (class, src/User.php:14)
+```
+
+`psalm_trace` with `file: "src/index.php", types: ["TaintedHtml"]` runs the taint analysis of the whole project and
+returns each issue with its steps:
+
+```text
+TaintedHtml - src/index.php:3:1 - Detected tainted HTML
+  1. $_GET at src/index.php:2:9
+     $name = $_GET["name"];
+  2. $_GET['name'] at src/index.php:2:9
+     $name = $_GET["name"];
+  …
+  6. call to echo at src/index.php:3:6
+     echo "Hello $name";
+```
+
+`psalm_fix`, `psalm_rename` and `psalm_move` return the diff of a change and write nothing. `psalm_apply` writes it, unless
+the files changed since, so it is the only tool that needs the permission to change files:
+
+```text
+psalm_fix     types: ["MissingReturnType"], paths: ["src"]                      # what `psalm --alter` fixes
+psalm_rename  symbol: "Acme\SampleProject\User::getName", to: "getFullName"     # also Named::getName, and the calls
+psalm_rename  symbol: "Acme\SampleProject\User", to: "Acme\Model\Customer"     # also moves the file
+psalm_move    symbols: ["Acme\SampleProject\User::create"], into: "Acme\SampleProject\UserFactory"
+psalm_apply   change: "1"                                                       # the number that the preview returned
 ```
 
 `psalm_explain` with `issue: "PossiblyNullReference"` (or `83`) returns the documentation of the issue type, like

@@ -56,8 +56,8 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     {
         $leftover_stmts = [];
 
-        if (!isset(self::$public_namespace_constants[$this->namespace_name])) {
-            self::$public_namespace_constants[$this->namespace_name] = [];
+        if (!isset(self::$public_namespace_constants[strtolower($this->namespace_name)])) {
+            self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
         }
 
         $codebase = $this->getCodebase();
@@ -84,7 +84,8 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 // type the file's own analysis found
                 if ($analyze_statements) {
                     foreach ($stmt->consts as $const) {
-                        self::$public_namespace_constants[$this->namespace_name][$const->name->name] = Type::getMixed();
+                        self::$public_namespace_constants[strtolower($this->namespace_name)][$const->name->name]
+                            = Type::getMixed();
                     }
                 }
 
@@ -150,7 +151,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
      */
     public function setConstType(string $const_name, Union $const_type): void
     {
-        self::$public_namespace_constants[$this->namespace_name][$const_name] = $const_type;
+        self::$public_namespace_constants[strtolower($this->namespace_name)][$const_name] = $const_type;
     }
 
     /**
@@ -160,6 +161,9 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     public static function getConstantsForNamespace(string $namespace_name, int $visibility): array
     {
         // @todo this does not allow for loading in namespace constants not already defined in the current sweep
+        // namespace names are case-insensitive
+        $namespace_name = strtolower($namespace_name);
+
         if (!isset(self::$public_namespace_constants[$namespace_name])) {
             self::$public_namespace_constants[$namespace_name] = [];
         }

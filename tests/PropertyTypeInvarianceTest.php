@@ -944,7 +944,7 @@ final class PropertyTypeInvarianceTest extends TestCase
                         public string $name = "b";
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
-                'error_levels' => [],
+                'error_levels' => ['OverriddenPropertyAccess'],
                 'php_version' => '8.1',
             ],
             'nullableTypedPropertyWithoutDefaultIsNotInitialized' => [

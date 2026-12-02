@@ -18,6 +18,7 @@ use Psalm\Internal\Cli\ProjectBootstrap;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
+use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
 use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
@@ -36,6 +37,7 @@ use Throwable;
 
 use function array_keys;
 use function array_slice;
+use function array_values;
 use function clearstatcache;
 use function count;
 use function explode;
@@ -59,6 +61,7 @@ use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_count;
+use function time;
 use function trim;
 use function usort;
 
@@ -82,6 +85,8 @@ final class Session
     private readonly Config $config;
 
     private bool $ready = false;
+
+    private int $threads;
 
     private readonly FileStates $file_states;
 
@@ -123,6 +128,7 @@ final class Session
     ) {
         $this->codebase = $project_analyzer->getCodebase();
         $this->config = $this->codebase->config;
+        $this->threads = $project_analyzer->threads;
         $this->file_states = new FileStates();
         $this->setup_states = new FileStates();
 
@@ -200,6 +206,54 @@ final class Session
         }
 
         return new self($project_analyzer, $issue_baseline, $setup_files, $base_dir, $started_at);
+    }
+
+    /**
+     * The session of a language server, whose project analyzer scans the project itself: call this before it does, and
+     * setReady() after it. Its answers are found in a Snapshot, since they change what the language server has in
+     * memory.
+     *
+     * @param array<string,array<string,array{o:int, s: list<string>}>> $issue_baseline
+     * @param list<string> $setup_files
+     */
+    public static function createShared(
+        ProjectAnalyzer $project_analyzer,
+        array $issue_baseline,
+        array $setup_files,
+        string $base_dir,
+    ): self {
+        $session = new self($project_analyzer, $issue_baseline, $setup_files, $base_dir, time());
+        // the language server itself analyses the few files that are open, in one thread
+        $session->threads = $project_analyzer->scanThreads;
+
+        foreach ($session->getProjectFiles() as $file_path) {
+            $session->file_states->record($file_path);
+        }
+
+        return $session;
+    }
+
+    /** @psalm-external-mutation-free */
+    public function setReady(): void
+    {
+        $this->ready = true;
+    }
+
+    /**
+     * In a copy of the language server, which must not write to the editor: replaces the text that the editor has for
+     * its open files by the one on disk, which is what the agent works with
+     */
+    public function detachFromEditor(): void
+    {
+        if ($this->project_analyzer->progress instanceof LanguageServerProgress) {
+            $this->project_analyzer->progress->setServer(null);
+        }
+
+        $replaced = $this->codebase->file_provider->useDiskContents();
+
+        if ($replaced !== []) {
+            $this->codebase->reloadFiles($this->project_analyzer, $replaced);
+        }
     }
 
     /**
@@ -441,6 +495,107 @@ final class Session
         return $count . ' reference' . ($count === 1 ? '' : 's') . ' to ' . $symbol . ':' . "\n"
             . implode("\n", $output)
             . ($count > self::MAX_REFERENCES ? "\n(" . ($count - self::MAX_REFERENCES) . ' more not shown)' : '');
+    }
+
+    /**
+     * The classes, functions and members whose name has the query in it
+     */
+    public function symbols(string $query): string
+    {
+        $this->sync();
+
+        return (new SymbolIndex($this->codebase))->search($query);
+    }
+
+    /**
+     * The methods, properties and constants of a type, or of the type of the code at a position
+     */
+    public function members(
+        ?string $type,
+        ?string $file,
+        ?int $line,
+        ?int $column,
+        ?string $text,
+        ?string $name,
+    ): string {
+        $this->sync();
+        $type ??= $file === null || $line === null
+            ? throw new ToolError('Give either `type` or `file` and `line` (with `column` or `text`).')
+            : $this->getTypeAt($file, $line, $column, $text);
+
+        return (new SymbolIndex($this->codebase))->members($type, $name);
+    }
+
+    /**
+     * What extends, implements or uses a class, or overrides a method
+     */
+    public function implementations(
+        ?string $symbol,
+        ?string $file,
+        ?int $line,
+        ?int $column,
+        ?string $text,
+    ): string {
+        $this->sync();
+        $symbol ??= $file === null || $line === null
+            ? throw new ToolError('Give either `symbol` or `file` and `line` (with `column` or `text`).')
+            : $this->getSymbolAt($file, $line, $column, $text);
+
+        return (new SymbolIndex($this->codebase))->implementations($symbol);
+    }
+
+    /**
+     * The project files in the paths, which can have other files too
+     *
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    public function resolveProjectPaths(array $paths): array
+    {
+        $files = [];
+
+        foreach ($paths as $path) {
+            foreach ($this->resolveProjectFiles($path) as $file_path) {
+                $files[$file_path] = $file_path;
+            }
+        }
+
+        return array_values($files);
+    }
+
+    /**
+     * The type of the innermost expression at the position, or the class that is named there
+     */
+    private function getTypeAt(string $file, int $line, ?int $column, ?string $text): string
+    {
+        $file_path = $this->resolveFile($file);
+        $this->analyzeForQuery($file_path);
+
+        [$line_start, $line_end] = $this->getLineBounds($file_path, $line);
+        [$from, $to] = $this->getSpan($file_path, $line, $line_start, $line_end, $column, $text);
+
+        if ($from === null) {
+            throw new ToolError('Point at an expression with `column` or `text`.');
+        }
+
+        [$reference_map, $type_map] = $this->codebase->analyzer->getMapsForFile($file_path);
+        $reference_map += $this->getDeclarationMap($file_path);
+        $type = null;
+
+        foreach ($this->getEntries($type_map, $reference_map, $from, $to, $line_start, $line_end) as $entry) {
+            [, , $value, $is_type] = $entry;
+
+            if ($is_type) {
+                $type = $value;
+            } elseif (self::isExpressionSymbol($value)) {
+                $type = (string) preg_replace('/^[^:]*:/', '', $value);
+            } elseif ($this->codebase->classlike_storage_provider->has($value)) {
+                $type = $value;
+            }
+        }
+
+        return $type ?? throw new ToolError('Psalm has no type at ' . $this->config->shortenFileName($file_path) . ':'
+            . $line . '.');
     }
 
     private function getSymbolAt(string $file, int $line, ?int $column, ?string $text): string
@@ -721,7 +876,7 @@ final class Session
     {
         $this->codebase->reloadFiles($this->project_analyzer, array_keys($files));
         $this->codebase->analyzer->addFilesToAnalyze($files);
-        $this->codebase->analyzer->analyzeFiles($this->project_analyzer, $this->project_analyzer->threads, false);
+        $this->codebase->analyzer->analyzeFiles($this->project_analyzer, $this->threads, false);
 
         foreach ($files as $file_path) {
             $this->analyzed_in[$file_path] = $this->generation;
