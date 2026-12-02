@@ -195,9 +195,12 @@ final class NativeClassTaintAnalyzer
     }
 
     /**
+     * Whether what the properties of the class' objects hold flows through each object (see taintPropertyFetch() and
+     * taintPropertyAssignment()) instead of through one node shared by all the objects of the class
+     *
      * @psalm-mutation-free
      */
-    private static function hasProperties(ClassLikeStorage $class_storage): bool
+    public static function hasProperties(ClassLikeStorage $class_storage): bool
     {
         return in_array(strtolower($class_storage->name), self::CLASSES_WITH_PROPERTIES, true)
             || array_any(

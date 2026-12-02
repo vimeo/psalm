@@ -3621,6 +3621,27 @@ final class TaintTest extends TestCase
                     $document->loadXML("<a/>");
                     echo (string) $document->saveXML();',
             ],
+            'domPropertyWrittenOnAnotherNode' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $tainted = $document->createElement("p");
+                    $safe = $document->createElement("p");
+                    if ($tainted !== false && $safe !== false) {
+                        $value = (string) $_GET["x"];
+                        $tainted->nodeValue = $value;
+                        echo $safe->nodeValue ?? "";
+                    }',
+            ],
+            'domPropertyWrittenOnANodeOfAnotherFunction' => [
+                'code' => '<?php
+                    function write(DOMElement $node): void {
+                        $node->textContent = (string) $_GET["x"];
+                    }
+
+                    function read(DOMNode $node): void {
+                        echo $node->textContent;
+                    }',
+            ],
             'overrideOptingOutOfASourceIsNoSource' => [
                 'code' => '<?php
                     abstract class Request {
@@ -11711,6 +11732,19 @@ final class TaintTest extends TestCase
                     if ($node !== false) {
                         $node->textContent = (string) $_GET["x"];
                         echo $node->textContent;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomTextWrittenInAnotherFunction' => [
+                'code' => '<?php
+                    function write(DOMElement $node): DOMElement {
+                        $node->textContent = (string) $_GET["x"];
+                        return $node;
+                    }
+
+                    $node = (new DOMDocument())->createElement("p");
+                    if ($node !== false) {
+                        echo write($node)->textContent;
                     }',
                 'error_message' => 'TaintedHtml',
             ],
