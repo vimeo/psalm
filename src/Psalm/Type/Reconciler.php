@@ -625,9 +625,10 @@ class Reconciler
             }
 
             $taints_to_remove = $result_type->getTaintsToRemove($input_taints) | $taints_removed_by_checks;
-            $can_carry_taints = $taints_to_remove !== $input_taints
+            $input_taints_to_remove = $taints_to_remove & $input_taints;
+            $can_carry_taints = $input_taints_to_remove !== $input_taints
                 && ($result_type->hasArray()
-                    || ($taints_to_remove | TaintKind::NUMERIC_ONLY | TaintKind::BOOL_ONLY) !== $input_taints);
+                    || ($input_taints_to_remove | TaintKind::NUMERIC_ONLY | TaintKind::BOOL_ONLY) !== $input_taints);
 
             if ($graph = $statements_analyzer->data_flow_graph) {
                 $parent_nodes = null;

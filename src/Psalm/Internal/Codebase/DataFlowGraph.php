@@ -48,6 +48,9 @@ abstract class DataFlowGraph
      */
     public const DECODING_PATH_TYPE = 'decoding';
 
+    /** The same for what decodes hexadecimal digits, whose text holds nothing of what it encodes (bin2hex()) */
+    public const HEX_DECODING_PATH_TYPE = 'hex-decoding';
+
     /** The same for what only decodes quotes: str_replace('&quot;', '"', ...) */
     public const QUOTE_DECODING_PATH_TYPE = 'quote-decoding';
 
@@ -72,6 +75,7 @@ abstract class DataFlowGraph
         self::UNSERIALIZATION_PATH_TYPE => TaintKind::ARRAY_ONLY,
         self::TEXT_UNSERIALIZATION_PATH_TYPE => TaintKind::ALL,
         self::DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
+        self::HEX_DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
         // html_entity_decode() decodes any other character (&#10;)
         self::DECODING_WITHOUT_QUOTES_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY ^ TaintKind::INPUT_HAS_QUOTES,
         // < > & " and '

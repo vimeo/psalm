@@ -221,6 +221,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     public bool $has_yield = false;
 
+    /** Whether the body hands objects to other code, with Fiber::suspend() or through a generator or a fiber */
+    public bool $hands_over_objects = false;
+
+    /** Whether what it hands over may be `$this`, or held by it */
+    public bool $hands_over_this = false;
+
     public ?string $return_type_description = null;
 
     /**

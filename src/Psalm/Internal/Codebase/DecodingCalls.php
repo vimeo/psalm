@@ -42,7 +42,7 @@ final class DecodingCalls
         'gzdecode' => DataFlowGraph::DECODING_PATH_TYPE,
         'gzinflate' => DataFlowGraph::DECODING_PATH_TYPE,
         'gzuncompress' => DataFlowGraph::DECODING_PATH_TYPE,
-        'hex2bin' => DataFlowGraph::DECODING_PATH_TYPE,
+        'hex2bin' => DataFlowGraph::HEX_DECODING_PATH_TYPE,
         'html_entity_decode' => DataFlowGraph::DECODING_PATH_TYPE,
         'htmlspecialchars_decode' => DataFlowGraph::HTML_DECODING_PATH_TYPE,
         'iconv' => DataFlowGraph::DECODING_PATH_TYPE,
@@ -70,7 +70,7 @@ final class DecodingCalls
         'openssl_open' => DataFlowGraph::DECODING_PATH_TYPE,
         'openssl_private_decrypt' => DataFlowGraph::DECODING_PATH_TYPE,
         'openssl_public_decrypt' => DataFlowGraph::DECODING_PATH_TYPE,
-        'pack' => DataFlowGraph::DECODING_PATH_TYPE,
+        'pack' => DataFlowGraph::HEX_DECODING_PATH_TYPE,
         'parse_ini_string' => DataFlowGraph::DECODING_PATH_TYPE,
         'parse_str' => DataFlowGraph::DECODING_PATH_TYPE,
         'pg_unescape_bytea' => DataFlowGraph::DECODING_PATH_TYPE,
@@ -79,7 +79,7 @@ final class DecodingCalls
         'sapi_windows_cp_conv' => DataFlowGraph::DECODING_PATH_TYPE,
         'simplexml_load_string' => DataFlowGraph::DECODING_PATH_TYPE,
         'sodium_base642bin' => DataFlowGraph::DECODING_PATH_TYPE,
-        'sodium_hex2bin' => DataFlowGraph::DECODING_PATH_TYPE,
+        'sodium_hex2bin' => DataFlowGraph::HEX_DECODING_PATH_TYPE,
         'stripcslashes' => DataFlowGraph::DECODING_PATH_TYPE,
         'stripslashes' => DataFlowGraph::UNSLASHING_PATH_TYPE,
         'transliterator::transliterate' => DataFlowGraph::DECODING_PATH_TYPE,
@@ -91,6 +91,9 @@ final class DecodingCalls
         'yaml_parse' => DataFlowGraph::DECODING_PATH_TYPE,
         'zlib_decode' => DataFlowGraph::DECODING_PATH_TYPE,
     ];
+
+    /** The builtins whose text holds nothing of the string they are given until it is decoded */
+    private const HARMLESS_ENCODERS = ['bin2hex' => true, 'sodium_bin2hex' => true];
 
     /** The parameters deciding what a call of these decoders decodes, as the newest PHP version names them */
     private const PARAMS = [
@@ -120,6 +123,16 @@ final class DecodingCalls
      * Converting a string between them keeps its ASCII characters as they are, unless iconv() transliterates it.
      */
     private const ASCII_SUPERSET = '(?:us-)?ascii|utf-?8|(?:windows-|cp)125\d|iso-?8859-\d+|koi8-[ru]';
+
+    /**
+     * Whether $function_id encodes the string it is given as text that can't do any harm
+     *
+     * @psalm-pure
+     */
+    public static function isHarmlessEncoder(string $function_id): bool
+    {
+        return isset(self::HARMLESS_ENCODERS[strtolower($function_id)]);
+    }
 
     /**
      * The type of the path of a string given to $function_id, declared as $path_type
