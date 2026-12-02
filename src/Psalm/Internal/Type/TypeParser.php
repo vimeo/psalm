@@ -629,7 +629,7 @@ final class TypeParser
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getGenericParamClass(
+    public static function getGenericParamClass(
         string $param_name,
         Union &$as,
         string $defining_class,
@@ -1432,6 +1432,10 @@ final class TypeParser
             throw new TypeParseTreeException('Cannot create generic object with reserved word');
         }
 
+        if (TypeTokenizer::hasInvalidHyphen($generic_type_value)) {
+            throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
+        }
+
         return (new TGenericObject($generic_type_value, $generic_params, false, false, [], $from_docblock))
             ->setProjections(self::getStarProjections($generic_params, $star_params, $variance_params));
     }
@@ -1553,6 +1557,10 @@ final class TypeParser
                 $generic_type_value . ' takes no purity arguments: only iterable, Closure, callable and'
                 . ' classes with purity templates do',
             );
+        }
+
+        if (TypeTokenizer::hasInvalidHyphen($generic_type_value)) {
+            throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
         }
 
         $generic_type_value_lc = strtolower($generic_type_value);
