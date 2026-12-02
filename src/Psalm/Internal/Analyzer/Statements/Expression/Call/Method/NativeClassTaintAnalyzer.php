@@ -137,9 +137,6 @@ final class NativeClassTaintAnalyzer
         'xmlreader',
     ];
 
-    /** Those that put markup in the object, not text (see dictionaries/InternalTaintObjectFlowMap.php) */
-    private const MARKUP_PROPERTIES = ['innerHTML', 'outerHTML', 'substitutedNodeValue'];
-
     /**
      * Gives what a property of a builtin object reads the taints of what the object keeps
      */
@@ -191,12 +188,7 @@ final class NativeClassTaintAnalyzer
             $stmt,
             $context,
             [$value_type],
-            [
-                $stmt->name instanceof PhpParser\Node\Identifier
-                    && in_array($stmt->name->name, self::MARKUP_PROPERTIES, true)
-                    ? '='
-                    : 'arrayvalue-assignment-text',
-            ],
+            ['='],
             null,
             TaintShadows::ALL,
         );

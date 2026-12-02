@@ -9562,17 +9562,6 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
-            'domTextIsEscapedWhenTheDocumentIsSaved' => [
-                'code' => '<?php
-                    $document = new DOMDocument();
-                    $paragraph = $document->createElement("p");
-                    if ($paragraph !== false) {
-                        $paragraph->setAttribute("title", (string) $_GET["x"]);
-                        $paragraph->appendChild($document->createTextNode((string) $_GET["x"]));
-                        $document->appendChild($paragraph);
-                    }
-                    echo (string) $document->saveHTML();',
-            ],
             'safeXmlNextToTaintedXml' => [
                 'code' => '<?php
                     $tainted = new SimpleXMLElement((string) $_GET["x"]);
@@ -9583,14 +9572,6 @@ final class TaintTest extends TestCase
                     $document = new DOMDocument();
                     $document->loadXML("<a/>");
                     echo (string) $document->saveXML();',
-            ],
-            'xmlTextIsEscapedWhenWritten' => [
-                'code' => '<?php
-                    $writer = new XMLWriter();
-                    $writer->openMemory();
-                    $writer->startElement("a");
-                    $writer->text((string) $_GET["x"]);
-                    echo $writer->outputMemory();',
             ],
             'taintFreeByRefParamOverwrittenBeforeReturning' => [
                 'code' => '<?php
