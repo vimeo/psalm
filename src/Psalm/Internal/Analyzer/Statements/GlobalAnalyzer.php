@@ -472,6 +472,9 @@ final class GlobalAnalyzer
 
         $graph->addNode($global_node);
         $graph->addNode($globals_node);
+        // what a call sets to a global, any other call may read
+        $graph->addSharedState($global_node);
+        $graph->addSharedState($globals_node);
         $graph->addPath(
             $global_node,
             $globals_node,
@@ -488,6 +491,7 @@ final class GlobalAnalyzer
     {
         $session_node = DataFlowNode::getForSession();
         $graph->addNode($session_node);
+        $graph->addSharedState($session_node);
 
         return $session_node;
     }

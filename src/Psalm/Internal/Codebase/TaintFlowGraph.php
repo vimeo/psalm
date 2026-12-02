@@ -170,8 +170,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $output_streams = [];
 
     /**
-     * The ids of the nodes holding what all the calls share, such as static properties: what one call leaves in them,
-     * any other call may read (see addSharedState())
+     * The ids of the nodes holding what all the calls share, such as properties and globals: what one call leaves in
+     * them, any other call may read (see addSharedState())
      *
      * @var array<string, true>
      */
@@ -294,13 +294,11 @@ final class TaintFlowGraph extends DataFlowGraph
      * Whether the taint nodes of a call to $storage at $call_location are specialized to the call site,
      * so that taint flowing into one call does not flow out of the other calls.
      *
-     * This is sound only for callees that are pure: a function-like with a side effect could store the
-     * taint somewhere it is read back by another call. Function-likes marked pure (or with
-     * `@psalm-taint-specialize`) are always specialized. The purity of an unannotated project
-     * function-like is only known once the whole codebase has been analysed (see
-     * {@see MutationLevelResolver}), so its calls are specialized speculatively when it cannot be
-     * overridden, and resolved as unspecialized calls if it turns out not to be pure
-     * (see {@see self::despecializeImpureCalls()}).
+     * What a call stores where another call reads it back is shared state (see addSharedState()), which the
+     * flows leave the calls at. Function-likes marked pure (or with `@psalm-taint-specialize`) are always
+     * specialized. The calls of an unannotated project function-like whose body is analysed are specialized
+     * speculatively when it cannot be overridden, an override's body being another, and resolved as unspecialized
+     * calls if its capabilities turn out to be unknown (see {@see self::despecializeImpureCalls()}).
      */
     public static function isCallSpecialized(
         ?self $graph,
@@ -489,8 +487,10 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Resolves the speculatively specialized call sites of callees that turned out not to be pure
-     * (or whose purity is unknown) as unspecialized calls.
+     * Resolves the speculatively specialized call sites of callees whose capabilities are unknown as unspecialized
+     * calls. Those of the others stay specialized whatever they do: what a call leaves where another may read it,
+     * in a property, a static variable, a global or a store, is shared state (see addSharedState()), where the flow
+     * leaves the call for all the calls.
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -504,7 +504,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($this->speculative_calls as $specialization_key => $callees) {
             foreach ($callees as $function_node_id => $_) {
-                if (!self::keepsCallsApart($mutation_levels[$function_node_id] ?? Capabilities::ALL)) {
+                if (!isset($mutation_levels[$function_node_id])) {
                     $this->despecialized_calls[$specialization_key] = true;
                     break;
                 }
@@ -557,6 +557,12 @@ final class TaintFlowGraph extends DataFlowGraph
             || $to->id === DataFlowNode::getForClosureUse()->id
         ) {
             return;
+        }
+
+        // what is set to a property of a class (not to that of one object of a specialized class, nor to the property
+        // inside the function-like setting it) any call may read, as what is set to a static property
+        if ($path_type === 'property-assignment' && $to->code_location === null && $to->specialization_key === null) {
+            $this->shared_state[$to->id] = true;
         }
 
         // a key or a name in a path type can have a + too

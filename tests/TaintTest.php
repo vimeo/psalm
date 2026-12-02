@@ -2622,11 +2622,6 @@ final class TaintTest extends TestCase
     public static function providerHelpersThatAreNotSpecialized(): array
     {
         return [
-            'helperDespecializedForBeingImpure' => [
-                'function html(string|\Stringable|null $s): string {
-                    return htmlspecialchars((string) $s);
-                }',
-            ],
             'helperDeclaredImpure' => [
                 '/** @psalm-impure */
                 function html(string|Str|null $s): string {
@@ -11164,6 +11159,51 @@ final class TaintTest extends TestCase
                     echo Escaper::wrap("safe");
                     $u = wrap($_GET["a"]);
                     echo wrap("safe");',
+            ],
+            'callsOfAFunctionWritingAGlobalItDoesntReadStayApart' => [
+                'code' => '<?php // --taint-analysis
+                    function remember(string $s): string {
+                        $GLOBALS["last"] = $s;
+                        return $s;
+                    }
+
+                    $notEchoed = remember($_GET["a"]);
+                    echo remember("safe");',
+            ],
+            'callsOfAFunctionWritingAGlobalItDoesntReadStayApartInASpecializedFunction' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    function wrap(string $s): string {
+                        return remember($s);
+                    }
+
+                    function remember(string $s): string {
+                        $GLOBALS["last"] = $s;
+                        return $s;
+                    }
+
+                    $notEchoed = remember($_GET["a"]);
+                    echo wrap("safe");',
+            ],
+            'callsOfAnImpureFunctionLikeStayApart' => [
+                'code' => '<?php // --taint-analysis
+                    final class Log {
+                        /** @var list<string> */
+                        public static array $lines = [];
+                        /** @var list<string> */
+                        public array $mine = [];
+                    }
+
+                    function wrap(string $s, Log $log): string {
+                        Log::$lines[] = "wrapped";
+                        $log->mine[] = "wrapped";
+                        echo "wrapping";
+                        return "[" . $s . "]";
+                    }
+
+                    $log = new Log();
+                    $t = wrap($_GET["a"], $log);
+                    echo wrap("safe", $log);',
             ],
             'specializedCallsStayApartThroughNestedDespecializedHelpers' => [
                 'code' => '<?php // --taint-analysis
@@ -30064,33 +30104,6 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'ImpureStaticProperty',
             ],
-            'dontSpecializeImpureFunction' => [
-                'code' => '<?php
-                    function remember(string $s): string {
-                        $GLOBALS["last"] = $s;
-                        return $s;
-                    }
-
-                    $notEchoed = remember($_GET["a"]);
-                    echo remember("safe");',
-                'error_message' => 'TaintedHtml',
-            ],
-            'dontSpecializeImpureFunctionCalledFromSpecializedFunction' => [
-                'code' => '<?php
-                    /** @psalm-taint-specialize */
-                    function wrap(string $s): string {
-                        return remember($s);
-                    }
-
-                    function remember(string $s): string {
-                        $GLOBALS["last"] = $s;
-                        return $s;
-                    }
-
-                    $notEchoed = remember($_GET["a"]);
-                    echo wrap("safe");',
-                'error_message' => 'TaintedHtml',
-            ],
             'dontSpecializeInferredPureOverridableMethod' => [
                 'code' => '<?php
                     class A {
@@ -31650,6 +31663,61 @@ final class TaintTest extends TestCase
                     f($_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'aSpecializedMethodReturnsWhatAnotherCallSetToAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    final class Previous {
+                        private string $last = "";
+
+                        public function swap(string $s): string {
+                            $old = $this->last;
+                            $this->last = $s;
+                            return $old;
+                        }
+                    }
+
+                    $previous = new Previous();
+                    $previous->swap($_GET["a"]);
+                    echo $previous->swap("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aSpecializedFunctionReturnsWhatAnotherCallSetToAGlobal' => [
+                'code' => '<?php // --taint-analysis
+                    function swap(string $s): string {
+                        global $last;
+                        $old = (string) $last;
+                        $last = $s;
+                        return $old;
+                    }
+
+                    swap($_GET["a"]);
+                    echo swap("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aSpecializedFunctionReturnsWhatAnotherCallSetToTheGlobalsArray' => [
+                'code' => '<?php // --taint-analysis
+                    function swap(string $s): string {
+                        $old = (string) ($GLOBALS["last"] ?? "");
+                        $GLOBALS["last"] = $s;
+                        return $old;
+                    }
+
+                    swap($_GET["a"]);
+                    echo swap("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'aSpecializedFunctionReturnsWhatAnotherCallSetToAStaticVariable' => [
+                'code' => '<?php // --taint-analysis
+                    function swap(string $s): string {
+                        static $last = "";
+                        $old = $last;
+                        $last = $s;
+                        return $old;
+                    }
+
+                    swap($_GET["a"]);
+                    echo swap("safe");',
+                'error_message' => 'TaintedHtml',
+            ],
             'aDespecializedHelperReturnsWhatAnotherCallGaveIt' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -31657,6 +31725,7 @@ final class TaintTest extends TestCase
                         return html($x);
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -31677,6 +31746,7 @@ final class TaintTest extends TestCase
                         return $x;
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
@@ -31700,6 +31770,7 @@ final class TaintTest extends TestCase
                         Cfg::$v = (string) $_GET["a"];
                     }
 
+                    /** @psalm-impure */
                     function html(string|\Stringable $s): string {
                         return trim((string) $s);
                     }
