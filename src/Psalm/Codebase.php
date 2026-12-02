@@ -824,7 +824,7 @@ final class Codebase
             throw new AssertionError("A taint called $taint_type is already registered!");
         }
 
-        if ($alias & TaintShadows::ALL) {
+        if ($alias & TaintShadows::INTERNAL) {
             throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 
