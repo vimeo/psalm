@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1030,6 +1031,16 @@ final class AtomicPropertyFetchAnalyzer
                 $added_taints,
                 $removed_taints,
             );
+
+            if (!$in_assignment) {
+                $type = NativeClassTaintAnalyzer::taintPropertyFetch(
+                    $statements_analyzer,
+                    $stmt,
+                    $class_storage,
+                    $type,
+                );
+            }
+
             return;
         }
 
@@ -1366,9 +1377,10 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
         );
 
-        // the read still calls __get(): what it returns flows on (see propertyFetchCanBeAnalyzed())
+        // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
+        // __get() returns (see propertyFetchCanBeAnalyzed())
         $stmt_type = Type::getMixed()->setParentNodes(
-            $has_magic_getter ? $statements_analyzer->node_data->getType($stmt)?->parent_nodes ?? [] : [],
+            $statements_analyzer->node_data->getType($stmt)?->parent_nodes ?? [],
         );
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
