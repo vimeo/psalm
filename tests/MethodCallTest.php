@@ -4803,23 +4803,6 @@ final class MethodCallTest extends TestCase
                 'assertions' => ['$r===' => 'null|string'],
                 'ignored_issues' => ['PossiblyUndefinedMethod'],
             ],
-            'offsetGetAmongLiteralNamesInIssetOnANullableReceiver' => [
-                'code' => <<<'PHP'
-                    <?php
-                    final class Foo {
-                        /** @return array<string, int> */
-                        public function offsetGet(string $k): array { return [$k => 1]; }
-
-                        /** @return array<string, int> */
-                        public function other(string $k): array { return [$k => 1]; }
-                    }
-
-                    function f(?Foo $o): bool {
-                        $m = random_int(0, 1) ? 'offsetGet' : 'other';
-                        return isset($o->$m('k')['x']);
-                    }
-                PHP,
-            ],
             'callOfAMethodMissingOnAReceiverThatASubclassMayDefineIsMixed' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4873,6 +4856,24 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'offsetGetAmongLiteralNamesInIssetOnANullableReceiverIsACallOnNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /** @return array<string, int> */
+                        public function offsetGet(string $k): array { return [$k => 1]; }
+
+                        /** @return array<string, int> */
+                        public function other(string $k): array { return [$k => 1]; }
+                    }
+
+                    function f(?Foo $o): bool {
+                        $m = random_int(0, 1) ? 'offsetGet' : 'other';
+                        return isset($o->$m('k')['x']);
+                    }
+                PHP,
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:26',
+            ],
             'argumentAssigningANullableValueToTheReceiverLeavesItNullable' => [
                 'code' => '<?php
                     final class Box {

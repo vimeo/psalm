@@ -347,8 +347,8 @@ final class ExistingAtomicStaticCallAnalyzer
                 $found_generic_params ?? [],
                 args: $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
             );
-            $resolved_capabilities = $template_capabilities
-                | CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
+            $own_capabilities = CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
+            $resolved_capabilities = $template_capabilities | $own_capabilities;
 
             $call_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
                 $statements_analyzer,
@@ -370,7 +370,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 'method ' . $cased_method_id,
                 ImpureMethodCall::class,
                 $stmt,
-                $method_storage->capabilities,
+                $own_capabilities,
                 false,
                 $method_storage,
             );

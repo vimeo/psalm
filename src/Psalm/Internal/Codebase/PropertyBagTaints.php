@@ -23,8 +23,9 @@ use Psalm\Type\Union;
  * ReceiverPropertyTaints uses, so that they meet `$object->title`, `@property` tags and the receiver flows of
  * `@psalm-flow` (`$this->$name`, `$this->{key}`).
  *
- * Only an element under a literal key is a property: what is fetched or assigned under another key, and the whole
- * array, stay the array property's.
+ * Only an element under a literal key is a property there: what is fetched or assigned under another key, and the
+ * whole array, stay the array property's. The flows of `@psalm-flow` naming the property bag
+ * (`$this->properties[$name]`) are those of its properties too (see ReceiverPropertyTaints).
  *
  * @internal
  */
