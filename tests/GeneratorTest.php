@@ -22,6 +22,293 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writingAnObjectAClosureOnlyRead' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function look(): int {
+                        $counter = new Counter();
+                        $read = static fn(Counter $counter): int => $counter->count;
+                        $read($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'handingOverObjectsIsNoEffect' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function parameterYield(Counter $counter): Generator {
+                        yield $counter;
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function parameterSuspend(Counter $counter): int {
+                        Fiber::suspend($counter);
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function freshYield(): Generator {
+                        yield new Counter();
+                        $counter = new Counter();
+                        yield [$counter];
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function freshSuspend(): int {
+                        Fiber::suspend(new Counter());
+                        $counter = new Counter();
+                        Fiber::suspend([$counter]);
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function beforeYield(): Generator {
+                        $counter = new Counter();
+                        $counter->count = 4;
+                        yield $counter;
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function beforeSuspend(): int {
+                        $counter = new Counter();
+                        $counter->count = 4;
+                        Fiber::suspend($counter);
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function otherYield(): Generator {
+                        $counter = new Counter();
+                        $own = new Counter();
+                        foreach ([1, 2] as $i) {
+                            $own->count += $i;
+                            look($own);
+                            yield $counter;
+                            yield $own->count;
+                            yield Suit::Hearts;
+                        }
+                        $own->count = 4;
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function otherSuspend(): int {
+                        $counter = new Counter();
+                        $own = new Counter();
+                        foreach ([1, 2] as $i) {
+                            $own->count += $i;
+                            look($own);
+                            Fiber::suspend($counter);
+                            Fiber::suspend($own->count);
+                            Fiber::suspend(Suit::Hearts);
+                        }
+                        $own->count = 4;
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function anewYield(): Generator {
+                        foreach ([1, 2] as $i) {
+                            $counter = new Counter();
+                            $counter->count = $i;
+                            yield $counter;
+                        }
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function anewSuspend(): int {
+                        foreach ([1, 2] as $i) {
+                            $counter = new Counter();
+                            $counter->count = $i;
+                            Fiber::suspend($counter);
+                        }
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Generator[pure]<int, int, mixed, void> $to
+                     */
+                    function parameterSend(Generator $to, Counter $counter): int {
+                        $to->send($counter);
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Generator[pure]<int, int, mixed, void> $to
+                     */
+                    function freshSend(Generator $to): int {
+                        $counter = new Counter();
+                        $counter->count = 4;
+                        $to->send($counter);
+                        $to->send(new Counter());
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Generator[pure]<int, int, mixed, void> $to
+                     */
+                    function parameterThrowIntoGenerator(Generator $to, Counter $counter): int {
+                        $to->throw(new CounterException($counter));
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Generator[pure]<int, int, mixed, void> $to
+                     */
+                    function freshThrowIntoGenerator(Generator $to): int {
+                        $counter = new Counter();
+                        $counter->count = 4;
+                        $to->throw(new CounterException($counter));
+                        $to->throw(new CounterException(new Counter()));
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function parameterStart(Fiber $to, Counter $counter): int {
+                        $to->start(1, $counter);
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function freshStart(Fiber $to): int {
+                        $counter = new Counter();
+                        $counter->count = 4;
+                        $to->start(1, $counter);
+                        $to->start(1, new Counter());
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function parameterResume(Fiber $to, Counter $counter): int {
+                        $to->resume($counter);
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function freshResume(Fiber $to): int {
+                        $counter = new Counter();
+                        $counter->count = 4;
+                        $to->resume($counter);
+                        $to->resume(new Counter());
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function parameterThrowIntoFiber(Fiber $to, Counter $counter): int {
+                        $to->throw(new CounterException($counter));
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function freshThrowIntoFiber(Fiber $to): int {
+                        $counter = new Counter();
+                        $counter->count = 4;
+                        $to->throw(new CounterException($counter));
+                        $to->throw(new CounterException(new Counter()));
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function handOver(Counter $counter): int {
+                        Fiber::suspend($counter);
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function handOverFresh(): int {
+                        $counter = new Counter();
+                        $counter->count = 4;
+                        return handOver($counter);
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Closure[pure](): void $fiber
+                     * @param Closure[pure](): Generator<int, Counter> $generator
+                     */
+                    function closures(Closure $fiber, Closure $generator): int { return 1; }
+
+                    closures(
+                        static function (): void { Fiber::suspend(new Counter()); },
+                        static function (): Generator { yield new Counter(); },
+                    );',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'varAnnotationOfAYieldSeesTheTemplatesOfTheFunction' => [
                 'code' => '<?php
                     /**
@@ -681,6 +968,1152 @@ final class GeneratorTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'writingAnObjectYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        yield $counter;
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        Fiber::suspend($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectInAnArrayYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        yield [$counter];
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectInAnArrayAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        Fiber::suspend([$counter]);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectWithAnAliasYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        $alias = $counter;
+                        yield $alias;
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectWithAnAliasAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        $alias = $counter;
+                        Fiber::suspend($alias);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectHeldByAnotherYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        $counter->next = new Counter();
+                        yield $counter;
+                        $counter->next->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectHeldByAnotherAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        $counter->next = new Counter();
+                        Fiber::suspend($counter);
+                        $counter->next->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectOfAnArrayYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counters = [new Counter()];
+                        yield $counters;
+                        $counters[0]->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectOfAnArrayAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counters = [new Counter()];
+                        Fiber::suspend($counters);
+                        $counters[0]->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectInABranchYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        if ($b) {
+                            yield $counter;
+                        }
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectInABranchAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        if ($b) {
+                            Fiber::suspend($counter);
+                        }
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectInTheLastIterationYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        foreach ([1, 2] as $i) {
+                            $counter->count = $i;
+                            yield $counter;
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectInTheLastIterationAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        foreach ([1, 2] as $i) {
+                            $counter->count = $i;
+                            Fiber::suspend($counter);
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectInALoopYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        foreach ([1, 2] as $_) {
+                            yield $counter;
+                        }
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectInALoopAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        foreach ([1, 2] as $_) {
+                            Fiber::suspend($counter);
+                        }
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectThatMayBeYielded' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        yield $b ? $counter : 1;
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectThatMayBeAFiberWasSuspendedWith' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        Fiber::suspend($b ? $counter : 1);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readingAnObjectYieldedInTheLastIteration' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function handYield(bool $b): Generator {
+                        $counter = new Counter();
+                        while ($b) {
+                            if ($counter->count > 1) {
+                                return 1;
+                            }
+                            yield $counter;
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readingAnObjectAFiberWasSuspendedWithInTheLastIteration' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function handSuspend(bool $b): int {
+                        $counter = new Counter();
+                        while ($b) {
+                            if ($counter->count > 1) {
+                                return 1;
+                            }
+                            Fiber::suspend($counter);
+                        }
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAfterSend' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @param Generator[pure]<int, int, mixed, void> $to
+                     */
+                    function hand(Generator $to): int {
+                        $counter = new Counter();
+                        $to->send($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAfterThrowIntoGenerator' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @param Generator[pure]<int, int, mixed, void> $to
+                     */
+                    function hand(Generator $to): int {
+                        $counter = new Counter();
+                        $to->throw(new CounterException($counter));
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAfterStart' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function hand(Fiber $to): int {
+                        $counter = new Counter();
+                        $to->start(1, $counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAfterResume' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function hand(Fiber $to): int {
+                        $counter = new Counter();
+                        $to->resume($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAfterThrowIntoFiber' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $to
+                     */
+                    function hand(Fiber $to): int {
+                        $counter = new Counter();
+                        $to->throw(new CounterException($counter));
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectYieldedFromAnArray' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function hand(): Generator {
+                        $counter = new Counter();
+                        yield from [$counter];
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectYieldedAsAKey' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<mixed, mixed, mixed, int>
+                     */
+                    function hand(): Generator {
+                        $counter = new Counter();
+                        yield $counter => 1;
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAFunctionHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /** @psalm-pure */
+                    function suspend(Counter $counter): int {
+                        Fiber::suspend($counter);
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function relay(Counter $counter): int {
+                        return suspend($counter);
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): int {
+                        $counter = new Counter();
+                        relay($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAFirstClassCallableOfSuspendHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $suspend = Fiber::suspend(...);
+                        $suspend($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAFirstClassCallableOfResumeHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $fiber
+                     */
+                    function hand(Fiber $fiber): int {
+                        $counter = new Counter();
+                        $resume = $fiber->resume(...);
+                        $resume($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAFirstClassCallableOfAFunctionHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function suspend(Counter $counter): int {
+                        Fiber::suspend($counter);
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $suspend = suspend(...);
+                        $suspend($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAClosureHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $suspend = static function (Counter $counter): void {
+                            Fiber::suspend($counter);
+                        };
+                        $suspend($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAClosureCapturedAndHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $suspend = static function () use ($counter): void {
+                            Fiber::suspend($counter);
+                        };
+                        $suspend();
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectThatHandedItselfOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props */
+                        public function suspend(): int {
+                            Fiber::suspend($this);
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): int {
+                        $task = new Task();
+                        $task->suspend();
+                        $task->uses = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callingAMethodThatWritesTheObjectItHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function run(): int {
+                            Fiber::suspend($this);
+                            $this->uses++;
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): int {
+                        $task = new Task();
+                        $task->run();
+                        return 1;
+                    }',
+                'error_message' => 'method Task::run requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'creatingAnObjectWhoseConstructorHandedItOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-pure */
+                        public function __construct() {
+                            Fiber::suspend($this);
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): int {
+                        $task = new Task();
+                        $task->uses = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callingAClosureThatWritesTheStateItHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                        public ?Counter $next = null;
+                    }
+
+                    final class CounterException extends Exception {
+                        /** @psalm-pure */
+                        public function __construct(public Counter $counter) {}
+                    }
+
+                    enum Suit { case Hearts; }
+
+                    /** @psalm-pure */
+                    function look(Counter $counter): int { return spl_object_id($counter); }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $run = static function () use ($counter): void {
+                            Fiber::suspend($counter);
+                            $counter->count = 4;
+                        };
+                        $run();
+                        return 1;
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneExpectingInt' => [
                 'code' => '<?php
                     /** @return Generator<int, string, int, void> */
