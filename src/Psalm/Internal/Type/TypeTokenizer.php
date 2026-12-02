@@ -22,6 +22,7 @@ use function preg_match;
 use function preg_replace;
 use function str_contains;
 use function str_split;
+use function str_starts_with;
 use function strcspn;
 use function strlen;
 use function strpos;
@@ -666,6 +667,16 @@ final class TypeTokenizer
     {
         return ($type_tokens[$i + 1][0] ?? null) !== '::'
             && ($i === 0 || $type_tokens[$i - 1][0] !== '::');
+    }
+
+    /**
+     * Whether `$name` has a hyphen that no class name can have: only the `OCI-*` classes of oci8 are hyphenated
+     *
+     * @psalm-pure
+     */
+    public static function hasInvalidHyphen(string $name): bool
+    {
+        return str_contains($name, '-') && !str_starts_with($name, 'OCI-');
     }
 
     /**
