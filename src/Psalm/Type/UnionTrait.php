@@ -54,6 +54,7 @@ use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -1738,6 +1739,13 @@ trait UnionTrait
             return false;
         }
 
+        if ($ensure_source_equality
+            && ($this->reference_free !== $other_type->reference_free
+                || $this->closure_state !== $other_type->closure_state)
+        ) {
+            return false;
+        }
+
         if (count($this->types) !== count($other_type->types)) {
             return false;
         }
@@ -1926,6 +1934,11 @@ trait UnionTrait
             }
         }
 
+        // what can't hold text can't hold the digits user input is encoded as either
+        if (($taints_to_remove & TaintKind::INPUT_HTML) !== 0) {
+            $taints_to_remove |= TaintKind::ENCODED_INPUT;
+        }
+
         return $taints_to_remove;
     }
 
@@ -1941,6 +1954,10 @@ trait UnionTrait
         // a value the code wrote, or null, cannot hold what the client sends
         if ($atomic instanceof TLiteralString
             || $atomic instanceof TNonspecificLiteralString
+            || $atomic instanceof TLiteralInt
+            || $atomic instanceof TLiteralFloat
+            || $atomic instanceof TTrue
+            || $atomic instanceof TFalse
             || $atomic instanceof TNull
         ) {
             return $input_taints;
@@ -1952,7 +1969,7 @@ trait UnionTrait
         }
 
         // a numeric string can also hold whitespace, such as a newline
-        if ($atomic instanceof TNumeric) {
+        if ($atomic instanceof TNumeric || $atomic instanceof TNumericString) {
             return $input_taints & ~(TaintKind::NUMERIC_ONLY | TaintKind::INPUT_SHELL | TaintKind::INPUT_HEADER);
         }
 
