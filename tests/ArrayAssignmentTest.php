@@ -4425,6 +4425,17 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'MixedArrayAssignment',
             ],
+            'offsetWriteOnATemplateBoundedByAnIterableMayBeAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): void {
+                        $b[0] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+            ],
             'invalidArrayOffsetShowsTheFullKeyType' => [
                 'code' => '<?php
                     $a = [[1] => 2];',

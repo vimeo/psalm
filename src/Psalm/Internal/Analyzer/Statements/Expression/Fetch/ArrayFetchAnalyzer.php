@@ -1065,6 +1065,22 @@ final class ArrayFetchAnalyzer
 
         // an iterable is read and written as the array and the Traversable it may be
         $types = AtomicParts::splitIterables($array_type->getAtomicTypes(), $codebase);
+
+        // a template bounded by an iterable is written as the array and the Traversable it may be
+        if ($in_assignment) {
+            $bound_types = [];
+
+            foreach ($types as $type_string => $type) {
+                if ($type instanceof TTemplateParam && $type->as->isSingleAtomic() && $type->as->hasIterable()) {
+                    $bound_types += AtomicParts::splitIterables($type->as->getAtomicTypes(), $codebase);
+                } else {
+                    $bound_types[$type_string] = $type;
+                }
+            }
+
+            $types = $bound_types;
+        }
+
         $changed = false;
         foreach ($types as $type_string => $type) {
             $original_type_real = $type;
