@@ -25,6 +25,14 @@ final class FakeFileProvider extends FileProvider
      */
     public array $fake_directories = [];
 
+    /**
+     * The contents of the open files, kept apart from the files like an editor's buffers: closing a file makes its
+     * contents those of fake_files again
+     *
+     * @var array<string, string>
+     */
+    private array $open_buffers = [];
+
     #[Override]
     public function fileExists(string $file_path): bool
     {
@@ -45,14 +53,16 @@ final class FakeFileProvider extends FileProvider
             return $this->temp_files[$file_path]['content'];
         }
 
-        return $this->fake_files[$file_path] ?? parent::getContents($file_path);
+        return $this->open_buffers[$file_path] ?? $this->fake_files[$file_path] ?? parent::getContents($file_path);
     }
 
     #[Override]
     public function getContentsHash(string $file_path): string
     {
-        if (!isset($this->temp_files[$file_path]) && isset($this->fake_files[$file_path])) {
-            return hash('xxh128', $this->fake_files[$file_path]);
+        if (!isset($this->temp_files[$file_path])
+            && (isset($this->open_buffers[$file_path]) || isset($this->fake_files[$file_path]))
+        ) {
+            return hash('xxh128', $this->open_buffers[$file_path] ?? $this->fake_files[$file_path]);
         }
 
         return parent::getContentsHash($file_path);
@@ -73,9 +83,33 @@ final class FakeFileProvider extends FileProvider
     #[Override]
     public function setOpenContents(string $file_path, ?string $file_contents = null): void
     {
-        if (isset($this->fake_files[$file_path])) {
+        if (isset($this->open_buffers[$file_path])) {
+            $this->open_buffers[$file_path] = $file_contents ?? $this->fake_files[$file_path];
+        } elseif (isset($this->fake_files[$file_path])) {
             $this->fake_files[$file_path] = $file_contents ?? $this->getContents($file_path, true);
         }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    #[Override]
+    public function openFile(string $file_path): void
+    {
+        parent::openFile($file_path);
+        if (isset($this->fake_files[$file_path])) {
+            $this->open_buffers[$file_path] = $this->fake_files[$file_path];
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    #[Override]
+    public function closeFile(string $file_path): void
+    {
+        parent::closeFile($file_path);
+        unset($this->open_buffers[$file_path]);
     }
 
     /**
