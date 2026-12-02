@@ -304,7 +304,7 @@ final class ArgTest extends TestCase
 
                     array_push($a, ...$b);',
                 'assertions' => [
-                    '$a' => 'non-empty-list<string>',
+                    '$a' => 'list{string, string, string}',
                 ],
             ],
             'arrayMergeArgumentUnpacking' => [
