@@ -9652,6 +9652,31 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
+            'resultOfACallableArrayEscapingItsArgument' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function show(string $text): void {
+                            echo $text;
+                        }
+
+                        public function keep(string $text): string {
+                            return $text;
+                        }
+
+                        public function escape(string $text): string {
+                            return htmlspecialchars($text, ENT_QUOTES);
+                        }
+
+                        public static function print(string $text): void {
+                            echo $text;
+                        }
+                    }
+
+                    $printer = new Printer();
+                    echo [$printer, "escape"]((string) $_GET["x"]);
+                    echo call_user_func([$printer, "escape"], (string) $_GET["x"]);
+                    call_user_func([$printer, "show"], "safe");',
+            ],
             'assignmentOfAnElementOfAMagicPropertyLeavesTheDeclaredOnes' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
@@ -11532,6 +11557,176 @@ final class TaintTest extends TestCase
                     $items = [(string) $_GET["x"]];
                     foreach ($items as $query->filter) {}
                     show($query, "filter");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfAMethodCalledThroughCallUserFunc' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function show(string $text): void {
+                            echo $text;
+                        }
+
+                        public function keep(string $text): string {
+                            return $text;
+                        }
+
+                        public function escape(string $text): string {
+                            return htmlspecialchars($text, ENT_QUOTES);
+                        }
+
+                        public static function print(string $text): void {
+                            echo $text;
+                        }
+                    }
+
+                    $printer = new Printer();
+                    call_user_func([$printer, "show"], (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfAMethodCalledThroughCallUserFuncArray' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function show(string $text): void {
+                            echo $text;
+                        }
+
+                        public function keep(string $text): string {
+                            return $text;
+                        }
+
+                        public function escape(string $text): string {
+                            return htmlspecialchars($text, ENT_QUOTES);
+                        }
+
+                        public static function print(string $text): void {
+                            echo $text;
+                        }
+                    }
+
+                    $printer = new Printer();
+                    call_user_func_array([$printer, "show"], [(string) $_GET["x"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfACallableArray' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function show(string $text): void {
+                            echo $text;
+                        }
+
+                        public function keep(string $text): string {
+                            return $text;
+                        }
+
+                        public function escape(string $text): string {
+                            return htmlspecialchars($text, ENT_QUOTES);
+                        }
+
+                        public static function print(string $text): void {
+                            echo $text;
+                        }
+                    }
+
+                    $printer = new Printer();
+                    [$printer, "show"]((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfAVariableCallableArray' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function show(string $text): void {
+                            echo $text;
+                        }
+
+                        public function keep(string $text): string {
+                            return $text;
+                        }
+
+                        public function escape(string $text): string {
+                            return htmlspecialchars($text, ENT_QUOTES);
+                        }
+
+                        public static function print(string $text): void {
+                            echo $text;
+                        }
+                    }
+
+                    $printer = new Printer();
+                    $callable = [$printer, "show"];
+                    $callable((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedResultOfACallableArray' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function show(string $text): void {
+                            echo $text;
+                        }
+
+                        public function keep(string $text): string {
+                            return $text;
+                        }
+
+                        public function escape(string $text): string {
+                            return htmlspecialchars($text, ENT_QUOTES);
+                        }
+
+                        public static function print(string $text): void {
+                            echo $text;
+                        }
+                    }
+
+                    $printer = new Printer();
+                    echo [$printer, "keep"]((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfAStaticCallableArray' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function show(string $text): void {
+                            echo $text;
+                        }
+
+                        public function keep(string $text): string {
+                            return $text;
+                        }
+
+                        public function escape(string $text): string {
+                            return htmlspecialchars($text, ENT_QUOTES);
+                        }
+
+                        public static function print(string $text): void {
+                            echo $text;
+                        }
+                    }
+
+                    $printer = new Printer();
+                    call_user_func([Printer::class, "print"], (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfAStaticMethodString' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function show(string $text): void {
+                            echo $text;
+                        }
+
+                        public function keep(string $text): string {
+                            return $text;
+                        }
+
+                        public function escape(string $text): string {
+                            return htmlspecialchars($text, ENT_QUOTES);
+                        }
+
+                        public static function print(string $text): void {
+                            echo $text;
+                        }
+                    }
+
+                    $printer = new Printer();
+                    $callable = "Printer::print";
+                    $callable((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [

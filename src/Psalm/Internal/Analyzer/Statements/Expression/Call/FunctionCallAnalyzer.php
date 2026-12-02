@@ -62,6 +62,8 @@ use Psalm\Issue\UnusedFunctionCall;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
+use Psalm\Node\Expr\VirtualStaticCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
@@ -612,6 +614,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
         }
 
+        if ($function_name instanceof PhpParser\Node\Expr) {
+            self::taintCallableMethods(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $real_stmt,
+                $function_name,
+                $function_call_info,
+            );
+        }
+
         foreach ($function_call_info->defined_constants as $const_name => $const_type) {
             $context->constants[$const_name] = $const_type;
             $context->vars_in_scope[$const_name] = $const_type;
@@ -949,6 +962,65 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             false,
             $callable->properties[0]->from_global_state,
         ) | (isset($context->vars_in_scope['$this']) ? $capabilities & Capabilities::WRITE_THIS_PROPS : 0);
+    }
+
+    /**
+     * Follows the taints of a call of callable arrays and `Class::method` strings through the methods they name, as
+     * those of the calls of the methods: what is wrong with these isn't reported, the callable was checked already
+     */
+    private static function taintCallableMethods(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
+        PhpParser\Node\Expr $function_name,
+        FunctionCallInfo $function_call_info,
+    ): void {
+        if ($statements_analyzer->getTaintFlowGraphWithSuppressed() === null || $context->collect_initializations) {
+            return;
+        }
+
+        foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
+            $name = new VirtualIdentifier($method_id->method_name, $function_name->getAttributes());
+
+            if ($object_type?->hasObjectType() === true) {
+                $object = $function_name instanceof PhpParser\Node\Expr\Array_
+                    && isset($function_name->items[0])
+                    && !$function_name->items[0]->unpack
+                    ? $function_name->items[0]->value
+                    : new VirtualPipeValue($object_type, $function_name->getAttributes());
+
+                $call = new VirtualMethodCall($object, $name, $stmt->getArgs(), $stmt->getAttributes());
+            } else {
+                $call = new VirtualStaticCall(
+                    new VirtualFullyQualified($method_id->fq_class_name, $function_name->getAttributes()),
+                    $name,
+                    $stmt->getArgs(),
+                    $stmt->getAttributes(),
+                );
+            }
+
+            $old_data_provider = $statements_analyzer->node_data;
+            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
+            IssueBuffer::startRecording();
+
+            try {
+                ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
+                $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
+            } finally {
+                IssueBuffer::clearRecordingLevel();
+                IssueBuffer::stopRecording();
+                $statements_analyzer->node_data = $old_data_provider;
+            }
+
+            if ($parent_nodes !== []) {
+                $statements_analyzer->node_data->setType(
+                    $real_stmt,
+                    ($statements_analyzer->node_data->getType($real_stmt) ?? Type::getMixed())
+                        ->addParentNodes($parent_nodes),
+                );
+            }
+        }
     }
 
     /**
@@ -2277,6 +2349,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                                 $function_name->getAttributes(),
                             );
                         }
+                    }
+
+                    if ($potential_method_id) {
+                        $function_call_info->callable_methods[] = [
+                            $potential_method_id,
+                            $var_type_part instanceof TKeyedArray ? array_values($var_type_part->properties)[0] : null,
+                        ];
                     }
 
                     if ($potential_method_id) {
