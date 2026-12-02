@@ -163,7 +163,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The ids of the nodes holding a stream that writes to the response (see OutputStreamTaintAnalyzer). Only used
-     * while analysing the function-like they are in, so never merged by addGraph().
+     * while analysing the file they are in (see forgetFileState()).
      *
      * @var array<string, true>
      */
@@ -179,8 +179,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The ids of the nodes of variables assigned a string the analysis knows the start of => that start, for the names
-     * of the keyed stores (see TaintStore). Only used while analysing the function-like they are in, so never merged by
-     * addGraph().
+     * of the keyed stores (see TaintStore). Only used while analysing the file they are in (see
+     * forgetFileState()).
      *
      * @var array<string, string>
      */
@@ -188,8 +188,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The ids of the nodes holding prepared statements => the nodes of those statements, which the values given to
-     * the statements' placeholders go through (see DatabaseTaints). Only used while analysing the function-like they
-     * are in, so never merged by addGraph().
+     * the statements' placeholders go through (see DatabaseTaints). Only used while analysing the file they
+     * are in (see forgetFileState()).
      *
      * @var array<string, array<string, DataFlowNode>>
      */
@@ -198,7 +198,7 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * The ids of the nodes of hosts parse_url() took from a URL (`parse_url($url, PHP_URL_HOST)`) => the id of the
      * variable holding the URL and the ids of the nodes it held then (see UrlHosts). Only used while analysing the
-     * function-like they are in, so never merged by addGraph().
+     * file they are in (see forgetFileState()).
      *
      * @var array<string, array{string, list<string>}>
      */
@@ -206,7 +206,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The ids of the nodes holding the result of a validation => what it validated (see TaintValidations). Only used
-     * while analysing the function-like they are in, so never merged by addGraph().
+     * while analysing the file they are in (see forgetFileState()).
      *
      * @var array<string, list<array{string, list<string>, int, 'validator'|'violations'}>>
      */
@@ -214,7 +214,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The validations each call (its file and position) is the result of, by the variable validated, which plugins
-     * record before the analysis gives the value of the call its nodes: analysing the call again replaces them
+     * record before the analysis gives the value of the call its nodes: analysing the call again replaces them. Only
+     * used while analysing the file they are in (see forgetFileState()).
      *
      * @var array<string, array<string, array{string, list<string>, int, 'validator'|'violations'}>>
      */
@@ -222,7 +223,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The ids of the nodes holding a canonical path, which realpath() returned (see CanonicalPaths). Only used while
-     * analysing the function-like they are in, so never merged by addGraph().
+     * analysing the file they are in (see forgetFileState()).
      *
      * @var array<string, true>
      */
@@ -230,7 +231,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The ids of the nodes of variables assigned an empty array, whose items the next item assigned starts the start
-     * of (see TaintStore::recordItemAssignment()), and only used while analysing the function-like they are in
+     * of (see TaintStore::recordItemAssignment()). Only used while analysing the file they are in (see
+     * forgetFileState()).
      *
      * @var array<string, true>
      */
@@ -240,7 +242,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * The ids of the nodes the virtual calls of a method would dispatch to its overrides through, when no class
      * extending its class overrides it (see MethodCallReturnTypeFetcher::getReturnDispatchNode()): not added, so that
      * the calls don't go to a node going nowhere, but remembered, so that they don't look for the overrides again. Only
-     * used while analysing, so never merged by addGraph().
+     * used while analysing, so never serialized nor merged by addGraph().
      *
      * @var array<string, true>
      */
@@ -260,7 +262,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The ids of the nodes of the streams that hold what is written to them (see MemoryStreamTaints), by the path of
-     * the file opening them. Only used while analysing, so never serialized nor merged by addGraph().
+     * the file opening them. Only used while analysing that file (see forgetFileState()).
      *
      * @var array<string, list<string>>
      */
@@ -956,6 +958,25 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Forgets what the analysis of a file recorded of the nodes of its variables and calls: the ids of those nodes
+     * hold the file's name, so the analysis of no other file reads them.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetFileState(): void
+    {
+        $this->output_streams = [];
+        $this->string_starts = [];
+        $this->database_statements = [];
+        $this->url_hosts = [];
+        $this->taint_validations = [];
+        $this->taint_validations_of_calls = [];
+        $this->canonical_paths = [];
+        $this->empty_arrays = [];
+        $this->memory_streams = [];
+    }
+
+    /**
      * Forgets what the analysis recorded of the start of the string assigned to the variable whose node $node is
      *
      * @psalm-external-mutation-free
@@ -1057,8 +1078,17 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['sources'],
             $data['sinks'],
             $data['forward_edges'],
+            $data['empty_dispatches'],
             $data['call_specialized_dispatches'],
             $data['memory_streams'],
+            $data['output_streams'],
+            $data['string_starts'],
+            $data['database_statements'],
+            $data['url_hosts'],
+            $data['taint_validations'],
+            $data['taint_validations_of_calls'],
+            $data['canonical_paths'],
+            $data['empty_arrays'],
         );
 
         $ids = [];

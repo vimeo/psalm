@@ -281,6 +281,61 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * What the analysis of a file records of the nodes of its variables and calls is forgotten after the file, and
+     * never goes back to the main process with the graph of a worker, nor does the cache of empty dispatches.
+     */
+    public function testFileStateIsForgottenAndNotSerialized(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $location = new Raw('$a = 1;', $file_path, 'somefile.php', 0, 4);
+        $node = DataFlowNode::getForAssignment('$a', $location);
+        $validation = ['$b', [], TaintKind::INPUT_HTML, 'validator'];
+
+        $graph = new TaintFlowGraph();
+        $graph->addNode($node);
+        $graph->addOutputStream($node);
+        $graph->addStringStart($node, 'start');
+        $graph->addDatabaseStatements($node, [$node->id => $node]);
+        $graph->addUrlHost($node, ['$url', []]);
+        $graph->addTaintValidations($node, [$validation]);
+        $graph->addTaintValidationOfCall('somefile.php:0', $validation);
+        $graph->addCanonicalPath($node);
+        $graph->addEmptyArray($node);
+        $graph->addMemoryStream($node);
+        $graph->addEmptyDispatch($node);
+
+        $file_state = [
+            'output_streams',
+            'string_starts',
+            'database_statements',
+            'url_hosts',
+            'taint_validations',
+            'taint_validations_of_calls',
+            'canonical_paths',
+            'empty_arrays',
+            'memory_streams',
+        ];
+
+        /** @var TaintFlowGraph $unserialized */
+        $unserialized = unserialize(serialize($graph));
+
+        foreach ([...$file_state, 'empty_dispatches'] as $property) {
+            $reflection = new ReflectionProperty(TaintFlowGraph::class, $property);
+            $this->assertNotSame([], $reflection->getValue($graph), $property);
+            $this->assertSame([], $reflection->getValue($unserialized), $property);
+        }
+
+        $graph->forgetFileState();
+
+        foreach ($file_state as $property) {
+            $this->assertSame([], (new ReflectionProperty(TaintFlowGraph::class, $property))->getValue($graph), $property);
+        }
+
+        $this->assertTrue($graph->isEmptyDispatch($node));
+        $this->assertTrue($graph->hasNode($node));
+    }
+
+    /**
      * A source or sink with the row of the node of its id is written once, so after a round trip it must still have
      * that row, and one with another row (here, with taints) must keep its own.
      */

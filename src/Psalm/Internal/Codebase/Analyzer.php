@@ -421,6 +421,7 @@ final class Analyzer
 
             foreach ($pool->runAllThenKill(new ShutdownAnalyzerTask) as $pool_data) {
                 $this->mergeWorkerData($codebase, $pool_data);
+                unset($pool_data);
 
                 $this->progress->taskDone(0);
 
@@ -1742,6 +1743,8 @@ final class Analyzer
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
+
+        ProjectAnalyzer::getInstance()->getCodebase()->taint_flow_graph?->forgetFileState();
 
         $has_error = false;
         $has_info = false;

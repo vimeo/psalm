@@ -366,6 +366,8 @@ final class Pool
                 $result = $serializer->unserialize($serialized);
                 unset($serialized);
                 yield $result;
+                // the caller merged it: don't hold it while reading the next one
+                unset($result);
             }
         } finally {
             foreach ($paths as $path) {
