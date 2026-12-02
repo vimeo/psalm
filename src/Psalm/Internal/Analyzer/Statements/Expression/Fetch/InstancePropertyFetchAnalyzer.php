@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpurePropertyAssignment;
@@ -258,7 +259,18 @@ final class InstancePropertyFetchAnalyzer
                 }
             }
 
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                $stmt->name instanceof PhpParser\Node\Identifier
+                    ? Type::getMixed()
+                    : DynamicPropertyTaints::getFetchedType(
+                        $statements_analyzer,
+                        $stmt,
+                        $stmt->name,
+                        $stmt_var_type,
+                        $context,
+                    ),
+            );
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
