@@ -380,6 +380,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $documenting_method_ids = [];
 
     /**
+     * The methods the class-like takes from its traits that take parameter types from the methods they override in
+     * it: a copy of the trait's method (see MethodSignatureInheritor)
+     *
+     * @var array<lowercase-string, MethodStorage>
+     */
+    public array $inheriting_trait_methods = [];
+
+    /**
      * @var array<lowercase-string, MethodIdentifier>
      */
     public array $inheritable_method_ids = [];
