@@ -646,6 +646,44 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'byRefArgumentOfATargetThatNeverReturnsDoesNotWidenTheOthers' => [
+                'code' => '<?php
+                    final class Writes {
+                        /** @param-out int $x */
+                        public function f(mixed &$x): void {
+                            $x = 1;
+                        }
+
+                        /** @param-out int $x */
+                        public static function s(mixed &$x): void {
+                            $x = 1;
+                        }
+                    }
+
+                    final class Fails {
+                        /** @param-out string $x */
+                        public function f(mixed &$x): never {
+                            throw new LogicException();
+                        }
+
+                        /** @param-out string $x */
+                        public static function s(mixed &$x): never {
+                            throw new LogicException();
+                        }
+                    }
+
+                    $o = random_int(0, 1) ? new Writes() : new Fails();
+                    $o->f($v);
+
+                    $class = random_int(0, 1) ? Writes::class : Fails::class;
+                    $class::s($w);',
+                'assertions' => [
+                    '$v===' => 'int',
+                    '$w===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'argumentAssigningNullToTheReceiverLeavesItNull' => [
                 'code' => '<?php
                     final class Box {
