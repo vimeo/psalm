@@ -961,6 +961,42 @@ final class ComparisonAssertionTest extends TestCase
                     }',
                 'error_message' => 'UnevaluatedCode',
             ],
+            'getDebugTypeIdenticalToAPseudoType' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "object") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeNotIdenticalToAPseudoType' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) !== "iterable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToAScalarNameInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "INT") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToTheBareResourceName' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "resource") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'getClassIdenticalToAnUndefinedClass' => [
                 'code' => '<?php
                     function f(object $o): void {

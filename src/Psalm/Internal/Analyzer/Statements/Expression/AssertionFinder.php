@@ -3391,11 +3391,31 @@ final class AssertionFinder
             $assertion = new IsIdentical(new TResource());
         } else {
             try {
-                $assertion = new IsType(Atomic::create($type_name));
+                $atomic = Atomic::create($type_name);
             } catch (TypeParseTreeException) {
                 // not a type name, like "1": get_debug_type() never returns it either
                 return [];
             }
+
+            // get_debug_type() returns a class name or one of these scalar names, never a pseudo-type
+            // such as "object" or "iterable", or a name in another case
+            $scalar_names = ['null', 'bool', 'int', 'float', 'string', 'array'];
+
+            if ($atomic instanceof TNamedObject
+                ? in_array(strtolower($type_name), $scalar_names, true)
+                : !in_array($type_name, $scalar_names, true)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new UnevaluatedCode(
+                        'get_debug_type cannot return this value',
+                        new CodeLocation($source, $whichclass_expr),
+                    ),
+                );
+
+                return [];
+            }
+
+            $assertion = new IsType($atomic);
         }
 
         if ($var_name === null) {
