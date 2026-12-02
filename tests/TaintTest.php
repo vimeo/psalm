@@ -10578,6 +10578,31 @@ final class TaintTest extends TestCase
                     $clean = new Model("safe");
                     echo $clean->getTitle();',
             ],
+            'propertyOfAnObjectIsNotThatOfAnother' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $x = "";
+                        private string $y = "";
+
+                        public function setY(string $y): void {
+                            $this->y = $y;
+                        }
+
+                        public function getY(): string {
+                            return $this->y;
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->x = (string) $_GET["x"];
+                    }
+
+                    $tainted = new Box();
+                    fill($tainted);
+
+                    $clean = new Box();
+                    echo $clean->x;',
+            ],
             'propertyBagOfAnObjectIsNotThatOfAnother' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
@@ -20244,6 +20269,79 @@ final class TaintTest extends TestCase
                             echo (string) $this->title;
                         }
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnObjectSetThroughAFunctionIsThatObjects' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $x = "";
+                        private string $y = "";
+
+                        public function setY(string $y): void {
+                            $this->y = $y;
+                        }
+
+                        public function getY(): string {
+                            return $this->y;
+                        }
+                    }
+
+                    function fill(Box $box): void {
+                        $box->x = (string) $_GET["x"];
+                    }
+
+                    $box = new Box();
+                    fill($box);
+                    echo $box->x;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnObjectSetInAMethodIsThatOfEveryObject' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $x = "";
+                        private string $y = "";
+
+                        public function setY(string $y): void {
+                            $this->y = $y;
+                        }
+
+                        public function getY(): string {
+                            return $this->y;
+                        }
+                    }
+
+                    $tainted = new Box();
+                    $tainted->setY((string) $_GET["x"]);
+
+                    $clean = new Box();
+                    echo $clean->getY();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnObjectFromACallNotAnalyzedHasWhatIsSetToAnyObject' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $x = "";
+                        private string $y = "";
+
+                        public function setY(string $y): void {
+                            $this->y = $y;
+                        }
+
+                        public function getY(): string {
+                            return $this->y;
+                        }
+                    }
+
+                    interface Repository {
+                        public function load(): Box;
+                    }
+
+                    function show(Repository $repository): void {
+                        echo $repository->load()->x;
+                    }
+
+                    $saved = new Box();
+                    $saved->x = (string) $_GET["x"];',
                 'error_message' => 'TaintedHtml',
             ],
             'propertyBagOfAnObjectSetThroughAFunctionIsThatObjects' => [

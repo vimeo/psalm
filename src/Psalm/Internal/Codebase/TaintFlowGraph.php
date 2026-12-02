@@ -1887,8 +1887,9 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * The nodes of the objects the nodes $object_ids may hold where they are constructed (see addObjectOrigin()), or
      * null if they may hold an object constructed elsewhere: a node nothing leads into but where an object is
-     * constructed (what a call the analysis doesn't see returns, a source, ...), a property of an object (an edge of
-     * a property fetch: the object a property holds isn't the object holding it), or too many nodes to search.
+     * constructed (what a call the analysis doesn't see returns, a source, ...), `$this` in a method, a property of an
+     * object (an edge of a property fetch: the object a property holds isn't the object holding it), or too many nodes
+     * to search.
      *
      * @param list<string> $object_ids
      * @param array<string, array<string, true>> $reverse see getReverseEdges()
@@ -1929,7 +1930,9 @@ final class TaintFlowGraph extends DataFlowGraph
                 continue;
             }
 
-            if (!isset($reverse[$id])) {
+            // what `$this` holds in a method: the method may run on objects of calls the analysis doesn't see (a
+            // callable), which don't lead into it
+            if (!isset($reverse[$id]) || str_starts_with($id, '$this in ')) {
                 return null;
             }
 

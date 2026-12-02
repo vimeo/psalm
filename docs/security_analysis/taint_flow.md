@@ -41,6 +41,47 @@ of the flow:
 To add edges that the code doesn't show, use the annotations of the next section, or the methods described in
 [Taint flows from plugins](#taint-flows-from-plugins).
 
+### Properties of objects
+
+A property has a node for its class (`Box::$x`), which gets what is written to it in any object and gives it to every
+read: in a method, `$this` may be any object of the class. Outside of the methods of the class, what is written to the
+property of an object (`$box->x = $value`, or through the flows of [properties set and got by
+name](#properties-set-and-got-by-name)) goes to that object, and a read of it gets it from there: the analysis
+follows the object back to the `new` expressions that may have constructed it. When the object may also come from
+elsewhere, the read gets what is written to every object of the class, and so does the read of the object that may
+come from elsewhere. That covers an object returned by a call the analysis doesn't see (a model loaded from a
+database), one read from a property of another object, and `$this` in a method.
+
+```php
+<?php // --taint-analysis
+final class Box
+{
+    public string $x = '';
+    private string $y = '';
+
+    public function setY(string $y): void { $this->y = $y; }
+    public function getY(): string { return $this->y; }
+}
+
+function fill(Box $box): void {
+    $box->x = $_GET['x'] ?? '';
+}
+
+$filled = new Box();
+fill($filled);
+echo $filled->x;          // TaintedHtml
+
+$other = new Box();
+echo $other->x;           // no issue
+
+$filled->setY($_GET['y'] ?? '');
+echo $other->getY();      // TaintedHtml: written and read through `$this`
+```
+
+What a call the analysis doesn't see writes to an object constructed by a `new` expression is not tracked: declare it
+with `@psalm-flow`. For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), the properties are
+those of each instance, also in its methods.
+
 ## Optimized Taint Flow
 
 When dealing with frameworks, keeping track of the data flow might involve different layers
@@ -480,8 +521,7 @@ function show(Model $model): void {
   `foreach ($values as $name => $value) { $model->set($name, $value); }`, sets each property to what is under its
   name in `$values`, as `($values) -> $this->{key}` does, when `$name` and `$value` are still the key and the value of
   the loop.
-+ For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), properties
-  are tracked per object.
++ The properties are those of the object, as in [properties of objects](#properties-of-objects).
 
 ### Properties held in an array property
 
@@ -551,43 +591,8 @@ function show(Article $article): void {
   [a property and its elements](#a-property-and-its-elements) apply too.
 + In the bodies of the methods, an element under a key that isn't a literal, and the whole array, are only the array
   property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`.
-+ The properties these flows set are also tracked per object: what is set to an object only reaches the reads of
-  that object, when the analysis knows where the objects of both come from. Once all the code is analysed, a
-  variable, parameter or return value is followed back to the `new` expressions constructing the objects it may hold.
-  When it may also hold an object from elsewhere, the read gets what is set to every object of the class, as without
-  this tracking. That covers an object returned by a call the analysis doesn't see (such as a model loaded from a
-  database), one read from a property of another object, and one that `$this` holds in a method body. A write to
-  such an object also reaches the reads of every object.
-
-  ```php
-  <?php // --taint-analysis
-  /** @psalm-taint-property-bag $properties */
-  final class Bag
-  {
-      /** @var array<string, mixed> */
-      private array $properties = [];
-
-      /** @psalm-flow ($value) -> $this->properties[$name] */
-      public function set(string $name, mixed $value): void {}
-
-      /** @psalm-flow $this->properties[$name] -> return */
-      public function get(string $name): mixed { return null; }
-  }
-
-  function fill(Bag $bag): void {
-      $bag->set('title', $_GET['title'] ?? '');
-  }
-
-  $filled = new Bag();
-  fill($filled);
-  echo (string) $filled->get('title'); // TaintedHtml
-
-  $other = new Bag();
-  echo (string) $other->get('title');  // no issue
-  ```
-
-  What a call the analysis doesn't see sets to an object constructed by a `new` expression is not tracked: declare it
-  with `@psalm-flow`.
++ These flows set and return the properties of the object they are called on, which is tracked like in
+  [properties of objects](#properties-of-objects).
 
 ### A property and its elements
 

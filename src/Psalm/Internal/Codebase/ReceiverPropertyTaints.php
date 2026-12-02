@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\Variable;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -12,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\ClassLikeStorage;
@@ -214,7 +216,7 @@ final class ReceiverPropertyTaints
         $args_by_param = TaintStore::getArgsByParam($storage, $args);
 
         // the object the call is on, when the properties of its class are tracked per object too
-        $object_nodes = self::isTrackedPerObject($class_storage) ? $receiver_parent_nodes : [];
+        $object_nodes = $var_id !== '$this' && self::isTrackedPerObject($class_storage) ? $receiver_parent_nodes : [];
 
         foreach ($storage->taint_named_property_reads as $index => $read) {
             $fetch_node = DataFlowNode::getForAssignment(
@@ -377,18 +379,106 @@ final class ReceiverPropertyTaints
     }
 
     /**
-     * Whether the properties of the objects of the class are tracked per object too: those of a class with a property
-     * bag, which are set and got by name, whose objects aren't tracked per instance otherwise. What is written to an
-     * object goes into it where it is constructed (see taintNewObject()), and a read of it gets it from there, rather
-     * than from what is written to every object of the class, when which objects it may be is known (see
+     * Whether the properties of the objects of the class are tracked per object too: those of the classes whose
+     * objects aren't tracked per instance (`@psalm-taint-specialize`). What is written to an object, from
+     * outside of its methods (`$object->name = $value`, the flows of the methods setting its properties), goes into it
+     * where it is constructed (see taintNewObject()), and a read of it from outside of its methods gets it from there,
+     * rather than from what is written to every object of the class, when which objects it may be is known (see
      * TaintFlowGraph::linkObjects()). The object holds its properties as an array of them under their names, under the
-     * property TaintFlowGraph::OBJECT_PROPERTIES: its property bag.
+     * property TaintFlowGraph::OBJECT_PROPERTIES, which its property bag is.
+     *
+     * What `$this` holds in a method isn't tracked, as the analysis doesn't know every object a method runs on (that of
+     * a callable): its writes and reads go through the class only.
      *
      * @psalm-mutation-free
      */
     public static function isTrackedPerObject(ClassLikeStorage $class_storage): bool
     {
-        return $class_storage->taint_property_bag !== null && !$class_storage->specialize_instance;
+        return !$class_storage->is_enum && !$class_storage->specialize_instance;
+    }
+
+    /**
+     * The nodes of the object $var holds, when the properties of its class are tracked per object (see
+     * isTrackedPerObject()) and it isn't `$this`
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function getTrackedObjectNodes(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $var,
+        ?Context $context,
+        ClassLikeStorage $class_storage,
+    ): array {
+        if ($statements_analyzer->taint_flow_graph === null
+            || ($var instanceof Variable && $var->name === 'this')
+            || !self::isTrackedPerObject($class_storage)
+        ) {
+            return [];
+        }
+
+        $var_id = ExpressionIdentifier::getExtendedVarId($var, null, $statements_analyzer);
+
+        if ($var_id !== null && $context !== null && isset($context->vars_in_scope[$var_id])) {
+            return $context->vars_in_scope[$var_id]->parent_nodes;
+        }
+
+        return $statements_analyzer->node_data->getType($var)?->parent_nodes ?? [];
+    }
+
+    /**
+     * Writes what reaches $write_node to the property $name of the objects $object_nodes, tracked per object (see
+     * isTrackedPerObject()), which $write_node writes through the class too
+     *
+     * @param array<string, DataFlowNode> $object_nodes
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function addObjectPropertyWrite(
+        TaintFlowGraph $graph,
+        array $object_nodes,
+        string $name,
+        DataFlowNode $write_node,
+        CodeLocation $location,
+        int $added_taints,
+        int $removed_taints,
+    ): void {
+        $properties_node = DataFlowNode::getForAssignment('object properties write', $location);
+        $graph->addNode($properties_node);
+        $graph->addPath(
+            $write_node,
+            $properties_node,
+            'arrayvalue-assignment-\'' . $name . '\'',
+            $added_taints,
+            $removed_taints,
+        );
+        $graph->addObjectWrite($properties_node, [$write_node], $object_nodes);
+    }
+
+    /**
+     * Makes $fetch_node get the property $name of the objects $object_nodes, tracked per object (see
+     * isTrackedPerObject()), and returns the node it gets the property through the class from (see
+     * getClassReadNode())
+     *
+     * @param array<string, DataFlowNode> $object_nodes
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function addObjectPropertyRead(
+        TaintFlowGraph $graph,
+        array $object_nodes,
+        string $name,
+        DataFlowNode $fetch_node,
+        CodeLocation $location,
+        int $added_taints,
+        int $removed_taints,
+    ): DataFlowNode {
+        $graph->addPath(
+            self::getObjectFetchNode($graph, $object_nodes, $location),
+            $fetch_node,
+            'arrayvalue-fetch-\'' . $name . '\'',
+            $added_taints,
+            $removed_taints,
+        );
+
+        return self::getClassReadNode($graph, $object_nodes, $fetch_node, $location);
     }
 
     /**

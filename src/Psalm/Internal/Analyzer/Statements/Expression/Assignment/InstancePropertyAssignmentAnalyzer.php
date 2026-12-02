@@ -30,6 +30,7 @@ use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\Properties;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -702,6 +703,12 @@ final class InstancePropertyAssignmentAnalyzer
                 $assignment_value_type,
                 $context,
                 $var_property_id,
+                ReceiverPropertyTaints::getTrackedObjectNodes(
+                    $statements_analyzer,
+                    $stmt->var,
+                    $context,
+                    $class_storage,
+                ),
             );
             NativeClassTaintAnalyzer::taintPropertyAssignment(
                 $statements_analyzer,
@@ -713,6 +720,10 @@ final class InstancePropertyAssignmentAnalyzer
         }
     }
 
+    /**
+     * @param array<string, DataFlowNode> $object_nodes the object the property is of, when the properties of its class
+     *                                                  are tracked per object (see ReceiverPropertyTaints)
+     */
     public static function taintUnspecializedProperty(
         StatementsAnalyzer $statements_analyzer,
         DataFlowGraph $graph,
@@ -722,6 +733,7 @@ final class InstancePropertyAssignmentAnalyzer
         Union $assignment_value_type,
         Context $context,
         ?string $var_property_id,
+        array $object_nodes = [],
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -763,6 +775,22 @@ final class InstancePropertyAssignmentAnalyzer
             $added_taints,
             $removed_taints,
         );
+
+        if ($object_nodes !== []
+            && $statements_analyzer->taint_flow_graph
+            && $stmt instanceof PropertyFetch
+            && $stmt->name instanceof PhpParser\Node\Identifier
+        ) {
+            ReceiverPropertyTaints::addObjectPropertyWrite(
+                $statements_analyzer->taint_flow_graph,
+                $object_nodes,
+                $stmt->name->name,
+                $localized_property_node,
+                $property_location,
+                $added_taints,
+                $removed_taints,
+            );
+        }
 
         if ($assignment_value_type->parent_nodes) {
             // what the assigned value cannot hold, given its type, which the property's may not tell

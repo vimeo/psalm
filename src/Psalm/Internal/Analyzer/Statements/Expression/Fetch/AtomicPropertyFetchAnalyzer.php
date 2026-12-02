@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -1030,6 +1031,14 @@ final class AtomicPropertyFetchAnalyzer
                 $in_assignment,
                 $added_taints,
                 $removed_taints,
+                $in_assignment
+                    ? []
+                    : ReceiverPropertyTaints::getTrackedObjectNodes(
+                        $statements_analyzer,
+                        $stmt->var,
+                        $context,
+                        $class_storage,
+                    ),
             );
 
             if (!$in_assignment) {
@@ -1114,6 +1123,10 @@ final class AtomicPropertyFetchAnalyzer
         }
     }
 
+    /**
+     * @param array<string, DataFlowNode> $object_nodes the object the property is read of, when the properties of its
+     *                                                  class are tracked per object (see ReceiverPropertyTaints)
+     */
     public static function processUnspecialTaints(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
@@ -1122,6 +1135,7 @@ final class AtomicPropertyFetchAnalyzer
         bool $in_assignment,
         int $added_taints,
         int $removed_taints,
+        array $object_nodes = [],
     ): void {
         if (!$statements_analyzer->data_flow_graph) {
             return;
@@ -1160,9 +1174,28 @@ final class AtomicPropertyFetchAnalyzer
                 $removed_taints,
             );
         } else {
+            // what the property gets through the class
+            $class_read_node = $localized_property_node;
+
+            if ($object_nodes !== []
+                && $statements_analyzer->taint_flow_graph
+                && $stmt instanceof PropertyFetch
+                && $stmt->name instanceof PhpParser\Node\Identifier
+            ) {
+                $class_read_node = ReceiverPropertyTaints::addObjectPropertyRead(
+                    $statements_analyzer->taint_flow_graph,
+                    $object_nodes,
+                    $stmt->name->name,
+                    $localized_property_node,
+                    $property_location,
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
+
             $data_flow_graph->addPath(
                 $property_node,
-                $localized_property_node,
+                $class_read_node,
                 'property-fetch',
                 $added_taints,
                 $removed_taints,
@@ -1176,7 +1209,7 @@ final class AtomicPropertyFetchAnalyzer
                 // InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty())
                 [$fq_class_name] = explode('::$', $property_id, 2);
                 $prop_name = $stmt->name->name;
-                $inheriting_node = $localized_property_node;
+                $inheriting_node = $class_read_node;
 
                 foreach (InstancePropertyAssignmentAnalyzer::getPropertyAncestors(
                     $statements_analyzer->getCodebase(),
@@ -1189,7 +1222,7 @@ final class AtomicPropertyFetchAnalyzer
                     $statements_analyzer->taint_flow_graph->addPath(
                         $inherited_property_node,
                         $inheriting_node,
-                        $inheriting_node === $localized_property_node ? 'property-fetch' : 'property-assignment',
+                        $inheriting_node === $class_read_node ? 'property-fetch' : 'property-assignment',
                         $added_taints,
                         $removed_taints,
                     );
