@@ -58,6 +58,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
@@ -74,6 +75,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
@@ -3323,6 +3325,24 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * How many parameters an unpacked value passes at least
+     *
+     * @return 0|positive-int
+     * @psalm-pure
+     */
+    private static function getLeastUnpackedArgs(Atomic $unpacked_type): int
+    {
+        if ($unpacked_type instanceof TKeyedArray && $unpacked_type->is_list) {
+            return count(array_filter(
+                $unpacked_type->properties,
+                static fn(Union $property_type): bool => !$property_type->possibly_undefined,
+            ));
+        }
+
+        return $unpacked_type instanceof TNonEmptyArray && $unpacked_type->type_params[0]->isInt() ? 1 : 0;
+    }
+
+    /**
      * @param   array<int, PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
      */
@@ -3379,6 +3399,9 @@ final class ArgumentsAnalyzer
             || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
         ) {
             $all_function_params = $function_params;
+            // whether the arguments of an unpacked value may pass the parameters left
+            $may_be_passed = false;
+            $possibly_defaulted_params = [];
 
             //we're gonna loop over given args and unset them from the function_params.
             // If some mandatory params are left at the end, we'll throw an error
@@ -3390,7 +3413,8 @@ final class ArgumentsAnalyzer
                         $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
 
                         if (!$arg_value_type || !$arg_value_type->hasArray()) {
-                            return;
+                            $may_be_passed = true;
+                            continue;
                         }
 
                         if ($arg_value_type->isSingleAtomic()
@@ -3404,13 +3428,16 @@ final class ArgumentsAnalyzer
                         ) {
                             // the rest of an unsealed shape may hold any of the other parameters
                             if ($atomic_arg_type->fallback_params !== null) {
-                                return;
+                                $may_be_passed = true;
                             }
 
                             //if we have a single shape, we'll check param names
-                            foreach ($atomic_arg_type->properties as $property_name => $_property_type) {
+                            foreach ($atomic_arg_type->properties as $property_name => $property_type) {
                                 foreach ($function_params as $k => $param) {
-                                    if ($param->name === $property_name) {
+                                    if ($param->name === $property_name
+                                        // it has its default value when the key is missing
+                                        && (!$property_type->possibly_undefined || !$param->is_optional)
+                                    ) {
                                         unset($function_params[$k]);
                                     }
                                 }
@@ -3418,22 +3445,30 @@ final class ArgumentsAnalyzer
                             continue;
                         }
 
+                        $packed_sizes = [];
+
                         foreach ($arg_value_type->getAtomicTypes() as $atomic_arg_type) {
                             $packed_var_definite_args_tmp = [];
+                            $packed_var_definite_args = $arg_value_type->isSingleAtomic()
+                                ? self::getLeastUnpackedArgs($atomic_arg_type)
+                                : 0;
                             if ($atomic_arg_type instanceof TKeyedArray) {
                                 if ($atomic_arg_type->fallback_params !== null) {
-                                    return;
+                                    $may_be_passed = true;
+                                    break;
                                 }
 
                                 if (!$atomic_arg_type->allShapeKeysAlwaysDefined()) {
-                                    return;
+                                    $may_be_passed = true;
+                                    break;
                                 }
 
                                 //we did not return. The number of packed params is the number of properties
                                 $packed_var_definite_args_tmp[] = count($atomic_arg_type->properties);
                             } elseif ($atomic_arg_type instanceof TNonEmptyArray) {
                                 if ($atomic_arg_type->count === null) {
-                                    return;
+                                    $may_be_passed = true;
+                                    break;
                                 }
 
                                 $packed_var_definite_args_tmp[] = $atomic_arg_type->count;
@@ -3442,16 +3477,36 @@ final class ArgumentsAnalyzer
                             ) {
                                 $packed_var_definite_args_tmp[] = 0;
                             } else {
-                                return;
+                                $may_be_passed = true;
+                                break;
                             }
 
 
                             if (min($packed_var_definite_args_tmp) === max($packed_var_definite_args_tmp)) {
                                 //we have a stable number of params
                                 $packed_var_definite_args = $packed_var_definite_args_tmp[0];
+                                $packed_sizes[] = $packed_var_definite_args;
                             } else {
-                                return;
+                                $may_be_passed = true;
+                                break;
                             }
+                        }
+
+                        // a parameter only some of the arrays pass
+                        $least_args = $packed_sizes !== [] ? min($packed_sizes) : $packed_var_definite_args;
+
+                        if ($least_args < $packed_var_definite_args) {
+                            $possibly_defaulted_params = [
+                                ...$possibly_defaulted_params,
+                                ...array_filter(
+                                    array_slice(
+                                        $function_params,
+                                        $least_args,
+                                        $packed_var_definite_args - $least_args,
+                                    ),
+                                    static fn(FunctionLikeParameter $param): bool => $param->is_optional,
+                                ),
+                            ];
                         }
                     } else {
                         //if we're not unpacking, we remove the first param
@@ -3472,8 +3527,12 @@ final class ArgumentsAnalyzer
 
             //we're now left with an array of params that were not passed.
             // If they're mandatory, throw an error. Otherwise, we compute the default value
-            foreach ($function_params as $i => $param) {
+            foreach ([...$function_params, ...$possibly_defaulted_params] as $i => $param) {
                 if (!$param->is_optional && !$param->is_variadic) {
+                    if ($may_be_passed) {
+                        continue;
+                    }
+
                     IssueBuffer::maybeAdd(
                         new TooFewArguments(
                             'Too few arguments for ' . $callee

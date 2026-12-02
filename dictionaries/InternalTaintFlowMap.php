@@ -181,6 +181,8 @@ return [
     'uconverter::transcode' => ['str'],
     // gmp
     'gmp_export' => ['num'],
+    // xml
+    'xmlreader::xml' => ['source'],
     // random
     'random\randomizer::getbytesfromstring' => ['string'],
     'random\randomizer::pickarraykeys' => ['array'],
