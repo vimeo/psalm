@@ -11729,6 +11729,27 @@ final class TaintTest extends TestCase
                     $callable((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedPropertyOfAnObjectThatMayBeOfAClassWithoutIt' => [
+                'code' => '<?php
+                    final class A {
+                        public string $text = "";
+                    }
+
+                    final class B {}
+
+                    /**
+                     * @param A|B $object
+                     * @psalm-suppress UndefinedPropertyFetch, MixedArgument
+                     */
+                    function show(object $object): void {
+                        echo $object->text;
+                    }
+
+                    $a = new A();
+                    $a->text = (string) $_GET["x"];
+                    show($a);',
+                'error_message' => 'TaintedHtml',
+            ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
                     interface P {
