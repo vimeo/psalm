@@ -6,6 +6,12 @@ Psalm has a refactoring tool you can access with either `vendor/bin/psalm-refact
 
 Only the files of the project change: a class of a dependency can't be moved or renamed.
 
+`--dry-run` prints the diff of the changes and writes nothing:
+
+```
+vendor/bin/psalm-refactor --rename "Ns1\Foo::bar" --to "Ns1\Foo::baz" --dry-run
+```
+
 ## Moving all classes from one namespace to another
 
 ```
