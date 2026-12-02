@@ -27,10 +27,12 @@ use function trim;
  * - `($a, $b) -> return` (RETURN): what a call returns holds what is given to the parameters, what the object it is
  *   called on holds for `$this`, and what the callable given to a parameter returns for `$name()`;
  * - `($a) -> $callback()` (CALLABLE_ARGUMENTS): a call calls the callables given to `$callback` with what is given to
- *   the parameters;
+ *   the parameters, and with what the callables given to a parameter return for `$name()`, as array_reduce() calls its
+ *   callback with what the callback returned before;
  * - `($value) -> Store::$data[$key]` (STORE_WRITE): a call stores what is given to the parameters under a key (see
  *   TaintStore);
- * - `Store::$data[$key] -> return` (STORE_READ): a call returns what is stored under a key;
+ * - `Store::$data[$key] -> return` (STORE_READ): a call returns what is stored under a key; `Store::$data[$key] ->
+ *   $callback()` calls the callables given to `$callback` with it;
  * - `proxy function($a, $b)`, `proxy function($a) -> return` (PROXY): a call calls the function-like with what is given
  *   to the parameters, and returns what it returns with `-> return`;
  * - `($value) -> $this->$name` (PROPERTY_WRITE): a call of a method sets the property of the object it is called on
@@ -46,7 +48,9 @@ use function trim;
  *   property): a call returns that property, or its element under the key given to a parameter, or any of them.
  *
  * Writing the arrow as `-(path-type)->` gives the kind of the path its taints take (`arg` otherwise), except for the
- * flows by key and those of elements, whose paths are those of the keys. A key of a store
+ * flows by key and those of elements, whose paths are those of the keys. It may be steps taken one after another, and
+ * alternatives of those: `-(arrayvalue-fetch+arraykey-assignment|arraykey-fetch+arrayvalue-assignment)->` makes keys of
+ * the values of an array and values of its keys (see TaintFlowGraph::addPath()). A key of a store
  * is a parameter (`$key`), `*` for any key, or `$keys[*]` for each key in a list; a store may be nested
  * (`Store::$data[$ns][$key]`), but only its first key tells its values apart.
  *
@@ -69,7 +73,7 @@ final class TaintFlowAnnotation
 
     private const PROPERTY_REGEX = '/^\$this->(?:\*|\$(\w+)|(\{key\})|([A-Za-z_]\w*)(?:\[(?:(\*)|\$(\w+))\])?)$/';
 
-    private const PATH_TYPE_REGEX = '/-\(([a-z\-]+)\)->/';
+    private const PATH_TYPE_REGEX = '/-\(([a-z\-+|]+)\)->/';
 
     /**
      * @param self::RETURN|self::STORE_WRITE|self::STORE_READ|self::PROXY|self::PROPERTY_WRITE|self::PROPERTY_READ|
@@ -177,13 +181,7 @@ final class TaintFlowAnnotation
             }
 
             if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1 && isset($matches[1]) && $matches[1] !== '') {
-                // what the callables are called with comes from the arguments
-                foreach ($sources as $source) {
-                    if ($source === 'this' || str_ends_with($source, '()')) {
-                        return self::getMalformedMessage($annotation);
-                    }
-                }
-
+                // what the callables are called with comes from the arguments, what callables return, or the object
                 return new self(self::CALLABLE_ARGUMENTS, $path_type, $sources, callable_param: $matches[1]);
             }
 
@@ -209,6 +207,12 @@ final class TaintFlowAnnotation
 
         if ($target === 'return') {
             return self::parseStore($source, self::STORE_READ, $path_type, [])
+                ?? self::getMalformedMessage($annotation);
+        }
+
+        // what the callables given to a parameter are called with comes from the store
+        if (preg_match('/^\$(\w+)\(\)$/', $target, $matches) === 1 && isset($matches[1]) && $matches[1] !== '') {
+            return self::parseStore($source, self::STORE_READ, $path_type, [], $matches[1])
                 ?? self::getMalformedMessage($annotation);
         }
 
@@ -279,10 +283,16 @@ final class TaintFlowAnnotation
     /**
      * @param self::STORE_WRITE|self::STORE_READ $kind
      * @param list<non-empty-string> $sources
+     * @param ?non-empty-string $callable_param the parameter given the callables a STORE_READ calls with what it reads
      * @psalm-pure
      */
-    private static function parseStore(string $store, string $kind, string $path_type, array $sources): ?self
-    {
+    private static function parseStore(
+        string $store,
+        string $kind,
+        string $path_type,
+        array $sources,
+        ?string $callable_param = null,
+    ): ?self {
         if (preg_match(self::STORE_REGEX, $store, $matches) !== 1
             || !isset($matches[1], $matches[2], $matches[3])
             || $matches[1] === ''
@@ -307,6 +317,7 @@ final class TaintFlowAnnotation
             $key,
             $key !== null && ($matches[4] ?? '') !== '',
             $other_key_matches[1] ?? [],
+            callable_param: $callable_param,
         );
     }
 

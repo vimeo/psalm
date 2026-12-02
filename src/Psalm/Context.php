@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -396,6 +397,13 @@ final class Context
     public ?ConstructorExits $constructor_exits = null;
 
     /**
+     * The assertions of the call on one of several receiver types being analysed
+     *
+     * @internal
+     */
+    public ?UnionReceiverAssertions $union_receiver_assertions = null;
+
+    /**
      * Stored to prevent re-analysing methods when checking for initialised properties
      *
      * @var array<string, bool>
@@ -425,14 +433,6 @@ final class Context
      * @var array<string, ReferenceConstraint>
      */
     public array $byref_constraints = [];
-
-    /**
-     * Variables a branch of the if/else being analysed rebinds: their constraints are merged by
-     * mergeConstraintsOfReferencesReboundIn(), not by the merge of the constraints the branches add
-     *
-     * @var array<string, true>
-     */
-    public array $references_rebound_in_blocks = [];
 
     /**
      * A list of vars that have been assigned to
@@ -465,14 +465,6 @@ final class Context
      * @var array<string, bool>
      */
     public array $possibly_assigned_var_ids = [];
-
-    /**
-     * The variables (and properties) that were assigned as a whole in this context, not only an offset of them and
-     * not by the union of an array into them (`$a += [...]`, which keeps every offset the array had)
-     *
-     * @var array<string, bool>
-     */
-    public array $fully_assigned_var_ids = [];
 
     /**
      * A list of classes or interfaces that may have been thrown
