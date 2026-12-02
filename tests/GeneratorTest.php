@@ -649,7 +649,57 @@ final class GeneratorTest extends TestCase
                         echo yield;
                     }',
             ],
-            'SKIPPED-yieldFromTwiceWithVoidSend' => [ // #13927
+            'yieldInsideEcho' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, string, int> */
+                    function gen(): Generator {
+                        echo yield 1;
+                        return 5;
+                    }',
+            ],
+            'yieldInsideElseifCondition' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, string, int> */
+                    function gen(): Generator {
+                        if (rand(0, 1)) {
+                            return 1;
+                        } elseif ((yield 1) === "a") {
+                            return 2;
+                        }
+                        return 5;
+                    }',
+            ],
+            'yieldInsideCaseCondition' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, string, int> */
+                    function gen(): Generator {
+                        switch ("a") {
+                            case yield 1:
+                                return 1;
+                        }
+                        return 5;
+                    }',
+            ],
+            'unreachableYieldInEmptyGenerator' => [
+                'code' => '<?php
+                    /** @return Generator<int, string> */
+                    function gen(): Generator {
+                        return;
+                        yield;
+                    }',
+            ],
+            'arrowFunctionGeneratorAssignedInNonGenerator' => [
+                'code' => '<?php
+                    function f(): int {
+                        $g = fn(): Generator => yield 1;
+                        echo get_class($g);
+                        return 5;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'yieldFromTwiceWithVoidSend' => [
                 'code' => '<?php
                     /**
                      * @return \Generator<int, string, void, string>
@@ -2113,6 +2163,15 @@ final class GeneratorTest extends TestCase
                 'error_message' => 'ImpureFunctionCall',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'yieldInsideEchoWithWrongValueType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, string, int> */
+                    function gen(): Generator {
+                        echo yield 1;
+                        return 5;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - The declared return type \'Generator<int, string, string, int>\' for gen is incorrect, got \'Generator<int, 1, mixed, 5',
             ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneExpectingInt' => [
                 'code' => '<?php
