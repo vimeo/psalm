@@ -9,6 +9,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class FunctionClassStringTemplateTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -1006,6 +1008,19 @@ final class FunctionClassStringTemplateTest extends TestCase
                         $m->create(MusicFile::class);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'classStringOfATemplateBoundedByAnotherTemplateKeepsItsOwnTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template U of object
+                     * @template C of U
+                     * @param class-string<C> $c
+                     */
+                    function f(string $c): void {
+                        /** @psalm-trace $c */
+                        echo $c;
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - $c: class-string<C:fn-f as object',
             ],
         ];
     }
