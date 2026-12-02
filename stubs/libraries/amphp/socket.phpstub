@@ -1,0 +1,63 @@
+<?php
+
+// The taints amphp/socket 2 passes along: what a socket reads, and the datagrams a UDP socket receives, come from
+// whoever is at the other end of the connection, like those of the network streams PHP opens (see
+// dictionaries/InternalTaintSourceMap.php). Loaded when the analysed code uses the package, refining its classes (see
+// Config::visitStubFiles()).
+
+namespace Amp\Socket {
+
+use Amp\ByteStream\ReadableStream;
+use Amp\ByteStream\ResourceStream;
+use Amp\ByteStream\WritableStream;
+use Amp\Cancellation;
+use Amp\Closable;
+
+interface Socket extends ReadableStream, WritableStream
+{
+    /**
+     * @param positive-int|null $limit
+     *
+     * @psalm-taint-source input
+     */
+    public function read(?Cancellation $cancellation = null, ?int $limit = null): ?string;
+}
+
+final class ResourceSocket implements Socket, ResourceStream, \IteratorAggregate
+{
+    /**
+     * @param positive-int|null $limit
+     *
+     * @psalm-taint-source input
+     */
+    public function read(?Cancellation $cancellation = null, ?int $limit = null): ?string
+    {
+    }
+}
+
+interface UdpSocket extends Closable
+{
+    /**
+     * @param positive-int|null $limit
+     *
+     * @return array{InternetAddress, string}|null
+     *
+     * @psalm-taint-source input return[1]
+     */
+    public function receive(?Cancellation $cancellation = null, ?int $limit = null): ?array;
+}
+
+final class ResourceUdpSocket implements UdpSocket, ResourceStream
+{
+    /**
+     * @param positive-int|null $limit
+     *
+     * @return array{InternetAddress, string}|null
+     *
+     * @psalm-taint-source input return[1]
+     */
+    public function receive(?Cancellation $cancellation = null, ?int $limit = null): ?array
+    {
+    }
+}
+}
