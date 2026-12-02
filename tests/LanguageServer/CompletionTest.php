@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\LanguageServer;
 
+use LanguageServerProtocol\CompletionItem;
 use LanguageServerProtocol\Position;
 use Override;
 use Psalm\Codebase;
@@ -18,6 +19,8 @@ use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
+
+use function array_map;
 
 final class CompletionTest extends TestCase
 {
@@ -167,6 +170,248 @@ final class CompletionTest extends TestCase
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
         $this->assertSame(['B\A&static', '->', 220], $codebase->getCompletionDataAtPosition('somefile.php', new Position(8, 31)));
+    }
+
+    public function testCompletionInFunctionLeftOpen(): void
+    {
+        $codebase = $this->codebase;
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {
+                    /** @var int */
+                    public $fooz = 1;
+                }
+
+                function foo(): void {
+                    $var = new A();
+                    print($var->',
+        );
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['B\A', '->', 262], $codebase->getCompletionDataAtPosition('somefile.php', new Position(10, 32)));
+    }
+
+    public function testCompletionInCallLeftOpenBeforeNextStatement(): void
+    {
+        $codebase = $this->codebase;
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                function foo(): void {
+                    $var = new A();
+                    print($var->
+
+                    $a = 1;
+                }
+
+                class A {
+                    /** @var int */
+                    public $fooz = 1;
+                }',
+        );
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['B\A', '->', 143], $codebase->getCompletionDataAtPosition('somefile.php', new Position(5, 32)));
+        $this->assertSame(['fooz'], array_map(
+            static fn(CompletionItem $item): string => $item->label,
+            $codebase->getCompletionItemsForClassishThing('B\A', '->', true),
+        ));
+    }
+
+    public function testCompletionAfterCallLeftOpen(): void
+    {
+        $codebase = $this->codebase;
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {}
+
+                function foo(): void {
+                    print(strlen(
+                }
+
+                function bar(A $a): void {
+                    $a->
+                }',
+        );
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['B\A', '->', 223], $codebase->getCompletionDataAtPosition('somefile.php', new Position(10, 24)));
+    }
+
+    public function testCompletionInForBodyLeftOpen(): void
+    {
+        $codebase = $this->codebase;
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {}
+
+                function foo(A $a): void {
+                    for ($i = 0; $i < 3; $i++) {
+                        $a->',
+        );
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['B\A', '->', 184], $codebase->getCompletionDataAtPosition('somefile.php', new Position(7, 28)));
+    }
+
+    public function testCompletionInMatchArmLeftOpen(): void
+    {
+        $codebase = $this->codebase;
+        $config = $codebase->config;
+        $config->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {}
+
+                function foo(A $a): void {
+                    $b = match (rand(0, 1)) {
+                        default => strlen($a->
+                    };
+                }',
+        );
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['B\A', '->', 199], $codebase->getCompletionDataAtPosition('somefile.php', new Position(7, 46)));
+    }
+
+    public function testCompletionOfPartialSymbolInCallLeftOpen(): void
+    {
+        $codebase = $this->codebase;
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace Bar;
+
+                function foo() : void {
+                    print(new Ex
+                }',
+        );
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['*Bar-Ex', 'symbol', 110], $codebase->getCompletionDataAtPosition('somefile.php', new Position(4, 32)));
+    }
+
+    public function testCompletionInMethodAfterBlockLeftOpen(): void
+    {
+        $codebase = $this->codebase;
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {
+                    public function baz(): void {
+                        if (rand(0, 1)) {
+                    }
+
+                    public function bar(): void {
+                        $this->
+                    }
+                }',
+        );
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['B\A&static', '->', 258], $codebase->getCompletionDataAtPosition('somefile.php', new Position(9, 31)));
+    }
+
+    public function testCompletionInMethodEditedToLeaveCallOpen(): void
+    {
+        $codebase = $this->codebase;
+        $config = $codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {
+                    /** @var int */
+                    public $fooz = 1;
+
+                    public function foo(): void {
+                        print($this);
+                    }
+                }',
+        );
+
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase->addTemporaryFileChanges(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {
+                    /** @var int */
+                    public $fooz = 1;
+
+                    public function foo(): void {
+                        print($this->
+                    }
+                }',
+        );
+        $codebase->reloadFiles($this->project_analyzer, ['somefile.php']);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->assertSame(['B\A&static', '->', 224], $codebase->getCompletionDataAtPosition('somefile.php', new Position(8, 37)));
     }
 
     public function testCompletionOnSelfWithIfBelow(): void
