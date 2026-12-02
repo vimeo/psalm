@@ -90,6 +90,41 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templateBoundByAClassTemplateOfMixed' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @return ($value is scalar ? int : string)
+                         */
+                        public function measure($value): int|string {
+                            return is_scalar($value) ? 1 : "x";
+                        }
+
+                        /**
+                         * @template U of T
+                         * @param U $value
+                         * @return U
+                         */
+                        public function same($value) {
+                            return $value;
+                        }
+                    }
+
+                    /** @param Box<mixed> $box */
+                    function foo(Box $box, stdClass $object): void {
+                        $measure = $box->measure(1);
+                        $other = $box->measure($object);
+                        $same = $box->same(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'resourceIsAValidTemplateDefaultOfAClass' => [
                 'code' => '<?php
                     /** @template T = resource */
@@ -7748,6 +7783,39 @@ final class ClassTemplateTest extends TestCase
 
                     takesBare(new Result(new LogicException()));',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:31 - Argument 1 of takesBare expects Result<RuntimeException>, but Result<LogicException> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'templateBoundByAClassTemplateOfInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @return ($value is scalar ? int : string)
+                         */
+                        public function measure($value): int|string {
+                            return is_scalar($value) ? 1 : "x";
+                        }
+
+                        /**
+                         * @template U of T
+                         * @param U $value
+                         * @return U
+                         */
+                        public function same($value) {
+                            return $value;
+                        }
+                    }
+
+                    /** @param Box<int> $box */
+                    function foo(Box $box): void {
+                        $box->same("a");
+                    }',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

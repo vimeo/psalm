@@ -621,7 +621,7 @@ final class Codebase
             return $this->getTaintComplement($taint_type, $location);
         }
 
-        // `@psalm-taint-sink none $param`: a parameter without sinks
+        // `@psalm-taint-sink none $param`: a parameter without sinks, `@psalm-taint-source none`: not a source
         if ($taint_type === 'none') {
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
@@ -824,7 +824,7 @@ final class Codebase
             throw new AssertionError("A taint called $taint_type is already registered!");
         }
 
-        if ($alias & TaintShadows::ALL) {
+        if ($alias & TaintShadows::INTERNAL) {
             throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 

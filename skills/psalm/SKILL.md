@@ -36,8 +36,10 @@ of a bamarni-bin tool), use it wherever this skill says `vendor/bin/psalm`, with
 
 With the Psalm MCP tools (from the Psalm plugin of Claude Code or OpenCode, or `vendor/bin/psalm-mcp`), use them
 for the steps below: `psalm_check` on the files you changed for the runs on single files, and without paths for a
-full run; `psalm_inspect` for an inferred type; `psalm_references` for the uses of a symbol; `psalm_explain` for an
-issue's documentation. Setup for each agent: `docs/running_psalm/ai_agents.md`.
+full run; `psalm_inspect` for an inferred type; `psalm_references` for the uses of a symbol; `psalm_symbols`,
+`psalm_members` and `psalm_implementations` to find a symbol, what a type offers and what overrides it; `psalm_trace`
+for the steps of a taint issue; `psalm_explain` for an issue's documentation. `psalm_fix`, `psalm_rename` and
+`psalm_move` return a diff: read it, then write it with `psalm_apply`. Setup for each agent: `docs/running_psalm/ai_agents.md`.
 
 ```bash
 vendor/bin/psalm --no-progress --output-format=compact src/Foo.php src/Bar.php

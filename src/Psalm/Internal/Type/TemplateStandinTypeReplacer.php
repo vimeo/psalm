@@ -906,6 +906,26 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * Whether a template isn't one of the code the replacement is for
+     *
+     * @psalm-pure
+     */
+    private static function isOutOfScope(
+        TTemplateParam $template,
+        ?string $calling_class,
+        ?string $calling_function,
+        ?StatementsAnalyzer $statements_analyzer,
+    ): bool {
+        return $template->defining_class !== $calling_class
+            && $template->defining_class !== 'fn-' . $calling_function
+            // a trait method is analysed as a method of the using class,
+            // so its own templates don't match the `fn-` id of the calling function
+            && !isset(
+                ($statements_analyzer?->getTemplateTypeMap() ?? [])[$template->param_name][$template->defining_class],
+            );
+    }
+
+    /**
      * @return list<Atomic>
      */
     private static function handleTemplateParamStandin(
@@ -991,7 +1011,20 @@ final class TemplateStandinTypeReplacer
                 && !$atomic_type->as->hasMixed()
             ) {
                 foreach ($atomic_type->as->getAtomicTypes() as $as_atomic_type) {
-                    $atomic_types[] = $as_atomic_type;
+                    // a class template the receiver binds to mixed
+                    $atomic_types = $as_atomic_type instanceof TTemplateParam
+                        && !isset(
+                            $template_result->template_types[$as_atomic_type->param_name]
+                                [$as_atomic_type->defining_class],
+                        )
+                        && self::isOutOfScope(
+                            $as_atomic_type,
+                            $calling_class,
+                            $calling_function,
+                            $statements_analyzer,
+                        )
+                        ? [...$atomic_types, ...array_values($as_atomic_type->as->getAtomicTypes())]
+                        : [...$atomic_types, $as_atomic_type];
                 }
             } else {
                 $replacement_type = self::expandBound($codebase, $replacement_type, $template_result, $calling_class);
@@ -1013,8 +1046,6 @@ final class TemplateStandinTypeReplacer
                         $depth + 1,
                     );
                 }
-
-                $templates_in_scope = null;
 
                 foreach ($replacement_type->getAtomicTypes() as $replacement_atomic_type) {
                     $replacements_found = false;
@@ -1054,14 +1085,11 @@ final class TemplateStandinTypeReplacer
                     }
 
                     if ($replacement_atomic_type instanceof TTemplateParam
-                        && $replacement_atomic_type->defining_class !== $calling_class
-                        && $replacement_atomic_type->defining_class !== 'fn-' . $calling_function
-                        // a trait method is analysed as a method of the using class,
-                        // so its own templates don't match the `fn-` id of the calling function
-                        && !isset(
-                            ($templates_in_scope ??= $statements_analyzer?->getTemplateTypeMap() ?? [])
-                                [$replacement_atomic_type->param_name]
-                                [$replacement_atomic_type->defining_class],
+                        && self::isOutOfScope(
+                            $replacement_atomic_type,
+                            $calling_class,
+                            $calling_function,
+                            $statements_analyzer,
                         )
                     ) {
                         foreach ($replacement_atomic_type->as->getAtomicTypes() as $nested_type_atomic) {

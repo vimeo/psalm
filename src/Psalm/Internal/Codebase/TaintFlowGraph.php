@@ -259,6 +259,14 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $call_specialized_dispatches = [];
 
     /**
+     * The ids of the nodes of the streams that hold what is written to them (see MemoryStreamTaints), by the path of
+     * the file opening them. Only used while analysing, so never serialized nor merged by addGraph().
+     *
+     * @var array<string, list<string>>
+     */
+    private array $memory_streams = [];
+
+    /**
      * Call sites specialized speculatively, before knowing whether the callee is pure:
      * specialization key => (function-like node of the callee => true)
      *
@@ -904,6 +912,50 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records the node of a stream that holds what is written to it
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addMemoryStream(DataFlowNode $node): void
+    {
+        $this->memory_streams[$node->code_location->file_path ?? ''][] = $node->id;
+    }
+
+    /**
+     * Whether a node is of such a stream, opened in the same file: what the variables and properties it is assigned
+     * to hold
+     *
+     * @psalm-mutation-free
+     */
+    public function isOfAMemoryStream(DataFlowNode $node): bool
+    {
+        $ids = $this->memory_streams[$node->code_location->file_path ?? ''] ?? [];
+        $seen = [];
+
+        while ($ids !== []) {
+            $id = array_pop($ids);
+
+            if ($id === $node->id) {
+                return true;
+            }
+
+            if (isset($seen[$id])) {
+                continue;
+            }
+
+            $seen[$id] = true;
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
+                if ($path->type === '=' || str_starts_with($path->type, 'property-')) {
+                    $ids[] = $to_id;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Forgets what the analysis recorded of the start of the string assigned to the variable whose node $node is
      *
      * @psalm-external-mutation-free
@@ -1006,6 +1058,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['sinks'],
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
+            $data['memory_streams'],
         );
 
         $ids = [];
