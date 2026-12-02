@@ -9582,6 +9582,34 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
+            'assignmentOfAnElementOfAMagicPropertyLeavesTheDeclaredOnes' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    final class Query extends Bag {
+                        public string $declared = "";
+                    }
+
+                    $query = new Query();
+                    $query->filter["a"] = (string) $_GET["x"];
+                    echo $query->declared;',
+            ],
             'taintFreeByRefParamOverwrittenBeforeReturning' => [
                 'code' => '<?php
                     function fill(string &$out): void {
@@ -11267,6 +11295,173 @@ final class TaintTest extends TestCase
                     /** @psalm-suppress ArgumentTypeCoercion */
                     apply($value, static fn(string $s): string => $s . (string) ($_GET["b"] ?? ""));
                     echo $value;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAnElementOfAMagicProperty' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    final class Query extends Bag {
+                        public string $declared = "";
+                    }
+
+                    function show(Query $query, string $name): void {
+                        echo (string) ((array) $query->get($name))["a"];
+                    }
+
+                    $query = new Query();
+                    $query->filter["a"] = (string) $_GET["x"];
+                    show($query, "filter");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAnElementPushedToAMagicProperty' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    final class Query extends Bag {
+                        public string $declared = "";
+                    }
+
+                    function show(Query $query, string $name): void {
+                        echo (string) ((array) $query->get($name))[0];
+                    }
+
+                    $query = new Query();
+                    $query->filter[] = (string) $_GET["x"];
+                    show($query, "filter");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAMagicPropertyInAList' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    final class Query extends Bag {
+                        public string $declared = "";
+                    }
+
+                    function show(Query $query, string $name): void {
+                        echo (string) $query->get($name);
+                    }
+
+                    $query = new Query();
+                    [$query->filter] = [(string) $_GET["x"]];
+                    show($query, "filter");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAMagicPropertyInAForeach' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    final class Query extends Bag {
+                        public string $declared = "";
+                    }
+
+                    function show(Query $query, string $name): void {
+                        echo (string) $query->get($name);
+                    }
+
+                    $query = new Query();
+                    foreach ([(string) $_GET["x"]] as $query->filter) {}
+                    show($query, "filter");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedAssignmentOfAMagicPropertyInAForeachOfMixed' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        public function __get(string $name): mixed {
+                            return $this->properties[$name];
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->properties[$name] = $value;
+                        }
+
+                        public function get(string $name): mixed {
+                            return $this->properties[$name] ?? null;
+                        }
+                    }
+
+                    final class Query extends Bag {
+                        public string $declared = "";
+                    }
+
+                    function show(Query $query, string $name): void {
+                        echo (string) $query->get($name);
+                    }
+
+                    $query = new Query();
+                    /** @var mixed $items */
+                    $items = [(string) $_GET["x"]];
+                    foreach ($items as $query->filter) {}
+                    show($query, "filter");',
                 'error_message' => 'TaintedHtml',
             ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
