@@ -4677,25 +4677,20 @@ final class TaintFlowResolution
             return 0;
         }
 
-        $later_reach_count = $this->countLaterReaches($state);
+        $later_reaches = $this->later_reaches[$state] ?? [];
+        $count = count($later_reaches);
+        $later_added = 0;
+        $added_before = 0;
 
-        if ($later_reach_count === 0) {
-            return $this->state_added[$state];
-        }
+        for ($i = 0; $i < $count; $i += self::LATER_REACH_SIZE) {
+            $later_added |= $later_reaches[$i + 5];
 
-        $added = $this->state_added[$state] & ~$this->getLaterTaints($state, self::TRACE_ADDED);
-
-        for ($index = 0; $index < $later_reach_count; ++$index) {
-            [, , , $sequence, , $later_added] = $this->getLaterReach($state, $index);
-
-            if ($sequence >= $before) {
-                break;
+            if ($later_reaches[$i + 3] < $before) {
+                $added_before |= $later_reaches[$i + 5];
             }
-
-            $added |= $later_added;
         }
 
-        return $added;
+        return ($this->state_added[$state] & ~$later_added) | $added_before;
     }
 
     /**
@@ -5244,14 +5239,12 @@ final class TaintFlowResolution
 
         // each taint comes to a state once, as a kept or as an added one
         $offset = $which === self::TRACE_KEPT ? 4 : 5;
+        $later_reaches = $this->later_reaches[$state] ?? [];
+        $count = count($later_reaches);
 
-        $later_reach_count = $this->countLaterReaches($state);
-
-        for ($index = 0; $index < $later_reach_count; ++$index) {
-            $reach = $this->getLaterReach($state, $index);
-
-            if (($reach[$offset] & $taint) !== 0) {
-                return $reach[3] < $before ? $index : self::NO_REACH;
+        for ($i = 0; $i < $count; $i += self::LATER_REACH_SIZE) {
+            if (($later_reaches[$i + $offset] & $taint) !== 0) {
+                return $later_reaches[$i + 3] < $before ? intdiv($i, self::LATER_REACH_SIZE) : self::NO_REACH;
             }
         }
 
