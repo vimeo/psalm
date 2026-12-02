@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -309,6 +310,13 @@ final class NullsafeAnalyzer
             : null;
 
         $statements_analyzer->node_data = $old_node_data;
+
+        if (isset($method_call)) {
+            $stmt->setAttribute(
+                NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE,
+                NewAnalyzer::getCalleeCapabilities($method_call),
+            );
+        }
 
         if ($stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $if_true_assertions !== null

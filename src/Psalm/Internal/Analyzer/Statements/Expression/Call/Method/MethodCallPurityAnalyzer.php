@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -672,6 +673,13 @@ final class MethodCallPurityAnalyzer
             $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
         );
         $method_capabilities |= $template_capabilities;
+
+        $stmt->setAttribute(
+            NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE,
+            (NewAnalyzer::getCalleeCapabilities($stmt) ?? Capabilities::NONE)
+                | $callee_capabilities
+                | $template_capabilities,
+        );
 
         $inferred_template_capabilities = self::getInferredTemplateCapabilities(
             $statements_analyzer,

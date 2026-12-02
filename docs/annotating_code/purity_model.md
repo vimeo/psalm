@@ -661,11 +661,39 @@ whose target is not known may do anything, so a pure function may not call one.
 
 ### Destructors
 
-Destroying an object calls its destructor, where the object dies. So a pure function may not
-hold, in a local variable, an object it created with `new` whose `__destruct` has effects, unless
-the object leaves the function (returned, stored, passed on, captured). Nor may it `unset()` a
-variable, property or array element holding such an object, overwrite one by assigning it, or
-discard one (`new Guard();`).
+Destroying an object calls its destructor, where the object dies. So a pure function may not create
+an object whose `__destruct` has effects, with `new`, `clone` or by calling a function that can only
+return a new one, unless the object leaves the function on every path. An object leaves it by being
+returned, thrown or yielded, by being stored in something that outlives the call, or by being held
+(directly, in an array, by another object, or captured by a closure) by something that does. An
+argument of a call may be kept by it where its capabilities let it be: a call without write
+capabilities can only let it get into what it gives back. Nor may the function `unset()` a variable,
+property or array element holding such an object, overwrite one by assigning it, or discard one
+(`new Guard();`).
+
+```php
+<?php
+final class Guard {
+    /** @psalm-pure */
+    public function __construct() {}
+    public function __destruct() { echo "released"; }
+}
+
+/** @psalm-pure */
+function look(Guard $guard): int { return spl_object_id($guard); }
+
+/** @psalm-pure */
+function make(): Guard {
+    $guard = new Guard();
+    look($guard);
+    return $guard; // fine: it is not destroyed here
+}
+
+/** @psalm-pure */
+function peek(): int {
+    return look(new Guard()); // ImpureMethodCall: The context is pure but destroying the new object (Guard::__destruct) requires write-props|read-globals|write-globals|io|time
+}
+```
 
 Only the declared destructors of the known classes of the dropped value count: a `mixed`,
 `object` or template value is not charged. A property is assumed to hold nothing yet in its

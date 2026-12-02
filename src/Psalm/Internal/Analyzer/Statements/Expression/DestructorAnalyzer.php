@@ -7,21 +7,27 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\FreshObjectFinder;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\DestroyedObjectFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
-use function array_keys;
-use function preg_match;
+use function array_all;
+use function array_any;
+use function in_array;
+use function spl_object_id;
 use function str_ends_with;
 use function strpos;
+use function strtolower;
 use function substr;
 
 /**
@@ -255,48 +261,92 @@ final class DestructorAnalyzer
     }
 
     /**
-     * Charges the destructors of the objects created in a function-like body that are still held
-     * by a local variable when it ends: they die with it. Only variables that held nothing but
-     * objects created there with `new`, and never let them escape, count (see FreshObjectFinder).
+     * Whether a value of the type may have a destructor
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasDestructor(Codebase $codebase, Union $type): bool
+    {
+        return array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TNamedObject
+                && self::getDestructorId($codebase, $atomic_type->value) !== null,
+        );
+    }
+
+    /**
+     * Whether the function-like creates objects that it may destroy too
+     */
+    public static function recordCreation(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): void
+    {
+        $source = $statements_analyzer->getSource();
+        $type = $source instanceof FunctionLikeAnalyzer ? $statements_analyzer->node_data->getType($expr) : null;
+
+        if ($source instanceof FunctionLikeAnalyzer
+            && $type !== null
+            && self::hasDestructor($statements_analyzer->getCodebase(), $type)
+            && (!$expr instanceof PhpParser\Node\Expr\FuncCall && !$expr instanceof PhpParser\Node\Expr\StaticCall
+                || self::givesNewObject($statements_analyzer, $expr))
+        ) {
+            $source->created_object_types[spl_object_id($expr)] = $type;
+        }
+    }
+
+    /**
+     * Whether an object a call gives back is new: the call is given none, and can't get at any
+     */
+    private static function givesNewObject(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall|PhpParser\Node\Expr\StaticCall $call,
+    ): bool {
+        return !$call->isFirstClassCallable()
+            && !$call->name instanceof PhpParser\Node\Expr
+            && !self::isCalledOnThis($statements_analyzer, $call)
+            && ((NewAnalyzer::getCalleeCapabilities($call) ?? Capabilities::ALL)
+                & (Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_PROPS
+                    | Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_GLOBALS | Capabilities::WRITE_REFS)) === 0
+            && array_all(
+                $call->getArgs(),
+                static fn(PhpParser\Node\Arg $arg): bool
+                    => ($type = $statements_analyzer->node_data->getType($arg->value)) !== null
+                        && DestroyedObjectFinder::holdsNoObject($type),
+            );
+    }
+
+    /**
+     * Whether a static call may be one of a parent method, which is called on `$this`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isCalledOnThis(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall|PhpParser\Node\Expr\StaticCall $call,
+    ): bool {
+        return $call instanceof PhpParser\Node\Expr\StaticCall
+            && !$statements_analyzer->isStatic()
+            && $call->class instanceof PhpParser\Node\Name
+            && in_array(strtolower($call->class->toString()), ['parent', 'self', 'static'], true);
+    }
+
+    /**
+     * Charges the destructors of the objects created in a function-like body that don't leave it (see
+     * DestroyedObjectFinder): they die when it ends at the latest.
      *
      * @param list<PhpParser\Node\Stmt> $stmts
-     * @param array<string, true> $param_ids
+     * @param array<PhpParser\Node\Param> $params
+     * @param array<int, Union> $created_types
      */
     public static function chargeDroppedObjects(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $stmts,
-        array $param_ids,
+        array $params,
+        array $created_types,
     ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        $destroyed = DestroyedObjectFinder::find($statements_analyzer, $stmts, $params, $created_types);
 
-        $candidates = [];
-
-        foreach ($context->vars_in_scope as $var_id => $type) {
-            if ($var_id === '$this'
-                || isset($param_ids[$var_id])
-                || isset($context->referenced_globals[$var_id])
-                || !preg_match('/^\$[A-Za-z_\x80-\xff][\w\x80-\xff]*$/', $var_id)
-            ) {
-                continue;
-            }
-
-            foreach ($type->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TNamedObject
-                    && self::getDestructorId($codebase, $atomic_type->value) !== null
-                ) {
-                    $candidates[$var_id] = $type;
-                    break;
-                }
-            }
-        }
-
-        if (!$candidates) {
-            return;
-        }
-
-        foreach (FreshObjectFinder::find(array_keys($candidates), $stmts) as $var_id => $new_expr) {
-            self::chargeDestruction($statements_analyzer, $context, $candidates[$var_id], $var_id, $new_expr);
+        foreach ($destroyed as [$expr, $type, $what]) {
+            self::chargeDestruction($statements_analyzer, $context, $type, $what, $expr);
         }
     }
 }

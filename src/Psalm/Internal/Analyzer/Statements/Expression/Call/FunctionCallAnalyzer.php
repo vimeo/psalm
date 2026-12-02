@@ -2920,6 +2920,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     )
                     : null);
 
+            $stmt->setAttribute(NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE, $mutations);
+
             if ($mutations !== null) {
                 // what this call reads, not what it writes through its by-reference arguments
                 $reads_globals = ($mutations & Capabilities::READ_GLOBALS) !== 0;

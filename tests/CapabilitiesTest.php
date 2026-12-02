@@ -2620,6 +2620,165 @@ final class CapabilitiesTest extends TestCase
                         return 1;
                     }',
             ],
+            'objectsWithADestructorThatLeaveTheFunctionInAnyWayAreNotDestroyedThere' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function direct(bool $b): mixed {
+                        return new Guard();
+                    }
+
+                    /** @psalm-pure */
+                    function alias(bool $b): mixed {
+                        $guard = new Guard();
+                        $alias = $guard;
+                        return $alias;
+                    }
+
+                    /** @psalm-pure */
+                    function arr(bool $b): mixed {
+                        $guard = new Guard();
+                        $guards = [$guard];
+                        return $guards;
+                    }
+
+                    /** @psalm-pure */
+                    function holder(bool $b): mixed {
+                        return new Holder(new Guard());
+                    }
+
+                    /** @psalm-pure */
+                    function wrapped(bool $b): mixed {
+                        $holder = wrap(new Guard());
+                        return $holder;
+                    }
+
+                    /** @psalm-pure */
+                    function setter(bool $b): mixed {
+                        $holder = new Holder();
+                        $holder->set(new Guard());
+                        return $holder;
+                    }
+
+                    /** @psalm-pure */
+                    function closure(bool $b): mixed {
+                        $guard = new Guard();
+                        return static fn(): Guard => $guard;
+                    }
+
+                    /** @psalm-pure */
+                    function fluent(bool $b): mixed {
+                        return (new Guard())->self();
+                    }
+
+                    /** @psalm-pure */
+                    function looked(bool $b): mixed {
+                        $guard = new Guard();
+                        look($guard);
+                        return $guard;
+                    }
+
+                    /** @psalm-pure */
+                    function branches(bool $b): mixed {
+                        $guard = $b ? new Guard() : null;
+                        if ($guard === null) {
+                            return null;
+                        }
+                        return $guard;
+                    }
+
+                    /** @psalm-pure */
+                    function loop(bool $b): mixed {
+                        $guards = [];
+                        foreach ([1, 2] as $_) {
+                            $guards[] = new Guard();
+                        }
+                        return $guards;
+                    }
+
+                    /** @psalm-pure */
+                    function thrown(bool $b): mixed {
+                        throw new class extends Exception {
+                            /** @psalm-pure */
+                            public function __construct() {}
+                            public function __destruct() { echo "released"; }
+                        };
+                    }
+
+                    /** @psalm-pure */
+                    function made(bool $b): mixed {
+                        $guard = make();
+                        return [$guard];
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @return Generator<int, Guard>
+                     */
+                    function yielded(): Generator {
+                        $guard = new Guard();
+                        yield $guard;
+                    }
+
+                    /** @psalm-pure */
+                    function given(Guard $guard): int {
+                        $guards = [$guard];
+                        return look($guard);
+                    }
+
+                    final class Registry {
+                        /** @var list<Guard> */
+                        private array $guards = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function add(Guard $guard): void { $this->guards[] = $guard; }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function fill(): void {
+                            $guard = new Guard();
+                            $this->guards[] = $guard;
+                            $this->add(new Guard());
+                            $guards = [new Guard()];
+                            $this->guards = $guards;
+                        }
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function register(Registry $registry): void {
+                        $registry->add(new Guard());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType', 'MixedInferredReturnType', 'RedundantPropertyInitializationCheck'],
+                'php_version' => '8.1',
+            ],
             'droppingNothingOrValuesWithoutAKnownDestructorIsFree' => [
                 'code' => '<?php
                     final class Guard {
@@ -8084,6 +8243,819 @@ final class CapabilitiesTest extends TestCase
                         return 1;
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30 - The context is pure but destroying $g (Guard::__destruct) requires',
+            ],
+            'anObjectInAnArrayRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guards = [new Guard()];
+                        return count($guards);
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectPutInAnArrayRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        $guards = [$guard];
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectPassedOnRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        return look($guard);
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectCreatedInAnArgumentRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        return look(new Guard());
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectCreatedInAnExpressionRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        return (new Guard())->count;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectWithAnAliasRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        $alias = $guard;
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectHeldByAnotherObjectRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        $holder = new Holder($guard);
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectSetInAnotherObjectRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $holder = new Holder();
+                        $holder->set(new Guard());
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectHeldByTheResultOfACallRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $holder = wrap(new Guard());
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectCapturedByAClosureRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        $look = static fn(): int => look($guard);
+                        return $look();
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectCreatedInATernaryRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = $b ? new Guard() : null;
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectGivenByAFunctionRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = make();
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectOverwrittenInAnArrayRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guards = [new Guard()];
+                        $guards = [];
+                        return $guards;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectUnsetInAnArrayRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guards = [new Guard()];
+                        unset($guards);
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectOverwrittenInAnArrayInALoopRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guards = [];
+                        foreach ([1, 2] as $_) {
+                            $guards = [new Guard()];
+                        }
+                        return $guards;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectReturnedOnOnePathOnlyRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        if ($b) {
+                            return $guard;
+                        }
+                        return null;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectReturnedByOneBranchOfATernaryRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        return $b ? $guard : null;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectReturnedUnlessSomethingIsThrownRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        if ($b) {
+                            throw new Exception("b");
+                        }
+                        return $guard;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectClonedIntoWhatIsReturnedRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(bool $b): mixed {
+                        $guard = new Guard();
+                        return clone $guard;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anObjectCreatedByAParameterDefaultRunsItsDestructor' => [
+                'code' => '<?php
+                    final class Guard {
+                        public int $count = 0;
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                        /** @psalm-capabilities read-props */
+                        public function self(): static { return $this; }
+                    }
+
+                    final class Holder {
+                        /** @psalm-pure */
+                        public function __construct(public ?Guard $guard = null) {}
+
+                        /** @var list<Guard> */
+                        public array $more = [];
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(Guard $guard): void { $this->more[] = $guard; }
+                    }
+
+                    /** @psalm-pure */
+                    function look(Guard $guard): int { return spl_object_id($guard); }
+
+                    /** @psalm-pure */
+                    function wrap(Guard $guard): Holder { return new Holder($guard); }
+
+                    /** @psalm-pure */
+                    function make(): Guard { return new Guard(); }
+
+                    /** @psalm-pure */
+                    function release(Guard $guard = new Guard()): int {
+                        return 1;
+                    }',
+                'error_message' => 'The context is pure but destroying',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'anUnsetObjectRunsItsDestructor' => [
                 'code' => '<?php

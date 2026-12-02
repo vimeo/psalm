@@ -176,6 +176,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     protected static array $no_effects_hashes = [];
 
+    /** @var array<int, Union> the types of the objects with a destructor the body creates, by what creates them */
+    public array $created_object_types = [];
+
     public bool $track_mutations = false;
 
     /** @var CapabilitySet */
@@ -841,21 +844,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             CliOutput::checkInstanceGuard($statements_analyzer, $cli_instance_guard);
         }
 
-        // the objects created here that are still held when the function-like ends die with it
-        $param_ids = [];
-
-        foreach ($this->function->params as $param) {
-            if ($param->var instanceof PhpParser\Node\Expr\Variable && is_string($param->var->name)) {
-                $param_ids['$' . $param->var->name] = true;
-            }
+        // the objects created here that don't leave the function-like die with it
+        if ($this->created_object_types !== []) {
+            DestructorAnalyzer::chargeDroppedObjects(
+                $statements_analyzer,
+                $context,
+                array_values($function_stmts),
+                $this->function->params,
+                $this->created_object_types,
+            );
         }
-
-        DestructorAnalyzer::chargeDroppedObjects(
-            $statements_analyzer,
-            $context,
-            array_values($function_stmts),
-            $param_ids,
-        );
 
         if ($statements_analyzer->owns_type_variable_tracker) {
             $statements_analyzer->type_variable_tracker->reconcile(
