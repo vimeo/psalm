@@ -551,6 +551,43 @@ function show(Article $article): void {
   [a property and its elements](#a-property-and-its-elements) apply too.
 + In the bodies of the methods, an element under a key that isn't a literal, and the whole array, are only the array
   property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`.
++ The properties these flows set are also tracked per object: what is set to an object only reaches the reads of
+  that object, when the analysis knows where the objects of both come from. Once all the code is analysed, a
+  variable, parameter or return value is followed back to the `new` expressions constructing the objects it may hold.
+  When it may also hold an object from elsewhere, the read gets what is set to every object of the class, as without
+  this tracking. That covers an object returned by a call the analysis doesn't see (such as a model loaded from a
+  database), one read from a property of another object, and one that `$this` holds in a method body. A write to
+  such an object also reaches the reads of every object.
+
+  ```php
+  <?php // --taint-analysis
+  /** @psalm-taint-property-bag $properties */
+  final class Bag
+  {
+      /** @var array<string, mixed> */
+      private array $properties = [];
+
+      /** @psalm-flow ($value) -> $this->properties[$name] */
+      public function set(string $name, mixed $value): void {}
+
+      /** @psalm-flow $this->properties[$name] -> return */
+      public function get(string $name): mixed { return null; }
+  }
+
+  function fill(Bag $bag): void {
+      $bag->set('title', $_GET['title'] ?? '');
+  }
+
+  $filled = new Bag();
+  fill($filled);
+  echo (string) $filled->get('title'); // TaintedHtml
+
+  $other = new Bag();
+  echo (string) $other->get('title');  // no issue
+  ```
+
+  What a call the analysis doesn't see sets to an object constructed by a `new` expression is not tracked: declare it
+  with `@psalm-flow`.
 
 ### A property and its elements
 

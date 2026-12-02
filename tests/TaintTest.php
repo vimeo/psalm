@@ -10578,6 +10578,63 @@ final class TaintTest extends TestCase
                     $clean = new Model("safe");
                     echo $clean->getTitle();',
             ],
+            'propertyBagOfAnObjectIsNotThatOfAnother' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    final class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($properties) -> $this->properties */
+                        public function __construct(array $properties = []) {}
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        public function set(string $name, mixed $value): void {}
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        public function get(string $name): mixed {
+                            return null;
+                        }
+                    }
+
+                    $tainted = new Bag();
+                    $tainted->set("title", (string) $_GET["x"]);
+
+                    $clean = new Bag(["title" => "safe"]);
+                    $clean->set("body", "safe");
+                    echo (string) $clean->get("title");
+                    echo (string) $clean->get("body");',
+            ],
+            'propertyBagOfAnObjectSetThroughAFunctionIsNotThatOfAnother' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    final class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($properties) -> $this->properties */
+                        public function __construct(array $properties = []) {}
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        public function set(string $name, mixed $value): void {}
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        public function get(string $name): mixed {
+                            return null;
+                        }
+                    }
+
+                    function fill(Bag $bag): void {
+                        $bag->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Bag $bag): void {
+                        echo (string) $bag->get("title");
+                    }
+
+                    fill(new Bag());
+                    show(new Bag());',
+            ],
             'propertyBagElementsSetAndGotByNameKeepTheOtherPropertiesApart' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
@@ -20187,6 +20244,131 @@ final class TaintTest extends TestCase
                             echo (string) $this->title;
                         }
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagOfAnObjectSetThroughAFunctionIsThatObjects' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    final class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($properties) -> $this->properties */
+                        public function __construct(array $properties = []) {}
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        public function set(string $name, mixed $value): void {}
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        public function get(string $name): mixed {
+                            return null;
+                        }
+                    }
+
+                    function fill(Bag $bag): void {
+                        $bag->set("title", (string) $_GET["x"]);
+                    }
+
+                    function show(Bag $bag): void {
+                        echo (string) $bag->get("title");
+                    }
+
+                    $bag = new Bag();
+                    fill($bag);
+                    show($bag);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagOfAnObjectHeldByAnotherIsThatObjects' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    final class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($properties) -> $this->properties */
+                        public function __construct(array $properties = []) {}
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        public function set(string $name, mixed $value): void {}
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        public function get(string $name): mixed {
+                            return null;
+                        }
+                    }
+
+                    $inner = new Bag();
+                    $outer = new Bag(["inner" => $inner]);
+                    $held = $outer->get("inner");
+                    assert($held instanceof Bag);
+                    $held->set("title", (string) $_GET["x"]);
+                    echo (string) $inner->get("title");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagOfAnObjectHeldInAPropertyHasWhatIsSetToAnyObject' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    final class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($properties) -> $this->properties */
+                        public function __construct(array $properties = []) {}
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        public function set(string $name, mixed $value): void {}
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        public function get(string $name): mixed {
+                            return null;
+                        }
+                    }
+
+                    final class Holder {
+                        private Bag $bag;
+
+                        public function __construct() {
+                            $this->bag = new Bag();
+                        }
+
+                        public function save(): void {
+                            $this->bag->set("title", (string) $_GET["x"]);
+                        }
+                    }
+
+                    $bag = new Bag();
+                    echo (string) $bag->get("title");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyBagOfAnObjectFromACallNotAnalyzedHasWhatIsSetToAnyObject' => [
+                'code' => '<?php
+                    /** @psalm-taint-property-bag $properties */
+                    final class Bag {
+                        /** @var array<string, mixed> */
+                        private array $properties = [];
+
+                        /** @psalm-flow ($properties) -> $this->properties */
+                        public function __construct(array $properties = []) {}
+
+                        /** @psalm-flow ($value) -> $this->properties[$name] */
+                        public function set(string $name, mixed $value): void {}
+
+                        /** @psalm-flow $this->properties[$name] -> return */
+                        public function get(string $name): mixed {
+                            return null;
+                        }
+                    }
+
+                    interface Repository {
+                        public function load(): Bag;
+                    }
+
+                    function show(Repository $repository): void {
+                        echo (string) $repository->load()->get("title");
+                    }
+
+                    $saved = new Bag();
+                    $saved->set("title", (string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'propertyBagOfAnObjectTrackedPerInstance' => [

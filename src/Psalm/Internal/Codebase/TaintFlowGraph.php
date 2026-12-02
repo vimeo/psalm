@@ -52,6 +52,9 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_flip;
+use function array_key_exists;
+use function array_keys;
+use function array_map;
 use function array_pop;
 use function array_unshift;
 use function array_values;
@@ -64,6 +67,7 @@ use function ksort;
 use function min;
 use function pack;
 use function preg_match;
+use function sort;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
@@ -116,6 +120,18 @@ final class TaintFlowGraph extends DataFlowGraph
      * paths through shared functions otherwise multiply the stacks without bound.
      */
     private const GENERATOR_SEND_STACKS = 16;
+
+    /**
+     * The name of the property an object tracked per object (see ReceiverPropertyTaints) holds its properties under,
+     * as an array of them under their names: no property of PHP has it
+     */
+    public const OBJECT_PROPERTIES = '{properties}';
+
+    /**
+     * Max nodes the search for where an object comes from walks (see getObjectOrigins()). Past it, the object may be
+     * any.
+     */
+    private const OBJECT_ORIGIN_SEARCH_NODES = 20_000;
 
     /**
      * The nodes, sources and sinks are kept as rows of $table (see NodeTable)
@@ -281,6 +297,29 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $despecialized_calls = [];
+
+    /**
+     * The nodes of the objects tracked per object where they are constructed (see addObjectOrigin())
+     *
+     * @var array<string, true>
+     */
+    private array $object_origins = [];
+
+    /**
+     * The writes to the properties of objects tracked per object (see addObjectWrite()): [the node of what is written,
+     * the nodes writing it through the class, the nodes of the object]
+     *
+     * @var list<array{string, list<string>, list<string>}>
+     */
+    private array $object_writes = [];
+
+    /**
+     * The reads of the properties of objects tracked per object (see addObjectRead()): [the node reading them through
+     * the class, the nodes of the object]
+     *
+     * @var list<array{string, list<string>}>
+     */
+    private array $object_reads = [];
 
     /**
      * @psalm-capabilities read-props
@@ -653,6 +692,53 @@ final class TaintFlowGraph extends DataFlowGraph
         foreach ($generator_nodes as $generator_node) {
             $this->generator_sends[$sent_node->id][$generator_node->id] = true;
         }
+    }
+
+    /**
+     * Records that $origin_node is an object tracked per object (see ReceiverPropertyTaints) where it is constructed:
+     * the search for where an object comes from stops there (see getObjectOrigins())
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addObjectOrigin(DataFlowNode $origin_node): void
+    {
+        $this->addNode($origin_node);
+        $this->object_origins[$origin_node->id] = true;
+    }
+
+    /**
+     * Records a write to the properties of an object tracked per object, of the nodes $object_nodes: what reaches
+     * $properties_node is written to the properties of the object, as an array of them under their names. Once the
+     * graph is built, it goes into the objects the write may be to (see linkObjects()), from any call. The nodes
+     * $class_write_nodes write it through the class (see ReceiverPropertyTaints), for every object.
+     *
+     * @param list<DataFlowNode> $class_write_nodes
+     * @param array<string, DataFlowNode> $object_nodes
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addObjectWrite(DataFlowNode $properties_node, array $class_write_nodes, array $object_nodes): void
+    {
+        $this->addNode($properties_node);
+        $this->addSharedState($properties_node);
+        $this->object_writes[] = [
+            $properties_node->id,
+            array_map(static fn(DataFlowNode $node): string => $node->id, $class_write_nodes),
+            array_keys($object_nodes),
+        ];
+    }
+
+    /**
+     * Records a read of the properties of an object tracked per object, of the nodes $object_nodes: $class_read_node
+     * gets them through the class (see ReceiverPropertyTaints). When the objects the read may be of are known, only
+     * what isn't written to known objects comes through the class (see linkObjects()): the read gets what is written
+     * to them from them.
+     *
+     * @param array<string, DataFlowNode> $object_nodes
+     * @psalm-external-mutation-free
+     */
+    public function addObjectRead(DataFlowNode $class_read_node, array $object_nodes): void
+    {
+        $this->object_reads[] = [$class_read_node->id, array_keys($object_nodes)];
     }
 
     /**
@@ -1302,6 +1388,9 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->specialized_calls += $other->specialized_calls;
         $this->generator_sent_nodes += $other->generator_sent_nodes;
         $this->shared_state += $other->shared_state;
+        $this->object_origins += $other->object_origins;
+        $this->object_writes = [...$this->object_writes, ...$other->object_writes];
+        $this->object_reads = [...$this->object_reads, ...$other->object_reads];
 
         foreach ($other->generator_sends as $key => $map) {
             $this->generator_sends[$key] = ($this->generator_sends[$key] ?? []) + $map;
@@ -1441,9 +1530,14 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $this->despecializeImpureCalls($codebase);
 
-        if ($this->generator_sends) {
+        if ($this->generator_sends || $this->object_writes || $this->object_reads) {
             $reverse = $this->getReverseEdges();
-            $this->linkGeneratorSends($reverse);
+
+            if ($this->generator_sends) {
+                $this->linkGeneratorSends($reverse);
+            }
+
+            $this->linkObjects($reverse);
             unset($reverse);
         }
 
@@ -1709,6 +1803,237 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         return $new_predecessors;
+    }
+
+    /**
+     * Links the writes to the properties of the objects tracked per object (see addObjectWrite()) to the objects they
+     * may be to, and makes the reads of them (see addObjectRead()) get them from those objects, rather than through
+     * the class, when it is known which objects they may be: where they are constructed (see getObjectOrigins()).
+     *
+     * A write to known objects still goes through the class, for the reads of objects that aren't known (that a call
+     * the analysis doesn't see gives, such as those of a database), but not to a read of known objects: that one gets
+     * from the class nodes the write goes into only what the other writes put there, through a node of its own (see
+     * getUntrackedNode()), and what is written to the objects from them.
+     *
+     * Which objects a node may hold is only known once the whole graph is built: the search goes backwards from it to
+     * where the objects are constructed, as linkGeneratorSends() does for generators, without matching the calls (any
+     * object the node may hold is one of those it finds).
+     *
+     * @param array<string, array<string, true>> $reverse see getReverseEdges()
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function linkObjects(array $reverse): void
+    {
+        // the graphs of the forked workers are merged in any order: keep the edges added the same
+        sort($this->object_writes);
+        sort($this->object_reads);
+
+        $origins_cache = [];
+        $tracked_writes = [];
+        $object_path = $this->getPath('property-assignment-' . self::OBJECT_PROPERTIES, 0);
+
+        foreach ($this->object_writes as [$properties_id, $class_write_ids, $object_ids]) {
+            $origins = $this->getObjectOrigins($reverse, $object_ids, $origins_cache);
+
+            if ($origins === null) {
+                // the class nodes have it for every read
+                continue;
+            }
+
+            foreach ($origins as $origin_id) {
+                $this->mergePath($properties_id, $this->nodes[$properties_id], $origin_id, $object_path);
+            }
+
+            foreach ($class_write_ids as $class_write_id) {
+                $tracked_writes[$class_write_id] = true;
+            }
+        }
+
+        if ($tracked_writes === []) {
+            return;
+        }
+
+        $untracked_nodes = [];
+
+        foreach ($this->object_reads as [$class_read_id, $object_ids]) {
+            if ($this->getObjectOrigins($reverse, $object_ids, $origins_cache) === null) {
+                continue;
+            }
+
+            foreach ($reverse[$class_read_id] ?? [] as $from_id => $_) {
+                $path = $this->forward_edges[$from_id][$class_read_id] ?? null;
+
+                if ($path === null) {
+                    continue;
+                }
+
+                $untracked_id = $this->getUntrackedNode($from_id, $reverse, $tracked_writes, $untracked_nodes);
+
+                if ($untracked_id === $from_id) {
+                    continue;
+                }
+
+                unset($this->forward_edges[$from_id][$class_read_id]);
+
+                if ($this->forward_edges[$from_id] === []) {
+                    unset($this->forward_edges[$from_id]);
+                }
+
+                $this->mergePath($untracked_id, $this->nodes[$untracked_id], $class_read_id, $path);
+            }
+        }
+    }
+
+    /**
+     * The nodes of the objects the nodes $object_ids may hold where they are constructed (see addObjectOrigin()), or
+     * null if they may hold an object constructed elsewhere: a node nothing leads into but where an object is
+     * constructed (what a call the analysis doesn't see returns, a source, ...), a property of an object (an edge of
+     * a property fetch: the object a property holds isn't the object holding it), or too many nodes to search.
+     *
+     * @param list<string> $object_ids
+     * @param array<string, array<string, true>> $reverse see getReverseEdges()
+     * @param array<string, ?list<string>> $cache
+     * @param-out array<string, ?list<string>> $cache
+     * @return ?list<string>
+     * @psalm-capabilities read-props|write-refs
+     */
+    private function getObjectOrigins(array $reverse, array $object_ids, array &$cache): ?array
+    {
+        if ($object_ids === []) {
+            return null;
+        }
+
+        sort($object_ids);
+        $key = implode("\0", $object_ids);
+
+        if (array_key_exists($key, $cache)) {
+            return $cache[$key];
+        }
+
+        $cache[$key] = null;
+        $origins = [];
+        $visited = [];
+
+        foreach ($object_ids as $object_id) {
+            $visited[$object_id] = true;
+        }
+
+        $queue = $object_ids;
+
+        while ($queue) {
+            $id = array_pop($queue);
+
+            if (isset($this->object_origins[$id])) {
+                $origins[$id] = true;
+
+                continue;
+            }
+
+            if (!isset($reverse[$id])) {
+                return null;
+            }
+
+            foreach ($reverse[$id] as $from_id => $_) {
+                $path = $this->forward_edges[$from_id][$id] ?? null;
+
+                if ($path !== null && str_starts_with($path->type, 'property-fetch')) {
+                    return null;
+                }
+
+                if (isset($visited[$from_id])) {
+                    continue;
+                }
+
+                if (count($visited) >= self::OBJECT_ORIGIN_SEARCH_NODES) {
+                    return null;
+                }
+
+                $visited[$from_id] = true;
+                $queue[] = $from_id;
+            }
+        }
+
+        if ($origins === []) {
+            return null;
+        }
+
+        ksort($origins, SORT_STRING);
+
+        return $cache[$key] = array_keys($origins);
+    }
+
+    /**
+     * The node holding what the node $id gets but through the writes $tracked_writes to known objects (see
+     * linkObjects()): $id itself if it gets none of those
+     *
+     * @param array<string, array<string, true>> $reverse see getReverseEdges()
+     * @param array<string, true> $tracked_writes
+     * @param array<string, string> $untracked_nodes
+     * @param-out array<string, string> $untracked_nodes
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function getUntrackedNode(
+        string $id,
+        array $reverse,
+        array $tracked_writes,
+        array &$untracked_nodes,
+    ): string {
+        if (isset($untracked_nodes[$id])) {
+            return $untracked_nodes[$id];
+        }
+
+        // a source has its taints whatever writes it
+        if (isset($this->sources[$id]) || !isset($this->nodes[$id])) {
+            return $untracked_nodes[$id] = $id;
+        }
+
+        $paths = [];
+        $leaves_out = false;
+
+        foreach ($reverse[$id] ?? [] as $from_id => $_) {
+            $path = $this->forward_edges[$from_id][$id] ?? null;
+
+            if ($path === null) {
+                continue;
+            }
+
+            // the node of a path of another type from the same node (see mergePath())
+            $via_position = strpos($from_id, ' via ');
+            if (isset($tracked_writes[$from_id])
+                || ($via_position !== false && isset($tracked_writes[substr($from_id, 0, $via_position)]))
+            ) {
+                $leaves_out = true;
+
+                continue;
+            }
+
+            if (str_starts_with($id, $from_id . ' via ')) {
+                $untracked_from_id = $this->getUntrackedNode($from_id, $reverse, $tracked_writes, $untracked_nodes);
+                $leaves_out = $leaves_out || $untracked_from_id !== $from_id;
+                $paths[$untracked_from_id] = $path;
+
+                continue;
+            }
+
+            $paths[$from_id] = $path;
+        }
+
+        if (!$leaves_out) {
+            return $untracked_nodes[$id] = $id;
+        }
+
+        $untracked_id = $id . ' via untracked';
+        $this->nodes[$untracked_id] = $this->table->getPathVariant($id, $this->nodes[$id], 'untracked');
+
+        if (isset($this->shared_state[$id])) {
+            $this->shared_state[$untracked_id] = true;
+        }
+
+        foreach ($paths as $from_id => $path) {
+            $this->mergePath($from_id, $this->nodes[$from_id] ?? null, $untracked_id, $path);
+        }
+
+        return $untracked_nodes[$id] = $untracked_id;
     }
 
     /**

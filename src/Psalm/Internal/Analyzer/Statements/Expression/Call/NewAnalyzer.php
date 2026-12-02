@@ -1161,6 +1161,14 @@ final class NewAnalyzer extends CallAnalyzer
             );
         }
 
+        $stmt_type = ReceiverPropertyTaints::taintNewObject(
+            $codebase,
+            $statements_analyzer->taint_flow_graph,
+            $fq_class_name,
+            $code_location,
+            $stmt_type,
+        );
+
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
         if ($method_storage && !$stmt->isFirstClassCallable()) {
             $stmt_type = ReceiverPropertyTaints::taintConstruction(

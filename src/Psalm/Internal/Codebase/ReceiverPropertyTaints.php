@@ -213,6 +213,9 @@ final class ReceiverPropertyTaints
         // name may be any
         $args_by_param = TaintStore::getArgsByParam($storage, $args);
 
+        // the object the call is on, when the properties of its class are tracked per object too
+        $object_nodes = self::isTrackedPerObject($class_storage) ? $receiver_parent_nodes : [];
+
         foreach ($storage->taint_named_property_reads as $index => $read) {
             $fetch_node = DataFlowNode::getForAssignment(
                 '$this->' . $read['property'] . ' fetch ' . $index,
@@ -226,7 +229,9 @@ final class ReceiverPropertyTaints
             $graph->addNode($fetch_node);
             $graph->addNode($read_node);
 
-            if (self::isPropertyBag($codebase, $class_storage, $read['property'])) {
+            $is_bag = self::isPropertyBag($codebase, $class_storage, $read['property']);
+
+            if ($is_bag) {
                 self::addBagRead(
                     $statements_analyzer,
                     $graph,
@@ -235,6 +240,7 @@ final class ReceiverPropertyTaints
                     $index,
                     $args_by_param,
                     $receiver_parent_nodes,
+                    $object_nodes,
                     $fetch_node,
                     $read_node,
                     $call_location,
@@ -260,7 +266,22 @@ final class ReceiverPropertyTaints
                     $graph->addPath($parent_node, $fetch_node, 'property-fetch-' . $read['property']);
                 }
             } else {
-                self::addRead($codebase, $graph, $class_storage, [[true, $read['property']]], $fetch_node);
+                if ($object_nodes !== []) {
+                    // the property bag is the array of the properties
+                    $graph->addPath(
+                        self::getObjectFetchNode($graph, $object_nodes, $call_location),
+                        $fetch_node,
+                        $is_bag ? '=' : 'arrayvalue-fetch-\'' . $read['property'] . '\'',
+                    );
+                }
+
+                self::addRead(
+                    $codebase,
+                    $graph,
+                    $class_storage,
+                    [[true, $read['property']]],
+                    self::getClassReadNode($graph, $object_nodes, $fetch_node, $call_location),
+                );
             }
 
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
@@ -288,7 +309,23 @@ final class ReceiverPropertyTaints
                     );
                 }
             } else {
-                self::addRead($codebase, $graph, $class_storage, $names, $fetch_node);
+                if ($object_nodes !== []) {
+                    self::addPaths(
+                        $graph,
+                        self::getObjectFetchNode($graph, $object_nodes, $call_location),
+                        $fetch_node,
+                        self::getObjectPathTypes('fetch', $names),
+                        $call_location,
+                    );
+                }
+
+                self::addRead(
+                    $codebase,
+                    $graph,
+                    $class_storage,
+                    $names,
+                    self::getClassReadNode($graph, $object_nodes, $fetch_node, $call_location),
+                );
             }
 
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
@@ -307,7 +344,16 @@ final class ReceiverPropertyTaints
                     $graph->addPath($parent_node, $fetch_node, 'property-fetch');
                 }
             } else {
-                self::addKeyedRead($codebase, $graph, $class_storage, $read_node);
+                if ($object_nodes !== []) {
+                    $graph->addPath(self::getObjectFetchNode($graph, $object_nodes, $call_location), $read_node, '=');
+                }
+
+                self::addKeyedRead(
+                    $codebase,
+                    $graph,
+                    $class_storage,
+                    self::getClassReadNode($graph, $object_nodes, $read_node, $call_location),
+                );
             }
 
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
@@ -322,11 +368,132 @@ final class ReceiverPropertyTaints
             $args_by_param,
             $var_id,
             null,
+            $object_nodes,
             $context,
             $call_location,
         );
 
         return $return_type;
+    }
+
+    /**
+     * Whether the properties of the objects of the class are tracked per object too: those of a class with a property
+     * bag, which are set and got by name, whose objects aren't tracked per instance otherwise. What is written to an
+     * object goes into it where it is constructed (see taintNewObject()), and a read of it gets it from there, rather
+     * than from what is written to every object of the class, when which objects it may be is known (see
+     * TaintFlowGraph::linkObjects()). The object holds its properties as an array of them under their names, under the
+     * property TaintFlowGraph::OBJECT_PROPERTIES: its property bag.
+     *
+     * @psalm-mutation-free
+     */
+    public static function isTrackedPerObject(ClassLikeStorage $class_storage): bool
+    {
+        return $class_storage->taint_property_bag !== null && !$class_storage->specialize_instance;
+    }
+
+    /**
+     * Makes a new object of a class whose properties are tracked per object (see isTrackedPerObject()) come from a
+     * node of its own, where the search for which objects a node may hold stops (see TaintFlowGraph::addObjectOrigin())
+     */
+    public static function taintNewObject(
+        Codebase $codebase,
+        TaintFlowGraph $graph,
+        string $class,
+        CodeLocation $location,
+        Union $object_type,
+    ): Union {
+        if (!$codebase->classlike_storage_provider->has($class)
+            || !self::isTrackedPerObject($codebase->classlike_storage_provider->get($class))
+        ) {
+            return $object_type;
+        }
+
+        $origin_node = self::getNewObjectNode($location);
+        $graph->addObjectOrigin($origin_node);
+
+        foreach ($object_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $origin_node, '=');
+        }
+
+        return $object_type->setParentNodes([$origin_node->id => $origin_node]);
+    }
+
+    /**
+     * The node of the object a `new` expression at $location constructs, whose properties are tracked per instance or
+     * per object
+     *
+     * @psalm-pure
+     */
+    private static function getNewObjectNode(CodeLocation $location): DataFlowNode
+    {
+        return DataFlowNode::getForAssignment('new object with properties', $location);
+    }
+
+    /**
+     * The node of the array of the properties of the objects $object_nodes, tracked per object (see
+     * isTrackedPerObject())
+     *
+     * @param array<string, DataFlowNode> $object_nodes
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function getObjectFetchNode(
+        TaintFlowGraph $graph,
+        array $object_nodes,
+        CodeLocation $location,
+    ): DataFlowNode {
+        $fetch_node = DataFlowNode::getForAssignment('object properties fetch', $location);
+        $graph->addNode($fetch_node);
+
+        foreach ($object_nodes as $object_node) {
+            $graph->addPath($object_node, $fetch_node, 'property-fetch-' . TaintFlowGraph::OBJECT_PROPERTIES);
+        }
+
+        return $fetch_node;
+    }
+
+    /**
+     * The node $node gets the properties through the class from: itself, or, for the objects $object_nodes whose
+     * properties are tracked per object (see isTrackedPerObject()), a node of its own, which only gets what isn't
+     * written to known objects when which objects they may be is known (see TaintFlowGraph::addObjectRead())
+     *
+     * @param array<string, DataFlowNode> $object_nodes
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function getClassReadNode(
+        TaintFlowGraph $graph,
+        array $object_nodes,
+        DataFlowNode $node,
+        CodeLocation $location,
+    ): DataFlowNode {
+        if ($object_nodes === []) {
+            return $node;
+        }
+
+        $class_read_node = DataFlowNode::getForAssignment($node->label . ' through the class', $location);
+        $graph->addNode($class_read_node);
+        $graph->addPath($class_read_node, $node, '=');
+        $graph->addObjectRead($class_read_node, $object_nodes);
+
+        return $class_read_node;
+    }
+
+    /**
+     * The paths into ($kind `assignment`) or out of ($kind `fetch`) the properties the names can be in the array of
+     * the properties of an object tracked per object (see isTrackedPerObject())
+     *
+     * @param 'assignment'|'fetch' $kind
+     * @param list<array{bool, string}> $names
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getObjectPathTypes(string $kind, array $names): array
+    {
+        $path_types = [];
+        foreach ($names as [$is_exact, $known]) {
+            $path_types['arrayvalue-' . $kind . ($is_exact ? '-\'' . $known . '\'' : '')] = true;
+        }
+
+        return array_keys($path_types);
     }
 
     /**
@@ -357,7 +524,7 @@ final class ReceiverPropertyTaints
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($class);
-        $object_node = DataFlowNode::getForAssignment('new object with properties', $call_location);
+        $object_node = self::getNewObjectNode($call_location);
 
         if (self::taintWrites(
             $statements_analyzer,
@@ -368,6 +535,8 @@ final class ReceiverPropertyTaints
             TaintStore::getArgsByParam($storage, $args),
             null,
             $object_node,
+            // made by taintNewObject()
+            self::isTrackedPerObject($class_storage) ? [$object_node->id => $object_node] : [],
             null,
             $call_location,
         ) && $class_storage->specialize_instance) {
@@ -380,10 +549,12 @@ final class ReceiverPropertyTaints
 
     /**
      * Connects what a call sets to the properties of the object it is called on, or that it constructs: the object in
-     * $var_id or $object_node, when their taints are kept per instance. Returns whether it sets any.
+     * $var_id or $object_node, when their taints are kept per instance, and the object of the nodes $object_nodes,
+     * when they are tracked per object (see isTrackedPerObject()). Returns whether it sets any.
      *
      * @param array<array-key, Arg> $args
      * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     * @param array<string, DataFlowNode> $object_nodes
      */
     private static function taintWrites(
         StatementsAnalyzer $statements_analyzer,
@@ -394,11 +565,22 @@ final class ReceiverPropertyTaints
         ?array $args_by_param,
         ?string $var_id,
         ?DataFlowNode $object_node,
+        array $object_nodes,
         ?Context $context,
         CodeLocation $call_location,
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
         $sets_any = false;
+
+        // what the call writes to the array of the properties of the object, and the nodes writing it through the
+        // class (see TaintFlowGraph::addObjectWrite())
+        $properties_node = null;
+        $class_write_nodes = [];
+
+        if ($object_nodes !== []) {
+            $properties_node = DataFlowNode::getForAssignment('object properties write', $call_location);
+            $graph->addNode($properties_node);
+        }
 
         foreach ($storage->taint_named_property_writes as $index => $write) {
             $sets_any = self::taintNamedWrite(
@@ -411,6 +593,8 @@ final class ReceiverPropertyTaints
                 $args_by_param,
                 $var_id,
                 $object_node,
+                $properties_node,
+                $class_write_nodes,
                 $context,
                 $call_location,
             ) || $sets_any;
@@ -464,6 +648,17 @@ final class ReceiverPropertyTaints
                 );
             } else {
                 self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+
+                if ($properties_node !== null) {
+                    self::addPaths(
+                        $graph,
+                        $write_node,
+                        $properties_node,
+                        self::getObjectPathTypes('assignment', $names),
+                        $call_location,
+                    );
+                    $class_write_nodes[] = $write_node;
+                }
             }
         }
 
@@ -504,7 +699,17 @@ final class ReceiverPropertyTaints
             )) {
                 $sets_any = true;
                 self::addKeyedWrite($codebase, $graph, $class_storage, $write_node);
+
+                if ($properties_node !== null) {
+                    // the array of the properties under their names
+                    $graph->addPath($write_node, $properties_node, '=');
+                    $class_write_nodes[] = $write_node;
+                }
             }
+        }
+
+        if ($properties_node !== null && $class_write_nodes !== []) {
+            $graph->addObjectWrite($properties_node, $class_write_nodes, $object_nodes);
         }
 
         return $sets_any;
@@ -516,6 +721,10 @@ final class ReceiverPropertyTaints
      * @param array{property: string, element: int|'*'|null, params: list<int>, path_type: string} $write
      * @param array<array-key, Arg> $args
      * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     * @param ?DataFlowNode $properties_node what the call writes to the array of the properties of the object, when
+     *                                       they are tracked per object (see taintWrites())
+     * @param list<DataFlowNode> $class_write_nodes the nodes writing that through the class
+     * @param-out list<DataFlowNode> $class_write_nodes
      */
     private static function taintNamedWrite(
         StatementsAnalyzer $statements_analyzer,
@@ -527,6 +736,8 @@ final class ReceiverPropertyTaints
         ?array $args_by_param,
         ?string $var_id,
         ?DataFlowNode $object_node,
+        ?DataFlowNode $properties_node,
+        array &$class_write_nodes,
         ?Context $context,
         CodeLocation $call_location,
     ): bool {
@@ -594,10 +805,20 @@ final class ReceiverPropertyTaints
             );
         } else {
             self::addWrite($codebase, $graph, $class_storage, $names, $write_node);
+
+            if ($properties_node !== null) {
+                // the property bag is the array of the properties
+                $graph->addPath(
+                    $write_node,
+                    $properties_node,
+                    $is_bag ? '=' : 'arrayvalue-assignment-\'' . $write['property'] . '\'',
+                );
+                $class_write_nodes[] = $write_node;
+            }
         }
 
         if ($is_bag) {
-            self::addBagWrite(
+            $bag_write_nodes = self::addBagWrite(
                 $statements_analyzer,
                 $graph,
                 $class_storage,
@@ -609,6 +830,10 @@ final class ReceiverPropertyTaints
                 $instance_node,
                 $call_location,
             );
+
+            if ($properties_node !== null) {
+                $class_write_nodes = [...$class_write_nodes, ...$bag_write_nodes];
+            }
         }
 
         return true;
@@ -616,11 +841,13 @@ final class ReceiverPropertyTaints
 
     /**
      * Sets the properties the write of a property bag, reaching $write_node, or of one of its elements may set, of the
-     * object in $instance_node when their taints are kept per instance
+     * object in $instance_node when their taints are kept per instance. Returns the nodes setting them through the
+     * class.
      *
      * @param array{property: string, element: int|'*'|null, params: list<int>, path_type: string} $write
      * @param array<array-key, Arg> $args
      * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
+     * @return list<DataFlowNode>
      */
     private static function addBagWrite(
         StatementsAnalyzer $statements_analyzer,
@@ -633,13 +860,15 @@ final class ReceiverPropertyTaints
         DataFlowNode $write_node,
         ?DataFlowNode $instance_node,
         CodeLocation $call_location,
-    ): void {
+    ): array {
         $codebase = $statements_analyzer->getCodebase();
 
         if ($write['element'] === null) {
             if (!$class_storage->specialize_instance) {
-                self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location);
-            } elseif ($instance_node !== null) {
+                return [self::addKeyedBagWrite($codebase, $graph, $class_storage, $write_node, $index, $call_location)];
+            }
+
+            if ($instance_node !== null) {
                 foreach (self::getInstanceBagNames($codebase, $class_storage, [[false, '']]) as [, $name]) {
                     $element_node = DataFlowNode::getForAssignment(
                         '$this->' . $name . ' bag write ' . $index,
@@ -651,7 +880,7 @@ final class ReceiverPropertyTaints
                 }
             }
 
-            return;
+            return [];
         }
 
         $element_node = DataFlowNode::getForAssignment('bag property write ' . $index, $call_location);
@@ -671,7 +900,11 @@ final class ReceiverPropertyTaints
 
         if (!$class_storage->specialize_instance) {
             self::addWrite($codebase, $graph, $class_storage, $bag_names, $element_node, true);
-        } elseif ($instance_node !== null) {
+
+            return [$element_node];
+        }
+
+        if ($instance_node !== null) {
             self::addPaths(
                 $graph,
                 $element_node,
@@ -683,6 +916,8 @@ final class ReceiverPropertyTaints
                 $call_location,
             );
         }
+
+        return [];
     }
 
     /**
@@ -692,6 +927,8 @@ final class ReceiverPropertyTaints
      * @param array{property: string, element: int|'*'|null, path_type: string} $read
      * @param array<int, list<Arg>>|null $args_by_param null when which arguments the parameters get is not known
      * @param array<string, DataFlowNode> $receiver_parent_nodes
+     * @param array<string, DataFlowNode> $object_nodes the receiver, when its properties are tracked per object (see
+     *                                                  getClassReadNode())
      */
     private static function addBagRead(
         StatementsAnalyzer $statements_analyzer,
@@ -701,6 +938,7 @@ final class ReceiverPropertyTaints
         int $index,
         ?array $args_by_param,
         array $receiver_parent_nodes,
+        array $object_nodes,
         DataFlowNode $fetch_node,
         DataFlowNode $read_node,
         CodeLocation $call_location,
@@ -716,7 +954,14 @@ final class ReceiverPropertyTaints
             $graph->addPath($element_node, $read_node, $read['path_type']);
 
             if (!$class_storage->specialize_instance) {
-                self::addRead($codebase, $graph, $class_storage, $names, $element_node, true);
+                self::addRead(
+                    $codebase,
+                    $graph,
+                    $class_storage,
+                    $names,
+                    self::getClassReadNode($graph, $object_nodes, $element_node, $call_location),
+                    true,
+                );
 
                 return;
             }
@@ -739,7 +984,13 @@ final class ReceiverPropertyTaints
             $graph->addNode($array_node);
             $graph->addPath($array_node, $fetch_node, '=');
 
-            self::addKeyedRead($codebase, $graph, $class_storage, $array_node, true);
+            self::addKeyedRead(
+                $codebase,
+                $graph,
+                $class_storage,
+                self::getClassReadNode($graph, $object_nodes, $array_node, $call_location),
+                true,
+            );
 
             return;
         }
@@ -757,8 +1008,8 @@ final class ReceiverPropertyTaints
 
     /**
      * Sets each property of the property bag to what is under its name in the arrays reaching $write_node, through a
-     * node of its own, as there is only one path from a node to another: those into the array property and its elements
-     * may go to the same one
+     * node of its own, which it returns, as there is only one path from a node to another: those into the array
+     * property and its elements may go to the same one
      *
      * @psalm-capabilities read-props|write-props
      */
@@ -769,12 +1020,14 @@ final class ReceiverPropertyTaints
         DataFlowNode $write_node,
         int $index,
         CodeLocation $call_location,
-    ): void {
+    ): DataFlowNode {
         $array_node = DataFlowNode::getForAssignment('bag properties write ' . $index, $call_location);
         $graph->addNode($array_node);
         $graph->addPath($write_node, $array_node, '=');
 
         self::addKeyedWrite($codebase, $graph, $class_storage, $array_node, true);
+
+        return $array_node;
     }
 
     /**
