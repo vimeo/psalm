@@ -1544,6 +1544,29 @@ final class AssignmentAnalyzer
             self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context);
         }
 
+        if ($stmt->var instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            // the binding writes the property, so one that is not defined is reported like in a regular assignment;
+            // what the reference holds is not checked against the declared type
+            $stmt->var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
+            $capabilities = $context->capabilities;
+            $context->capabilities |= Capabilities::READ_GLOBALS;
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->var, $context);
+            $context->capabilities = $capabilities;
+            $stmt->var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, false);
+
+            if ($analyzed === false) {
+                return false;
+            }
+
+            StaticPropertyAssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->var,
+                null,
+                Type::getMixed(),
+                $context,
+            );
+        }
+
         $lhs_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->var,
             $statements_analyzer->getFQCLN(),
