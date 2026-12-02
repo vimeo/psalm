@@ -258,10 +258,38 @@ final class ClassTest extends TestCase
 
                     if (class_exists(Missing::class)) {
                         final class A {
-                            public function f(): void {}
+                            public function f(): int {
+                                return "";
+                            }
                         }
                     } else {
                         throw new \LogicException("no");
+                    }',
+            ],
+            'classDeclaredInAnIfAfterAReturnIsNotAnalysed' => [
+                'code' => '<?php
+                    return;
+
+                    if (function_exists("foo_x")) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    }',
+            ],
+            'classDeclaredInAnIfOfANamespaceAfterAReturnIsNotAnalysed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    return;
+
+                    if (function_exists("foo_x")) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
                     }',
             ],
             'parentConstructorOfAClassDeclaredInAnIfOfTheGlobalNamespaceSetsTheProperty' => [
