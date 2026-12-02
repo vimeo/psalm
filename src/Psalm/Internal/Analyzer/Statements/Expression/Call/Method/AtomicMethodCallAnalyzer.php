@@ -420,9 +420,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             if ($class_storage->abstract && $class_storage->class_implements) {
                 foreach ($class_storage->class_implements as $interface_fqcln_lc => $_) {
-                    $interface_storage = $codebase->classlike_storage_provider->get($interface_fqcln_lc);
+                    $interface_storage = $codebase->classlikes->getStorageFor($interface_fqcln_lc);
 
-                    if (isset($interface_storage->methods[$method_name_lc])) {
+                    if ($interface_storage && isset($interface_storage->methods[$method_name_lc])) {
                         $interface_has_method = true;
                         $fq_class_name = $interface_storage->name;
                         $method_id = new MethodIdentifier(
@@ -653,6 +653,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->invalid_method_call_types = $intersection_result->invalid_method_call_types;
             $result->check_visibility = $intersection_result->check_visibility;
             $result->too_many_arguments = $intersection_result->too_many_arguments;
+            $result->magic_call_classes += $intersection_result->magic_call_classes;
 
             $all_intersection_existent_method_ids = array_merge(
                 $all_intersection_existent_method_ids,
