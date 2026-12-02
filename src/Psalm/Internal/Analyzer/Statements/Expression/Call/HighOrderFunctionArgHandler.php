@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -267,7 +268,16 @@ final class HighOrderFunctionArgHandler
             }
 
             if ($input_arg_expr instanceof PhpParser\Node\Expr\ConstFetch) {
-                $constant = $context->constants[$input_arg_expr->name->toString()] ?? null;
+                [$const_name, $is_fully_qualified] = ConstFetchAnalyzer::getFetchedConstName(
+                    $statements_analyzer,
+                    $input_arg_expr,
+                );
+                $constant = ConstFetchAnalyzer::getConstType(
+                    $statements_analyzer,
+                    $const_name,
+                    $is_fully_qualified,
+                    $context,
+                );
 
                 return null !== $constant
                     ? self::fromLiteralString($constant, $statements_analyzer)
