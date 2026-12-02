@@ -1629,6 +1629,20 @@ final class TypeCombinationTest extends TestCase
                     'non-empty-string',
                 ],
             ],
+            'combineNumericAndNonEmptyLowercaseString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-lowercase-string',
+                ],
+            ],
+            'combineCallableAndNumericString' => [
+                'non-empty-string',
+                [
+                    'callable-string',
+                    'numeric-string',
+                ],
+            ],
             'combineNonEmptyLowercaseAndNonFalsyString' => [
                 'non-empty-string',
                 [
