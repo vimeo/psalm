@@ -25,6 +25,7 @@ use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotEqual;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualBooleanNot;
+use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsIdentical;
@@ -327,6 +328,21 @@ final class FormulaGenerator
                 );
             }
 
+            // `!empty($a[$b[0]])` is `isset($a[$b[0]]) && $a[$b[0]]`: an offset without an id has no assertion of
+            // its own, but isset() still says its array is set
+            if (self::isEmptyOfOffsetWithoutId($conditional->expr, $this_class_name, $source)) {
+                return self::getFormula(
+                    $conditional_object_id,
+                    spl_object_id($conditional->expr),
+                    new VirtualIsset([$conditional->expr->expr], $conditional->expr->getAttributes()),
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            }
+
             return Algebra::negateFormula(
                 self::getFormula(
                     $conditional_object_id,
@@ -343,14 +359,15 @@ final class FormulaGenerator
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
         ) {
-            $false_pos = AssertionFinder::hasFalseVariable($conditional);
-            $true_pos = AssertionFinder::hasTrueVariable($conditional);
+            $false_pos = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $true_pos = AssertionFinder::hasTrueVariable($conditional, self::getNodeData($source));
 
             if ($false_pos === AssertionFinder::ASSIGNMENT_TO_RIGHT
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->left, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -368,7 +385,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->right, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -386,7 +404,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->left, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -404,7 +423,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->right, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -422,14 +442,15 @@ final class FormulaGenerator
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
-            $false_pos = AssertionFinder::hasFalseVariable($conditional);
-            $true_pos = AssertionFinder::hasTrueVariable($conditional);
+            $false_pos = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $true_pos = AssertionFinder::hasTrueVariable($conditional, self::getNodeData($source));
 
             if ($true_pos === AssertionFinder::ASSIGNMENT_TO_RIGHT
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->left, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -447,7 +468,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->right, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -465,7 +487,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->left instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->left instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->left, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -483,7 +506,8 @@ final class FormulaGenerator
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
                     || $conditional->right instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot)
+                    || $conditional->right instanceof PhpParser\Node\Expr\BooleanNot
+                    || self::isEmptyOfOffsetWithoutId($conditional->right, $this_class_name, $source))
             ) {
                 return self::getFormula(
                     $conditional_object_id,
@@ -1041,7 +1065,8 @@ final class FormulaGenerator
         }
 
         if (!$negated) {
-            return false;
+            // the negation of `empty($a[$b[0]])` has clauses its formula has not
+            return self::isEmptyOfOffsetWithoutId($conditional, $this_class_name, $source);
         }
 
         $formula = self::getFormula(
@@ -1061,6 +1086,19 @@ final class FormulaGenerator
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-assert-if-true PhpParser\Node\Expr\Empty_ $conditional
+     */
+    private static function isEmptyOfOffsetWithoutId(
+        PhpParser\Node\Expr $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): bool {
+        return $conditional instanceof PhpParser\Node\Expr\Empty_
+            && $conditional->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && ExpressionIdentifier::getExtendedVarId($conditional->expr, $this_class_name, $source) === null;
     }
 
     /**
@@ -1422,19 +1460,21 @@ final class FormulaGenerator
 
     /**
      * Whether the arguments of the call can reassign its receiver: by passing it (or what holds it) to a call, which
-     * may take it by reference, by assigning it, or by capturing it by reference in a closure
+     * may take it by reference, by assigning it, or by capturing it by reference in a closure. Once the call was
+     * analysed with $node_data, only what it passes to by-reference parameters counts of what it passes to calls.
      */
-    private static function argumentsMayReassign(
-        PhpParser\Node\Expr\NullsafeMethodCall $call,
+    public static function argumentsMayReassign(
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\NullsafeMethodCall $call,
         string $receiver_id,
         ?string $this_class_name,
         FileSource $source,
+        ?NodeDataProvider $node_data = null,
     ): bool {
         if ($call->isFirstClassCallable()) {
             return false;
         }
 
-        foreach (self::getWrittenExprs($call->getArgs(), true) as $target) {
+        foreach (self::getWrittenExprs($call->getArgs(), $node_data === null, $node_data) as $target) {
             $target_id = is_string($target)
                 ? $target
                 : ExpressionIdentifier::getExtendedVarId($target, $this_class_name, $source);

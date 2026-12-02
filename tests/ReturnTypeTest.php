@@ -3062,6 +3062,22 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'emptyArrayReturnedForAListShapeWithRequiredElements' => [
+                'code' => '<?php
+                    /** @return list{int, int} */
+                    function ret(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'emptyArrayPassedForAListShapeWithRequiredElements' => [
+                'code' => '<?php
+                    /** @param array{int, int} $x */
+                    function arg(array $x): void {}
+
+                    arg([]);',
+                'error_message' => 'InvalidArgument',
+            ],
             'returnTypeDocumentedByTheImplementationIsStillCheckedAgainstTheParent' => [
                 'code' => '<?php
                     final class Message {}

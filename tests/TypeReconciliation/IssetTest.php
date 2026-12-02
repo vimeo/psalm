@@ -150,6 +150,58 @@ final class IssetTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function onTheLeftOfACoalesce(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return $r?->info()["k"] ?? [];
+                    }
+
+                    function inIsset(): bool {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return isset($r?->info()["k"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetCheckedBeforeACallOnItInTheSameIssetIsSet' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    /** @param list<R> $list */
+                    function sameIsset(array $list): ?array {
+                        if (isset($list[0], $list[0]->info()["k"])) {
+                            return $list[0]->info();
+                        }
+
+                        return null;
+                    }
+
+                    /** @param list<R> $list */
+                    function afterACheck(array $list): mixed {
+                        if ($list) {
+                            return $list[0]->info()["k"] ?? 0;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfAnUnsealedShapeSetWhereIssetIsFalseIsDefined' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3375,6 +3427,20 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'optionalObjectShapePropertyMayStayUnsetAfterAnIssetAlternative' => [
+                'code' => '<?php
+                    /** @param object{p?: mixed} $o */
+                    function f(object $o): bool {
+                        if (isset($o->p) && !is_bool($o->p)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $o->p ?? false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -3385,6 +3451,108 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'receiverOfACallUnderAFetchInIssetIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return isset($r->info()["k"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'receiverOfACallUnderAFetchInEmptyIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return empty($r->info()["k"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'receiverOfACallUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return $r->info()["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'receiverOfANullsafeChainUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return $r?->x?->info()["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'closureCalledUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $c = fn(): array => []; }
+                        return $c()["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'classOfAStaticCallUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $c = R::class; }
+                        return $c::st()["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
             'listItemAfterTheSmallestKeyOfAUnionKeyAssertionIsPossiblyUndefined' => [
                 'code' => <<<'PHP'
                     <?php

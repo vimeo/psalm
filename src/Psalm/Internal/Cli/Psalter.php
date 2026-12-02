@@ -262,6 +262,8 @@ final class Psalter
             $config->cache_directory = null;
         }
 
+        CliUtils::initCachePhpVersion($options, $config);
+
         $config->setIncludeCollector($include_collector);
 
         if ($config->resolve_from_config_file) {
