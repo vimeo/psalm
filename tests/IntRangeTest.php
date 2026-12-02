@@ -679,6 +679,63 @@ final class IntRangeTest extends TestCase
                         return $t;
                     }',
             ],
+            'negationOfAnIntWithoutALowerBoundMayOverflowToFloat' => [
+                'code' => '<?php
+                    function plainInt(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }
+
+                    /** @param int<min, 5> $i */
+                    function noLowerBound(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }
+
+                    /** @param literal-int $i */
+                    function literalInt(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+            ],
+            'castOfANegatedIntWithoutALowerBoundIsNotRedundant' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        return (int) -$i;
+                    }
+
+                    /** @param int<min, 0> $i */
+                    function g(int $i): int {
+                        return (int) -$i;
+                    }',
+            ],
+            'negationOfAnIntRangeStartingAtPhpIntMinMayOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 5> $i */
+                    function f(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+            ],
+            'negationOfAnIntRangeEndingAtPhpIntMinIsAFloat' => [
+                'code' => '<?php
+                    /** @param int<min, -9223372036854775808> $i */
+                    function f(int $i): float {
+                        return -$i;
+                    }',
+            ],
             'negatedFloatCheckNarrowsPossiblyOverflowingAddition' => [
                 'code' => '<?php
                     /** @return positive-int */
@@ -1780,6 +1837,49 @@ final class IntRangeTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negationOfANonNegativeIntCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negationOfALowerBoundedIntCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<-5, max> $i */
+                    function f(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'unaryPlusOfAnIntCannotOverflowToFloat' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        $t = +$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'castOfANegatedLowerBoundedIntIsRedundant' => [
+                'code' => '<?php
+                    /** @param int<-5, 5> $i */
+                    function f(int $i): int {
+                        return (int) -$i;
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
             ],
             'castOfASubtractionFromAPositiveIntIsRedundant' => [
                 'code' => '<?php

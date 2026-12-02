@@ -37,6 +37,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
 use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Server\TextDocument as ServerTextDocument;
@@ -245,6 +246,8 @@ final class LanguageServer extends Dispatcher
 
         $progress = new Progress();
 
+        CliUtils::initCachePhpVersion([], $config);
+
         if ($inMemory) {
             $providers = new Providers(
                 new FileProvider,
@@ -291,6 +294,8 @@ final class LanguageServer extends Dispatcher
             $progress,
             $codebase,
         );
+
+        CliUtils::initPhpVersion([], $config, $project_analyzer);
 
         if ($clientConfiguration->onchangeLineLimit) {
             $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
@@ -589,14 +594,6 @@ final class LanguageServer extends Dispatcher
     public function queueOpenFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
         $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onOpenDebounceMs);
-    }
-
-    /**
-     * Queue Closed File Analysis
-     */
-    public function queueClosedFileAnalysis(string $file_path, string $uri): void
-    {
-        $this->doVersionedAnalysis([$file_path => $uri]);
     }
 
     /**

@@ -1232,14 +1232,6 @@ final class MethodCallReturnTypeFetcher
         $params = $codebase->methods->getMethodParams($method_id);
         $callable_id = strtolower((string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id));
 
-        // the templates the parameter types it inherits refer to
-        [$inherited_template_types] = $codebase->methods->getInheritedTemplates(
-            $codebase,
-            $codebase->classlike_storage_provider->get($method_id->fq_class_name),
-            $method_id->method_name,
-            $method_storage,
-        );
-
         // a signature return type without a docblock one inherits the docblock return type of the parent, as a
         // call does
         if ($method_storage->return_type !== null && $method_storage->has_docblock_return_type) {
@@ -1250,7 +1242,7 @@ final class MethodCallReturnTypeFetcher
                     $method_storage->capabilities,
                     callable_id: $callable_id,
                 ),
-                self::mergeTemplateTypes($inherited_template_types, $method_storage->template_types ?? []),
+                $method_storage->template_types ?? [],
             ];
         }
 
@@ -1268,28 +1260,10 @@ final class MethodCallReturnTypeFetcher
                 $method_storage->capabilities,
                 callable_id: $callable_id,
             ),
-            self::mergeTemplateTypes(
-                $inherited_template_types,
-                ($documenting_method_id !== null
-                    ? $codebase->methods->getStorage($documenting_method_id)->template_types
-                    : null) ?? $method_storage->template_types ?? [],
-            ),
+            ($documenting_method_id !== null
+                ? $codebase->methods->getStorage($documenting_method_id)->template_types
+                : null) ?? $method_storage->template_types ?? [],
         ];
-    }
-
-    /**
-     * @param array<string, non-empty-array<string, Union>> $inherited_template_types
-     * @param array<string, non-empty-array<string, Union>> $template_types
-     * @return array<string, non-empty-array<string, Union>>
-     * @psalm-pure
-     */
-    public static function mergeTemplateTypes(array $inherited_template_types, array $template_types): array
-    {
-        foreach ($template_types as $template_name => $bounds) {
-            $inherited_template_types[$template_name] = $bounds + ($inherited_template_types[$template_name] ?? []);
-        }
-
-        return $inherited_template_types;
     }
 
     /**
