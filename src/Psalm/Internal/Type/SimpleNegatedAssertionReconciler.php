@@ -1082,6 +1082,19 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 if ($type !== null) {
                     $non_scalar_types[] = $type;
                 }
+            } elseif ($type instanceof TCallable) {
+                $redundant = false;
+
+                if ($is_equality) {
+                    $non_scalar_types[] = $type;
+                } else {
+                    // a callable-string is a scalar, the other callables are not
+                    $non_scalar_types[] = TKeyedArray::makeCallable([
+                        new Union([new TClassString, new TObject]),
+                        Type::getNonEmptyString(),
+                    ]);
+                    $non_scalar_types[] = new TCallableObject($type->from_docblock, $type);
+                }
             } elseif (!($type instanceof Scalar)) {
                 $non_scalar_types[] = $type;
             } else {
@@ -1352,7 +1365,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
         $non_float_types = [];
-        $redundant = true;
+        // An integer calculation may have overflowed to a float.
+        $redundant = $is_equality
+            || !$existing_var_type->from_calculation
+            || !$existing_var_type->hasInt();
 
         foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam) {

@@ -747,6 +747,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Expression\MatchAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState::class,
+        \Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\PrintAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer::class,
