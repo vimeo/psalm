@@ -62,7 +62,7 @@ cd "$dir"
 composer dump-autoload --quiet
 php "$phar" --threads=4 --no-cache --no-progress
 
-php -- "$phar" <<'EOF'
+cat > "$dir/mcp.php" <<'EOF'
 <?php
 $process = proc_open([PHP_BINARY, $argv[1], '--mcp'], [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes);
 foreach ([
@@ -94,3 +94,4 @@ while (($line = fgets($pipes[1])) !== false) {
 fwrite(STDERR, "The MCP server exited without answering\n");
 exit(1);
 EOF
+php "$dir/mcp.php" "$phar"
