@@ -414,7 +414,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Const_) {
                 foreach ($stmt->consts as $const) {
-                    ConstFetchAnalyzer::setConstType(
+                    ConstFetchAnalyzer::setDeclaredConstType(
                         $statements_analyzer,
                         $const->name->name,
                         SimpleTypeInferer::infer(

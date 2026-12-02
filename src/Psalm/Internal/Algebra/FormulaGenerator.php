@@ -359,8 +359,8 @@ final class FormulaGenerator
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
         ) {
-            $false_pos = AssertionFinder::hasFalseVariable($conditional);
-            $true_pos = AssertionFinder::hasTrueVariable($conditional);
+            $false_pos = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $true_pos = AssertionFinder::hasTrueVariable($conditional, self::getNodeData($source));
 
             if ($false_pos === AssertionFinder::ASSIGNMENT_TO_RIGHT
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
@@ -442,8 +442,8 @@ final class FormulaGenerator
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
-            $false_pos = AssertionFinder::hasFalseVariable($conditional);
-            $true_pos = AssertionFinder::hasTrueVariable($conditional);
+            $false_pos = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $true_pos = AssertionFinder::hasTrueVariable($conditional, self::getNodeData($source));
 
             if ($true_pos === AssertionFinder::ASSIGNMENT_TO_RIGHT
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
