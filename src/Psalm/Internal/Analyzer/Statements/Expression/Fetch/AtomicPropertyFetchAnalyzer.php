@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1030,6 +1031,16 @@ final class AtomicPropertyFetchAnalyzer
                 $added_taints,
                 $removed_taints,
             );
+
+            if (!$in_assignment) {
+                $type = NativeClassTaintAnalyzer::taintPropertyFetch(
+                    $statements_analyzer,
+                    $stmt,
+                    $class_storage,
+                    $type,
+                );
+            }
+
             return;
         }
 

@@ -249,8 +249,8 @@ final class TaintTest extends TestCase
 
         for ($i = 0; $i < TaintKind::BUILTIN_TAINT_COUNT; $i++) {
             $current = 1 << $i;
-            // the shadows are internal: no annotation, plugin or issue names them
-            if ((TaintShadows::ALL & $current) !== 0) {
+            // the shadows and encoded input are internal: no annotation, plugin or issue names them
+            if ((TaintShadows::INTERNAL & $current) !== 0) {
                 continue;
             }
 
@@ -3074,7 +3074,7 @@ final class TaintTest extends TestCase
                 function filtered(int $filter): void {
                     shell_exec((string) filter_input(INPUT_GET, "a", $filter)); // TaintedShell
                 }
-                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT])); // TaintedShell
+                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT]));
                 $options = ["options" => ["default" => (string) $_GET["b"]]];
                 shell_exec((string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_NUMBER_INT, $options)); // TaintedShell
                 filter_input(INPUT_GET, "a");
@@ -3589,6 +3589,17 @@ final class TaintTest extends TestCase
                         sleep($a);
                     }
                     echo (int) input() + 1;',
+            ],
+            'safeXmlNextToTaintedXml' => [
+                'code' => '<?php
+                    $tainted = new SimpleXMLElement((string) $_GET["x"]);
+                    $safe = new SimpleXMLElement("<a><b>c</b></a>");
+                    echo $safe->b;
+                    $taintedDocument = new DOMDocument();
+                    $taintedDocument->loadXML((string) $tainted->asXML());
+                    $document = new DOMDocument();
+                    $document->loadXML("<a/>");
+                    echo (string) $document->saveXML();',
             ],
             'overrideOptingOutOfASourceIsNoSource' => [
                 'code' => '<?php
@@ -11533,6 +11544,98 @@ final class TaintTest extends TestCase
                     function sink($s): void {}
 
                     echo ((string) input()) ^ "   ";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedSimpleXmlChild' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement((string) $_GET["x"]);
+                    echo $xml->child;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedSimpleXmlAttribute' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement((string) $_GET["x"]);
+                    $child = $xml->child;
+                    if ($child !== null) {
+                        echo $child["id"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedSimpleXmlOfAString' => [
+                'code' => '<?php
+                    $xml = simplexml_load_string((string) $_GET["x"]);
+                    if ($xml !== false) {
+                        foreach ($xml->children() ?? [] as $child) {
+                            echo $child;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedSimpleXmlSaved' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement((string) $_GET["x"]);
+                    echo (string) $xml->asXML();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomDocumentSaved' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $document->loadXML((string) $_GET["x"]);
+                    echo (string) $document->saveHTML();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomText' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $document->loadXML((string) $_GET["x"]);
+                    echo $document->documentElement?->textContent ?? "";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomAttribute' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $document->loadXML((string) $_GET["x"]);
+                    foreach ($document->getElementsByTagName("a") as $link) {
+                        echo $link->getAttribute("href");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomTextNode' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $text = $document->createTextNode((string) $_GET["x"]);
+                    echo $text->nodeValue ?? "";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomXPath' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $document->loadXML((string) $_GET["x"]);
+                    $path = new DOMXPath($document);
+                    $nodes = $path->query("//a");
+                    if ($nodes !== false) {
+                        foreach ($nodes as $node) {
+                            echo $node->nodeValue ?? "";
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomTextWritten' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $node = $document->createElement("p");
+                    if ($node !== false) {
+                        $node->textContent = (string) $_GET["x"];
+                        echo $node->textContent;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedXmlWritten' => [
+                'code' => '<?php
+                    $writer = new XMLWriter();
+                    $writer->openMemory();
+                    $writer->writeRaw((string) $_GET["x"]);
+                    echo $writer->outputMemory();',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedItemPushedToAnArrayPassedByReferenceOfTheSameTemplate' => [

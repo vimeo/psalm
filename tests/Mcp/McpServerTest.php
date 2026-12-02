@@ -155,10 +155,27 @@ final class McpServerTest extends TestCase
             $this->assertSame('object', self::at($tool, 'inputSchema', 'type'), $name);
             $this->assertNotEmpty(self::at($tool, 'inputSchema', 'properties'), $name);
             $this->assertNotEmpty(self::string($tool, 'description'), $name);
-            $this->assertTrue(self::at($tool, 'annotations', 'readOnlyHint'), $name);
+            $this->assertSame(
+                $name !== 'psalm_apply',
+                self::at($tool, 'annotations', 'readOnlyHint'),
+                $name,
+            );
         }
 
-        $this->assertSame(['psalm_check', 'psalm_inspect', 'psalm_references', 'psalm_explain'], $names);
+        $this->assertSame([
+            'psalm_check',
+            'psalm_inspect',
+            'psalm_references',
+            'psalm_symbols',
+            'psalm_members',
+            'psalm_implementations',
+            'psalm_trace',
+            'psalm_fix',
+            'psalm_rename',
+            'psalm_move',
+            'psalm_apply',
+            'psalm_explain',
+        ], $names);
     }
 
     public function testTheToolsThatNeedTheProjectSayWhyItIsUnavailable(): void
