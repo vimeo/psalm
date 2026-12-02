@@ -1031,15 +1031,17 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$class_storage->specialize_instance) {
-            self::processUnspecialTaints(
-                $statements_analyzer,
-                $stmt,
-                $type,
-                $property_id,
-                $in_assignment,
-                $added_taints,
-                $removed_taints,
-            );
+            if (!$statements_analyzer->taint_flow_graph || !NativeClassTaintAnalyzer::hasProperties($class_storage)) {
+                self::processUnspecialTaints(
+                    $statements_analyzer,
+                    $stmt,
+                    $type,
+                    $property_id,
+                    $in_assignment,
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
 
             if (!$in_assignment) {
                 $type = NativeClassTaintAnalyzer::taintPropertyFetch(
@@ -1047,6 +1049,8 @@ final class AtomicPropertyFetchAnalyzer
                     $stmt,
                     $class_storage,
                     $type,
+                    $added_taints,
+                    $removed_taints,
                 );
             }
 
