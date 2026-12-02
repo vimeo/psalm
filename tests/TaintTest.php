@@ -3803,6 +3803,50 @@ final class TaintTest extends TestCase
                         echo $key;
                     }',
             ],
+            'builtinsPutKnownKeysOfArraysUnderTheirOtherKeys' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_values(["x" => $input, "y" => "b"])[1];
+                    echo array_merge([$input], ["b"])[1];
+                    echo array_reverse(["a", $input])[1];
+                    echo array_combine(["a", "b"], ["x", $input])["a"];
+                    foreach (array_combine(["k"], [$input]) as $key => $_) {
+                        echo $key;
+                    }',
+            ],
+            'builtinsKeepStringKeysOfArrays' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param array<string, string> $others */
+                    function merge(array $others): string {
+                        return array_merge(["k" => (string) $_GET["a"]], $others)["o"] . array_slice(["k" => (string) $_GET["a"], "o" => "b"], 0)["o"];
+                    }
+
+                    $others = ["k" => (string) $_GET["a"], "b" => "c"];
+                    asort($others);
+                    echo $others["b"];
+                    $ordered = ["a", (string) $_GET["a"]];
+                    echo merge([]) . array_slice($ordered, 1, null, true)[0];
+                    $pairs = [[(string) $_GET["a"], "x"], ["b", "c"]];
+                    usort($pairs, fn(array $a, array $b): int => 0);
+                    echo $pairs[1][1];',
+            ],
+            'arrayMapGivesUnpackedArraysToTheParametersFromTheirPosition' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<list<string>> */
+                    function matrix(): array { return [["a", (string) $_GET["a"]], ["b", "c"]]; }
+
+                    echo implode("", array_map(fn(string $a, string $b): string => $a, ["a"], ...matrix()));
+                    echo implode("", array_map(fn(string ...$row): string => "x", ...matrix()));',
+            ],
+            'builtinsPutNamedArraysUnderOtherKeys' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    foreach (array_combine(values: ["x"], keys: [$input]) as $value) {
+                        echo $value;
+                    }
+                    echo array_slice(offset: (int) $input, array: ["a", "b"])[0] ?? "";
+                    echo array_reverse(preserve_keys: true, array: ["a", $input])[0];',
+            ],
             'whitespaceReplacedInAUrlKeepsItsStart' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink redirect $url */
@@ -12425,6 +12469,439 @@ final class TaintTest extends TestCase
 
                     foreach (array_map(fn(string ...$s): string => "y", ...lists(), ...maps()) as $key => $_) {
                         echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayValuesRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_values(["x" => $input])[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayReverseRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_reverse(["a", $input])[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMergeRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_merge(["a"], [$input])[1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMergeOfUnpackedArraysRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $lists = [["a"], [$input]];
+                    echo array_merge(...$lists)[1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arraySliceRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_slice(["a", $input], 1)[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arraySpliceRenumbersTheElementsItReturns' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $list = ["a", $input];
+                    echo array_splice($list, 1, 1)[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arraySpliceRenumbersTheElementsItLeaves' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $list = ["a", "b", $input];
+                    array_splice($list, 0, 1);
+                    echo $list[1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayUnshiftRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $list = [$input];
+                    array_unshift($list, "x");
+                    echo $list[1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayChunkRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_chunk(["a", $input, "b"], 2)[0][1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayCombineReturnsTheValues' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_combine(["k"], [$input])["k"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayCombineReturnsTheValuesUnderKeys' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    foreach (array_combine([$input], ["v"]) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayFillKeysReturnsTheValuesAsKeys' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    foreach (array_fill_keys([$input], "v") as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayFlipReturnsTheKeysAsValues' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    foreach (array_flip([$input => "k"]) as $value) {
+                        echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayChangeKeyCaseReturnsTheValues' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_change_key_case(["X" => $input])["x"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sortRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $list = ["x" => "a", "y" => $input];
+                    sort($list);
+                    echo $list[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'shuffleRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $list = ["a", $input];
+                    shuffle($list);
+                    echo $list[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'usortRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $list = ["a", $input];
+                    usort($list, fn(string $a, string $b): int => 0);
+                    echo $list[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sortRenumbersTheElementsOfAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    final class Holder { public array $list = []; }
+
+                    $holder = new Holder();
+                    $holder->list = ["a", $input];
+                    sort($holder->list);
+                    echo (string) $holder->list[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'iteratorToArrayRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo (string) iterator_to_array(new ArrayIterator(["x" => $input]), false)[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapOfNullTransposesUnpackedArrays' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<list<string>> */
+                    function matrix(): array { return [["a", (string) $_GET["a"]], ["b", "c"]]; }
+
+                    foreach (array_map(null, ...matrix()) as $row) {
+                        foreach ($row as $cell) {
+                            echo (string) $cell;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapGivesUnpackedArraysToAVariadicParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<list<string>> */
+                    function matrix(): array { return [["a", (string) $_GET["a"]], ["b", "c"]]; }
+
+                    echo implode("", array_map(fn(string ...$row): string => implode("", $row), ...matrix()));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapGivesTheOtherArraysToAVariadicParameter' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    array_map(function (string ...$row): void {
+                        foreach ($row as $cell) {
+                            echo $cell;
+                        }
+                    }, ["a"], [$input]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMultisortRenumbersTheElementsOfItsOtherArrays' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $keys = ["b", "a"];
+                    $list = ["x", $input];
+                    array_multisort($keys, $list);
+                    echo $list[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayValuesOfAnArrayInAnyOrderRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $map = rand(0, 1) ? ["a" => $input, "b" => "c"] : ["b" => "c", "a" => $input];
+                    echo array_values($map)[1];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayValuesOfASpreadArrayInAnyOrderRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $map = rand(0, 1) ? ["a" => $input, "b" => "c"] : ["b" => "c", "a" => $input];
+                    echo array_values([...$map])[1];',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'arrayMultisortKeepsTheTaintsOfAnElement' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    $arrays = ["l" => ["m" => $input, "n" => "x"]];
+                    array_multisort($arrays["l"]);
+                    echo $arrays["l"]["m"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMultisortKeepsTheTaintsOfAProperty' => [
+                'code' => '<?php // --taint-analysis
+                    final class Holder { public array $list = []; }
+
+                    $input = (string) $_GET["a"];
+                    $holder = new Holder();
+                    $holder->list = ["m" => $input];
+                    array_multisort($holder->list);
+                    echo (string) $holder->list["m"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayReverseOfANamedArrayRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $input = (string) $_GET["a"];
+                    echo array_reverse(preserve_keys: false, array: ["a", $input])[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMergeOfSeveralUnpackedArraysRenumbersTheElements' => [
+                'code' => '<?php // --taint-analysis
+                    $none = [["b"]];
+                    $lists = [["a"], [(string) $_GET["a"]]];
+                    echo array_merge(...$none, ...$lists)[2];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapGivenNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    echo implode("", array_map(array: strings(), callback: "same"));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapGivenAllItsArgumentsUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $args = ["same", strings()];
+                    echo implode("", array_map(...$args));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayMapGivenAClosureUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $args = [fn(string $s): string => $s, strings()];
+                    echo implode("", array_map(...$args));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayReduceGivenNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    echo (string) array_reduce(callback: fn(?string $carry, string $s): string => $s, array: strings());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'callUserFuncGivenAllItsArgumentsUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    $args = ["same", strings()[0]];
+                    echo (string) call_user_func(...$args);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayCombineGivenItsArgumentsUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    foreach (array_combine(...[["k"], strings()]) as $value) {
+                        echo $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayCombineGivenNamedArguments' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    foreach (array_combine(values: ["x"], keys: strings()) as $key => $_) {
+                        echo $key;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayReverseGivenItsArgumentUnpacked' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    function same(string $s): string { return $s; }
+
+                    echo array_reverse(...[["a", strings()[0]]])[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterAnotherWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out string $out */
+                    function fill(?string &$out): string {
+                        $out = (string) $_GET["a"];
+                        return "a";
+                    }
+
+                    $subject = "x";
+                    echo str_replace(search: fill($subject), replace: "b", subject: $subject);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'variableUnpackedAfterAnotherArgumentWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out list{list<string>} $lists */
+                    function fill(array &$lists): string {
+                        $lists = [[(string) $_GET["a"]]];
+                        return ",";
+                    }
+
+                    $lists = [["a"]];
+                    echo implode(fill($lists), ...$lists);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureWithAnAssignmentGivenAsANamedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(): array { return [(string) $_GET["a"]]; }
+
+                    echo implode("", array_map(array: strings(), callback: function (string $s): string {
+                        $same = $s;
+                        return $same;
+                    }));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterAClosureWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    $subject = "x";
+                    $fill = function () use (&$subject): string {
+                        $subject = (string) $_GET["a"];
+                        return "a";
+                    };
+                    echo str_replace(search: $fill(), replace: "b", subject: $subject);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterAMethodOfItsObjectWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    final class Holder {
+                        public string $text = "x";
+
+                        public function fill(): string {
+                            $this->text = (string) $_GET["a"];
+                            return "a";
+                        }
+                    }
+
+                    $holder = new Holder();
+                    echo str_replace(search: $holder->fill(), replace: "b", subject: $holder->text);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterAClosureGivenToAFunctionWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(): string $callback */
+                    function run(callable $callback): string { return $callback(); }
+
+                    $subject = "x";
+                    $fill = function () use (&$subject): string {
+                        $subject = (string) $_GET["a"];
+                        return "a";
+                    };
+                    echo str_replace(search: run($fill), replace: "b", subject: $subject);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterCallUserFuncWritesIt' => [
+                'code' => '<?php // --taint-analysis
+                    $subject = "x";
+                    $fill = function () use (&$subject): string {
+                        $subject = (string) $_GET["a"];
+                        return "a";
+                    };
+                    echo str_replace(search: (string) call_user_func($fill), replace: "b", subject: $subject);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterAReferenceToItIsWritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out string $out */
+                    function fill(?string &$out): string {
+                        $out = (string) $_GET["a"];
+                        return "a";
+                    }
+
+                    function f(): void {
+                        $subject = "x";
+                        $alias = &$subject;
+                        echo str_replace(search: fill($alias), replace: "b", subject: $subject);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'namedArgumentReadAfterAReferenceToAnItemIsWritten' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param-out string $out */
+                    function fill(?string &$out): string {
+                        $out = (string) $_GET["a"];
+                        return "a";
+                    }
+
+                    function f(): void {
+                        $texts = ["x", "y"];
+                        $alias = &$texts[0];
+                        echo str_replace(search: fill($alias), replace: "b", subject: $texts[0]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'arrayGivenAKeyAsANamedArgument' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return list<string> */
+                    function strings(string $key): array { return [(string) $_GET[$key]]; }
+
+                    function f(string $key): void {
+                        echo implode("", array_map(array: strings($key), callback: fn(string $s): string => $s));
                     }',
                 'error_message' => 'TaintedHtml',
             ],

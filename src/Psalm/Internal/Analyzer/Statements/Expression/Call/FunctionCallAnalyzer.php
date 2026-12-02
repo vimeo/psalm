@@ -203,6 +203,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $real_stmt = $stmt;
 
+        if ($function_name instanceof PhpParser\Node\Name) {
+            $stmt = BuiltinCallArguments::getPositionalCall($statements_analyzer, $stmt, $function_name, $context);
+        }
+
         $args = $is_first_class_callable ? [] : $stmt->getArgs();
 
         if ($function_name instanceof PhpParser\Node\Name
@@ -266,6 +270,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $function_call_info = self::handleNamedFunction(
                         $statements_analyzer,
                         $stmt,
+                        $real_stmt,
                         $function_name,
                         $context,
                         $code_location,
@@ -291,6 +296,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info = self::handleNamedFunction(
                 $statements_analyzer,
                 $stmt,
+                $real_stmt,
                 $function_name,
                 $context,
                 $code_location,
@@ -701,6 +707,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_call_info->function_storage) {
             $function_storage = $function_call_info->function_storage;
+            // the conditions holding the call look these assertions up by the call written in them
+            $written_stmt = $stmt->name === $real_stmt->name ? $real_stmt : $stmt;
 
             if ($function_storage->assertions && $function_name instanceof PhpParser\Node\Name) {
                 self::applyAssertionsToContext(
@@ -728,14 +736,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($function_storage->if_true_assertions) {
                 $statements_analyzer->node_data->setIfTrueAssertions(
-                    $stmt,
+                    $written_stmt,
                     array_map(
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
                             $function_storage->if_true_assertions,
                             $function_storage,
-                            $stmt->getArgs(),
+                            $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
                         ),
@@ -745,14 +753,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($function_storage->if_false_assertions) {
                 $statements_analyzer->node_data->setIfFalseAssertions(
-                    $stmt,
+                    $written_stmt,
                     array_map(
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
                             $function_storage->if_false_assertions,
                             $function_storage,
-                            $stmt->getArgs(),
+                            $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
                         ),
@@ -1178,6 +1186,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private static function handleNamedFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node\Name $function_name,
         Context $context,
         CodeLocation $code_location,
@@ -1238,7 +1247,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         ) {
             ArgumentMapPopulator::recordArgumentPositions(
                 $statements_analyzer,
-                $stmt,
+                // the written arguments
+                $stmt->name === $real_stmt->name ? $real_stmt : $stmt,
                 $codebase,
                 $function_call_info->function_id,
             );

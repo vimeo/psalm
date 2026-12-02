@@ -1714,6 +1714,7 @@ final class FunctionCallReturnTypeFetcher
         );
 
         $stmt_type = MemoryStreamTaints::taintCall($statements_analyzer, $stmt, $function_id, $context, $stmt_type);
+        $stmt_type = RekeyedArrayTaints::taintCall($statements_analyzer, $stmt, $function_id, $context, $stmt_type);
 
         self::taintTerminalCallback($statements_analyzer, $stmt, $function_id, $context);
 
