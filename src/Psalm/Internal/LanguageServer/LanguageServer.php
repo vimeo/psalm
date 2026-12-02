@@ -37,10 +37,17 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Cli\Mcp;
+use Psalm\Internal\Cli\ProjectBootstrap;
+use Psalm\Internal\Cli\ProjectBootstrapException;
+use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
+use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Server\TextDocument as ServerTextDocument;
 use Psalm\Internal\LanguageServer\Server\Workspace as ServerWorkspace;
+use Psalm\Internal\Mcp\Session;
+use Psalm\Internal\Mcp\SharedSession;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -135,6 +142,9 @@ final class LanguageServer extends Dispatcher
 
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
+
+    /** What psalm-mcp asks, if this process is the one that shares its codebase */
+    private ?SharedSession $shared_session = null;
 
     /**
      * This should actually be a private property on `parent`
@@ -238,12 +248,14 @@ final class LanguageServer extends Dispatcher
         bool $inMemory = false,
         int $scan_threads = 1,
     ): void {
-        // the worker pool can't fork while the event loop runs on a driver with a native handle (see Pool)
-        if ($scan_threads > 1 && EventLoop::getDriver()->getHandle() !== null) {
+        // can't fork while the event loop runs on a driver with a native handle (see Pool)
+        if (EventLoop::getDriver()->getHandle() !== null) {
             EventLoop::setDriver(new StreamSelectDriver());
         }
 
         $progress = new Progress();
+
+        CliUtils::initCachePhpVersion([], $config);
 
         if ($inMemory) {
             $providers = new Providers(
@@ -291,6 +303,8 @@ final class LanguageServer extends Dispatcher
             $progress,
             $codebase,
         );
+
+        CliUtils::initPhpVersion([], $config, $project_analyzer);
 
         if ($clientConfiguration->onchangeLineLimit) {
             $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
@@ -391,6 +405,8 @@ final class LanguageServer extends Dispatcher
         $this->logInfo("Initializing...");
         $progress->begin('Psalm', 'initializing');
 
+        $session = $this->createSharedSession();
+
         $this->project_analyzer->serverMode($this);
 
         $this->logInfo("Initializing: Getting code base...");
@@ -407,6 +423,12 @@ final class LanguageServer extends Dispatcher
         $this->codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );
+
+        if ($session !== null) {
+            $session->setReady();
+            $path = SharedSession::getPath($this->codebase->config->source_filename);
+            $this->shared_session = $path === null ? null : SharedSession::listen($path, $session);
+        }
 
         if ($this->textDocument === null) {
             $this->textDocument = new ServerTextDocument(
@@ -573,6 +595,29 @@ final class LanguageServer extends Dispatcher
             $this->logError((string) $e);
         }
         $this->clientStatus('running');
+    }
+
+    /**
+     * The session that psalm-mcp can ask, before the project is scanned
+     */
+    private function createSharedSession(): ?Session
+    {
+        $config = $this->codebase->config;
+
+        if (SharedSession::getPath($config->source_filename) === null || !Snapshot::isSupported()) {
+            return null;
+        }
+
+        try {
+            return Session::createShared(
+                $this->project_analyzer,
+                $config->error_baseline === null ? [] : ProjectBootstrap::readBaselineFile($config->error_baseline),
+                Mcp::getSetupFiles($config, $config->base_dir, CliUtils::getVendorDir($config->base_dir)),
+                $config->base_dir,
+            );
+        } catch (ProjectBootstrapException) {
+            return null;
+        }
     }
 
     /**
@@ -910,11 +955,10 @@ final class LanguageServer extends Dispatcher
      * A notification to ask the server to exit its process.
      * The server should exit with success code 0 if the shutdown request has been received before;
      * otherwise with error code 1.
-     *
-     * @psalm-pure
      */
     public function exit(): never
     {
+        $this->shared_session?->close();
         exit(0);
     }
 

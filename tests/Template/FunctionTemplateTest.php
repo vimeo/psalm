@@ -3200,6 +3200,7 @@ final class FunctionTemplateTest extends TestCase
                         /**
                          * @template T as TypeNode
                          * @param T $type
+                         * @param-out TypeNode $type
                          */
                         abstract protected function enterNode(TypeNode &$type): ?int;
                     }
