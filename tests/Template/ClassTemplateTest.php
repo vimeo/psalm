@@ -7,9 +7,13 @@ namespace Psalm\Tests\Template;
 use Override;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -17,6 +21,35 @@ final class ClassTemplateTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testCircularClassConstantAsATemplateDefaultIsReportedWhereItIsDeclared(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T of string = self::A */
+                final class C {
+                    public const A = self::A;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                ['InvalidDocblock', 2],
+                ['CircularReference', 4],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     public function testImportAliasNamedLikeClassTemplateInDocblockMethodParamDefault(): void
     {
@@ -57,6 +90,90 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'resourceIsAValidTemplateDefaultOfAClass' => [
+                'code' => '<?php
+                    /** @template T = resource */
+                    class A {}
+
+                    final class B extends A {}
+
+                    /** @template T = array<string, resource> */
+                    final class C {}',
+            ],
+            'resourceIsAValidTemplateBoundOfAClassInterfaceAndTrait' => [
+                'code' => '<?php
+                    /** @template T of resource */
+                    class A {}
+
+                    final class B extends A {}
+
+                    /** @template T of array<string, resource> */
+                    interface I {}
+
+                    final class C implements I {}
+
+                    /** @template T of resource */
+                    trait Tr {}
+
+                    final class D {
+                        use Tr;
+                    }
+
+                    /**
+                     * @template T of array<TK, resource>
+                     * @template TK of array-key
+                     */
+                    class E {}
+
+                    final class F extends E {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'literalClassStringArgumentForTheClassStringOfATemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Animal {}
+                    final class Cat extends Animal {}
+
+                    /**
+                     * @template T of Animal
+                     * @param class-string<T> $species
+                     * @return T
+                     */
+                    function adopt(string $species): Animal {
+                        return new $species();
+                    }
+
+                    $cat = adopt(Cat::class);',
+                'assertions' => [
+                    '$cat' => 'Cat',
+                ],
+            ],
+            'classStringOfAFinalBoundAsTheDefaultOfATemplateClassString' => [
+                'code' => '<?php
+                    final class FinalAnimal {}
+
+                    /** @template T of FinalAnimal */
+                    class Shelter {
+                        /** @var class-string<T> */
+                        protected string $species = FinalAnimal::class;
+                    }',
+            ],
+            'caseOfAnEnumBoundAsTheDefaultOfATemplateClassString' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    /** @template T of Suit */
+                    class Deck {
+                        /** @var class-string<T> */
+                        protected string $suit = Suit::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullCoalescingATemplatePropertyBoundedByANullableStringToAString' => [
                 'code' => '<?php
                     /**
@@ -886,7 +1003,7 @@ final class ClassTemplateTest extends TestCase
                     $copy = getColl()->copy();
                     $std_copy = (new StdColl([]))->copy();',
                 'assertions' => [
-                    '$copy===' => 'Coll<stdClass>&static',
+                    '$copy===' => 'Coll<stdClass>',
                     '$std_copy===' => 'StdColl',
                 ],
                 'ignored_issues' => [],
@@ -2520,6 +2637,39 @@ final class ClassTemplateTest extends TestCase
                         );
                     }',
             ],
+            'inferredClosureParamHoldsAnyInstanceOfAClassArgumentWithoutArguments' => [
+                'code' => '<?php
+                    interface Item {}
+
+                    /** @template TObject as Entity */
+                    abstract class Mapper {}
+
+                    /** @template-covariant TMapper as Mapper */
+                    class Entity implements Item {}
+
+                    /** @extends Mapper<Order> */
+                    final class OrderMapper extends Mapper {}
+
+                    /** @extends Entity<OrderMapper> */
+                    final class Order extends Entity {}
+
+                    /**
+                     * @param array<array-key, Entity> $entities
+                     * @return array<array-key, bool>
+                     */
+                    function areOrders(array $entities): array {
+                        return array_map(
+                            static function (Item $entity): bool {
+                                if ($entity instanceof Order) {
+                                    return true;
+                                }
+
+                                return false;
+                            },
+                            $entities,
+                        );
+                    }',
+            ],
             'templateEmptyParamCoercion' => [
                 'code' => '<?php
                     namespace NS;
@@ -2667,7 +2817,7 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
-            'SKIPPED-templatedInterfaceIntersectionFirst' => [ // #13930
+            'templatedInterfaceIntersectionFirst' => [
                 'code' => '<?php
                     /** @psalm-template T */
                     interface IParent {
@@ -2675,6 +2825,7 @@ final class ClassTemplateTest extends TestCase
                         function foo();
                     }
 
+                    /** @psalm-suppress MissingTemplateParam */
                     interface IChild extends IParent {}
 
                     class C {}
@@ -2692,6 +2843,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$a' => 'C',
                 ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
             'templatedInterfaceIntersectionSecond' => [
                 'code' => '<?php
@@ -2719,6 +2871,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$a' => 'C',
                 ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
             'returnTemplateIntersectionGenericObjectAndTemplate' => [
                 'code' => '<?php
@@ -7021,6 +7174,47 @@ final class ClassTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOutsideTheBoundAsTheDefaultOfATemplateClassString' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Stone {}
+
+                    /** @template T of Animal */
+                    class Shelter {
+                        /** @var class-string<T> */
+                        protected string $species = Stone::class;
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'classStringOfTheBoundAsTheClassStringOfATemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Animal {}
+
+                    /** @template T of Animal */
+                    class Shelter {
+                        /** @var class-string<T> */
+                        protected string $species = Animal::class;
+
+                        /** @return T */
+                        public function adopt(): Animal {
+                            return new ($this->species)();
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:53 - $this->species'
+                    . ' expects \'class-string<T:Shelter as Animal>\', parent type \'Animal::class\' provided',
+            ],
+            'classStringOfTheBoundAsTheDefaultOfANullableTemplateClassString' => [
+                'code' => '<?php
+                    class Animal {}
+
+                    /** @template T of Animal */
+                    class Shelter {
+                        /** @var class-string<T>|null */
+                        protected ?string $species = Animal::class;
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
             'templateBoundByStaticReadOnThisIsTheTemplate' => [
                 'code' => '<?php
                     /**

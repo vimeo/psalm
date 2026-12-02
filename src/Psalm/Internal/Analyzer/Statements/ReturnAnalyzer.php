@@ -34,6 +34,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeParser;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\HiddenGeneratorReturn;
 use Psalm\Issue\InvalidDocblock;
@@ -268,6 +269,7 @@ final class ReturnAnalyzer
                     $context->self,
                     $statements_analyzer->getParentFQCLN(),
                 );
+                $comment_type = TypeParser::narrowIntersectedTemplates($comment_type, $codebase);
 
                 if ($codebase->alter_code
                     && $var_comment->type_start
@@ -349,7 +351,9 @@ final class ReturnAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
 
-                    $stmt_type = Type::getNever();
+                    $stmt_type = $stmt_type->isFromTypeVariable()
+                        ? Type::getNever()->setParentNodes($stmt_type->parent_nodes)->setFromTypeVariable(true)
+                        : Type::getNever();
                 }
 
                 if ($stmt_type->isVoid()) {

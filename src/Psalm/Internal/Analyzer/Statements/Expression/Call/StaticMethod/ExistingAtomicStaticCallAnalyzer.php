@@ -37,6 +37,7 @@ use Psalm\Issue\AbstractMethodCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
 use Psalm\IssueBuffer;
+use Psalm\Node\VirtualNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
@@ -346,8 +347,8 @@ final class ExistingAtomicStaticCallAnalyzer
                 $found_generic_params ?? [],
                 args: $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
             );
-            $resolved_capabilities = $template_capabilities
-                | CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
+            $own_capabilities = CallPurityResolver::getOwnCapabilities($codebase, $method_storage, $template_result);
+            $resolved_capabilities = $template_capabilities | $own_capabilities;
 
             $call_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
                 $statements_analyzer,
@@ -369,7 +370,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 'method ' . $cased_method_id,
                 ImpureMethodCall::class,
                 $stmt,
-                $method_storage->capabilities,
+                $own_capabilities,
                 false,
                 $method_storage,
             );
@@ -522,7 +523,8 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        if ($codebase->alter_code) {
+        // a name the call doesn't spell (`A::$name()`) has no source to rewrite
+        if ($codebase->alter_code && !$stmt_name instanceof VirtualNode) {
             foreach ($codebase->call_transforms as $original_pattern => $transformation) {
                 if ($declaring_method_id
                     && strtolower((string) $declaring_method_id) . '\((.*\))' === $original_pattern

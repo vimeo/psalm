@@ -16133,7 +16133,7 @@ return array (
   ),
   'date_interval_create_from_date_string' => 
   array (
-    0 => 'DateInterval',
+    0 => 'DateInterval|false',
     'time' => 'string',
     -2 => 'none',
   ),
@@ -82369,7 +82369,7 @@ return array (
   ),
   'soapclient::__setlocation' => 
   array (
-    0 => 'string',
+    0 => 'null|string',
     'new_location=' => 'string',
     -2 => 'none',
   ),

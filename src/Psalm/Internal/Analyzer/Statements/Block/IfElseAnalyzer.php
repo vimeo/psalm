@@ -26,6 +26,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -43,6 +44,7 @@ use function preg_quote;
 use function str_contains;
 use function str_starts_with;
 use function strpbrk;
+use function strtolower;
 use function substr;
 
 /**
@@ -200,8 +202,6 @@ final class IfElseAnalyzer
             $changed_var_ids,
         );
 
-        $references_rebound_before = $context->references_rebound_in_blocks;
-
         // check the if
         if (IfAnalyzer::analyze(
             $statements_analyzer,
@@ -273,8 +273,6 @@ final class IfElseAnalyzer
         ) === false) {
             return false;
         }
-
-        $context->references_rebound_in_blocks = $references_rebound_before;
 
         $statements_analyzer->node_data->setImplicitElseImpossible($stmt, $if_scope->implicit_else_is_impossible);
 
@@ -397,13 +395,16 @@ final class IfElseAnalyzer
                     continue;
                 }
 
+                // the type a branch left in an offset or a property it bound to something else (assigning the variable
+                // detaches them) is not written through the old binding
+                if ((str_contains($var_id, '[') || str_contains($var_id, '->'))
+                    && self::isReboundInABranch($context, $if_scope->end_contexts, $var_id)
+                ) {
+                    $context->removePossibleReference($var_id);
+                }
+
                 $context->vars_in_scope[$var_id] = $type;
                 $if_scope->updated_vars[$var_id] = true;
-
-                // what was known of an offset or property of a variable a branch assigned is no longer true
-                if ($previous_type && isset($if_scope->reassigned_var_ids[$var_id])) {
-                    $context->removeDescendents($var_id, $previous_type, $type, $statements_analyzer);
-                }
 
                 if ($if_scope->reasonable_clauses) {
                     $if_scope->reasonable_clauses = Context::filterClauses(
@@ -436,7 +437,9 @@ final class IfElseAnalyzer
                             $codebase,
                         );
 
-                        if (!$combined_type->equals($context->vars_in_scope[$var_id], true, false)) {
+                        if (!$combined_type->equals($context->vars_in_scope[$var_id], true, false)
+                            && !self::isOfTheSameClasses($context->vars_in_scope[$var_id], $combined_type)
+                        ) {
                             $context->removeDescendents($var_id, $combined_type, $type, $statements_analyzer);
                         }
 
@@ -452,7 +455,12 @@ final class IfElseAnalyzer
                             && !UnionTypeComparator::isContainedBy($codebase, $type, $updated_type)
                         ) {
                             $updated_type = Type::combineUnionTypes($updated_type, $type, $codebase);
-                            $context->removeDescendents($var_id, $updated_type, $type, $statements_analyzer);
+
+                            if ($var_id !== '$this'
+                                || !self::isOfTheSameClasses($context->vars_in_scope[$var_id], $updated_type)
+                            ) {
+                                $context->removeDescendents($var_id, $updated_type, $type, $statements_analyzer);
+                            }
                         }
 
                         $context->vars_in_scope[$var_id] = $updated_type;
@@ -514,6 +522,35 @@ final class IfElseAnalyzer
         foreach ($assigned_var_ids as $assigned_var_id => $_) {
             if (str_starts_with($var_id, $assigned_var_id . '[') || str_starts_with($var_id, $assigned_var_id . '->')) {
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the variable, bound by reference in the context, is bound differently at the end of a branch
+     *
+     * @param list<Context> $end_contexts
+     * @psalm-mutation-free
+     */
+    private static function isReboundInABranch(Context $context, array $end_contexts, string $var_id): bool
+    {
+        $referenced_id = $context->references_in_scope[$var_id] ?? null;
+
+        if ($referenced_id === null && !($context->referenced_counts[$var_id] ?? 0)) {
+            return false;
+        }
+
+        foreach ($end_contexts as $end_context) {
+            if (($end_context->references_in_scope[$var_id] ?? null) !== $referenced_id) {
+                return true;
+            }
+
+            foreach ($context->references_in_scope as $reference_id => $id) {
+                if ($id === $var_id && ($end_context->references_in_scope[$reference_id] ?? null) !== $var_id) {
+                    return true;
+                }
             }
         }
 
@@ -747,5 +784,32 @@ final class IfElseAnalyzer
         $branch_actions = array_slice($if_scope->final_actions, 1);
 
         return $branch_actions && !in_array(ScopeAnalyzer::ACTION_NONE, $branch_actions, true);
+    }
+
+    /**
+     * Whether a branch only intersected the objects of a variable with interfaces or `callable-object`, which doesn't
+     * change the type of their properties: the variable is of the same classes before and after
+     *
+     * @psalm-pure
+     */
+    private static function isOfTheSameClasses(Union $before, Union $after): bool
+    {
+        $classes = [];
+
+        foreach ($before->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject) {
+                return false;
+            }
+
+            $classes[strtolower($atomic_type->value)] = true;
+        }
+
+        foreach ($after->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject || !isset($classes[strtolower($atomic_type->value)])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

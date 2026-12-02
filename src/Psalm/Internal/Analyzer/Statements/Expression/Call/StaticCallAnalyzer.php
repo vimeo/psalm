@@ -39,7 +39,9 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function assert;
@@ -353,45 +355,18 @@ final class StaticCallAnalyzer extends CallAnalyzer
             ? NullsafeChainState::of($stmt->class)
             : NullsafeChainState::None;
 
-        $lhs_type_parts = $lhs_type->getAtomicTypes();
-
-        // a call to one of several classes asserts only what each of them asserts
-        $targets_if_true_assertions = [];
-        $targets_if_false_assertions = [];
-
-        foreach ($lhs_type_parts as $lhs_type_part) {
-            AtomicStaticCallAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $lhs_type_part,
-                $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit(),
-                $moved_call,
-                $has_mock,
-                $has_existing_method,
-                $args_analyzed,
-                $template_result,
-            );
-
-            if (count($lhs_type_parts) > 1) {
-                $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt) ?? [];
-                $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt) ?? [];
-
-                $statements_analyzer->node_data->setIfTrueAssertions($stmt, []);
-                $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
-            }
-        }
-
-        if ($targets_if_true_assertions && $targets_if_false_assertions) {
-            $statements_analyzer->node_data->setIfTrueAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_true_assertions),
-            );
-            $statements_analyzer->node_data->setIfFalseAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_false_assertions),
-            );
-        }
+        self::analyzeAtomicCalls(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $lhs_type->getAtomicTypes(),
+            $lhs_type->ignore_nullable_issues || $class_state->isNullOnlyByShortCircuit(),
+            $moved_call,
+            $has_mock,
+            $has_existing_method,
+            $args_analyzed,
+            $template_result,
+        );
 
         if ($class_state !== NullsafeChainState::None) {
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -430,6 +405,100 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Analyses the call on each class it can be made on, with each method its name can be
+     *
+     * @param array<Atomic> $lhs_type_parts
+     */
+    private static function analyzeAtomicCalls(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+        array $lhs_type_parts,
+        bool $ignore_nullable_issues,
+        bool &$moved_call,
+        bool &$has_mock,
+        bool &$has_existing_method,
+        bool &$args_analyzed,
+        ?TemplateResult $template_result,
+    ): void {
+        // `A::$name()` with `$name` one of known strings calls each of those methods
+        $name = $stmt->name;
+        $method_names = self::getLiteralMethodNames($statements_analyzer, $stmt) ?? [$name];
+
+        // a call to one of several methods asserts only what each method it can run asserts
+        $targets_if_true_assertions = [];
+        $targets_if_false_assertions = [];
+
+        $union_receiver_assertions = UnionReceiverAssertions::startCall(
+            $stmt,
+            $context,
+            count($lhs_type_parts) * count($method_names),
+        );
+
+        foreach ($lhs_type_parts as $lhs_type_part) {
+            foreach ($method_names as $method_name) {
+                $union_receiver_assertions?->startReceiver();
+
+                $stmt->name = $method_name;
+                $had_existing_method = $has_existing_method;
+                $has_existing_method = false;
+
+                try {
+                    AtomicStaticCallAnalyzer::analyze(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $ignore_nullable_issues,
+                        $moved_call,
+                        $has_mock,
+                        $has_existing_method,
+                        $args_analyzed,
+                        $template_result,
+                    );
+                } finally {
+                    $stmt->name = $name;
+                }
+
+                $found_method = $has_existing_method;
+                $has_existing_method = $had_existing_method || $found_method;
+
+                // __callStatic() asserts nothing, and null has no method to call
+                if ($found_method || !$lhs_type_part instanceof TNull) {
+                    $union_receiver_assertions?->endReceiver();
+                }
+
+
+                if (count($lhs_type_parts) * count($method_names) > 1) {
+                    // a class without the method never returns
+                    if ($found_method) {
+                        $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
+                            ?? [];
+                        $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
+                            ?? [];
+                    }
+
+                    $statements_analyzer->node_data->setIfTrueAssertions($stmt, []);
+                    $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
+                }
+            }
+        }
+
+        $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
+
+        if ($targets_if_true_assertions && $targets_if_false_assertions) {
+            $statements_analyzer->node_data->setIfTrueAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_true_assertions),
+            );
+            $statements_analyzer->node_data->setIfFalseAssertions(
+                $stmt,
+                self::getCommonAssertions($targets_if_false_assertions),
+            );
+        }
     }
 
     /**
@@ -740,7 +809,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             $return_type_candidate = $return_type_candidate->addParentNodes([$assignment_node->id => $assignment_node]);
         } else {
-            $return_type_candidate = $return_type_candidate->setParentNodes([$method_source->id => $method_source]);
+            // the closure holds the object of the method it calls (see ClosureReturnTypeProvider)
+            if ((string) $method_id !== 'Closure::fromcallable') {
+                $return_type_candidate = $return_type_candidate->setParentNodes([]);
+            }
+
+            $return_type_candidate = $return_type_candidate->addParentNodes([$method_source->id => $method_source]);
         }
 
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();

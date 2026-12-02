@@ -1277,10 +1277,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
                 $name = "magicMethod";
                 $dynamic = Foo::$name(...);
-                /** @psalm-check-type-exact $dynamic = \Closure */
-
-                $instance_dynamic = (new Foo())->$name(...);
-                /** @psalm-check-type-exact $instance_dynamic = \Closure */',
+                /** @psalm-check-type-exact $dynamic = \Closure[pure](string=) */',
         );
 
         $this->analyzeFile($file_path, new Context());
@@ -2001,6 +1998,102 @@ final class PluginTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testAfterMethodCallPluginsSeeTheWrittenCall(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements AfterMethodCallAnalysisInterface {
+            /** @var list<string> */
+            public static array $calls = [];
+
+            /**
+             * @psalm-capabilities read-globals|write-globals
+             */
+            #[Override]
+            public static function afterMethodCallAnalysis(AfterMethodCallAnalysisEvent $event): void
+            {
+                $expr = $event->getExpr();
+
+                self::$calls[] = $event->getMethodId() . ' ' . $expr::class;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class Mixin {
+                public static function check(): void {}
+                public function instance(): void {}
+            }
+
+            /** @mixin Mixin */
+            class Assert {
+                /** @param list<mixed> $args */
+                public static function __callStatic(string $name, array $args): void {}
+
+                public function selfCall(): void {}
+
+                public function run(): void {
+                    self::selfCall();
+                    static::selfCall();
+                    $this->selfCall();
+                }
+            }
+
+            class Child extends Assert {
+                public function runParent(): void {
+                    parent::selfCall();
+                }
+            }
+
+            Assert::check();
+            Assert::instance();
+            (new Assert())->selfCall();
+
+            /** @mixin Mixin */
+            class MagicParent {
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): void {}
+            }
+
+            final class MagicChild extends MagicParent {
+                public function run(): void {
+                    parent::instance();
+                }
+            }
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            [
+                'Mixin::check PhpParser\Node\Expr\StaticCall', // Assert::check()
+                'Mixin::instance PhpParser\Node\Expr\StaticCall', // Assert::instance()
+                'Assert::selfcall PhpParser\Node\Expr\MethodCall', // (new Assert())->selfCall()
+                'Assert::selfcall PhpParser\Node\Expr\StaticCall', // self::selfCall()
+                'Assert::selfcall PhpParser\Node\Expr\StaticCall', // static::selfCall()
+                'Assert::selfcall PhpParser\Node\Expr\MethodCall', // $this->selfCall()
+                'Assert::selfcall PhpParser\Node\Expr\StaticCall', // parent::selfCall()
+                'Mixin::instance PhpParser\Node\Expr\StaticCall', // parent::instance()
+            ],
+            $plugin::$calls,
+        );
+    }
+
     public function testAfterEveryFunctionPluginIsCalledInAllCases(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2214,6 +2307,160 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
 
         $this->addFile($file_path, $db . 'echo (new Db())->query("SELECT text FROM comments_1");');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTaintDatabaseOfPlugin(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/TaintModelTables.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $models = '<?php // --taint-analysis
+            namespace app;
+
+            abstract class Model {
+                /** @var array<string, string> */
+                private array $fields = [];
+
+                abstract public function getTableName(): string;
+
+                public function __get(string $name): string {
+                    return $this->fields[$name] ?? "";
+                }
+
+                public function __set(string $name, string $value): void {
+                    $this->fields[$name] = $value;
+                }
+            }
+
+            /**
+             * @property string $title
+             * @property string $body
+             */
+            final class Post extends Model {
+                public function getTableName(): string {
+                    return "posts";
+                }
+            }
+
+            function save(Post $post): void {
+                $post->title = (string) ($_GET["title"] ?? "");
+            }
+            ';
+
+        $this->addFile(
+            $file_path,
+            $models . 'echo (string) (new \PDO("sqlite::memory:"))->query("SELECT body FROM posts")->fetch()["body"];',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->addFile(
+            $file_path,
+            $models . 'echo (string) (new \PDO("sqlite::memory:"))->query("SELECT title FROM posts")->fetch()["title"];',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTaintDatabaseReadOfPlugin(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="examples/plugins/TaintModelTables.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $models = '<?php // --taint-analysis
+            namespace app;
+
+            abstract class Model {
+                /** @var array<string, string> */
+                private array $fields = [];
+
+                abstract public function getTableName(): string;
+
+                public function __get(string $name): string {
+                    return $this->fields[$name] ?? "";
+                }
+
+                public function __set(string $name, string $value): void {
+                    $this->fields[$name] = $value;
+                }
+            }
+
+            /**
+             * @property string $title
+             * @property string $body
+             */
+            final class Post extends Model {
+                public function getTableName(): string {
+                    return "posts";
+                }
+            }
+
+            function store(string $title): void {
+                (new \PDO("sqlite::memory:"))->prepare("INSERT INTO Posts (Title) VALUES (?)")->execute([$title]);
+            }
+
+            store((string) ($_GET["title"] ?? ""));
+            ';
+
+        $this->addFile(
+            $file_path,
+            $models . 'echo (new Post())->body;',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->addFile(
+            $file_path,
+            $models . 'echo (new Post())->title;',
+        );
 
         $this->expectException(CodeException::class);
         $this->expectExceptionMessageMatches('/TaintedHtml/');

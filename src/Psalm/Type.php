@@ -748,12 +748,20 @@ abstract class Type
                 if ($type_2->failed_reconciliation) {
                     $both_failed_reconciliation = true;
                 } else {
+                    if ($type_1->isFromTypeVariable()) {
+                        $type_2 = $type_2->setFromTypeVariable(true);
+                    }
+
                     return $type_2->setProperties([
                         'parent_nodes' => [...$type_2->parent_nodes, ...$type_1->parent_nodes],
                         'possibly_undefined' => $possibly_undefined ?? $type_2->possibly_undefined,
                     ]);
                 }
             } elseif ($type_2->failed_reconciliation) {
+                if ($type_2->isFromTypeVariable()) {
+                    $type_1 = $type_1->setFromTypeVariable(true);
+                }
+
                 return $type_1->setProperties([
                     'parent_nodes' => [...$type_1->parent_nodes, ...$type_2->parent_nodes],
                     'possibly_undefined' => $possibly_undefined ?? $type_1->possibly_undefined,
@@ -798,6 +806,10 @@ abstract class Type
 
             if ($type_1->from_global_state || $type_2->from_global_state) {
                 $combined_type->from_global_state = true;
+            }
+
+            if ($type_1->possibly_filled_by_include || $type_2->possibly_filled_by_include) {
+                $combined_type->possibly_filled_by_include = true;
             }
 
             if ($type_1->had_template && $type_2->had_template) {
@@ -865,6 +877,26 @@ abstract class Type
             return $type_1;
         }
 
+        $intersection = self::intersectUnions(
+            $type_1,
+            $type_2,
+            $codebase,
+            $allow_interface_equality,
+            $allow_float_int_equality,
+        );
+
+        return $type_1->isFromTypeVariable() || $type_2->isFromTypeVariable()
+            ? $intersection?->setFromTypeVariable(true)
+            : $intersection;
+    }
+
+    private static function intersectUnions(
+        Union $type_1,
+        Union $type_2,
+        Codebase $codebase,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): ?Union {
         if ($type_1 === $type_2) {
             return $type_1;
         }

@@ -3642,6 +3642,21 @@ final class UnusedCodeTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'privateMethodNotNamedByALiteralIsUnused' => [
+                'code' => '<?php
+                    final class Foo {
+                        private function a(): void {}
+                        private function b(): void {}
+
+                        public function run(): void {
+                            $m = "a";
+                            $this->$m();
+                        }
+                    }
+
+                    (new Foo())->run();',
+                'error_message' => 'UnusedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:42',
+            ],
             'privatePropertyNamedAsAColumnOutsideItsClassIsUnused' => [
                 'code' => '<?php
                     final class Row {
@@ -3685,6 +3700,19 @@ final class UnusedCodeTest extends TestCase
                     echo count((new Sibling(1))->notes([new ChildRow(1, "a")]));',
                 'error_message' => 'Cannot find any references to property ChildRow::$note',
                 'php_version' => '8.0',
+            ],
+            'propertyOnlyWrittenAtAStringOffset' => [
+                'code' => '<?php
+                    final class A {
+                        public string $s = "abc";
+                    }
+
+                    function f(A $a): void {
+                        $a->s[0] = "x";
+                    }
+
+                    f(new A());',
+                'error_message' => 'PossiblyUnusedProperty',
             ],
             'propertyNotReadAsAColumnByArrayColumnIsUnused' => [
                 'code' => '<?php

@@ -102,6 +102,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_column;
 use function array_filter;
 use function array_map;
@@ -2178,7 +2179,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
                     self::reportCallOfMixed($statements_analyzer, $context, $stmt, $var_type_part, $function_call_info);
                     self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
-                } elseif ($var_type_part instanceof TCallableObject) {
+                } elseif ($var_type_part instanceof TCallableObject
+                    || ($var_type_part instanceof TNamedObject
+                        && array_any(
+                            $var_type_part->extra_types,
+                            static fn(Atomic $extra_type): bool => $extra_type instanceof TCallableObject,
+                        ))
+                ) {
                     $has_valid_function_call_type = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
@@ -2311,7 +2318,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
                 }
 
-                return $function_call_info;
+                if (!$stmt_name_type->isFromTypeVariable()) {
+                    return $function_call_info;
+                }
             }
 
             if ($statements_analyzer->taint_flow_graph
@@ -2321,6 +2330,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     'TaintedInput',
                 )
                 && !self::isOnlyObjects($stmt_name_type)
+                && (!self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
+                    || $stmt_name_type->containsFromTypeVariable())
             ) {
                 assert($statements_analyzer->data_flow_graph !== null);
                 $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);
@@ -3099,10 +3110,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      *
      * @psalm-pure
      */
-    private static function isOnlyObjects(Union $type): bool
+    public static function isOnlyObjects(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TNamedObject && !$atomic instanceof TObject) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOnlyLiteralMethodsOfObjects(Union $type): bool
+    {
+        // the object of `[$object, 'method']` gives the class, not the name of what is called
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TKeyedArray
+                || !isset($atomic->properties[0], $atomic->properties[1])
+                || !self::isOnlyObjects($atomic->properties[0])
+                || !$atomic->properties[1]->allStringLiterals()
+            ) {
                 return false;
             }
         }
