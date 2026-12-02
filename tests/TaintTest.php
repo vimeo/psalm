@@ -3567,6 +3567,17 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'otherPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["kind"];',
+            ],
             'safeXmlNextToTaintedXml' => [
                 'code' => '<?php
                     $tainted = new SimpleXMLElement((string) $_GET["x"]);
@@ -11427,6 +11438,30 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedPropertyOfAnObjectCastToAnArray' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo ((array) $item)["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedSimpleXmlChild' => [
                 'code' => '<?php
                     $xml = new SimpleXMLElement((string) $_GET["x"]);
