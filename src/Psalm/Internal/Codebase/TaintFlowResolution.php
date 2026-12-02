@@ -465,14 +465,12 @@ final class TaintFlowResolution
     private array $state_nodes = [];
 
     /**
-     * The entry whose body the flow is in, or -1 outside of any
+     * The key of the state in $state_ids: (the entry whose body the flow is in, or -1 outside of any, + 1) << 32 |
+     * its open assignments
      *
      * @var list<int>
      */
-    private array $state_contexts = [];
-
-    /** @var list<int> */
-    private array $state_open_assignments = [];
+    private array $state_keys = [];
 
     /**
      * The taints of the call entering the context the flows reaching the state keep (0 outside of any)
@@ -2191,8 +2189,7 @@ final class TaintFlowResolution
             $state = count($this->state_nodes);
             $this->state_ids[$node_id][$key] = $state;
             $this->state_nodes[] = $node_id;
-            $this->state_contexts[] = $context;
-            $this->state_open_assignments[] = $open_assignments;
+            $this->state_keys[] = $key;
             $this->state_kept[] = $kept;
             $this->state_added[] = $added;
             $this->state_firsts[] = (($predecessor + 1) << 32) | $this->sequence++;
@@ -2266,7 +2263,7 @@ final class TaintFlowResolution
 
         if (isset($this->shared_state[$id])
             && isset($this->forward_edges[$id])
-            && !$this->isOutsideOfCalls($this->state_contexts[$state])
+            && !$this->isOutsideOfCalls(($this->state_keys[$state] >> 32) - 1)
         ) {
             // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other call
             // may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call until it
@@ -2279,7 +2276,7 @@ final class TaintFlowResolution
         if (isset($this->forward_edges[$id])) {
             if (!isset($this->root_entries[$state])
                 && count($this->state_ids[$id]) >= self::CONVERGING_STATES
-                && ($this->isOutsideOfCalls($this->state_contexts[$state])
+                && ($this->isOutsideOfCalls(($this->state_keys[$state] >> 32) - 1)
                     || count($this->call_entries_reaching[$id] ?? []) > 1
                     || !$this->hasLocation($id))
             ) {
@@ -2317,8 +2314,8 @@ final class TaintFlowResolution
                 // context of the flow, and it is exited through all of its call sites.
                 $this->reach(
                     $unspecialized_id,
-                    $this->state_contexts[$state],
-                    $this->state_open_assignments[$state],
+                    ($this->state_keys[$state] >> 32) - 1,
+                    $this->state_keys[$state] & 0xFFFFFFFF,
                     $this->state_kept[$state],
                     $this->state_added[$state],
                     $state,
@@ -2339,7 +2336,7 @@ final class TaintFlowResolution
         // A node with first level specializations (an unspecialized one): leave through all of them outside
         // of any specialized call, else through those of the calls the flow's body was entered through (see
         // addEntryExit()). The call sites of despecialized calls are all exited, keeping the context.
-        $context = $this->state_contexts[$state];
+        $context = ($this->state_keys[$state] >> 32) - 1;
         $outside_of_calls = $this->isOutsideOfCalls($context);
 
         if ($outside_of_calls
@@ -2362,7 +2359,7 @@ final class TaintFlowResolution
                 $this->reach(
                     $specialized_id,
                     $context,
-                    $this->state_open_assignments[$state],
+                    $this->state_keys[$state] & 0xFFFFFFFF,
                     $this->state_kept[$state],
                     $this->state_added[$state],
                     $state,
@@ -2383,7 +2380,7 @@ final class TaintFlowResolution
             $this->addEntryExit(
                 $context,
                 $id,
-                $this->state_open_assignments[$state],
+                $this->state_keys[$state] & 0xFFFFFFFF,
                 $state,
                 0,
                 $this->state_kept[$state],
@@ -2403,8 +2400,8 @@ final class TaintFlowResolution
             return;
         }
 
-        $context = $this->state_contexts[$state];
-        $open_assignments = $this->state_open_assignments[$state];
+        $context = ($this->state_keys[$state] >> 32) - 1;
+        $open_assignments = $this->state_keys[$state] & 0xFFFFFFFF;
         $kept = $this->state_kept[$state];
         $added = $this->state_added[$state];
 
@@ -2685,8 +2682,8 @@ final class TaintFlowResolution
 
         $this->reach(
             $this->state_nodes[$state],
-            $this->state_contexts[$state],
-            $this->state_open_assignments[$state],
+            ($this->state_keys[$state] >> 32) - 1,
+            $this->state_keys[$state] & 0xFFFFFFFF,
             $kept | TaintShadows::restore($kept),
             $added | TaintShadows::restore($added),
             $state,
@@ -2822,8 +2819,8 @@ final class TaintFlowResolution
      */
     private function getConvergenceOpenAssignments(int $caller, string $id): int
     {
-        [$made] = $this->open_assignments[$this->state_open_assignments[$caller]];
-        $slot = $this->open_assignment_slots[$this->state_open_assignments[$caller]];
+        [$made] = $this->open_assignments[$this->state_keys[$caller] & 0xFFFFFFFF];
+        $slot = $this->open_assignment_slots[$this->state_keys[$caller] & 0xFFFFFFFF];
         $known = [];
         $known_count = [];
 
@@ -2873,7 +2870,7 @@ final class TaintFlowResolution
      */
     private function leaveCalls(int $state, string $id): void
     {
-        [$made] = $this->open_assignments[$this->state_open_assignments[$state]];
+        [$made] = $this->open_assignments[$this->state_keys[$state] & 0xFFFFFFFF];
 
         foreach ($made as $family => $assignments) {
             // one of the call put back (see applyPathType()) is one of those of the calls, which it forgets
@@ -2885,7 +2882,7 @@ final class TaintFlowResolution
         // the element slot too: the slot of a loop of the entry doesn't hold past shared state or another
         // function-like's exit (see scopeSlot())
         $open_assignments = $this->internOpenAssignments($made, [self::NO_CALL, self::NO_CALL]);
-        $this->entry_leaving_states[$this->state_contexts[$state]][$state] = [$id, $open_assignments];
+        $this->entry_leaving_states[($this->state_keys[$state] >> 32) - 1][$state] = [$id, $open_assignments];
 
         $this->reach($id, -1, $open_assignments, 0, $this->getUnionTaints($state), $state, 0, -1);
     }
@@ -3076,7 +3073,7 @@ final class TaintFlowResolution
         $this->entry_callers[$entry][$caller] = $specialization_key;
         $this->entry_first_caller_times[$entry] ??= $this->sequence++;
 
-        $caller_context = $this->state_contexts[$caller];
+        $caller_context = ($this->state_keys[$caller] >> 32) - 1;
 
         if ($caller_context !== -1) {
             $this->entry_taint_dependents[$caller_context][($caller << 32) | $entry] = true;
@@ -3290,7 +3287,7 @@ final class TaintFlowResolution
      */
     private function isCopiedFor(int $copy, int $family, int $depth, ?string $fetched_key): bool
     {
-        [$made, $closed] = $this->open_assignments[$this->state_open_assignments[$copy]];
+        [$made, $closed] = $this->open_assignments[$this->state_keys[$copy] & 0xFFFFFFFF];
         $count = count($made[$family]);
         $index = $count - $depth;
 
@@ -3315,7 +3312,7 @@ final class TaintFlowResolution
             return false;
         }
 
-        [$class, $passed_keys] = $this->entry_facts[$this->state_contexts[$copy]][$position] ?? [null, []];
+        [$class, $passed_keys] = $this->entry_facts[($this->state_keys[$copy] >> 32) - 1][$position] ?? [null, []];
 
         if ($fetched_key === null || ($class !== null && !self::isDeferredClass($class))) {
             return $class !== null;
@@ -3377,7 +3374,7 @@ final class TaintFlowResolution
      */
     private function passesConversion(int $state, array $closed): bool
     {
-        [$made] = $this->open_assignments[$this->state_open_assignments[$state]];
+        [$made] = $this->open_assignments[$this->state_keys[$state] & 0xFFFFFFFF];
         $array_assignments = $made[self::ARRAY_FAMILY];
         $array_left = count($array_assignments) - $closed[self::ARRAY_FAMILY];
 
@@ -3441,7 +3438,7 @@ final class TaintFlowResolution
      */
     private function passesAnywhere(int $state, array $closed): bool
     {
-        [$made, $state_closed] = $this->open_assignments[$this->state_open_assignments[$state]];
+        [$made, $state_closed] = $this->open_assignments[$this->state_keys[$state] & 0xFFFFFFFF];
 
         if ($state_closed[self::ARRAY_FAMILY] !== self::NO_CALL
             || count($made[self::PROPERTY_FAMILY]) > $closed[self::PROPERTY_FAMILY]
@@ -3471,7 +3468,7 @@ final class TaintFlowResolution
         int $levels,
         bool $defer = true,
     ): ?bool {
-        [$made, $closed] = $this->open_assignments[$this->state_open_assignments[$state]];
+        [$made, $closed] = $this->open_assignments[$this->state_keys[$state] & 0xFFFFFFFF];
         $count = count($made[$family]);
 
         $index = $count - $depth;
@@ -3490,7 +3487,7 @@ final class TaintFlowResolution
             return true;
         }
 
-        $context = $this->state_contexts[$state];
+        $context = ($this->state_keys[$state] >> 32) - 1;
 
         $is_convergence = $this->entry_kinds[$context] !== self::ENTRY_CALL;
 
@@ -3562,7 +3559,7 @@ final class TaintFlowResolution
      */
     private function getAssignmentClass(int $state, int $family, int $depth, int $levels, bool $defer = true): ?string
     {
-        [$made, $closed] = $this->open_assignments[$this->state_open_assignments[$state]];
+        [$made, $closed] = $this->open_assignments[$this->state_keys[$state] & 0xFFFFFFFF];
         $count = count($made[$family]);
 
         $index = $count - $depth;
@@ -3581,7 +3578,7 @@ final class TaintFlowResolution
             return '';
         }
 
-        $context = $this->state_contexts[$state];
+        $context = ($this->state_keys[$state] >> 32) - 1;
 
         $is_convergence = $this->entry_kinds[$context] !== self::ENTRY_CALL;
 
@@ -3864,7 +3861,7 @@ final class TaintFlowResolution
         $this->reach(
             $this->state_nodes[$state],
             $filter,
-            $this->state_open_assignments[$state],
+            $this->state_keys[$state] & 0xFFFFFFFF,
             $this->state_kept[$state],
             $this->state_added[$state],
             $state,
@@ -3950,8 +3947,8 @@ final class TaintFlowResolution
 
         $this->reach(
             $this->specializations[$exit_id][$specialization_key],
-            $this->state_contexts[$caller],
-            $this->composeOpenAssignments($this->state_open_assignments[$caller], $open_assignments),
+            ($this->state_keys[$caller] >> 32) - 1,
+            $this->composeOpenAssignments($this->state_keys[$caller] & 0xFFFFFFFF, $open_assignments),
             $this->getPassedTaints($entry, $this->state_kept[$caller]) & $kept,
             ($this->getPassedTaints($entry, $this->state_added[$caller]) & $kept)
                 | $this->getTaintsAddedTo($this->state_kept[$caller] | $this->state_added[$caller], $added),
@@ -4081,7 +4078,7 @@ final class TaintFlowResolution
         foreach ($this->entry_callers[$entry] as $caller => $_) {
             $taints = $shared_kept === 0
                 ? 0
-                : ($this->state_contexts[$caller] === -1
+                : ($this->state_keys[$caller] >> 32 === 0
                     && ($this->state_added[$caller] & ~($this->entry_sink_caller_taints[$entry][$caller] ?? 0)) !== 0
                     ? $this->getSinkCallerTaints($entry, $caller)
                     : $this->entry_sink_callers[$entry][$caller] ?? 0);
@@ -4104,7 +4101,7 @@ final class TaintFlowResolution
      */
     private function getSinkCallerTaints(int $entry, int $caller): int
     {
-        if ($this->state_contexts[$caller] !== -1) {
+        if ($this->state_keys[$caller] >> 32 !== 0) {
             $this->entry_sink_callers[$entry][$caller] = self::ALL_TAINTS;
 
             return self::ALL_TAINTS;
@@ -4197,7 +4194,7 @@ final class TaintFlowResolution
      */
     private function getUnionTaints(int $state): int
     {
-        $context = $this->state_contexts[$state];
+        $context = ($this->state_keys[$state] >> 32) - 1;
 
         if ($context === -1) {
             return $this->state_added[$state];
@@ -4276,7 +4273,7 @@ final class TaintFlowResolution
         $caller_kept = $this->getPassedTaints($entry, $this->state_kept[$caller]) & $kept;
         $caller_added = ($this->getPassedTaints($entry, $this->state_added[$caller]) & $kept)
             | $this->getTaintsAddedTo($this->state_kept[$caller] | $this->state_added[$caller], $added);
-        $context = $this->state_contexts[$caller];
+        $context = ($this->state_keys[$caller] >> 32) - 1;
         $sink_taints = $this->sink_taints[$sink_id];
 
         if ($context === -1) {
@@ -4730,7 +4727,7 @@ final class TaintFlowResolution
         $calls = $this->pushCalls(0, $link);
 
         // the context the trace entered the walk it is in through: the filter whose calls it comes from
-        $context = $this->state_contexts[$state];
+        $context = ($this->state_keys[$state] >> 32) - 1;
         $jumped = [];
         $this->trace_untils = [];
 
@@ -4756,7 +4753,7 @@ final class TaintFlowResolution
 
                 $taint = $this->getPassedFrom($this->root_entries[$state], $taint);
                 [$state, $calls] = $left;
-                $context = $this->state_contexts[$state];
+                $context = ($this->state_keys[$state] >> 32) - 1;
                 $before = PHP_INT_MAX;
 
                 // back to a call the trace already left (going after a taint a convergence got first from
@@ -4831,7 +4828,7 @@ final class TaintFlowResolution
     private function findOrigin(int $state, int $link, int $taint, int $time): string
     {
         $calls = $this->pushCalls(0, $link);
-        $context = $this->state_contexts[$state];
+        $context = ($this->state_keys[$state] >> 32) - 1;
         $jumped = [];
         $this->trace_untils = [];
 
@@ -4866,7 +4863,7 @@ final class TaintFlowResolution
                     [$state, $calls] = $left;
                 }
 
-                $context = $this->state_contexts[$state];
+                $context = ($this->state_keys[$state] >> 32) - 1;
                 $before = PHP_INT_MAX;
 
                 // where it ends rather than loop depends on where the walk had been: none of its positions are kept
@@ -4945,7 +4942,7 @@ final class TaintFlowResolution
 
         // A kept taint of a nested caller may later get an added origin, which getTraced() would prefer.
         if ($stable_origin
-            && $this->state_contexts[$caller] !== -1
+            && $this->state_keys[$caller] >> 32 !== 0
             && ($this->state_added[$caller] & $this->getPassedFrom($this->root_entries[$state], $taint)) === 0
         ) {
             return null;
