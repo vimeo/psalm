@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\Codebase\Methods;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
@@ -787,7 +788,7 @@ final class DataFlowNode implements Stringable
      */
     private static function getAssignmentSuffix(string $var_id): string
     {
-        foreach (['$this in ', '$this out of '] as $prefix) {
+        foreach (['$this in ', '$this out of ', ReceiverPropertyTaints::THIS_EXIT . ' '] as $prefix) {
             if (str_starts_with($var_id, $prefix)) {
                 return self::$method_suffixes[strtolower(substr($var_id, strlen($prefix)))] ?? '';
             }

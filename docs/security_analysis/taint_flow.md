@@ -43,14 +43,24 @@ To add edges that the code doesn't show, use the annotations of the next section
 
 ### Properties of objects
 
-A property has a node for its class (`Box::$x`), which gets what is written to it in any object and gives it to every
-read: in a method, `$this` may be any object of the class. Outside of the methods of the class, what is written to the
-property of an object (`$box->x = $value`, or through the flows of [properties set and got by
-name](#properties-set-and-got-by-name)) goes to that object, and a read of it gets it from there: the analysis
-follows the object back to the `new` expressions that may have constructed it. When the object may also come from
-elsewhere, the read gets what is written to every object of the class, and so does the read of the object that may
-come from elsewhere. That covers an object returned by a call the analysis doesn't see (a model loaded from a
-database), one read from a property of another object, and `$this` in a method.
+A property has a node for its class (`Box::$x`), which gets what is written to it in any object. What is written to the
+property of an object (`$box->x = $value`, `$this->x = $value` in a method, or through the flows of [properties set
+and got by name](#properties-set-and-got-by-name)) also goes to that object, and a read of it gets it from there: the
+analysis follows the object back to the `new` expressions that may have constructed it, through variables, arguments,
+returns and the `$this` of the methods called on it. What a method writes to `$this` goes to the object of each call,
+so calls on different objects (setters, constructors, fluent methods) stay apart.
+
+When the object may also come from elsewhere, the read gets what is written to every object of the class, and what is
+written to it reaches every read. That covers an object returned by a call the analysis doesn't see (a model loaded
+from a database) and one read from a property of another object.
+
+Code the analysis doesn't see may also run the methods of an object it is given, and the functions it is given, on
+any object. So once an object may reach such code, the parameters and `$this` of those function-likes may hold any
+object: they read and write through the class. An object reaches it when it is passed to a function or method whose
+body the analysis doesn't see (for a builtin, one taking a callable, like `array_map()` or `call_user_func()`), when
+such a method is called on it, when it is thrown, when a method with a name computed at run time or a magic method is
+called on it, or when it is written to an object that reaches it. A function-like given as a callable to such code,
+or turned into a first-class callable, takes any object too.
 
 ```php
 <?php // --taint-analysis
@@ -75,12 +85,13 @@ $other = new Box();
 echo $other->x;           // no issue
 
 $filled->setY($_GET['y'] ?? '');
-echo $other->getY();      // TaintedHtml: written and read through `$this`
+echo $filled->getY();     // TaintedHtml
+echo $other->getY();      // no issue
 ```
 
-What a call the analysis doesn't see writes to an object constructed by a `new` expression is not tracked: declare it
-with `@psalm-flow`. For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), the properties are
-those of each instance, also in its methods.
+What code the analysis doesn't see writes to an object is not tracked, as what it returns isn't: declare it with
+`@psalm-flow`. For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), the properties are those of
+each instance through its own specialization.
 
 ## Optimized Taint Flow
 

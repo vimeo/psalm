@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -25,6 +26,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -54,11 +56,13 @@ use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
@@ -2504,6 +2508,65 @@ final class ArgumentAnalyzer
         return $has_flow ? null : Type::getArrayKey();
     }
 
+    /**
+     * Whether code the analysis doesn't see may get the argument of $function_param: one of a function-like without a
+     * body analyzed, which may run the methods of the objects it is given, or give them to other code; for a function
+     * of PHP, only a callable (it may call a method on an object it holds) or what one calling callables passes on
+     * (see ReceiverPropertyTaints::escape()).
+     *
+     * @psalm-mutation-free
+     */
+    private static function mayRunUnseenCode(
+        Codebase $codebase,
+        string $cased_method_id,
+        ?FunctionLikeStorage $function_storage,
+        FunctionLikeParameter $function_param,
+        bool $in_call_map,
+    ): bool {
+        if ($codebase->taint_flow_graph === null) {
+            return false;
+        }
+
+        if ($in_call_map || $function_storage?->builtin === true) {
+            $callee = strtolower($cased_method_id);
+
+            if (str_starts_with($callee, 'call_user_func')
+                || str_starts_with($callee, 'forward_static_call')
+                || str_starts_with($callee, 'closure::')
+                || str_starts_with($callee, 'reflection')
+            ) {
+                return true;
+            }
+
+            foreach ($function_param->type?->getAtomicTypes() ?? [] as $atomic_type) {
+                if ($atomic_type instanceof TCallable
+                    || $atomic_type instanceof TClosure
+                    || $atomic_type instanceof TCallableObject
+                    || $atomic_type instanceof TCallableString
+                ) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if ($function_storage === null) {
+            return true;
+        }
+
+        if ($function_storage instanceof MethodStorage) {
+            // a method of an interface or abstract class of the code runs one of the bodies overriding it
+            return !MethodCallReturnTypeFetcher::hasAnalyzedBody($codebase, $function_storage)
+                && !($function_storage->abstract
+                    && $function_storage->location !== null
+                    && $codebase->config->isInProjectDirs($function_storage->location->file_path));
+        }
+
+        return $function_storage->location === null
+            || !$codebase->config->isInProjectDirs($function_storage->location->file_path);
+    }
+
     private static function processTaintedness(
         StatementsAnalyzer $statements_analyzer,
         string $cased_method_id,
@@ -2533,6 +2596,10 @@ final class ArgumentAnalyzer
                 $unpacked_argument_offset,
                 $context,
             );
+        }
+
+        if (self::mayRunUnseenCode($codebase, $cased_method_id, $function_storage, $function_param, $in_call_map)) {
+            ReceiverPropertyTaints::escape($statements_analyzer->taint_flow_graph, $input_type);
         }
 
         $input_type = self::convertArgumentObjects(

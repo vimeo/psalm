@@ -10660,6 +10660,62 @@ final class TaintTest extends TestCase
                     fill(new Bag());
                     show(new Bag());',
             ],
+            'propertyOfAnObjectSetInAMethodIsNotThatOfAnother' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $y = "";
+
+                        public function setY(string $y): void {
+                            $this->y = $y;
+                        }
+
+                        public function getY(): string {
+                            return $this->y;
+                        }
+                    }
+
+                    $tainted = new Box();
+                    $tainted->setY((string) $_GET["x"]);
+
+                    $clean = new Box();
+                    echo $clean->getY();
+                    $clean->setY("safe");
+                    echo $clean->getY();',
+            ],
+            'propertyOfAnObjectSetByItsConstructorIsNotThatOfAnother' => [
+                'code' => '<?php
+                    final class Dto {
+                        public function __construct(public string $name) {}
+
+                        public function getName(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    $tainted = new Dto((string) $_GET["x"]);
+                    $clean = new Dto("safe");
+                    echo $clean->getName();
+                    echo $clean->name;',
+            ],
+            'propertyOfAnObjectSetThroughAFluentMethodIsNotThatOfAnother' => [
+                'code' => '<?php
+                    final class Query {
+                        /** @var list<string> */
+                        private array $parts = [];
+
+                        public function where(string $part): self {
+                            $this->parts[] = $part;
+                            return $this;
+                        }
+
+                        public function sql(): string {
+                            return implode(" AND ", $this->parts);
+                        }
+                    }
+
+                    $tainted = (new Query())->where((string) $_GET["x"]);
+                    echo (new Query())->where("a = 1")->sql();',
+            ],
             'propertyBagElementsSetAndGotByNameKeepTheOtherPropertiesApart' => [
                 'code' => '<?php
                     /** @psalm-taint-property-bag $properties */
@@ -20295,10 +20351,9 @@ final class TaintTest extends TestCase
                     echo $box->x;',
                 'error_message' => 'TaintedHtml',
             ],
-            'propertyOfAnObjectSetInAMethodIsThatOfEveryObject' => [
+            'propertyOfAnObjectSetInAMethodIsThatObjects' => [
                 'code' => '<?php
                     final class Box {
-                        public string $x = "";
                         private string $y = "";
 
                         public function setY(string $y): void {
@@ -20310,11 +20365,82 @@ final class TaintTest extends TestCase
                         }
                     }
 
+                    $box = new Box();
+                    $box->setY((string) $_GET["x"]);
+                    $alias = $box;
+                    echo $alias->getY();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnObjectSetByItsConstructorIsThatObjects' => [
+                'code' => '<?php
+                    final class Dto {
+                        public function __construct(public string $name) {}
+
+                        public function getName(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    $dto = new Dto((string) $_GET["x"]);
+                    echo $dto->getName();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnObjectSetThroughAFluentMethodIsThatObjects' => [
+                'code' => '<?php
+                    final class Query {
+                        /** @var list<string> */
+                        private array $parts = [];
+
+                        public function where(string $part): self {
+                            $this->parts[] = $part;
+                            return $this;
+                        }
+
+                        public function sql(): string {
+                            return implode(" AND ", $this->parts);
+                        }
+                    }
+
+                    echo (new Query())->where((string) $_GET["x"])->sql();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnObjectGivenToAFunctionThroughABuiltinIsThatOfItsParameter' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $x = "";
+                    }
+
+                    function show(Box $box): void {
+                        echo $box->x;
+                    }
+
+                    $tainted = new Box();
+                    $tainted->x = (string) $_GET["x"];
+                    array_map(show(...), [$tainted]);
+                    show(new Box());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'propertyOfAnObjectRunOnByABuiltinIsThatOfItsMethods' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $y = "";
+
+                        public function setY(string $y): void {
+                            $this->y = $y;
+                        }
+
+                        public function showY(): void {
+                            echo $this->y;
+                        }
+                    }
+
                     $tainted = new Box();
                     $tainted->setY((string) $_GET["x"]);
-
-                    $clean = new Box();
-                    echo $clean->getY();',
+                    $callback = [$tainted, $_GET["method"] === "show" ? "showY" : "setY"];
+                    if (is_callable($callback)) {
+                        call_user_func($callback, "");
+                    }
+                    (new Box())->showY();',
                 'error_message' => 'TaintedHtml',
             ],
             'propertyOfAnObjectFromACallNotAnalyzedHasWhatIsSetToAnyObject' => [

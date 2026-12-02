@@ -11,6 +11,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -19,15 +20,28 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Type\Atomic\Scalar;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TClosedResource;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TResource;
+use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
 use function array_keys;
 use function array_map;
 use function array_pop;
 use function count;
+use function explode;
 use function is_int;
 use function is_string;
+use function ltrim;
+use function preg_match;
+use function str_contains;
 use function str_starts_with;
 use function strtolower;
 use function strval;
@@ -216,7 +230,7 @@ final class ReceiverPropertyTaints
         $args_by_param = TaintStore::getArgsByParam($storage, $args);
 
         // the object the call is on, when the properties of its class are tracked per object too
-        $object_nodes = $var_id !== '$this' && self::isTrackedPerObject($class_storage) ? $receiver_parent_nodes : [];
+        $object_nodes = self::isTrackedPerObject($class_storage) ? $receiver_parent_nodes : [];
 
         foreach ($storage->taint_named_property_reads as $index => $read) {
             $fetch_node = DataFlowNode::getForAssignment(
@@ -387,8 +401,9 @@ final class ReceiverPropertyTaints
      * TaintFlowGraph::linkObjects()). The object holds its properties as an array of them under their names, under the
      * property TaintFlowGraph::OBJECT_PROPERTIES, which its property bag is.
      *
-     * What `$this` holds in a method isn't tracked, as the analysis doesn't know every object a method runs on (that of
-     * a callable): its writes and reads go through the class only.
+     * In a method, `$this` holds the objects of the calls of the method (see tracksThis()). Which objects a node holds
+     * is only known once the whole graph is built (see TaintFlowGraph::linkObjects()): neither the writes nor the
+     * reads of an object that code the analysis doesn't see may get (see escape()) are tracked.
      *
      * @psalm-mutation-free
      */
@@ -398,8 +413,200 @@ final class ReceiverPropertyTaints
     }
 
     /**
+     * Whether the body of the method takes `$this` from the objects of the calls of the method, for objects of the
+     * class $class_storage tracked per object (see isTrackedPerObject()): not a static method, nor one that PHP runs
+     * on its own, through calls the analysis doesn't see (a magic method, a method of an interface of PHP:
+     * `offsetGet()`, `getIterator()`, `jsonSerialize()`, ...).
+     *
+     * @psalm-mutation-free
+     */
+    public static function tracksThis(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        MethodStorage $method_storage,
+    ): bool {
+        if (!self::isTrackedPerObject($class_storage)
+            || $method_storage->is_static
+            || $method_storage->cased_name === null
+        ) {
+            return false;
+        }
+
+        $method_name = strtolower($method_storage->cased_name);
+
+        if ($method_name !== '__construct' && str_starts_with($method_name, '__')) {
+            return false;
+        }
+
+        foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
+            if (!$codebase->classlike_storage_provider->has($overridden_method_id->fq_class_name)
+                || !$codebase->classlike_storage_provider->get($overridden_method_id->fq_class_name)->user_defined
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The classes the objects of $class_storage are of, lowercase: its own and its parents
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public static function getObjectClasses(ClassLikeStorage $class_storage): array
+    {
+        return [strtolower($class_storage->name), ...array_keys($class_storage->parent_classes)];
+    }
+
+    /**
+     * Records that code the analysis doesn't see may get what $type holds (see TaintFlowGraph::addObjectEscape()),
+     * when it may hold an object: given to a function-like without a body analyzed, to a callable, ...
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function escape(?TaintFlowGraph $graph, Union $type): void
+    {
+        if ($graph === null) {
+            return;
+        }
+
+        // that code may call the function-like a literal callable names, with what it wants
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString) {
+                self::escapeCallable($graph, $atomic_type->value);
+            } elseif ($atomic_type instanceof TKeyedArray
+                && count($atomic_type->properties) === 2
+                && isset($atomic_type->properties[0], $atomic_type->properties[1])
+                && $atomic_type->properties[0]->isSingleStringLiteral()
+                && $atomic_type->properties[1]->isSingleStringLiteral()
+            ) {
+                self::escapeCallable(
+                    $graph,
+                    $atomic_type->properties[0]->getSingleStringLiteral()->value
+                        . '::' . $atomic_type->properties[1]->getSingleStringLiteral()->value,
+                );
+            }
+        }
+
+        if (!self::mayHoldObject($type, 0)) {
+            return;
+        }
+
+        $nodes = [];
+        self::collectParentNodes($type, $nodes, 0);
+
+        $graph->addObjectEscape($nodes);
+    }
+
+    /**
+     * Records that code the analysis doesn't see may call the function or static method $callable names, if any (see
+     * TaintFlowGraph::addFunctionEntries())
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function escapeCallable(TaintFlowGraph $graph, string $callable): void
+    {
+        $callable = strtolower(ltrim($callable, '\\'));
+
+        if (!preg_match(
+            '/^[a-z_\\x80-\\xff\\\\][a-z0-9_\\x80-\\xff\\\\]*(::[a-z_\\x80-\\xff][a-z0-9_\\x80-\\xff]*)?$/',
+            $callable,
+        )) {
+            return;
+        }
+
+        $class = str_contains($callable, '::') ? explode('::', $callable, 2)[0] : null;
+        $graph->addFunctionEntries($callable, $class, true, []);
+    }
+
+    /**
+     * Whether a value of $type may be an object or hold one (in an array, a callable array, ...)
+     *
+     * @psalm-mutation-free
+     */
+    private static function mayHoldObject(Union $type, int $depth): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray) {
+                foreach ($atomic_type->properties as $property_type) {
+                    if (self::mayHoldObjectIn($property_type, $depth)) {
+                        return true;
+                    }
+                }
+
+                if ($atomic_type->fallback_params !== null
+                    && self::mayHoldObjectIn($atomic_type->fallback_params[1], $depth)
+                ) {
+                    return true;
+                }
+            } elseif ($atomic_type instanceof TArray) {
+                if (self::mayHoldObjectIn($atomic_type->type_params[1], $depth)) {
+                    return true;
+                }
+            } elseif (!$atomic_type instanceof Scalar
+                && !$atomic_type instanceof TNull
+                && !$atomic_type instanceof TVoid
+                && !$atomic_type instanceof TNever
+                && !$atomic_type instanceof TResource
+                && !$atomic_type instanceof TClosedResource
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Like mayHoldObject() for the type of an element of an array, assuming it may past a depth
+     *
+     * @psalm-mutation-free
+     */
+    private static function mayHoldObjectIn(Union $type, int $depth): bool
+    {
+        return $depth >= 8 || self::mayHoldObject($type, $depth + 1);
+    }
+
+    /**
+     * Adds to $nodes the parent nodes of $type, and those of the array keys and values it holds without parent nodes
+     * of their own (see TaintFlowGraph::addPathsFromNestedParentNodes())
+     *
+     * @param array<string, DataFlowNode> $nodes
+     * @param-out array<string, DataFlowNode> $nodes
+     * @psalm-mutation-free
+     */
+    private static function collectParentNodes(Union $type, array &$nodes, int $depth): void
+    {
+        if ($type->parent_nodes !== []) {
+            $nodes += $type->parent_nodes;
+
+            return;
+        }
+
+        if ($depth >= 8) {
+            return;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray) {
+                foreach ($atomic_type->properties as $property_type) {
+                    self::collectParentNodes($property_type, $nodes, $depth + 1);
+                }
+
+                if ($atomic_type->fallback_params !== null) {
+                    self::collectParentNodes($atomic_type->fallback_params[1], $nodes, $depth + 1);
+                }
+            } elseif ($atomic_type instanceof TArray) {
+                self::collectParentNodes($atomic_type->type_params[1], $nodes, $depth + 1);
+            }
+        }
+    }
+
+    /**
      * The nodes of the object $var holds, when the properties of its class are tracked per object (see
-     * isTrackedPerObject()) and it isn't `$this`
+     * isTrackedPerObject())
      *
      * @return array<string, DataFlowNode>
      */
@@ -409,10 +616,7 @@ final class ReceiverPropertyTaints
         ?Context $context,
         ClassLikeStorage $class_storage,
     ): array {
-        if ($statements_analyzer->taint_flow_graph === null
-            || ($var instanceof Variable && $var->name === 'this')
-            || !self::isTrackedPerObject($class_storage)
-        ) {
+        if ($statements_analyzer->taint_flow_graph === null || !self::isTrackedPerObject($class_storage)) {
             return [];
         }
 
@@ -440,6 +644,7 @@ final class ReceiverPropertyTaints
         CodeLocation $location,
         int $added_taints,
         int $removed_taints,
+        ?DataFlowNode $this_exit_node,
     ): void {
         $properties_node = DataFlowNode::getForAssignment('object properties write', $location);
         $graph->addNode($properties_node);
@@ -450,7 +655,67 @@ final class ReceiverPropertyTaints
             $added_taints,
             $removed_taints,
         );
-        $graph->addObjectWrite($properties_node, [$write_node], $object_nodes);
+        self::addObjectWrite($graph, $properties_node, [$write_node], $object_nodes, $this_exit_node);
+    }
+
+    /**
+     * The label of the node through which what the body of a method writes to the properties of `$this` leaves its
+     * calls (see getThisExitNode())
+     */
+    public const THIS_EXIT = '$this properties out of';
+
+    /**
+     * The node through which what the body being analyzed writes to the properties of the object $var holds leaves
+     * each call of the method into the object of the call, as its return does (see
+     * MethodCallReturnTypeFetcher::taintReceiver()), if $var is `$this` in a method taking it from its calls: rather
+     * than into every object of every call
+     */
+    public static function getThisExitNode(StatementsAnalyzer $statements_analyzer, Expr $var): ?DataFlowNode
+    {
+        return $var instanceof Variable && $var->name === 'this'
+            ? self::getBodyThisExitNode($statements_analyzer)
+            : null;
+    }
+
+    /**
+     * The node through which what the body being analyzed writes to the properties of `$this` leaves the calls of
+     * its method, if the method takes `$this` from its calls (see getThisExitNode())
+     *
+     * @psalm-mutation-free
+     */
+    private static function getBodyThisExitNode(StatementsAnalyzer $statements_analyzer): ?DataFlowNode
+    {
+        $source = $statements_analyzer->getSource();
+
+        return $source instanceof FunctionLikeAnalyzer ? $source->this_exit_node : null;
+    }
+
+    /**
+     * Records the write of $properties_node to the objects $object_nodes (see TaintFlowGraph::addObjectWrite()): when
+     * written to `$this`, it leaves the calls of the method through $this_exit_node (see getThisExitNode())
+     *
+     * @param list<DataFlowNode> $class_write_nodes
+     * @param array<string, DataFlowNode> $object_nodes
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function addObjectWrite(
+        TaintFlowGraph $graph,
+        DataFlowNode $properties_node,
+        array $class_write_nodes,
+        array $object_nodes,
+        ?DataFlowNode $this_exit_node,
+    ): void {
+        if ($this_exit_node !== null) {
+            $graph->addNode($this_exit_node);
+            $graph->addPath($properties_node, $this_exit_node, '=');
+            $graph->addObjectWrite($properties_node, $class_write_nodes, $object_nodes, false);
+
+            return;
+        }
+
+        // any call may read the object it is written to
+        $graph->addSharedState($properties_node);
+        $graph->addObjectWrite($properties_node, $class_write_nodes, $object_nodes);
     }
 
     /**
@@ -499,7 +764,10 @@ final class ReceiverPropertyTaints
         }
 
         $origin_node = self::getNewObjectNode($location);
-        $graph->addObjectOrigin($origin_node);
+        $graph->addObjectOrigin(
+            $origin_node,
+            self::getObjectClasses($codebase->classlike_storage_provider->get($class)),
+        );
 
         foreach ($object_type->parent_nodes as $parent_node) {
             $graph->addPath($parent_node, $origin_node, '=');
@@ -799,7 +1067,13 @@ final class ReceiverPropertyTaints
         }
 
         if ($properties_node !== null && $class_write_nodes !== []) {
-            $graph->addObjectWrite($properties_node, $class_write_nodes, $object_nodes);
+            self::addObjectWrite(
+                $graph,
+                $properties_node,
+                $class_write_nodes,
+                $object_nodes,
+                $var_id === '$this' ? self::getBodyThisExitNode($statements_analyzer) : null,
+            );
         }
 
         return $sets_any;

@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -393,6 +394,31 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
                 $template_result,
             );
+        }
+
+        if ($statements_analyzer->taint_flow_graph) {
+            if (!$function_name instanceof PhpParser\Node\Name) {
+                // a callable held in a value may run code the analysis doesn't see, or methods of the objects it
+                // holds (a callable array), with the arguments (see ReceiverPropertyTaints::escape())
+                foreach ([$function_name, ...array_map(
+                    static fn(PhpParser\Node\Arg $arg): PhpParser\Node\Expr => $arg->value,
+                    $is_first_class_callable ? [] : $stmt->getArgs(),
+                )] as $escaping_expr) {
+                    $escaping_type = $statements_analyzer->node_data->getType($escaping_expr);
+
+                    if ($escaping_type !== null) {
+                        ReceiverPropertyTaints::escape($statements_analyzer->taint_flow_graph, $escaping_type);
+                    }
+                }
+            } elseif ($is_first_class_callable && $function_call_info->function_id !== null) {
+                // its callable may be called by code the analysis doesn't see
+                $statements_analyzer->taint_flow_graph->addFunctionEntries(
+                    $function_call_info->function_id,
+                    null,
+                    true,
+                    [],
+                );
+            }
         }
 
         $context->inside_assert = $was_inside_assert;

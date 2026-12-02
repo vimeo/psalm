@@ -74,6 +74,7 @@ use function str_starts_with;
 use function strcmp;
 use function strlen;
 use function strpos;
+use function strtolower;
 use function substr;
 use function unpack;
 
@@ -299,19 +300,46 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $despecialized_calls = [];
 
     /**
-     * The nodes of the objects tracked per object where they are constructed (see addObjectOrigin())
+     * The nodes of the objects tracked per object where they are constructed (see addObjectOrigin()) => the classes
+     * the object is of (lowercase: its own and its parents)
      *
-     * @var array<string, true>
+     * @var array<string, list<string>>
      */
     private array $object_origins = [];
 
     /**
-     * The writes to the properties of objects tracked per object (see addObjectWrite()): [the node of what is written,
-     * the nodes writing it through the class, the nodes of the object]
+     * The nodes of what code the analysis doesn't see may get (see addObjectEscape()): the objects it may hold escape
      *
-     * @var list<array{string, list<string>, list<string>}>
+     * @var array<string, true>
+     */
+    private array $object_escapes = [];
+
+    /**
+     * The function-likes (lowercase id, and class) => [the class whose objects the body runs on (lowercase), if a method, whether
+     * code the analysis doesn't see may call it, the nodes the body takes its parameters and `$this` from]: see
+     * addFunctionEntries()
+     *
+     * @var array<string, array{?string, bool, array<string, true>}>
+     */
+    private array $function_entries = [];
+
+    /**
+     * The writes to the properties of objects tracked per object (see addObjectWrite()): [the node of what is written,
+     * the nodes writing it through the class, the nodes of the object, whether it links into the objects]
+     *
+     * @var list<array{string, list<string>, list<string>, bool}>
      */
     private array $object_writes = [];
+
+    /**
+     * The function-likes (see CodeUseGraph::functionLikeNodeForStorage()) of methods of classes tracked per object (see
+     * ReceiverPropertyTaints), whose calls stay specialized when they write the properties of their object: what they
+     * write goes into the object of the call (see ReceiverPropertyTaints::getThisExitNode()), and through the class,
+     * which is shared state (see addPath()).
+     *
+     * @var array<string, true>
+     */
+    private array $object_methods = [];
 
     /**
      * The reads of the properties of objects tracked per object (see addObjectRead()): [the node reading them through
@@ -372,6 +400,17 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $graph->speculative_calls[DataFlowNode::getSpecializationKey($call_location)][$function_node_id] = true;
 
+        // what a method of an object tracked per object writes to the object's properties leaves the call
+        if ($storage instanceof MethodStorage
+            && !$storage->is_static
+            && $storage->defining_fqcln !== null
+            && ReceiverPropertyTaints::isTrackedPerObject(
+                $codebase->classlike_storage_provider->get($storage->defining_fqcln),
+            )
+        ) {
+            $graph->object_methods[$function_node_id] = true;
+        }
+
         return true;
     }
 
@@ -393,11 +432,16 @@ final class TaintFlowGraph extends DataFlowGraph
 
         if ($storage instanceof MethodStorage) {
             // `@method` pseudo-methods have no defining class, nor a body whose purity could be inferred
-            if ($storage->cased_name === '__construct'
-                || $storage->defining_fqcln === null
-                || $storage->defining_fqcln === ''
-            ) {
+            if ($storage->defining_fqcln === null || $storage->defining_fqcln === '') {
                 return null;
+            }
+
+            // a constructor writes the properties of the object, which a class tracked per object takes from its
+            // `new` (see ReceiverPropertyTaints)
+            if ($storage->cased_name === '__construct') {
+                return ReceiverPropertyTaints::isTrackedPerObject(
+                    $codebase->classlike_storage_provider->get($storage->defining_fqcln),
+                ) ? CodeUseGraph::functionLikeNodeForStorage($storage) : null;
             }
 
             // an override could have side effects even if this implementation doesn't
@@ -529,7 +573,9 @@ final class TaintFlowGraph extends DataFlowGraph
                 // through its by-reference parameters only reaches the variables of the call passing them, like
                 // its return (see ArgumentsAnalyzer::getByRefParamOutNode()).
                 if ((($mutation_levels[$function_node_id] ?? Capabilities::ALL)
-                        & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS)) !== 0
+                        & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS
+                            | (isset($this->object_methods[$function_node_id]) ? Capabilities::WRITE_THIS_PROPS : 0)))
+                    !== 0
                 ) {
                     $this->despecialized_calls[$specialization_key] = true;
                     break;
@@ -583,6 +629,12 @@ final class TaintFlowGraph extends DataFlowGraph
             || $to->id === DataFlowNode::getForClosureUse()->id
         ) {
             return;
+        }
+
+        // what is written to a property through its class (`Class::$name`), any call may read: a call writing the
+        // properties of its object then stays specialized (see despecializeImpureCalls())
+        if ($path_type === 'property-assignment' && $to->specialization_key === null && str_contains($to->id, '::$')) {
+            $this->shared_state[$to->id] = true;
         }
 
         // a key or a name in a path type can have a + too
@@ -695,35 +747,82 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Records that $origin_node is an object tracked per object (see ReceiverPropertyTaints) where it is constructed:
-     * the search for where an object comes from stops there (see getObjectOrigins())
+     * Records that $origin_node is an object tracked per object (see ReceiverPropertyTaints) where it is constructed,
+     * of the classes $classes (lowercase: its own and its parents): the search for where an object comes from stops
+     * there (see getObjectOrigins())
      *
+     * @param list<string> $classes
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public function addObjectOrigin(DataFlowNode $origin_node): void
+    public function addObjectOrigin(DataFlowNode $origin_node, array $classes): void
     {
         $this->addNode($origin_node);
-        $this->object_origins[$origin_node->id] = true;
+        $this->object_origins[$origin_node->id] = $classes;
+    }
+
+    /**
+     * Records that code the analysis doesn't see may get what the nodes $nodes hold (it is given to a function-like
+     * without a body analyzed, a callable, ...): the objects they may hold escape (see getEscapedOrigins()). That
+     * code may call their methods, and the function-likes it is given, on what it wants.
+     *
+     * @param array<string, DataFlowNode> $nodes
+     * @psalm-external-mutation-free
+     */
+    public function addObjectEscape(array $nodes): void
+    {
+        foreach ($nodes as $id => $_) {
+            $this->object_escapes[$id] = true;
+        }
+    }
+
+    /**
+     * Records the nodes $entry_ids the body of the function-like $function_id takes its parameters and `$this` from.
+     * They may get, from calls the analysis doesn't see, objects other than those of the calls leading into them,
+     * when $class is a class (lowercase) whose methods the body is one of, and an object of the class escapes (see
+     * addObjectEscape()), or when $called_unseen: the search for where an object comes from gives up there then (see
+     * getObjectOrigins()).
+     *
+     * @param list<string> $entry_ids
+     * @psalm-external-mutation-free
+     */
+    public function addFunctionEntries(string $function_id, ?string $class, bool $called_unseen, array $entry_ids): void
+    {
+        // the body of an inherited method is analyzed again for the classes inheriting it (see InheritedMethodTaints)
+        $key = strtolower($function_id) . ($class === null ? '' : ' in ' . $class);
+        $entries = $this->function_entries[$key] ?? [$class, false, []];
+        $entries[1] = $entries[1] || $called_unseen;
+
+        foreach ($entry_ids as $entry_id) {
+            $entries[2][$entry_id] = true;
+        }
+
+        $this->function_entries[$key] = $entries;
     }
 
     /**
      * Records a write to the properties of an object tracked per object, of the nodes $object_nodes: what reaches
      * $properties_node is written to the properties of the object, as an array of them under their names. Once the
-     * graph is built, it goes into the objects the write may be to (see linkObjects()), from any call. The nodes
-     * $class_write_nodes write it through the class (see ReceiverPropertyTaints), for every object.
+     * graph is built, it goes into the objects the write may be to (see linkObjects()), from any call, unless it
+     * doesn't $link into them (a write to `$this` goes into them through the exits of the calls of its method, see
+     * ReceiverPropertyTaints::getThisExitNode()). The nodes $class_write_nodes write it through the class (see
+     * ReceiverPropertyTaints), for every object.
      *
      * @param list<DataFlowNode> $class_write_nodes
      * @param array<string, DataFlowNode> $object_nodes
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public function addObjectWrite(DataFlowNode $properties_node, array $class_write_nodes, array $object_nodes): void
-    {
+    public function addObjectWrite(
+        DataFlowNode $properties_node,
+        array $class_write_nodes,
+        array $object_nodes,
+        bool $link = true,
+    ): void {
         $this->addNode($properties_node);
-        $this->addSharedState($properties_node);
         $this->object_writes[] = [
             $properties_node->id,
             array_map(static fn(DataFlowNode $node): string => $node->id, $class_write_nodes),
             array_keys($object_nodes),
+            $link,
         ];
     }
 
@@ -1391,6 +1490,13 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->object_origins += $other->object_origins;
         $this->object_writes = [...$this->object_writes, ...$other->object_writes];
         $this->object_reads = [...$this->object_reads, ...$other->object_reads];
+        $this->object_escapes += $other->object_escapes;
+        $this->object_methods += $other->object_methods;
+
+        foreach ($other->function_entries as $key => [$class, $called_unseen, $entry_ids]) {
+            $entries = $this->function_entries[$key] ?? [$class, false, []];
+            $this->function_entries[$key] = [$class, $entries[1] || $called_unseen, $entries[2] + $entry_ids];
+        }
 
         foreach ($other->generator_sends as $key => $map) {
             $this->generator_sends[$key] = ($this->generator_sends[$key] ?? []) + $map;
@@ -1815,6 +1921,12 @@ final class TaintFlowGraph extends DataFlowGraph
      * from the class nodes the write goes into only what the other writes put there, through a node of its own (see
      * getUntrackedNode()), and what is written to the objects from them.
      *
+     * Code the analysis doesn't see may hold an object that escapes (see addEscapedOrigins()): it may run the methods
+     * of its class, and the function-likes it is given, on it, without anything leading from the object into them. So
+     * the search for where an object comes from gives up at the parameters and `$this` of those function-likes (see
+     * getUnknownEntries()): what they write isn't tracked, and what they read comes through the class. What that code
+     * writes to the object itself isn't in the graph, as what it returns isn't.
+     *
      * Which objects a node may hold is only known once the whole graph is built: the search goes backwards from it to
      * where the objects are constructed, as linkGeneratorSends() does for generators, without matching the calls (any
      * object the node may hold is one of those it finds).
@@ -1828,24 +1940,65 @@ final class TaintFlowGraph extends DataFlowGraph
         sort($this->object_writes);
         sort($this->object_reads);
 
-        $origins_cache = [];
-        $tracked_writes = [];
         $object_path = $this->getPath('property-assignment-' . self::OBJECT_PROPERTIES, 0);
 
-        foreach ($this->object_writes as [$properties_id, $class_write_ids, $object_ids]) {
-            $origins = $this->getObjectOrigins($reverse, $object_ids, $origins_cache);
+        // what is written goes into the objects the write may be to: escaping or not, the flow is the object's
+        $origins_cache = [];
+        $escape_ids = $this->object_escapes;
+
+        foreach ($this->object_writes as [$properties_id, , $object_ids, $link]) {
+            $origins = $this->getObjectOrigins($reverse, $object_ids, [], $origins_cache);
 
             if ($origins === null) {
-                // the class nodes have it for every read
+                // what is written to an object that isn't known may be got by code the analysis doesn't see
+                $escape_ids[$properties_id] = true;
+
+                continue;
+            }
+
+            if (!$link) {
                 continue;
             }
 
             foreach ($origins as $origin_id) {
                 $this->mergePath($properties_id, $this->nodes[$properties_id], $origin_id, $object_path);
+                $reverse[$origin_id][$properties_id] = true;
             }
+        }
 
-            foreach ($class_write_ids as $class_write_id) {
-                $tracked_writes[$class_write_id] = true;
+        // An object written to one that escapes, or to one that isn't known, escapes too (code the analysis doesn't
+        // see may get it from there), and so does one taken by a function-like that code may run: until no more
+        // objects escape.
+        $escape_visited = [];
+        $escaped = [];
+        $unknown_entries = [];
+        $origins_cache = [];
+
+        while ($escape_ids !== []) {
+            $this->addEscapedOrigins($reverse, $escape_ids, $escape_visited, $escaped);
+            $unknown_entries = $this->getUnknownEntries($escaped);
+            $origins_cache = [];
+            $escape_ids = [];
+
+            foreach ($this->object_writes as [$properties_id, , $object_ids]) {
+                if (!isset($escape_visited[$properties_id])
+                    && !$this->areTrackedOrigins(
+                        $this->getObjectOrigins($reverse, $object_ids, $unknown_entries, $origins_cache),
+                        $escaped,
+                    )
+                ) {
+                    $escape_ids[$properties_id] = true;
+                }
+            }
+        }
+
+        $tracked_writes = [];
+
+        foreach ($this->object_writes as [, $class_write_ids, $object_ids]) {
+            if ($this->getObjectOrigins($reverse, $object_ids, $unknown_entries, $origins_cache) !== null) {
+                foreach ($class_write_ids as $class_write_id) {
+                    $tracked_writes[$class_write_id] = true;
+                }
             }
         }
 
@@ -1856,7 +2009,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $untracked_nodes = [];
 
         foreach ($this->object_reads as [$class_read_id, $object_ids]) {
-            if ($this->getObjectOrigins($reverse, $object_ids, $origins_cache) === null) {
+            if ($this->getObjectOrigins($reverse, $object_ids, $unknown_entries, $origins_cache) === null) {
                 continue;
             }
 
@@ -1885,20 +2038,120 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether $origins, the objects a node may hold (see getObjectOrigins()), are known and none of them escapes:
+     * else what is written to them escapes too
+     *
+     * @param ?list<string> $origins
+     * @param array<string, true> $escaped
+     * @psalm-pure
+     */
+    private function areTrackedOrigins(?array $origins, array $escaped): bool
+    {
+        if ($origins === null) {
+            return false;
+        }
+
+        foreach ($origins as $origin_id) {
+            if (isset($escaped[$origin_id])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Adds to $escaped the objects the nodes $ids may hold (see addObjectEscape()): those constructed where the search
+     * backwards from the nodes reaches (see getObjectOrigins()), without matching the calls, through the properties of
+     * the objects too (what an object holds may be got through it), but not from a property of an object to that
+     * object (the property doesn't hold the object, and its own value is reached through its class).
+     *
+     * @param array<string, array<string, true>> $reverse see getReverseEdges()
+     * @param array<string, true> $ids
+     * @param array<string, true> $visited
+     * @param-out array<string, true> $visited
+     * @param array<string, true> $escaped
+     * @param-out array<string, true> $escaped
+     * @psalm-external-mutation-free
+     */
+    private function addEscapedOrigins(array $reverse, array $ids, array &$visited, array &$escaped): void
+    {
+        $object_fetch = 'property-fetch-' . self::OBJECT_PROPERTIES;
+        $queue = [];
+
+        foreach ($ids as $id => $_) {
+            if (!isset($visited[$id])) {
+                $visited[$id] = true;
+                $queue[] = $id;
+            }
+        }
+
+        while ($queue) {
+            $id = array_pop($queue);
+
+            if (isset($this->object_origins[$id])) {
+                $escaped[$id] = true;
+            }
+
+            foreach ($reverse[$id] ?? [] as $from_id => $_) {
+                if (isset($visited[$from_id])
+                    || ($this->forward_edges[$from_id][$id] ?? null)?->type === $object_fetch
+                ) {
+                    continue;
+                }
+
+                $visited[$from_id] = true;
+                $queue[] = $from_id;
+            }
+        }
+    }
+
+    /**
+     * The nodes the function-likes that code the analysis doesn't see may run take their parameters and `$this` from
+     * (see addFunctionEntries()): those it may be given (closures, ...), and the methods of the classes of objects
+     * escaping (see addEscapedOrigins()), which it may hold
+     *
+     * @param array<string, true> $escaped
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    private function getUnknownEntries(array $escaped): array
+    {
+        $escaped_classes = [];
+
+        foreach ($escaped as $origin_id => $_) {
+            foreach ($this->object_origins[$origin_id] as $class) {
+                $escaped_classes[$class] = true;
+            }
+        }
+
+        $unknown_entries = [];
+
+        foreach ($this->function_entries as [$class, $called_unseen, $entry_ids]) {
+            if ($called_unseen || ($class !== null && isset($escaped_classes[$class]))) {
+                $unknown_entries += $entry_ids;
+            }
+        }
+
+        return $unknown_entries;
+    }
+
+    /**
      * The nodes of the objects the nodes $object_ids may hold where they are constructed (see addObjectOrigin()), or
      * null if they may hold an object constructed elsewhere: a node nothing leads into but where an object is
-     * constructed (what a call the analysis doesn't see returns, a source, ...), `$this` in a method, a property of an
-     * object (an edge of a property fetch: the object a property holds isn't the object holding it), or too many nodes
-     * to search.
+     * constructed (what a call the analysis doesn't see returns, a source, ...), one of $unknown_entries (see
+     * getUnknownEntries()), a property of an object (an edge of a property fetch: the object a property holds isn't
+     * the object holding it), or too many nodes to search.
      *
      * @param list<string> $object_ids
      * @param array<string, array<string, true>> $reverse see getReverseEdges()
+     * @param array<string, true> $unknown_entries
      * @param array<string, ?list<string>> $cache
      * @param-out array<string, ?list<string>> $cache
      * @return ?list<string>
      * @psalm-capabilities read-props|write-refs
      */
-    private function getObjectOrigins(array $reverse, array $object_ids, array &$cache): ?array
+    private function getObjectOrigins(array $reverse, array $object_ids, array $unknown_entries, array &$cache): ?array
     {
         if ($object_ids === []) {
             return null;
@@ -1930,9 +2183,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 continue;
             }
 
-            // what `$this` holds in a method: the method may run on objects of calls the analysis doesn't see (a
-            // callable), which don't lead into it
-            if (!isset($reverse[$id]) || str_starts_with($id, '$this in ')) {
+            if (!isset($reverse[$id]) || isset($unknown_entries[$id])) {
                 return null;
             }
 

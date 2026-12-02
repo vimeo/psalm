@@ -789,6 +789,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $property_location,
                 $added_taints,
                 $removed_taints,
+                ReceiverPropertyTaints::getThisExitNode($statements_analyzer, $stmt->var),
             );
         }
 

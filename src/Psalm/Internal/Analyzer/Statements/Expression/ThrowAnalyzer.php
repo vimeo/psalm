@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidThrow;
@@ -128,6 +129,13 @@ final class ThrowAnalyzer
         }
 
         $statements_analyzer->node_data->setType($stmt, Type::getNever());
+
+        // whatever catches it may be code the analysis doesn't see (see ReceiverPropertyTaints::escape())
+        $thrown_type = $statements_analyzer->node_data->getType($stmt->expr);
+
+        if ($thrown_type !== null) {
+            ReceiverPropertyTaints::escape($statements_analyzer->taint_flow_graph, $thrown_type);
+        }
 
         return true;
     }

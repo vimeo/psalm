@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -294,6 +295,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * The id the taint nodes of the parameters of the body have (see DataFlowNode::getForMethodArgument())
      */
     public ?string $body_taint_id = null;
+
+    /**
+     * The node through which what the body writes to the properties of `$this` leaves the calls of the method (see
+     * ReceiverPropertyTaints::getThisExitNode())
+     */
+    public ?DataFlowNode $this_exit_node = null;
 
     /**
      * @param TFunction $function
@@ -2292,6 +2299,44 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Records the nodes $entry_ids the body takes its parameters and `$this` from (see
+     * TaintFlowGraph::addFunctionEntries()): a closure may be called by code the analysis doesn't see, as may a
+     * method PHP runs on its own (see ReceiverPropertyTaints::tracksThis()), and the other methods when an object of
+     * their class escapes
+     *
+     * @param list<string> $entry_ids
+     */
+    private function addTaintEntries(Codebase $codebase, Context $context, string $function_id, array $entry_ids): void
+    {
+        $graph = $codebase->taint_flow_graph;
+
+        if ($graph === null) {
+            return;
+        }
+
+        if ($this instanceof ClosureAnalyzer || !$this instanceof MethodAnalyzer || $context->self === null) {
+            $graph->addFunctionEntries($function_id, null, $this instanceof ClosureAnalyzer, $entry_ids);
+
+            return;
+        }
+
+        $storage = $this->storage;
+
+        $graph->addFunctionEntries(
+            $function_id,
+            strtolower($context->self),
+            $storage instanceof MethodStorage
+                && !$storage->is_static
+                && !ReceiverPropertyTaints::tracksThis(
+                    $codebase,
+                    $codebase->classlike_storage_provider->get($context->self),
+                    $storage,
+                ),
+            $entry_ids,
+        );
+    }
+
+    /**
      * @param list<FunctionLikeParameter> $params
      * @param list<Param> $param_stmts
      */
@@ -2394,6 +2439,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $removed_taints,
                     );
 
+                    $entry_ids = [$type_source->id];
+
                     // the arguments after the first, see ArgumentAnalyzer::addVariadicArgumentPath()
                     if ($function_param->is_variadic) {
                         $variadic_source = DataFlowNode::getForVariadicArguments($type_source);
@@ -2405,7 +2452,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             0,
                             $removed_taints,
                         );
+
+                        $entry_ids[] = $variadic_source->id;
                     }
+
+                    $this->addTaintEntries($codebase, $context, $param_method_id, $entry_ids);
                 }
 
                 if ($storage->variadic) {
@@ -3606,14 +3657,27 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
 
+                // the objects the method is called on, which the body takes from its calls (see
+                // MethodCallReturnTypeFetcher::getThisInNode()); PHP calls some methods on its own, unseen (see
+                // ReceiverPropertyTaints::tracksThis()), and so may code getting an object of the class
                 if ($codebase->taint_flow_graph
-                    && $storage->specialize_call
                     && $storage->location
+                    && ($storage->specialize_call || ReceiverPropertyTaints::isTrackedPerObject($appearing_class_storage))
                 ) {
                     $new_parent_node = DataFlowNode::getForAssignment('$this in ' . $method_id, $storage->location);
 
                     $codebase->taint_flow_graph->addNode($new_parent_node);
                     $props['parent_nodes'] = [$new_parent_node->id => $new_parent_node];
+
+                    $this->addTaintEntries($codebase, $context, (string) $method_id, [$new_parent_node->id]);
+
+                    // a method with `@psalm-taint-specialize` leaves the object through `$this out of`
+                    $this->this_exit_node = $storage->specialize_call
+                        ? null
+                        : DataFlowNode::getForAssignment(
+                            ReceiverPropertyTaints::THIS_EXIT . ' ' . $method_id,
+                            $storage->location,
+                        );
                 }
 
                 if ($this->storage instanceof MethodStorage && $this->storage->if_this_is_type) {

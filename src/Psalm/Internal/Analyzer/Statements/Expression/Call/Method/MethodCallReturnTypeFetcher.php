@@ -578,7 +578,8 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         MethodIdentifier $declaring_method_id,
         CodeLocation $method_location,
-        string $specialization_key,
+        ?string $specialization_key,
+        string $label = '$this in',
     ): DataFlowNode {
         $codebase = $statements_analyzer->getCodebase();
         $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
@@ -596,11 +597,176 @@ final class MethodCallReturnTypeFetcher
             $declaring_method_id,
             $body_suffix,
             static fn(): DataFlowNode => DataFlowNode::getForAssignment(
-                '$this in ' . (string) $body_method_id,
+                $label . ' ' . (string) $body_method_id,
                 $method_location,
                 $specialization_key,
             ),
         );
+    }
+
+    /**
+     * Leads the object a call of a method is on, from $receiver_parent_nodes, into the `$this` of the body the call
+     * runs, when the body takes it from its calls (see ReceiverPropertyTaints::tracksThis()), and into those of the
+     * bodies overriding it that the call may run. A call specialized (by $specialization_key) enters the body with
+     * its own specialization, as its arguments do. When the method has no body analyzed, code the analysis doesn't see
+     * gets the object (see ReceiverPropertyTaints::escape()). Methods with `@psalm-taint-specialize` take the object
+     * through taintMethodCallResult().
+     *
+     * @param array<string, DataFlowNode> $receiver_parent_nodes
+     */
+    public static function taintReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $taint_flow_graph,
+        MethodIdentifier $method_id,
+        MethodIdentifier $declaring_method_id,
+        MethodStorage $method_storage,
+        array $receiver_parent_nodes,
+        ?string $specialization_key,
+    ): void {
+        if ($receiver_parent_nodes === [] || $method_storage->is_static) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!self::hasAnalyzedBody($codebase, $method_storage)) {
+            // a method of an interface or abstract class of the code runs one of the bodies overriding it
+            if (!$method_storage->abstract
+                || $method_storage->location === null
+                || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
+            ) {
+                $taint_flow_graph->addObjectEscape($receiver_parent_nodes);
+
+                return;
+            }
+        } elseif (!$method_storage->specialize_call && $method_storage->location !== null) {
+            self::addThisPaths(
+                $taint_flow_graph,
+                $receiver_parent_nodes,
+                self::getThisInNode(
+                    $statements_analyzer,
+                    $method_id,
+                    $declaring_method_id,
+                    $method_storage->location,
+                    $specialization_key,
+                ),
+                self::getThisInNode(
+                    $statements_analyzer,
+                    $method_id,
+                    $declaring_method_id,
+                    $method_storage->location,
+                    $specialization_key,
+                    ReceiverPropertyTaints::THIS_EXIT,
+                ),
+            );
+        }
+
+        // a constructor is called on the class it constructs, a private or final method is not overridden
+        if ($method_id->method_name === '__construct'
+            || $method_storage->final
+            || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+        ) {
+            return;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+
+        foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
+            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
+
+            // the method the objects of the class run, which it may inherit from a class not extending this one
+            $dependent_appearing_method_id = $codebase->methods->getAppearingMethodId($dependent_method_id);
+            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
+
+            if ($dependent_appearing_method_id === null
+                || $dependent_declaring_method_id === null
+                || (string) $dependent_appearing_method_id === (string) $appearing_method_id
+            ) {
+                continue;
+            }
+
+            $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
+
+            if (!self::hasAnalyzedBody($codebase, $dependent_storage)) {
+                if (!$dependent_storage->abstract) {
+                    $taint_flow_graph->addObjectEscape($receiver_parent_nodes);
+                }
+
+                continue;
+            }
+
+            // a method with `@psalm-taint-specialize` takes the object in getReturnDispatchNode()
+            $dependent_location = $dependent_storage->location;
+
+            if ($dependent_storage->specialize_call || $dependent_location === null) {
+                continue;
+            }
+
+            // the virtual calls enter the overriding body as one more call of it, keyed by its location, when its
+            // calls are specialized (see getReturnDispatchNode())
+            $dependent_key = TaintFlowGraph::isCallSpecialized(
+                $taint_flow_graph,
+                $codebase,
+                $dependent_storage,
+                $dependent_location,
+            ) ? DataFlowNode::getSpecializationKey($dependent_location) : null;
+
+            $dependent_body_method_id = (string) FunctionLikeAnalyzer::getBodyMethodId($codebase, $dependent_method_id);
+
+            self::addThisPaths(
+                $taint_flow_graph,
+                $receiver_parent_nodes,
+                DataFlowNode::getForAssignment(
+                    '$this in ' . $dependent_body_method_id,
+                    $dependent_location,
+                    $dependent_key,
+                ),
+                DataFlowNode::getForAssignment(
+                    ReceiverPropertyTaints::THIS_EXIT . ' ' . $dependent_body_method_id,
+                    $dependent_location,
+                    $dependent_key,
+                ),
+            );
+        }
+    }
+
+    /**
+     * Whether the method has a body the analysis analyzes
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasAnalyzedBody(Codebase $codebase, MethodStorage $method_storage): bool
+    {
+        return !$method_storage->abstract
+            && !$method_storage->stubbed
+            && $method_storage->location !== null
+            && $method_storage->defining_fqcln !== null
+            && $method_storage->defining_fqcln !== ''
+            && $codebase->config->isInProjectDirs($method_storage->location->file_path);
+    }
+
+    /**
+     * Leads the object of a call, from $receiver_parent_nodes, into the `$this` the body takes, $this_node, and what
+     * the body writes to the properties of `$this` from $exit_node into the object (see
+     * ReceiverPropertyTaints::getThisExitNode())
+     *
+     * @param array<string, DataFlowNode> $receiver_parent_nodes
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function addThisPaths(
+        TaintFlowGraph $taint_flow_graph,
+        array $receiver_parent_nodes,
+        DataFlowNode $this_node,
+        DataFlowNode $exit_node,
+    ): void {
+        $taint_flow_graph->addNode($this_node);
+
+        foreach ($receiver_parent_nodes as $parent_node) {
+            $taint_flow_graph->addPath($parent_node, $this_node, '=');
+        }
+
+        $taint_flow_graph->addObjectWrite($exit_node, [], $receiver_parent_nodes);
     }
 
     /**
@@ -680,6 +846,18 @@ final class MethodCallReturnTypeFetcher
 
         // what the object holds before the call, which a specialized call may replace in the context below
         $receiver_parent_nodes = self::getReceiverParentNodes($statements_analyzer, $var_expr, $context);
+
+        if ($taint_flow_graph) {
+            self::taintReceiver(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $method_id,
+                $declaring_method_id,
+                $method_storage,
+                $receiver_parent_nodes,
+                $specialize_call ? DataFlowNode::getSpecializationKey($node_location) : null,
+            );
+        }
 
         if ($specialize_call && $taint_flow_graph) {
             // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer

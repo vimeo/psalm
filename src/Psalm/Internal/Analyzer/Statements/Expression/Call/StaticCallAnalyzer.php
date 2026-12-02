@@ -48,6 +48,7 @@ use Psalm\Type\Union;
 
 use function assert;
 use function count;
+use function explode;
 use function in_array;
 use function is_string;
 use function str_contains;
@@ -770,6 +771,47 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 );
 
             $method_source = $get_return_node($specialization_location);
+
+            // a call of an instance method (parent::, self::, A::) runs on `$this`
+            $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+            $this_parent_nodes = $context !== null && isset($context->vars_in_scope['$this'])
+                ? $context->vars_in_scope['$this']->parent_nodes
+                : [];
+
+            // its callable may be called by code the analysis doesn't see, on `$this`
+            if ($taint_flow_graph && $stmt->isFirstClassCallable()) {
+                [$body_class] = explode('::', $cased_body_method_id, 2);
+                $taint_flow_graph->addFunctionEntries($cased_body_method_id, strtolower($body_class), true, []);
+
+                if (!$method_storage->is_static) {
+                    $taint_flow_graph->addObjectEscape($this_parent_nodes);
+                }
+            } elseif ($taint_flow_graph && $this_parent_nodes !== [] && !$method_storage->is_static) {
+                if (!MethodCallReturnTypeFetcher::hasAnalyzedBody($codebase, $method_storage)) {
+                    $taint_flow_graph->addObjectEscape($this_parent_nodes);
+                } elseif (!$method_storage->specialize_call && $method_storage->location !== null) {
+                    $method_location = $method_storage->location;
+                    $body_method_id = (string) FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id);
+                    $this_key = $specialization_location
+                        ? DataFlowNode::getSpecializationKey($specialization_location)
+                        : null;
+
+                    [$this_node, $exit_node] = InheritedMethodTaints::withMethodSuffix(
+                        $declaring_method_id ?? $method_id,
+                        $body_suffix,
+                        static fn(): array => [
+                            DataFlowNode::getForAssignment('$this in ' . $body_method_id, $method_location, $this_key),
+                            DataFlowNode::getForAssignment(
+                                ReceiverPropertyTaints::THIS_EXIT . ' ' . $body_method_id,
+                                $method_location,
+                                $this_key,
+                            ),
+                        ],
+                    );
+
+                    MethodCallReturnTypeFetcher::addThisPaths($taint_flow_graph, $this_parent_nodes, $this_node, $exit_node);
+                }
+            }
         }
 
         $graph->addNode($method_source);

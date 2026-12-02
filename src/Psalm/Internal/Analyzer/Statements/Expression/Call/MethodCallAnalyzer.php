@@ -14,11 +14,13 @@ use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalysisResult;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
@@ -277,6 +279,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
         // a memoized call returns what the same call returned before, even if it may change what it returns next
         $memoized_type = $method_var_id !== null ? $context->vars_in_scope[$method_var_id] ?? null : null;
 
+        // the object before the call, which a call specialized may replace
+        $receiver_parent_nodes = $statements_analyzer->taint_flow_graph
+            ? MethodCallReturnTypeFetcher::getReceiverParentNodes($statements_analyzer, $stmt->var, $context)
+            : [];
+
         $possible_new_class_types = self::analyzeAtomicCalls(
             $statements_analyzer,
             $stmt,
@@ -289,6 +296,25 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $template_result,
             $literal_method_names,
         );
+
+        // A callable of the method, a method named at runtime, or `__call()`, may run methods of the object, with the
+        // arguments, through calls the analysis doesn't see (see ReceiverPropertyTaints::escape())
+        if ($statements_analyzer->taint_flow_graph
+            && ($stmt->isFirstClassCallable()
+                || !$stmt->name instanceof PhpParser\Node\Identifier
+                || $result->magic_call_classes !== []
+                || $result->non_existent_magic_method_ids !== [])
+        ) {
+            $statements_analyzer->taint_flow_graph->addObjectEscape($receiver_parent_nodes);
+
+            foreach ($stmt->isFirstClassCallable() ? [] : $stmt->getArgs() as $arg) {
+                $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+                if ($arg_type !== null) {
+                    ReceiverPropertyTaints::escape($statements_analyzer->taint_flow_graph, $arg_type);
+                }
+            }
+        }
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
 

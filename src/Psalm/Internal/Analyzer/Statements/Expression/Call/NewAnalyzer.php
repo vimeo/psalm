@@ -1169,6 +1169,28 @@ final class NewAnalyzer extends CallAnalyzer
             $stmt_type,
         );
 
+        // the constructor runs on the new object
+        if ($method_storage
+            && $declaring_method_id
+            && !$stmt->isFirstClassCallable()
+            && ReceiverPropertyTaints::isTrackedPerObject($storage)
+        ) {
+            MethodCallReturnTypeFetcher::taintReceiver(
+                $statements_analyzer,
+                $statements_analyzer->taint_flow_graph,
+                $method_id,
+                $declaring_method_id,
+                $method_storage,
+                $stmt_type->parent_nodes,
+                TaintFlowGraph::isCallSpecialized(
+                    $statements_analyzer->taint_flow_graph,
+                    $codebase,
+                    $method_storage,
+                    $code_location,
+                ) ? DataFlowNode::getSpecializationKey($code_location) : null,
+            );
+        }
+
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
         if ($method_storage && !$stmt->isFirstClassCallable()) {
             $stmt_type = ReceiverPropertyTaints::taintConstruction(
