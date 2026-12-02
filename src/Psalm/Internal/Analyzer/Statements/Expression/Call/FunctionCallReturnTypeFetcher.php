@@ -2561,6 +2561,9 @@ final class FunctionCallReturnTypeFetcher
 
         $character_args = [];
         $offsets = array_keys($args);
+        // with named arguments, the positions aren't those of the call
+        $has_names = array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->name !== null);
+        $takes_any = $takes_any || $has_names;
 
         foreach (array_values($args) as $i => $arg) {
             if ($values_in_array) {
@@ -2568,7 +2571,8 @@ final class FunctionCallReturnTypeFetcher
             } else {
                 // the positions of the values after unpacked ones aren't known
                 $takes_any = $takes_any || $arg->unpack;
-                $takes_character = $i !== 0 && ($takes_any || ($string_args[$i] ?? false));
+                $is_format = $arg->name ? $arg->name->name === 'format' : $i === 0 && !$has_names;
+                $takes_character = !$is_format && ($takes_any || ($string_args[$i] ?? false));
             }
 
             if ($takes_character) {
