@@ -37,6 +37,7 @@ use Throwable;
 
 use function array_keys;
 use function array_slice;
+use function array_values;
 use function clearstatcache;
 use function count;
 use function explode;
@@ -494,6 +495,107 @@ final class Session
         return $count . ' reference' . ($count === 1 ? '' : 's') . ' to ' . $symbol . ':' . "\n"
             . implode("\n", $output)
             . ($count > self::MAX_REFERENCES ? "\n(" . ($count - self::MAX_REFERENCES) . ' more not shown)' : '');
+    }
+
+    /**
+     * The classes, functions and members whose name has the query in it
+     */
+    public function symbols(string $query): string
+    {
+        $this->sync();
+
+        return (new SymbolIndex($this->codebase))->search($query);
+    }
+
+    /**
+     * The methods, properties and constants of a type, or of the type of the code at a position
+     */
+    public function members(
+        ?string $type,
+        ?string $file,
+        ?int $line,
+        ?int $column,
+        ?string $text,
+        ?string $name,
+    ): string {
+        $this->sync();
+        $type ??= $file === null || $line === null
+            ? throw new ToolError('Give either `type` or `file` and `line` (with `column` or `text`).')
+            : $this->getTypeAt($file, $line, $column, $text);
+
+        return (new SymbolIndex($this->codebase))->members($type, $name);
+    }
+
+    /**
+     * What extends, implements or uses a class, or overrides a method
+     */
+    public function implementations(
+        ?string $symbol,
+        ?string $file,
+        ?int $line,
+        ?int $column,
+        ?string $text,
+    ): string {
+        $this->sync();
+        $symbol ??= $file === null || $line === null
+            ? throw new ToolError('Give either `symbol` or `file` and `line` (with `column` or `text`).')
+            : $this->getSymbolAt($file, $line, $column, $text);
+
+        return (new SymbolIndex($this->codebase))->implementations($symbol);
+    }
+
+    /**
+     * The project files in the paths, which can have other files too
+     *
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    public function resolveProjectPaths(array $paths): array
+    {
+        $files = [];
+
+        foreach ($paths as $path) {
+            foreach ($this->resolveProjectFiles($path) as $file_path) {
+                $files[$file_path] = $file_path;
+            }
+        }
+
+        return array_values($files);
+    }
+
+    /**
+     * The type of the innermost expression at the position, or the class that is named there
+     */
+    private function getTypeAt(string $file, int $line, ?int $column, ?string $text): string
+    {
+        $file_path = $this->resolveFile($file);
+        $this->analyzeForQuery($file_path);
+
+        [$line_start, $line_end] = $this->getLineBounds($file_path, $line);
+        [$from, $to] = $this->getSpan($file_path, $line, $line_start, $line_end, $column, $text);
+
+        if ($from === null) {
+            throw new ToolError('Point at an expression with `column` or `text`.');
+        }
+
+        [$reference_map, $type_map] = $this->codebase->analyzer->getMapsForFile($file_path);
+        $reference_map += $this->getDeclarationMap($file_path);
+        $type = null;
+
+        foreach ($this->getEntries($type_map, $reference_map, $from, $to, $line_start, $line_end) as $entry) {
+            [, , $value, $is_type] = $entry;
+
+            if ($is_type) {
+                $type = $value;
+            } elseif (self::isExpressionSymbol($value)) {
+                $type = (string) preg_replace('/^[^:]*:/', '', $value);
+            } elseif ($this->codebase->classlike_storage_provider->has($value)) {
+                $type = $value;
+            }
+        }
+
+        return $type ?? throw new ToolError('Psalm has no type at ' . $this->config->shortenFileName($file_path) . ':'
+            . $line . '.');
     }
 
     private function getSymbolAt(string $file, int $line, ?int $column, ?string $text): string

@@ -38,6 +38,9 @@ final class TaintShadows
         | TaintKind::SHADOW_REDIRECT
         | TaintKind::SHADOW_REDIRECT_HOST;
 
+    /** What no sink reports, nor any annotation or plugin names */
+    public const INTERNAL = self::ALL | TaintKind::ENCODED_INPUT;
+
     /**
      * What text put before a value gives back: whether it chooses a server or a file depends on all the text before it.
      * In the query or the path after the host (`url_path`, `redirect`), it stays there whatever comes before it. In the
