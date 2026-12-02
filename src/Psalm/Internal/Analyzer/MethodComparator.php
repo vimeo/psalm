@@ -1637,15 +1637,19 @@ final class MethodComparator
                 $implementer_classlike_storage->parent_class,
             ) : null;
 
-        $is_contained_by = $codebase->analysis_php_version_id >= 7_04_00
-            && $implementer_signature_return_type
-            ? self::isContainedWithoutStringCast(
-                $codebase,
-                $implementer_signature_return_type,
-                $guide_signature_return_type,
-                false,
-            )
-            : UnionTypeComparator::isContainedByInPhp($implementer_signature_return_type, $guide_signature_return_type);
+        // no return type never satisfies a declared one, not even `mixed`
+        $is_contained_by = $implementer_signature_return_type
+            && ($codebase->analysis_php_version_id >= 7_04_00
+                ? self::isContainedWithoutStringCast(
+                    $codebase,
+                    $implementer_signature_return_type,
+                    $guide_signature_return_type,
+                    false,
+                )
+                : UnionTypeComparator::isContainedByInPhp(
+                    $implementer_signature_return_type,
+                    $guide_signature_return_type,
+                ));
 
         if (!$is_contained_by) {
             if ($codebase->analysis_php_version_id >= 8_00_00

@@ -3609,7 +3609,7 @@ final class MethodSignatureTest extends TestCase
                 ',
                 'error_message' => 'Method Baz::b should accept named arguments as Foo::b does',
             ],
-            'SKIPPED-noMixedTypehintInDescendant' => [ // #13926
+            'noMixedTypehintInDescendant' => [
                 'code' => '<?php
                     class a {
                         public function test(): mixed {
@@ -3622,7 +3622,8 @@ final class MethodSignatureTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'MethodSignatureMismatch',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:8:25 - Method b::test"
+                    . " with return type 'mixed' is different to return type 'mixed' of inherited method a::test",
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
