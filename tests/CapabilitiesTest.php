@@ -388,6 +388,31 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheBranch' => [
+                'code' => '<?php
+                    final class Ids {
+                        /** @psalm-capabilities ($seed is null ? io : pure) */
+                        public static function make(?int $seed = null): int {
+                            return $seed ?? random_int(0, 10);
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Closure[pure](): int $make
+                     */
+                    function call(Closure $make): int {
+                        return $make();
+                    }
+
+                    /** @psalm-pure */
+                    function caller(): int {
+                        return call(static fn(): int => Ids::make(1));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableArrayOfMethodWritingItsObjectKeepsUnaffectedGetterOfThis' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4986,6 +5011,31 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheOtherBranch' => [
+                'code' => '<?php
+                    final class Ids {
+                        /** @psalm-capabilities ($seed is null ? io : pure) */
+                        public static function make(?int $seed = null): int {
+                            return $seed ?? random_int(0, 10);
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Closure[pure](): int $make
+                     */
+                    function call(Closure $make): int {
+                        return $make();
+                    }
+
+                    /** @psalm-pure */
+                    function caller(): int {
+                        return call(static fn(): int => Ids::make());
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
