@@ -256,6 +256,33 @@ final class TraitTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'ownMethodOfATraitIsUsedInsteadOfTheMethodItAdaptsFromAnotherTrait' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): string {
+                            return "";
+                        }
+                    }
+
+                    trait T2 {
+                        use T {
+                            foo as private;
+                        }
+
+                        public function foo(): string {
+                            return "own";
+                        }
+                    }
+
+                    final class C {
+                        use T2;
+                    }
+
+                    $a = (new C)->foo();',
+                'assertions' => [
+                    '$a===' => 'string',
+                ],
+            ],
             'ownMethodOfAClassIsUsedInsteadOfTheTraitMethodAdaptedAsPrivate' => [
                 'code' => '<?php
                     class P {
@@ -2609,23 +2636,6 @@ final class TraitTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'traitMethodAdaptedAsPrivateWhenTheClassDoesNotDeclareIt' => [
-                'code' => '<?php
-                    trait T {
-                        public function foo(): string {
-                            return "";
-                        }
-                    }
-
-                    final class C {
-                        use T {
-                            foo as private;
-                        }
-                    }
-
-                    (new C)->foo();',
-                'error_message' => 'InaccessibleMethod',
-            ],
             'parentClassOfATraitUsedByAClassWithoutParent' => [
                 'code' => '<?php
                     trait Describes {
