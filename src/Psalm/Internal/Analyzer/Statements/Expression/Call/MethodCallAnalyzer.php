@@ -338,6 +338,22 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
+        foreach ($result->magic_call_classes as $magic_call_class) {
+            $result->return_type = MagicCallTaints::taintCall(
+                $statements_analyzer,
+                $stmt,
+                $magic_call_class,
+                '__call',
+                $result->return_type,
+                $class_type->parent_nodes,
+            );
+
+            // the calls of other receiver types may be errors, which end the analysis
+            if ($result->return_type !== null) {
+                $statements_analyzer->node_data->setType($stmt, $result->return_type);
+            }
+        }
+
         if ($result->invalid_method_call_types) {
             $invalid_class_type = $result->invalid_method_call_types[0];
 
@@ -619,9 +635,13 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $possible_new_class_types = [];
 
+        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
+
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
                 $aside = $result->setAsideFoundMethods();
+
+                $union_receiver_assertions?->startReceiver();
 
                 $stmt->name = $method_name;
 
@@ -648,6 +668,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
                 // a receiver without the method (null, false, a missing method) never returns
                 $found_method = $result->existent_method_ids || $result->has_mixed_method_call;
+
+                if ($found_method) {
+                    $union_receiver_assertions?->endReceiver();
+                }
+
                 $correlated_call = $correlated && $method_name instanceof PhpParser\Node\Identifier;
 
                 if ($correlated_call) {
@@ -691,6 +716,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $possible_new_class_types[] = $context->vars_in_scope[$lhs_var_id];
             }
         }
+
+        $union_receiver_assertions?->endCall($context, $codebase);
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
             $statements_analyzer->node_data->setIfTrueAssertions(

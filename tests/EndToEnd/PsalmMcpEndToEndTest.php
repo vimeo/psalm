@@ -1,0 +1,812 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests\EndToEnd;
+
+use FilesystemIterator;
+use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
+use SplFileInfo;
+use Symfony\Component\Process\Process;
+
+use function dirname;
+use function extension_loaded;
+use function fclose;
+use function fgets;
+use function file_get_contents;
+use function file_put_contents;
+use function filemtime;
+use function fileperms;
+use function fwrite;
+use function getenv;
+use function is_resource;
+use function json_decode;
+use function json_encode;
+use function mkdir;
+use function posix_kill;
+use function preg_match;
+use function proc_close;
+use function proc_open;
+use function proc_terminate;
+use function rmdir;
+use function sprintf;
+use function str_replace;
+use function stream_select;
+use function time;
+use function touch;
+use function trim;
+use function uniqid;
+use function unlink;
+use function usleep;
+
+use const JSON_THROW_ON_ERROR;
+use const PHP_BINARY;
+use const PHP_OS_FAMILY;
+
+/**
+ * Runs psalm-mcp in a copy of the DummyProjectWithErrors fixture and talks to it as an MCP client
+ */
+final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
+{
+    private const GREETER = <<<'PHP'
+    <?php
+    namespace Acme\SampleProject;
+
+    final class Greeter
+    {
+        public function name(?User $user): string
+        {
+            return $user->getName();
+        }
+    }
+
+    final class User
+    {
+        public function getName(): string
+        {
+            return 'a';
+        }
+    }
+
+    PHP;
+
+    /** @var resource|null */
+    private $process = null;
+
+    /** @var resource|closed-resource|null */
+    private $stdin = null;
+
+    /** @var array{1?: resource} */
+    private array $pipes = [];
+
+    private string $stderr = '';
+
+    private int $id = 0;
+
+    /**
+     * The files of the dependencies get an older time: the server loads the project again if one of them was written in
+     * the second it started
+     */
+    #[Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        /** @var SplFileInfo $file */
+        foreach (new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator(self::$tmpDir . '/vendor', FilesystemIterator::SKIP_DOTS),
+        ) as $file) {
+            touch($file->getPathname(), time() - 60);
+        }
+    }
+
+    #[Override]
+    public function tearDown(): void
+    {
+        if (is_resource($this->stdin)) {
+            fclose($this->stdin);
+        }
+
+        if (is_resource($this->process)) {
+            proc_terminate($this->process);
+            proc_close($this->process);
+        }
+
+        $this->process = null;
+        $this->stdin = null;
+        @unlink($this->stderr);
+
+        parent::tearDown();
+    }
+
+    public function testTheToolsAreListed(): void
+    {
+        $this->initPsalm();
+        $this->startServer();
+
+        $result = $this->request('initialize', [
+            'protocolVersion' => '2025-06-18',
+            'capabilities' => [],
+            'clientInfo' => ['name' => 'test', 'version' => '1'],
+        ]);
+        $this->assertSame('2025-06-18', self::at($result, 'protocolVersion'));
+        $this->assertSame('psalm', self::at($result, 'serverInfo', 'name'));
+
+        $this->notify('notifications/initialized');
+
+        $tools = $this->request('tools/list');
+        $this->assertSame(
+            ['psalm_check', 'psalm_inspect', 'psalm_references', 'psalm_explain'],
+            [
+                self::at($tools, 'tools', 0, 'name'),
+                self::at($tools, 'tools', 1, 'name'),
+                self::at($tools, 'tools', 2, 'name'),
+                self::at($tools, 'tools', 3, 'name'),
+            ],
+        );
+    }
+
+    public function testAFileIsCheckedAgainAfterItChangesOnDisk(): void
+    {
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+        $this->assertStringContainsString('InvalidReturnStatement', $output);
+
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = (string) file_get_contents($file);
+        file_put_contents($file, str_replace("return 'bar';", 'return 12345;', $contents));
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+        $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+        // Windows has no change time, so there the modification time has to be recent
+        if (PHP_OS_FAMILY === 'Windows') {
+            return;
+        }
+
+        // the same size and modification time, so that only the contents tell that the file changed
+        $mtime = (int) filemtime($file);
+        file_put_contents($file, str_replace("return 'bar';", "return 'baz';", $contents));
+        touch($file, $mtime);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+    }
+
+    public function testAFileAddedAfterTheStartIsChecked(): void
+    {
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('PossiblyNullReference - src/Greeter.php:8:23', $output);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php', $output);
+    }
+
+    public function testAChangedConfigIsLoadedAgain(): void
+    {
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('</projectFiles>', '</projectFiles><issueHandlers>'
+            . '<InvalidReturnType errorLevel="suppress"/><InvalidReturnStatement errorLevel="suppress"/>'
+            . '</issueHandlers>', $config));
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('No issues found in 1 file.', $output);
+    }
+
+    public function testAChangedBaselineIsLoadedAgain(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm errorBaseline="psalm-baseline.xml"', $config),
+        );
+        $baseline = self::$tmpDir . '/psalm-baseline.xml';
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files/>');
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files><file src="src/FileWithErrors.php">'
+            . '<InvalidReturnType><code><![CDATA[int]]></code></InvalidReturnType></file></files>');
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringNotContainsString('InvalidReturnType', $output);
+        $this->assertStringContainsString('InvalidReturnStatement', $output);
+    }
+
+    public function testAChangedDependencyIsLoadedAgain(): void
+    {
+        $this->initPsalm();
+        file_put_contents(self::$tmpDir . '/src/UsesThing.php', <<<'PHP'
+        <?php
+        namespace Acme\SampleProject;
+
+        final class UsesThing
+        {
+            public function go(): int
+            {
+                return (new \Acme\Lib\Thing())->go();
+            }
+        }
+
+        PHP);
+
+        $composer_json = (string) file_get_contents(self::$tmpDir . '/composer.json');
+        $thing = self::$tmpDir . '/lib/Thing.php';
+        $contents = "<?php\nnamespace Acme\\Lib;\nfinal class Thing { public function go(): int { return 1; } }\n";
+
+        try {
+            $this->startServer();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('UndefinedClass - src/UsesThing.php:8:', $output);
+
+            mkdir(dirname($thing));
+            file_put_contents($thing, $contents);
+            file_put_contents(self::$tmpDir . '/composer.json', str_replace(
+                '"psr-4": {',
+                '"psr-4": {"Acme\\\\Lib\\\\": "lib/",',
+                $composer_json,
+            ));
+            $this->dumpAutoload();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+            // outside <projectFiles>
+            file_put_contents($thing, str_replace(['int', '1'], ['string', '"a"'], $contents));
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src/UsesThing.php']]);
+            $this->assertStringContainsString('InvalidReturnStatement - src/UsesThing.php:8:', $output);
+        } finally {
+            @unlink($thing);
+            @rmdir(dirname($thing));
+            file_put_contents(self::$tmpDir . '/composer.json', $composer_json);
+            $this->dumpAutoload();
+        }
+    }
+
+    public function testAnInvalidConfigIsReportedUntilItIsFixed(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('name="src"', 'name="missing"', $config));
+        $this->startServer();
+
+        $this->request('initialize', ['protocolVersion' => '2025-06-18', 'capabilities' => []]);
+
+        $result = $this->request('tools/call', ['name' => 'psalm_check', 'arguments' => ['paths' => ['src']]]);
+        $this->assertTrue(self::at($result, 'isError'));
+        $this->assertStringContainsString(
+            'Could not resolve config path to',
+            self::string($result, 'content', 0, 'text'),
+        );
+
+        file_put_contents(self::$tmpDir . '/psalm.xml', $config);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+    }
+
+    public function testTheTypeAndTheSymbolAtAPositionAreShown(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_inspect', ['file' => 'src/Greeter.php', 'line' => 8, 'text' => 'getName']);
+        $this->assertStringContainsString('`getName()` at 8:23' . "\n" . '  type: string', $output);
+        $this->assertStringContainsString(
+            'symbol: Acme\SampleProject\User::getName, declared at src/Greeter.php:14:21',
+            $output,
+        );
+
+        $output = $this->callTool('psalm_inspect', ['file' => 'src/Greeter.php', 'line' => 8, 'column' => 16]);
+        $this->assertStringContainsString('`$user` at 8:16' . "\n" . '  type: Acme\SampleProject\User|null', $output);
+
+        // a declaration
+        $output = $this->callTool('psalm_inspect', ['file' => 'src/Greeter.php', 'line' => 14, 'text' => 'getName']);
+        $this->assertStringContainsString(
+            "`getName` at 14:21\n  symbol: Acme\\SampleProject\\User::getName, declared at src/Greeter.php:14:21",
+            $output,
+        );
+    }
+
+    public function testTheReferencesToASymbolAreListed(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User::getName']);
+        $this->assertStringContainsString('1 reference to Acme\SampleProject\User::getName:', $output);
+        $this->assertStringContainsString('src/Greeter.php:8:23 return $user->getName();', $output);
+
+        file_put_contents(
+            self::$tmpDir . '/src/Greeter.php',
+            str_replace('return $user->getName();', 'return "";', self::GREETER),
+        );
+
+        $output = $this->callTool('psalm_references', ['file' => 'src/Greeter.php', 'line' => 14, 'text' => 'getName']);
+        $this->assertStringContainsString('No references to Acme\SampleProject\User::getName found.', $output);
+    }
+
+    public function testAClassThatIsDeletedIsUndefined(): void
+    {
+        $this->initPsalm();
+        $user = self::$tmpDir . '/src/User.php';
+        file_put_contents($user, "<?php\nnamespace Acme\\SampleProject;\nfinal class User {}\n");
+        file_put_contents(
+            self::$tmpDir . '/src/UsesUser.php',
+            "<?php\nnamespace Acme\\SampleProject;\nfunction same(User \$user): User { return \$user; }\n",
+        );
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/UsesUser.php']]);
+        $this->assertStringContainsString('No issues found in 1 file.', $output);
+
+        unlink($user);
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/UsesUser.php']]);
+        $this->assertStringContainsString('UndefinedClass - src/UsesUser.php:3:15', $output);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerThreads(): iterable
+    {
+        yield 'one thread' => ['--threads=1'];
+        yield 'several threads' => ['--threads=2'];
+    }
+
+    #[DataProvider('providerThreads')]
+    public function testTheReferencesOfAClassAreListedAgainAfterAChange(string $threads): void
+    {
+        for ($i = 0; $i < 10; $i++) {
+            file_put_contents(
+                self::$tmpDir . "/src/Import$i.php",
+                "<?php\nnamespace Acme\\Importer;\nuse Acme\\SampleProject\\User;\n"
+                    . "function import$i(User \$user): string { return \$user->getName(); }\n",
+            );
+        }
+        file_put_contents(self::$tmpDir . '/src/Greeter.php', self::GREETER);
+        $this->initPsalm();
+        $this->startServer([__DIR__ . '/../../psalm-mcp', $threads]);
+
+        $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User']);
+        $this->assertStringContainsString('32 references to Acme\SampleProject\User:', $output);
+        for ($i = 0; $i < 10; $i++) {
+            $this->assertStringContainsString("src/Import$i.php:3:5 use Acme\\SampleProject\\User;", $output);
+            $this->assertStringContainsString("src/Import$i.php:4:18 ", $output);
+        }
+
+        // an import that is gone isn't listed
+        file_put_contents(self::$tmpDir . '/src/Import3.php', "<?php\nnamespace Acme\\Importer;\n");
+        $output = $this->callTool('psalm_references', ['symbol' => 'Acme\SampleProject\User']);
+        $this->assertStringContainsString('29 references to Acme\SampleProject\User:', $output);
+        $this->assertStringNotContainsString('src/Import3.php', $output);
+    }
+
+    public function testTheWholeProjectIsCheckedWithPsalm(): void
+    {
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringContainsString('InvalidReturnType', $output);
+        $this->assertStringContainsString('2 errors found', $output);
+        $this->assertStringContainsString('Exit code 2: issues found.', $output);
+    }
+
+    public function testALongResultIsCutAndWrittenToAReport(): void
+    {
+        $code = "<?php\nnamespace Acme\\SampleProject;\n";
+        for ($i = 0; $i < 300; $i++) {
+            $code .= "undefined_function_with_a_long_name_$i('a long argument, so that the snippet is long');\n";
+        }
+        file_put_contents(self::$tmpDir . '/src/Long.php', $code);
+        $this->initPsalm();
+        $this->startServer();
+
+        // in the worker, and in a run on the whole project
+        $reports = [];
+        foreach ([['paths' => ['src']], []] as $arguments) {
+            $output = $this->callTool('psalm_check', $arguments);
+            $this->assertStringContainsString('302 issues' . "\n", $output);
+            $this->assertStringContainsString('UndefinedFunction 300', $output);
+            $this->assertSame(1, preg_match('/Showing (\d+) of 302: (\d+) issues NOT shown/', $output, $matches));
+            $this->assertSame(302, (int) $matches[1] + (int) $matches[2]);
+
+            $this->assertSame(1, preg_match('/with their taint traces: (.+)$/m', $output, $matches));
+            $report = trim($matches[1]);
+            $this->assertFileExists($report);
+            /** @var mixed $issues */
+            $issues = json_decode((string) file_get_contents($report), true);
+            $this->assertIsArray($issues);
+            $this->assertCount(302, $issues);
+            $reports[] = $report;
+
+            $output = $this->callTool('psalm_check', $arguments + ['types' => ['InvalidReturnType']]);
+            $this->assertStringContainsString('1 issue of type InvalidReturnType', $output);
+            $this->assertStringNotContainsString('UndefinedFunction', $output);
+            if ($arguments !== []) {
+                $this->assertStringContainsString('Of all types: 302 issues found in 2 files.', $output);
+            }
+        }
+
+        if (is_resource($this->stdin)) {
+            fclose($this->stdin);
+        }
+        $this->assertNull($this->readLine());
+        if (is_resource($this->process)) {
+            proc_close($this->process);
+        }
+        foreach ($reports as $report) {
+            $this->assertFileDoesNotExist($report);
+        }
+    }
+
+    public function testTheReportsAreRemovedWhenASignalStopsTheServer(): void
+    {
+        if (!extension_loaded('pcntl')) {
+            $this->markTestSkipped('Needs pcntl');
+        }
+
+        $this->initPsalm();
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src'], 'types' => ['InvalidReturnType']]);
+        $this->assertSame(1, preg_match('/with their taint traces: (.+)$/m', $output, $matches));
+        $report = trim($matches[1]);
+        $this->assertFileExists($report);
+        $this->assertSame('0700', sprintf('%04o', (int) fileperms(dirname($report)) & 0777));
+
+        if (is_resource($this->process)) {
+            proc_terminate($this->process);
+        }
+        $this->assertNull($this->readLine());
+
+        $this->assertDirectoryDoesNotExist(dirname($report));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerStops(): iterable
+    {
+        yield 'a signal' => ['signal'];
+        yield 'the end of the input' => ['end'];
+        yield 'a cancellation' => ['cancellation'];
+    }
+
+    #[DataProvider('providerStops')]
+    public function testNoProcessOfAStoppedCheckIsLeft(string $stop): void
+    {
+        if (!extension_loaded('pcntl') || !extension_loaded('posix')) {
+            $this->markTestSkipped('Needs pcntl and posix');
+        }
+
+        $this->initPsalm();
+        // loaded after Psalm restarted itself without Xdebug
+        file_put_contents(
+            self::$tmpDir . '/src/Slow.php',
+            '<?php file_put_contents(__DIR__ . "/slow.pid", (string) getmypid()); sleep(60);',
+        );
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm autoloader="src/Slow.php"', $config),
+        );
+        $this->startServer();
+
+        $this->send(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+
+        $pid = 0;
+        $this->waitFor(static function () use (&$pid): bool {
+            $pid = (int) @file_get_contents(self::$tmpDir . '/src/slow.pid');
+            return $pid > 0;
+        });
+        $this->assertTrue(posix_kill($pid, 0));
+
+        if ($stop === 'signal' && is_resource($this->process)) {
+            proc_terminate($this->process);
+        } elseif ($stop === 'end' && is_resource($this->stdin)) {
+            fclose($this->stdin);
+        } else {
+            $this->send(['jsonrpc' => '2.0', 'method' => 'notifications/cancelled', 'params' => ['requestId' => 1]]);
+        }
+
+        $this->waitFor(static fn(): bool => !posix_kill($pid, 0));
+        $this->assertFalse(posix_kill($pid, 0));
+    }
+
+    /**
+     * @param callable(): bool $condition
+     */
+    private function waitFor(callable $condition): void
+    {
+        for ($i = 0; $i < 200 && !$condition(); $i++) {
+            usleep(50_000);
+        }
+    }
+
+    public function testAPingIsAnsweredWhileTheWholeProjectIsChecked(): void
+    {
+        $this->skipOnWindows();
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->send(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+        $this->send(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'ping']);
+
+        $this->assertSame(['jsonrpc' => '2.0', 'id' => 2, 'result' => []], $this->readResponse());
+
+        $response = $this->readResponse();
+        $this->assertSame(1, self::at($response, 'id'));
+        $this->assertStringContainsString('Exit code 2: issues found.', self::string($response, 'result', 'content', 0, 'text'));
+    }
+
+    public function testACancelledCheckIsStoppedAndGetsNoResponse(): void
+    {
+        $this->skipOnWindows();
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->send(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+        $this->send(['jsonrpc' => '2.0', 'method' => 'notifications/cancelled', 'params' => ['requestId' => 1]]);
+        // it waits for the first check to stop
+        $this->send(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+        $this->send(['jsonrpc' => '2.0', 'id' => 3, 'method' => 'ping']);
+
+        $this->assertSame(3, self::at($this->readResponse(), 'id'));
+        $this->assertSame(2, self::at($this->readResponse(), 'id'));
+    }
+
+    public function testClosingTheInputStopsTheCheckThatRuns(): void
+    {
+        $this->skipOnWindows();
+        $this->initPsalm();
+        $this->startServer();
+
+        $this->send(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+        $this->send(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'ping']);
+        $this->assertSame(2, self::at($this->readResponse(), 'id'));
+
+        if (is_resource($this->stdin)) {
+            fclose($this->stdin);
+        }
+
+        $this->assertNull($this->readLine(), 'the check was answered');
+    }
+
+    public function testWithoutAConfigTheToolsSayHowToCreateOne(): void
+    {
+        $this->startServer();
+
+        $result = $this->request('tools/call', ['name' => 'psalm_check', 'arguments' => (object) []]);
+        $this->assertTrue(self::at($result, 'isError'));
+        $this->assertStringContainsString('vendor/bin/psalm --init', self::string($result, 'content', 0, 'text'));
+
+        $result = $this->request('tools/call', ['name' => 'psalm_explain', 'arguments' => ['issue' => '11']]);
+        $this->assertFalse(self::at($result, 'isError'));
+        $this->assertStringStartsWith('# InvalidReturnType', self::string($result, 'content', 0, 'text'));
+
+        $this->initPsalm();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+        $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+    }
+
+    private function dumpAutoload(): void
+    {
+        (new Process(['composer', 'dump-autoload', '--no-plugins'], self::$tmpDir, null, null, 120))->mustRun();
+    }
+
+    private function skipOnWindows(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('On Windows, psalm-mcp handles one message at a time');
+        }
+    }
+
+    private function initPsalm(): void
+    {
+        $this->runPsalmInit(1);
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('<psalm', '<psalm runTaintAnalysis="false"', $config));
+    }
+
+    /**
+     * @param list<string> $command the PHP script and its arguments
+     * @param array<string, string> $env
+     */
+    private function startServer(array $command = [__DIR__ . '/../../psalm-mcp'], array $env = []): void
+    {
+        // one file per server: on Windows, a file deleted while a process still has it open can't be created
+        // again until that process exits, and the wrapper amphp starts the whole-project run with can outlive the server
+        $this->stderr = self::$tmpDir . '/mcp-stderr-' . uniqid() . '.txt';
+
+        // a file, so that a full pipe can't block the server
+        $process = proc_open(
+            [PHP_BINARY, ...$command],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $this->stderr, 'w']],
+            $pipes,
+            self::$tmpDir,
+            [...self::getServerEnvironment(), ...$env],
+        );
+
+        if (!is_resource($process)) {
+            throw new RuntimeException('Could not start psalm-mcp');
+        }
+
+        if (!isset($pipes[0], $pipes[1])) {
+            throw new RuntimeException('psalm-mcp has no pipes');
+        }
+
+        $this->process = $process;
+        $this->stdin = $pipes[0];
+        $this->pipes = [1 => $pipes[1]];
+    }
+
+    /**
+     * @param array<string, mixed> $arguments
+     */
+    private function callTool(string $name, array $arguments): string
+    {
+        $result = $this->request('tools/call', ['name' => $name, 'arguments' => (object) $arguments]);
+        $text = self::string($result, 'content', 0, 'text');
+        $this->assertFalse(self::at($result, 'isError'), $text);
+
+        // the separator in paths depends on how Psalm found the file, not only on the system
+        return str_replace(['src\\', 'vendor\\'], ['src/', 'vendor/'], $text);
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array<array-key, mixed>
+     */
+    private function request(string $method, array $params = []): array
+    {
+        $id = ++$this->id;
+        $this->send(['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => (object) $params]);
+
+        $response = $this->readResponse();
+        $this->assertSame($id, self::at($response, 'id'));
+        /** @var mixed $result */
+        $result = self::at($response, 'result');
+        $this->assertIsArray($result);
+
+        return $result;
+    }
+
+    /**
+     * @return array<array-key, mixed>
+     */
+    private function readResponse(): array
+    {
+        $line = $this->readLine();
+        if ($line === null) {
+            throw new RuntimeException('psalm-mcp stopped: ' . (string) file_get_contents($this->stderr));
+        }
+
+        /** @var mixed $response */
+        $response = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertIsArray($response, $line);
+
+        return $response;
+    }
+
+    /**
+     * The next line of the output, null once the server closed it
+     */
+    private function readLine(): ?string
+    {
+        if (!isset($this->pipes[1])) {
+            throw new RuntimeException('psalm-mcp is not running');
+        }
+
+        $read = [$this->pipes[1]];
+        $write = $except = null;
+        if (stream_select($read, $write, $except, self::PROCESS_TIMEOUT) !== 1) {
+            throw new RuntimeException('psalm-mcp did not answer: ' . (string) file_get_contents($this->stderr));
+        }
+
+        $line = fgets($this->pipes[1]);
+
+        return $line === false ? null : $line;
+    }
+
+    private function notify(string $method): void
+    {
+        $this->send(['jsonrpc' => '2.0', 'method' => $method]);
+    }
+
+    /**
+     * @param array<string, mixed> $message
+     */
+    private function send(array $message): void
+    {
+        if (!is_resource($this->stdin)) {
+            throw new RuntimeException('psalm-mcp is not running');
+        }
+
+        fwrite($this->stdin, json_encode($message, JSON_THROW_ON_ERROR) . "\n");
+    }
+
+    /**
+     * The environment of this process, without the variables that tell Psalm an agent runs it
+     *
+     * @return array<string, string>
+     */
+    private static function getServerEnvironment(): array
+    {
+        $env = getenv();
+        foreach (self::agentEnvVarsToUnset() as $name => $_) {
+            unset($env[$name]);
+        }
+
+        return $env;
+    }
+
+    /**
+     * The value under the keys, failing the test if one is missing
+     */
+    private static function at(mixed $value, string|int ...$keys): mixed
+    {
+        foreach ($keys as $key) {
+            self::assertIsArray($value);
+            self::assertArrayHasKey($key, $value);
+            /** @var mixed $value */
+            $value = $value[$key];
+        }
+
+        return $value;
+    }
+
+    private static function string(mixed $value, string|int ...$keys): string
+    {
+        /** @var mixed $value */
+        $value = self::at($value, ...$keys);
+        self::assertIsString($value);
+
+        return $value;
+    }
+}

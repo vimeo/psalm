@@ -39,6 +39,10 @@ final class MethodSignatureTest extends TestCase
             '<?php
                 use Ds\\Collection;
 
+                function size(Collection $c): int {
+                    return $c->count();
+                }
+
                 final class Bag {
                     /** @psalm-mutation-free */
                     public function isEmpty(): int {
@@ -101,17 +105,12 @@ final class MethodSignatureTest extends TestCase
 
     public function testMismatchingParamShowsExactCallMapGuideType(): void
     {
-        // with the extension stub disabled, the callmap type of the guide method is not overridden by a stub
+        // without the extension stub, the callmap type of the guide method is not overridden by a stub
+        $config = TestConfig::loadFromXML(dirname(__DIR__), '<?xml version="1.0"?><psalm></psalm>');
+        self::assertInstanceOf(TestConfig::class, $config);
+        $config->disableExtension('dom');
         $this->project_analyzer = new ProjectAnalyzer(
-            TestConfig::loadFromXML(
-                dirname(__DIR__),
-                '<?xml version="1.0"?>
-                <psalm>
-                    <disableExtensions>
-                        <extension name="dom"/>
-                    </disableExtensions>
-                </psalm>',
-            ),
+            $config,
             new Providers(
                 $this->file_provider,
                 new FakeParserCacheProvider(),
@@ -772,6 +771,120 @@ final class MethodSignatureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overrideWithAConditionalReturnOnAParameterKeepsItsTemplateBoundedByTheInheritedType' => [
+                'code' => '<?php
+                    interface LocatorInterface {
+                        /**
+                         * @param bool $first
+                         * @return string|array
+                         */
+                        public function locate(string $name, $first = true);
+                    }
+
+                    final class Locator implements LocatorInterface {
+                        /**
+                         * @return ($first is true ? string : list<string>)
+                         */
+                        #[Override]
+                        public function locate(string $name, $first = true): string|array {
+                            return $first ? $name : [$name];
+                        }
+                    }
+
+                    $many = (new Locator())->locate("a", false);',
+                'assertions' => [
+                    '$many===' => 'list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'overrideWithAConditionalReturnOnAParameterOfATemplateTypeOfTheOverriddenMethod' => [
+                'code' => '<?php
+                    interface LocatorInterface {
+                        /**
+                         * @template TFirst as bool
+                         * @param TFirst $first
+                         * @return (TFirst is true ? string : array)
+                         */
+                        public function locate(string $name, bool $first = true);
+                    }
+
+                    final class Locator implements LocatorInterface {
+                        /**
+                         * @return ($first is true ? string : list<string>)
+                         */
+                        #[Override]
+                        public function locate(string $name, bool $first = true): string|array {
+                            return $first ? $name : [$name];
+                        }
+                    }
+
+                    function any(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    $one = (new Locator())->locate("a");
+                    $many = (new Locator())->locate("a", false);
+                    $any = (new Locator())->locate("a", any());',
+                'assertions' => [
+                    '$one===' => 'string',
+                    '$many===' => 'list<string>',
+                    '$any===' => 'list<string>|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'overrideWithAConditionalReturnOnAParameterOfATemplateTypeOfTheOverriddenClass' => [
+                'code' => '<?php
+                    /** @template C */
+                    interface P {
+                        /** @param C $x */
+                        public function f($x): mixed;
+                    }
+
+                    /** @implements P<int|string> */
+                    final class Q implements P {
+                        /** @return ($x is int ? list<int> : string) */
+                        #[Override]
+                        public function f($x): array|string {
+                            return is_int($x) ? [$x] : $x;
+                        }
+                    }
+
+                    $string = (new Q())->f("s");
+                    $ints = (new Q())->f(1);',
+                'assertions' => [
+                    '$string===' => 'string',
+                    '$ints===' => 'list<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'overrideWithoutADocblockTakesTheTemplateOfTheOverriddenMethod' => [
+                'code' => '<?php
+                    interface LocatorInterface {
+                        /**
+                         * @template TFirst as bool
+                         * @param TFirst $first
+                         * @return (TFirst is true ? string : list<string>)
+                         */
+                        public function locate(string $name, bool $first = true);
+                    }
+
+                    final class Locator implements LocatorInterface {
+                        #[Override]
+                        public function locate(string $name, bool $first = true): string|array {
+                            return $first ? $name : [$name];
+                        }
+                    }
+
+                    $many = (new Locator())->locate("a", false);',
+                'assertions' => [
+                    '$many===' => 'list<string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'pureGeneratorImplementingAnIterableReturnType' => [
                 'code' => '<?php
                     interface I {
@@ -2505,6 +2618,31 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'overrideWithAConditionalReturnOnAParameterTakesTheInheritedTypeOnly' => [
+                'code' => '<?php
+                    interface LocatorInterface {
+                        /**
+                         * @param bool $first
+                         * @return string|array
+                         */
+                        public function locate(string $name, $first = true);
+                    }
+
+                    final class Locator implements LocatorInterface {
+                        /**
+                         * @return ($first is true ? string : list<string>)
+                         */
+                        #[Override]
+                        public function locate(string $name, $first = true): string|array {
+                            return $first ? $name : [$name];
+                        }
+                    }
+
+                    (new Locator())->locate("a", "no");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:50 - Argument 2 of Locator::locate expects bool',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'undefinedClassInTheWidenedNativeTypeOfAnOverrideInheritingAParamTypeIsReportedOnTheOverride' => [
                 'code' => '<?php
                     final class D {}

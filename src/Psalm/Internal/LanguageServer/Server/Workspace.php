@@ -71,6 +71,9 @@ final class Workspace
             return;
         }
 
+        // the open files may use what the changed files declare
+        $reanalyze = false;
+        $changed_files = [];
         foreach ($changes as $change) {
             $file_path = $this->server->uriToPath($change->uri);
 
@@ -78,8 +81,11 @@ final class Workspace
                 continue;
             }
 
+            $this->codebase->file_provider->forgetContents($file_path);
+
             if ($change->type === FileChangeType::DELETED) {
                 $this->codebase->invalidateInformationForFile($file_path);
+                $reanalyze = true;
                 continue;
             }
 
@@ -92,9 +98,14 @@ final class Workspace
             }
 
             //If the file is currently open then dont analyze it because its tracked in didChange
-            if (!$this->codebase->file_provider->isOpen($file_path)) {
-                $this->server->queueClosedFileAnalysis($file_path, $change->uri);
+            if (!isset($this->codebase->file_provider->getOpenFilesPath()[$file_path])) {
+                $changed_files[$file_path] = $change->uri;
+                $reanalyze = true;
             }
+        }
+
+        if ($reanalyze) {
+            $this->server->queueFileAnalysisWithOpenedFiles($changed_files);
         }
     }
 

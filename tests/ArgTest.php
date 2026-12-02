@@ -476,7 +476,7 @@ final class ArgTest extends TestCase
                     $a = [3, 5, 7];
                     takeVariadicInts(...$a);',
                 'assertions' => [
-                    '$a' => 'non-empty-list<int>',
+                    '$a' => 'list{int, int, int}',
                 ],
             ],
             'iterableSplat' => [

@@ -6,6 +6,7 @@ namespace Psalm\Internal\Codebase;
 
 use InvalidArgumentException;
 use PhpParser;
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Exception\CodeException;
@@ -88,6 +89,7 @@ use const PHP_INT_MAX;
  *      file_maps: array<string, FileMapType>,
  *      possible_method_param_types: array<string, array<int, Union>>,
  *      code_use_data: CodeUseGraph,
+ *      use_referencing_locations: array<lowercase-string, array<string, CodeLocation>>,
  *      taint_data: ?TaintFlowGraph,
  *      unused_suppressions: array<string, array<int, int>>,
  *      used_suppressions: array<string, array<int, bool>>,
@@ -417,6 +419,11 @@ final class Analyzer
                 }
 
                 $codebase->code_use_graph->addGraph($pool_data['code_use_data']);
+
+                foreach ($pool_data['use_referencing_locations'] as $fq_class_name_lc => $locations) {
+                    $codebase->use_referencing_locations[$fq_class_name_lc] = $locations
+                        + ($codebase->use_referencing_locations[$fq_class_name_lc] ?? []);
+                }
 
                 $codebase->file_reference_provider->addMethodDependencies(
                     $pool_data['method_dependencies'],

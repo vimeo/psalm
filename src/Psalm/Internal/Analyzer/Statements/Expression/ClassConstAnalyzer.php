@@ -133,6 +133,58 @@ final class ClassConstAnalyzer
     }
 
     /**
+     * The declared type $type of the constant of $class_storage, which may name other constants (`self::ROLE_*`), with
+     * its `self` and `parent` resolved in the class that declares the constant
+     */
+    private static function expandDeclaredType(
+        Codebase $codebase,
+        Union $type,
+        ClassLikeStorage $class_storage,
+        string $constant_name,
+    ): Union {
+        $declaring_storage = self::getDeclaringClass($codebase, $class_storage, $constant_name);
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $type,
+            $declaring_storage->name,
+            $declaring_storage->name,
+            $declaring_storage->parent_class,
+        );
+    }
+
+    /**
+     * The class or interface $class_storage has the constant from: the classes inheriting a constant share its storage
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getDeclaringClass(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $constant_name,
+    ): ClassLikeStorage {
+        $constant_storage = $class_storage->constants[$constant_name] ?? null;
+        $ancestors = [
+            ...$class_storage->parent_classes,
+            ...$class_storage->class_implements,
+            ...$class_storage->parent_interfaces,
+        ];
+
+        foreach ($ancestors as $ancestor) {
+            $ancestor_storage = $codebase->classlikes->getStorageFor($ancestor);
+
+            if ($constant_storage !== null
+                && $ancestor_storage !== null
+                && ($ancestor_storage->constants[$constant_name] ?? null) === $constant_storage
+            ) {
+                return self::getDeclaringClass($codebase, $ancestor_storage, $constant_name);
+            }
+        }
+
+        return $class_storage;
+    }
+
+    /**
      * @psalm-pure
      */
     public static function hasDeclaredType(?ClassConstantStorage $constant): bool
@@ -972,19 +1024,42 @@ final class ClassConstAnalyzer
 
                 $reported_type = false;
 
+                // the same `self::A_*` names the constants of another class in the parent
+                $expanded_type = null;
+                $expanded_parent_type = null;
+                if ($const_storage !== $parent_const_storage
+                    && $const_storage->type !== null
+                    && $parent_type !== null
+                ) {
+                    $expanded_type = self::expandDeclaredType(
+                        $codebase,
+                        $const_storage->type,
+                        $class_storage,
+                        $const_name,
+                    );
+                    $expanded_parent_type = self::expandDeclaredType(
+                        $codebase,
+                        $parent_type,
+                        $parent_classlike_storage,
+                        $const_name,
+                    );
+                }
+
                 // Check covariance
                 if ($const_storage->type !== null
                     && $parent_type !== null
+                    && $expanded_type !== null
+                    && $expanded_parent_type !== null
                     && !UnionTypeComparator::isContainedBy(
                         $codebase,
-                        $const_storage->type,
-                        $parent_type,
+                        $expanded_type,
+                        $expanded_parent_type,
                     )
                 ) {
                     if (UnionTypeComparator::isContainedBy(
                         $codebase,
-                        $parent_type,
-                        $const_storage->type,
+                        $expanded_parent_type,
+                        $expanded_type,
                     )) {
                         // Contravariant
                         IssueBuffer::maybeAdd(
@@ -1326,6 +1401,12 @@ final class ClassConstAnalyzer
         foreach ($class_storage->parent_classes as $parent_class) {
             $parent_class_storage = $codebase->classlikes->getStorageFor($parent_class);
             $parent_const_storage = $parent_class_storage->constants[$const_name] ?? null;
+
+            // a private constant isn't inherited
+            if ($parent_const_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                $parent_const_storage = null;
+            }
+
             if ($parent_class_storage !== null && $parent_const_storage !== null) {
                 if ($const_storage->location !== null && $interface_const_storage !== null) {
                     assert($parent_classlike_storage !== null);

@@ -41,6 +41,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function assert;
@@ -431,8 +432,16 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $targets_if_true_assertions = [];
         $targets_if_false_assertions = [];
 
+        $union_receiver_assertions = UnionReceiverAssertions::startCall(
+            $stmt,
+            $context,
+            count($lhs_type_parts) * count($method_names),
+        );
+
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
+                $union_receiver_assertions?->startReceiver();
+
                 $stmt->name = $method_name;
                 $had_existing_method = $has_existing_method;
                 $has_existing_method = false;
@@ -457,6 +466,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $found_method = $has_existing_method;
                 $has_existing_method = $had_existing_method || $found_method;
 
+                // __callStatic() asserts nothing, and null has no method to call
+                if ($found_method || !$lhs_type_part instanceof TNull) {
+                    $union_receiver_assertions?->endReceiver();
+                }
+
+
                 if (count($lhs_type_parts) * count($method_names) > 1) {
                     // a class without the method never returns
                     if ($found_method) {
@@ -471,6 +486,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
             }
         }
+
+        $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 
         if ($targets_if_true_assertions && $targets_if_false_assertions) {
             $statements_analyzer->node_data->setIfTrueAssertions(
@@ -792,7 +809,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             $return_type_candidate = $return_type_candidate->addParentNodes([$assignment_node->id => $assignment_node]);
         } else {
-            $return_type_candidate = $return_type_candidate->setParentNodes([$method_source->id => $method_source]);
+            // the closure holds the object of the method it calls (see ClosureReturnTypeProvider)
+            if ((string) $method_id !== 'Closure::fromcallable') {
+                $return_type_candidate = $return_type_candidate->setParentNodes([]);
+            }
+
+            $return_type_candidate = $return_type_candidate->addParentNodes([$method_source->id => $method_source]);
         }
 
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();

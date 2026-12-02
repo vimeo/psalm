@@ -132,6 +132,61 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writeUnderATemplateKeyWithASingleLiteralBoundIsAWriteUnderThatKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of \'a\'
+                     * @param T $k
+                     */
+                    function single(string $k): void {
+                        $a = [\'a\' => 1, \'b\' => 2];
+                        $a[$k] = 3;
+                        /** @psalm-check-type-exact $a = array{a: 3, b: 2} */;
+                    }
+
+                    /**
+                     * @template T of 1
+                     * @param T $k
+                     */
+                    function singleInt(int $k): void {
+                        $a = [1 => \'x\', 2 => \'y\'];
+                        $a[$k] = \'z\';
+                        /** @psalm-check-type-exact $a = array{1: \'z\', 2: \'y\'} */;
+                    }
+
+                    /**
+                     * @template T of \'a\'
+                     * @template U of T
+                     * @param U $k
+                     */
+                    function nested(string $k): void {
+                        $a = [\'a\' => 1, \'b\' => 2];
+                        $a[$k] = 3;
+                        /** @psalm-check-type-exact $a = array{a: 3, b: 2} */;
+                    }
+
+                    /**
+                     * @template T of \'a\'|\'b\'
+                     * @param T $k
+                     */
+                    function union(string $k): void {
+                        $a = [\'a\' => 1, \'b\' => 2];
+                        $a[$k] = 3;
+                        $b = $a[\'b\'];
+                        /** @psalm-check-type-exact $b = 2|3 */;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $k
+                     */
+                    function nonLiteral(string $k): void {
+                        $a = [\'a\' => 1, \'b\' => 2];
+                        $a[$k] = 3;
+                        $b = $a[\'b\'];
+                        /** @psalm-check-type-exact $b = 2|3 */;
+                    }',
+            ],
             'nestedWriteUnderAListedKeyOfAShapeWithAMixedFallback' => [
                 'code' => '<?php
                     /** @param array{meta: array<string, string>, ...} $payload */
@@ -4317,6 +4372,32 @@ final class ArrayAssignmentTest extends TestCase
                         return $r;
                     }
                 PHP,
+            ],
+            'writeToAShapeInAUnionWithAnObjectUpdatesTheShape' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, string>|array{scheme?: string} $p */
+                    function optionalKey($p): void {
+                        $p["scheme"] = "redis";
+                        /** @psalm-check-type-exact $p = ArrayAccess<string, string>|array{scheme: \'redis\'} */;
+                    }
+
+                    /** @param ArrayAccess<string, string>|array{scheme: string} $p */
+                    function requiredKey($p): void {
+                        $p["scheme"] = "redis";
+                        /** @psalm-check-type-exact $p = ArrayAccess<string, string>|array{scheme: \'redis\'} */;
+                    }
+
+                    /** @param ArrayAccess<string, array{a?: int}>|array{k: array{a?: int}} $p */
+                    function nestedKey($p): void {
+                        $p["k"]["a"] = 1;
+                        /** @psalm-check-type-exact $p = ArrayAccess<string, array{a?: int}>|array{k: array{a: 1}} */;
+                    }
+
+                    /** @param ArrayAccess<string, string> $p */
+                    function objectOnly(ArrayAccess $p): void {
+                        $p["scheme"] = "redis";
+                        /** @psalm-check-type-exact $p = ArrayAccess<string, string> */;
+                    }',
             ],
         ];
     }

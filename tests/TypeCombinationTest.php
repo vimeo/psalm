@@ -13,12 +13,16 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_keys;
 use function array_reverse;
 use function ini_get;
 use function ini_set;
@@ -76,6 +80,30 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('Exception', TypeCombiner::combine([$plain, $static])->getId());
         $this->assertSame('Exception', TypeCombiner::combine([$static, $plain, $static])->getId());
         $this->assertSame('Exception&static', TypeCombiner::combine([$static, $static])->getId());
+    }
+
+    public function testCombiningUnionsPreservesMemberOrderAndDocblockOrigin(): void
+    {
+        $class = new TNamedObject('Record', true, true);
+        $combined = Type::combineUnionTypes(
+            new Union([$class]),
+            new Union([new TInt(), new TFalse(true)]),
+        );
+
+        $members = $combined->getAtomicTypes();
+        $this->assertSame(['int', 'false', 'Record'], array_keys($members));
+        $this->assertTrue($combined->from_docblock);
+        $this->assertTrue($members['int']->from_docblock);
+        $this->assertEquals($class->setFromDocblock(true), $members['Record']);
+    }
+
+    public function testLegacyNeverClassKeepsExplicitNeverFlag(): void
+    {
+        $never = Type::parseString('never', 80_000)->getSingleAtomic();
+        $combined = TypeCombiner::combine([$never, new TNull()]);
+
+        $this->assertInstanceOf(TNamedObject::class, $combined->getAtomicTypes()['never']);
+        $this->assertTrue($combined->explicit_never);
     }
 
     public function testFloatsThatPrintAlikeAreKeptApart(): void
@@ -336,6 +364,18 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'boolAbsorbsFalse' => [
+                'bool',
+                ['bool', 'false'],
+            ],
+            'allBuiltinScalarTypesCollapseToScalar' => [
+                'scalar',
+                ['int', 'float', 'bool', 'string'],
+            ],
+            'literalIntIsAbsorbedByInt' => [
+                'int|string',
+                ['string', '3', 'int'],
+            ],
             'unsealedArrayKeyDeclaredInOneAndMissingInTheOtherTakesTheFallback' => [
                 'non-empty-array<array-key, mixed>',
                 [

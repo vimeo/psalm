@@ -28,6 +28,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\MethodTemplateReplacer;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -394,51 +395,19 @@ final class Methods
                 ? $class_storage->documenting_method_ids[$appearing_method_name] ?? null
                 : null;
 
+            /** @var array<string, MethodIdentifier> $inherited_from */
+            $inherited_from = [];
+
             foreach ($params as $i => $param) {
                 if ($param->has_docblock_type) {
                     continue;
                 }
 
-                /** @var array<string, array{MethodIdentifier, FunctionLikeParameter}> $documenting_params */
-                $documenting_params = [];
-
-                // the documenting method if it documents the parameter, else every overridden method that does
-                $candidate_lists = $documenting_method_id
-                    ? [[$documenting_method_id], $overridden_method_ids]
-                    : [$overridden_method_ids];
-
-                $is_from_documenting_method = false;
-
-                foreach ($candidate_lists as $candidate_ids) {
-                    $is_from_documenting_method = $documenting_method_id && $candidate_ids === [$documenting_method_id];
-
-                    foreach ($candidate_ids as $method_id) {
-                        $overridden_param = $this->getStorage($method_id)->params[$i] ?? null;
-
-                        if ($overridden_param !== null
-                            && $overridden_param->type
-                            && $overridden_param->has_docblock_type
-                        ) {
-                            $documenting_params[$method_id->fq_class_name] = [$method_id, $overridden_param];
-                        }
-                    }
-
-                    if ($documenting_params) {
-                        break;
-                    }
-                }
-
-                // an ancestor of another method documenting the parameter is overridden by that one's docblock
-                foreach ($documenting_params as $fq_class_name => $_) {
-                    foreach ($documenting_params as $other_fq_class_name => $_) {
-                        if ($other_fq_class_name !== $fq_class_name
-                            && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
-                        ) {
-                            unset($documenting_params[$fq_class_name]);
-                            break;
-                        }
-                    }
-                }
+                [$documenting_params, $is_from_documenting_method] = $this->getDocumentingParams(
+                    $i,
+                    $documenting_method_id,
+                    $overridden_method_ids,
+                );
 
                 $inherited_type = null;
                 $type_location = null;
@@ -553,16 +522,285 @@ final class Methods
                     continue;
                 }
 
+                // the template a conditional return type of this method makes of the parameter stays, bounded by
+                // the inherited type
+                $param_atomic = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
+                if ($param_atomic instanceof TTemplateParam
+                    && isset($storage->template_types[$param_atomic->param_name][$param_atomic->defining_class])
+                ) {
+                    $inherited_type = new Union([$param_atomic->replaceAs($inherited_type)]);
+                }
+
                 $params[$i] = clone $param;
                 $params[$i]->type = $inherited_type;
                 $params[$i]->type_location = $type_location;
                 $params[$i]->has_docblock_type = true;
+
+                if (!$is_from_documenting_method) {
+                    foreach ($documenting_params as [$documenting_param_method_id]) {
+                        $inherited_from[(string) $documenting_param_method_id] = $documenting_param_method_id;
+                    }
+                }
             }
+
+            if ($inherited_from === []) {
+                return $params;
+            }
+
+            $codebase = $source ? $source->getCodebase() : ProjectAnalyzer::getInstance()->getCodebase();
+            $params = $this->replaceRedeclaredTemplates(
+                $codebase,
+                $params,
+                $storage,
+                $inherited_from,
+                $appearing_fq_class_name,
+            );
+            $this->setInheritedOutTypes($codebase, $params, $storage, $class_storage, $appearing_method_name);
 
             return $params;
         }
 
         throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
+    }
+
+    /**
+     * The parameters a parameter inherits its type from, by the class declaring them, and whether it is the one of the
+     * documenting method
+     *
+     * @param list<MethodIdentifier> $overridden_method_ids
+     * @return array{array<string, array{MethodIdentifier, FunctionLikeParameter}>, bool}
+     * @psalm-capabilities read-props
+     */
+    private function getDocumentingParams(
+        int $i,
+        ?MethodIdentifier $documenting_method_id,
+        array $overridden_method_ids,
+    ): array {
+        $documenting_params = [];
+
+        // the documenting method if it documents the parameter, else every overridden method that does
+        $candidate_lists = $documenting_method_id
+            ? [[$documenting_method_id], $overridden_method_ids]
+            : [$overridden_method_ids];
+
+        $is_from_documenting_method = false;
+
+        foreach ($candidate_lists as $candidate_ids) {
+            $is_from_documenting_method = $documenting_method_id && $candidate_ids === [$documenting_method_id];
+
+            foreach ($candidate_ids as $method_id) {
+                $overridden_param = $this->getStorage($method_id)->params[$i] ?? null;
+
+                if ($overridden_param !== null
+                    && $overridden_param->type
+                    && $overridden_param->has_docblock_type
+                ) {
+                    $documenting_params[$method_id->fq_class_name] = [$method_id, $overridden_param];
+                }
+            }
+
+            if ($documenting_params) {
+                break;
+            }
+        }
+
+        // an ancestor of another method documenting the parameter is overridden by that one's docblock
+        foreach ($documenting_params as $fq_class_name => $_) {
+            foreach ($documenting_params as $other_fq_class_name => $_) {
+                if ($other_fq_class_name !== $fq_class_name
+                    && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
+                ) {
+                    unset($documenting_params[$fq_class_name]);
+                    break;
+                }
+            }
+        }
+
+        return [$documenting_params, $is_from_documenting_method];
+    }
+
+    /**
+     * A template the override declares with the name of one of the overridden method is that one in the parameter types
+     * it inherits, as if it repeated them, unless it declares it for something else: with a bound that isn't related to
+     * the one of the overridden method, or with a parameter whose type isn't the one it has in the overridden method
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @param non-empty-array<string, MethodIdentifier> $inherited_from
+     * @return list<FunctionLikeParameter>
+     */
+    private function replaceRedeclaredTemplates(
+        Codebase $codebase,
+        array $params,
+        MethodStorage $storage,
+        array $inherited_from,
+        string $appearing_fq_class_name,
+    ): array {
+        if ($storage->template_types === null || count($inherited_from) > 1) {
+            return $params;
+        }
+
+        $overridden_method_id = reset($inherited_from);
+        $overridden_storage = $this->getStorage($overridden_method_id);
+        $overridden_class_name = $this->classlike_storage_provider->get($overridden_method_id->fq_class_name)->name;
+        $templates = [];
+
+        foreach ($overridden_storage->template_types ?? [] as $template_name => $overridden_bounds) {
+            $bounds = $storage->template_types[$template_name] ?? [];
+
+            foreach ($bounds as $defining_class => $bound) {
+                foreach ($overridden_bounds as $overridden_defining_class => $overridden_bound) {
+                    $overridden_bound = self::localizeType(
+                        $codebase,
+                        $overridden_bound,
+                        $appearing_fq_class_name,
+                        $overridden_class_name,
+                    );
+                    (new MethodTemplateReplacer($templates))->traverse($overridden_bound);
+
+                    if (UnionTypeComparator::isContainedBy($codebase, $overridden_bound, $bound)) {
+                        $templates[$template_name][$overridden_defining_class] = [$defining_class, null];
+                    } elseif (UnionTypeComparator::isContainedBy($codebase, $bound, $overridden_bound)) {
+                        $templates[$template_name][$overridden_defining_class] = [$defining_class, $bound];
+                    }
+                }
+            }
+        }
+
+        if ($templates === []) {
+            return $params;
+        }
+
+        $replacer = new MethodTemplateReplacer($templates);
+
+        foreach ($storage->params as $i => $param) {
+            $overridden_type = $overridden_storage->params[$i]->type ?? null;
+
+            if (!$param->has_docblock_type || $param->type === null) {
+                continue;
+            }
+
+            if ($overridden_type !== null) {
+                $overridden_type = self::localizeType(
+                    $codebase,
+                    $overridden_type,
+                    $appearing_fq_class_name,
+                    $overridden_class_name,
+                );
+                $replacer->traverse($overridden_type);
+            }
+
+            if ($overridden_type?->getId() !== $param->type->getId()) {
+                foreach ($param->type->getTemplateTypes() as $template_type) {
+                    foreach ($templates[$template_type->param_name] ?? [] as [$defining_class]) {
+                        if ($defining_class === $template_type->defining_class) {
+                            return $params;
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach ($params as $i => $param) {
+            if ($param->type === null || $param === ($storage->params[$i] ?? null)) {
+                continue;
+            }
+
+            $type = $param->type;
+            $replacer->traverse($type);
+            $param->type = $type;
+        }
+
+        return $params;
+    }
+
+    /**
+     * What a by-reference parameter of an inherited type holds after the call: nothing says it is of the type of the
+     * argument that binds a template of the method (which may be a literal), so it is of the template's bound
+     *
+     * @param list<FunctionLikeParameter> $params
+     */
+    private function setInheritedOutTypes(
+        Codebase $codebase,
+        array $params,
+        MethodStorage $storage,
+        ClassLikeStorage $class_storage,
+        string $method_name,
+    ): void {
+        foreach ($params as $i => $param) {
+            if (!$param->by_ref
+                || $param->out_type !== null
+                || $param->type === null
+                || $param === $storage->params[$i]
+                || $param->type->getTemplateTypes() === []
+            ) {
+                continue;
+            }
+
+            [$template_types] = $this->getInheritedTemplates($codebase, $class_storage, $method_name, $storage);
+
+            foreach ($storage->template_types ?? [] as $template_name => $bounds) {
+                $template_types[$template_name] = ($template_types[$template_name] ?? []) + $bounds;
+            }
+
+            $out_type = $param->type;
+
+            // a bound may name another template of the method
+            foreach ($template_types as $_) {
+                $out_type = TemplateInferredTypeReplacer::replace(
+                    $out_type,
+                    new TemplateResult($template_types, $template_types),
+                    $codebase,
+                );
+            }
+
+            $param->out_type = $out_type;
+        }
+    }
+
+    /**
+     * The templates of the overridden methods that the parameter types a method inherits from them may name, and their
+     * defaults
+     *
+     * @return array{array<string, non-empty-array<string, Union>>, array<string, Union>}
+     */
+    public function getInheritedTemplates(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $method_name,
+        MethodStorage $storage,
+    ): array {
+        $template_types = [];
+        $template_defaults = [];
+
+        foreach ($this->getOverriddenMethodsDocumentingParams($class_storage, $method_name) as $overridden_method_id) {
+            $overridden_storage = $this->getStorage($overridden_method_id);
+
+            foreach ($storage->params as $i => $param) {
+                if ($param->has_docblock_type || !($overridden_storage->params[$i]->has_docblock_type ?? false)) {
+                    continue;
+                }
+
+                $overridden_class_name
+                    = $this->classlike_storage_provider->get($overridden_method_id->fq_class_name)->name;
+
+                foreach ($overridden_storage->template_types ?? [] as $template_name => $bounds) {
+                    foreach ($bounds as $defining_class => $bound) {
+                        $template_types[$template_name][$defining_class] ??= self::localizeType(
+                            $codebase,
+                            $bound,
+                            $class_storage->name,
+                            $overridden_class_name,
+                        );
+                    }
+                }
+
+                $template_defaults += $overridden_storage->template_defaults;
+
+                break;
+            }
+        }
+
+        return [$template_types, $template_defaults];
     }
 
     /**
@@ -903,7 +1141,11 @@ final class Methods
 
             $overridden_storage = $this->getStorage($overridden_method_id);
 
-            if ($overridden_storage->return_type) {
+            // a method that only documents its params says nothing more of the return type than its signature, which
+            // the signature of the overriding method already fits
+            if ($overridden_storage->return_type
+                && ($overridden_storage->has_docblock_return_type || !$candidate_type)
+            ) {
                 // a docblock `@return null` stands for void, a native `null` return type is a type of its own
                 if ($overridden_storage->return_type->isNull()
                     && !$overridden_storage->signature_return_type?->isNull()

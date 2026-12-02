@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
@@ -423,40 +424,44 @@ abstract class CallAnalyzer
                 }
             }
 
-            // the parameter types an override inherits from the methods it overrides refer to their templates
+            // the parameter types an override inherits from the methods it overrides refer to their templates, bound by
+            // the call as its own are
             if ($declaring_class_storage->user_defined) {
-                $inherited_template_types = [];
-
-                foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
-                    $overridden_method_storage = $codebase->methods->hasStorage($overridden_method_id)
-                        ? $codebase->methods->getStorage($overridden_method_id)
-                        : null;
-
-                    if ($overridden_method_storage === null || !$overridden_method_storage->has_docblock_param_types) {
-                        continue;
-                    }
-
-                    foreach ($method_storage->params as $i => $param) {
-                        if (!$param->has_docblock_type
-                            && ($overridden_method_storage->params[$i]->has_docblock_type ?? false)
-                        ) {
-                            foreach ($overridden_method_storage->template_types ?? [] as $name => $by_class) {
-                                $inherited_template_types[$name] = ($inherited_template_types[$name] ?? []) + $by_class;
-                            }
-
-                            break;
-                        }
-                    }
-                }
+                [$inherited_template_types, $inherited_template_defaults] = $codebase->methods->getInheritedTemplates(
+                    $codebase,
+                    $class_storage,
+                    $method_name,
+                    $method_storage,
+                );
 
                 if ($inherited_template_types !== []) {
-                    // the templates of the called method stay bound too
-                    foreach ([$method_storage->template_types ?? [], $inherited_template_types] as $template_types) {
-                        foreach ($template_types as $name => $by_class) {
-                            $template_result->template_types[$name] = ($template_result->template_types[$name] ?? [])
-                                + $by_class;
+                    // their bounds name the templates of the class, which take the receiver's bindings
+                    $receiver_template_result = new TemplateResult([], []);
+                    $receiver_template_result->lower_bounds = $template_result->lower_bounds;
+
+                    foreach ($inherited_template_types as $template_name => $bounds) {
+                        foreach ($bounds as $defining_class => $bound) {
+                            $inherited_template_types[$template_name][$defining_class]
+                                = TemplateInferredTypeReplacer::replace($bound, $receiver_template_result, $codebase);
                         }
                     }
+
+                    // the templates of the called method stay bound too
+                    $method_template_types = $method_storage->template_types ?? [];
+
+                    foreach ($inherited_template_types as $template_name => $bounds) {
+                        $method_template_types[$template_name] = ($method_template_types[$template_name] ?? [])
+                            + $bounds;
+                    }
+
+                    foreach ($method_template_types as $template_name => $bounds) {
+                        $template_result->template_types[$template_name]
+                            = ($template_result->template_types[$template_name] ?? []) + $bounds;
+                    }
+
+                    $method_storage = clone $method_storage;
+                    $method_storage->template_types = $method_template_types;
+                    $method_storage->template_defaults += $inherited_template_defaults;
                 }
             }
 
@@ -1469,30 +1474,51 @@ abstract class CallAnalyzer
         $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
 
         if ($assertions) {
-            self::applyAssertionsToContext(
+            $var_assertions = self::resolveStaticPropertyAssertionClasses(
+                self::getAssertionsOnArgs(
+                    $assertions,
+                    $method_storage,
+                    $args,
+                    $statements_analyzer->node_data,
+                    $context->strict_types,
+                ),
+                $codebase,
+                $context,
+                $trait_self_class,
+                $static_class,
+                $fq_class_name,
+            );
+
+            $apply_assertions = static function (Context $context) use (
                 $stmt_name,
                 $context_this_var_id,
-                self::resolveStaticPropertyAssertionClasses(
-                    self::getAssertionsOnArgs(
-                        $assertions,
-                        $method_storage,
-                        $args,
-                        $statements_analyzer->node_data,
-                        $context->strict_types,
-                    ),
-                    $codebase,
-                    $context,
-                    $trait_self_class,
-                    $static_class,
-                    $fq_class_name,
-                ),
+                $var_assertions,
                 $args,
                 $template_result,
-                $context,
                 $statements_analyzer,
                 $context_static_type,
                 $trait_self_class,
-            );
+            ): void {
+                self::applyAssertionsToContext(
+                    $stmt_name,
+                    $context_this_var_id,
+                    $var_assertions,
+                    $args,
+                    $template_result,
+                    $context,
+                    $statements_analyzer,
+                    $context_static_type,
+                    $trait_self_class,
+                );
+            };
+
+            $union_receiver_assertions = UnionReceiverAssertions::forCall($stmt, $context);
+
+            if ($union_receiver_assertions !== null) {
+                $union_receiver_assertions->apply($context, $apply_assertions);
+            } else {
+                $apply_assertions($context);
+            }
         }
 
         self::setConditionalAssertions(

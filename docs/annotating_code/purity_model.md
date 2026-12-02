@@ -1103,9 +1103,12 @@ The builtins that call the closures they are given work the same way: `array_map
 `preg_replace_callback`, `ArrayObject::uasort`, `Ds\Vector::map`, … need what their callbacks
 need and nothing else, and `iterator_to_array` and `iterator_count` what iterating over their
 argument does. `Fiber` has a purity template for what its callback does, which starting or
-resuming the fiber costs. `Closure::bind()` and `bindTo()` keep the type of the closure they
-rebind, and `$closure->call($newThis, ...)` is a call of the closure that writes `$newThis`
-where the closure writes `$this`.
+resuming the fiber costs. A value that may hold an object also costs `write-this-props` of the
+fiber `Fiber::resume()` hands it to, or of the generator `Generator::send()` does (when its `TSend`
+may), as they may keep it, and `Fiber::suspend()` costs `write-props` for one, as whoever gets it
+may write it. `Closure::bind()` and `bindTo()` keep the type of the closure they rebind, and
+`$closure->call($newThis, ...)` is a call of the closure that writes `$newThis` where the closure
+writes `$this`.
 
 ## Overrides
 
