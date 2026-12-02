@@ -7,8 +7,8 @@ namespace Psalm\Tests\Taint;
 use Override;
 
 /**
- * The stubs of stubs/libraries for phpseclib/phpseclib, which Psalm loads because the code below declares classes of
- * the package, as its sources do
+ * The stubs of stubs/libraries for phpseclib/phpseclib (with those of amphp/socket), which Psalm loads because the code
+ * below declares classes of the packages, as their sources do
  */
 final class PhpseclibLibraryStubsTest extends LibraryStubsTestCase
 {
@@ -24,6 +24,15 @@ final class PhpseclibLibraryStubsTest extends LibraryStubsTestCase
                     public function __construct(string|int $x = 0, int $base = 10) {}
                     public function jsonSerialize(): mixed { return null; }
                 }
+            }
+
+            namespace Amp\ByteStream {
+                interface ReadableStream {}
+                interface WritableStream {}
+            }
+
+            namespace Amp\Socket {
+                interface Socket extends \Amp\ByteStream\ReadableStream, \Amp\ByteStream\WritableStream {}
             }
 
             namespace phpseclib4\Math {
@@ -58,6 +67,19 @@ final class PhpseclibLibraryStubsTest extends LibraryStubsTestCase
                     }
                     function isKnown(BigInteger $g, BigInteger $p, string $g_a): bool {
                         return $g->powMod(new BigInteger(5), $p)->toBytes() === $g_a;
+                    }',
+                [
+                    'TaintedTimingComparison on line 7',
+                ],
+            ],
+            'sharedSecretsComparedWithWhatASocketReads' => [
+                '<?php
+                    use phpseclib3\Math\BigInteger;
+
+                    function verify(Amp\Socket\Socket $socket, BigInteger $g_b, BigInteger $p): bool {
+                        $packet = (string) $socket->read();
+                        $key = $g_b->powMod(BigInteger::randomRange(new BigInteger(2), $p), $p)->toBytes();
+                        return substr($packet, 0, 16) !== substr(hash("sha256", $key . substr($packet, 16), true), 8, 16);
                     }',
                 [
                     'TaintedTimingComparison on line 7',
