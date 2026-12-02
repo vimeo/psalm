@@ -1044,7 +1044,10 @@ final class TypeCombiner
             }
 
             $existing_objectlike_entries = (bool) $combination->objectlike_entries;
-            $missing_entries = $combination->objectlike_entries;
+            // a sealed array lacking a settled key leaves it as it is
+            $missing_entries = $type->fallback_params === null
+                ? $combination->objectlike_unsettled_keys
+                : $combination->objectlike_entries;
             $combination->objectlike_sealed = $combination->objectlike_sealed
                 && $type->fallback_params === null;
 
@@ -1189,6 +1192,19 @@ final class TypeCombiner
                             $combination->objectlike_entries[$k],
                         ),
                     );
+                }
+            }
+
+            foreach ([$type->properties, $missing_entries] as $changed_entries) {
+                foreach ($changed_entries as $k => $_) {
+                    if ($combination->objectlike_entries[$k]->possibly_undefined
+                        && (!$combination->objectlike_same_fallback_key
+                            || ($combination->objectlike_missing_keys[$k] ?? true) === false)
+                    ) {
+                        unset($combination->objectlike_unsettled_keys[$k]);
+                    } else {
+                        $combination->objectlike_unsettled_keys[$k] = true;
+                    }
                 }
             }
 
@@ -1439,6 +1455,7 @@ final class TypeCombiner
                 unset($combination->value_types['string']);
             } elseif (!empty($combination->objectlike_entries) && $combination->all_arrays_callable) {
                 $combination->objectlike_entries = [];
+                $combination->objectlike_unsettled_keys = [];
             } else {
                 foreach ($combination->value_types as $key => $value_type) {
                     if ($value_type instanceof TCallableObject) {
