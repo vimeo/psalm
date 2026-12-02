@@ -947,13 +947,18 @@ final class TaintFlowResolution
 
     /**
      * Caller links: the state of the outermost call a trace returns to, and the link of the calls inside it
-     * (0 for none): see buildTrace()
+     * (0 for none), packed as link << 32 | (state + 1) (see buildTrace()). The state goes in the low bits: PHP
+     * hashes an int key by its low bits, and most links are 0.
      *
-     * @var array<int, array{int, int}>
+     * @var list<int>
      */
-    private array $links = [0 => [-1, 0]];
+    private array $links = [0];
 
-    /** @var array<string, int> */
+    /**
+     * Packed link (see $links) => its id
+     *
+     * @var array<int, int>
+     */
     private array $link_ids = [];
 
     /**
@@ -4344,11 +4349,11 @@ final class TaintFlowResolution
      */
     private function getLink(int $caller, int $link): int
     {
-        $key = $caller . ' ' . $link;
+        $key = ($link << 32) | ($caller + 1);
 
         if (!isset($this->link_ids[$key])) {
             $this->link_ids[$key] = count($this->links);
-            $this->links[] = [$caller, $link];
+            $this->links[] = $key;
         }
 
         return $this->link_ids[$key];
@@ -5175,7 +5180,9 @@ final class TaintFlowResolution
 
         // a link starts with the outermost call: the innermost one ends up on top
         for ($next = $link; $next !== 0;) {
-            [$caller, $next] = $this->links[$next];
+            $packed_link = $this->links[$next];
+            $caller = ($packed_link & 0xFFFFFFFF) - 1;
+            $next = $packed_link >> 32;
             $key = self::packKey($caller, $pushed, 32);
 
             if (!isset($this->call_stack_ids[$key])) {
