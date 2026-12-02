@@ -34,7 +34,7 @@ final class NamedObjectTest extends TestCase
     public static function providerSetValueIsStatic(): iterable
     {
         $bound_static = (new TNamedObject('A'))->setIsStatic(true, true);
-        $unbound_static = new TNamedObject('A', true);
+        $unbound_static = (new TNamedObject('A'))->setIsStatic(true, false);
 
         yield 'null keeps a bound static bound' => [$bound_static, false, null, true];
         yield 'null keeps an unbound static unbound' => [$unbound_static, true, null, false];

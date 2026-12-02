@@ -156,7 +156,7 @@ final class OutputStreamTaintAnalyzer
         $format_arg = FunctionCallReturnTypeFetcher::getSprintfFormatArg($format_args);
         $format_type = $format_arg ? $statements_analyzer->node_data->getType($format_arg->value) : null;
 
-        if (!$format_type || !$format_type->allStringLiterals()) {
+        if (!$format_type || !$format_type->allStringLiterals() || $format_type->isFromTypeVariable()) {
             return [];
         }
 

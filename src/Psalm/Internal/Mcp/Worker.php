@@ -1,0 +1,123 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Mcp;
+
+use Psalm\Internal\CliUtils;
+use Throwable;
+
+use function fgets;
+use function fwrite;
+use function is_array;
+use function is_string;
+use function json_decode;
+use function json_encode;
+
+use const JSON_INVALID_UTF8_SUBSTITUTE;
+use const JSON_THROW_ON_ERROR;
+use const STDIN;
+use const STDOUT;
+
+/**
+ * The process that keeps the codebase in memory for WorkerTools: it answers the tool calls on stdin, one per line
+ *
+ * @internal
+ */
+final class Worker
+{
+    /** Starts the lines that hold an answer: plugins and the project's autoloader can print others */
+    public const ANSWER = 'psalm-mcp-answer:';
+
+    public const TEXT = 'text';
+    public const ERROR = 'error';
+    public const OUTDATED = 'outdated';
+
+    public function __construct(private readonly Session $session)
+    {
+    }
+
+    public function run(): void
+    {
+        while (($line = fgets(STDIN)) !== false) {
+            [$status, $text] = $this->answer($line);
+
+            fwrite(STDOUT, "\n" . self::ANSWER . json_encode(
+                ['status' => $status, 'text' => $text],
+                JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR,
+            ) . "\n");
+
+            if ($status === self::OUTDATED) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * @return array{self::TEXT|self::ERROR|self::OUTDATED, string}
+     */
+    private function answer(string $line): array
+    {
+        try {
+            if ($this->session->isOutdated()) {
+                return [self::OUTDATED, ''];
+            }
+
+            /** @var mixed $call */
+            $call = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
+            $name = is_array($call) ? $call['name'] ?? null : null;
+            /** @var mixed $arguments */
+            $arguments = is_array($call) ? $call['arguments'] ?? null : null;
+
+            if (!is_string($name) || !is_array($arguments)) {
+                throw new ToolError('Invalid tool call.');
+            }
+
+            /** @var mixed $report_path */
+            $report_path = is_array($call) ? $call['report_path'] ?? null : null;
+
+            if (!is_string($report_path)) {
+                throw new ToolError('Invalid tool call.');
+            }
+
+            return [self::TEXT, $this->call($name, $arguments, CliUtils::chosenByOperator($report_path))];
+        } catch (ToolError $e) {
+            return [self::ERROR, $e->getMessage()];
+        } catch (Throwable $e) {
+            return [
+                self::ERROR,
+                'Psalm crashed, this says nothing about the code: ' . $e::class . ': ' . $e->getMessage()
+                    . "\n" . $e->getTraceAsString(),
+            ];
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $arguments
+     */
+    private function call(string $name, array $arguments, string $report_path): string
+    {
+        return match ($name) {
+            'psalm_check' => $this->session->check(
+                Arguments::getPaths($arguments),
+                Arguments::getBool($arguments, 'show_info') ?? false,
+                Arguments::getStrings($arguments, 'types'),
+                $report_path,
+            ),
+            'psalm_inspect' => $this->session->inspect(
+                Arguments::getString($arguments, 'file') ?? throw new ToolError('`file` is required.'),
+                Arguments::getInt($arguments, 'line') ?? throw new ToolError('`line` is required.'),
+                Arguments::getInt($arguments, 'column'),
+                Arguments::getString($arguments, 'text'),
+            ),
+            'psalm_references' => $this->session->references(
+                Arguments::getString($arguments, 'symbol'),
+                Arguments::getString($arguments, 'file'),
+                Arguments::getInt($arguments, 'line'),
+                Arguments::getInt($arguments, 'column'),
+                Arguments::getString($arguments, 'text'),
+            ),
+            default => throw new ToolError('Unknown tool: ' . $name),
+        };
+    }
+}

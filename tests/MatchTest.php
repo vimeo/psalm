@@ -5,14 +5,19 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PhpParser\Node\Expr\BinaryOp\Identical;
+use PhpParser\Node\Expr\Variable;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_fill;
 use function array_map;
-use function hrtime;
+use function array_slice;
 use function implode;
 use function range;
 
@@ -764,9 +769,32 @@ final class MatchTest extends TestCase
         );
     }
 
-    public function testMatchWithMoreArmsThanTheMaximumShapedArraySizeIsNotAnalysedArmByArmOfThoseBefore(): void
+    public function testConditionOfAMatchWithMoreArmsThanTheMaximumShapedArraySizeIsNotNarrowedByThoseBefore(): void
     {
+        // narrowing the subject of each condition by every condition before it takes cubic time in the number of arms
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            /** @var list<string> */
+            public static array $subject_types = [];
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof Identical && $expr->left instanceof Variable && $expr->left->name === 'id') {
+                    $type = $event->getStatementsSource()->getNodeTypeProvider()->getType($expr->left);
+                    self::$subject_types[] = $type ? $type->getId() : 'unknown';
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$subject_types = [];
+
         $this->testConfig->throw_exception = false;
+        $this->testConfig->max_shaped_array_size = 2;
+        $this->testConfig->eventDispatcher->after_expression_checks[] = $hook::class;
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
 
@@ -774,19 +802,24 @@ final class MatchTest extends TestCase
             $file_path,
             '<?php
                 enum Id: int {
-                    ' . implode("\n", array_map(static fn(int $i): string => "case ID_$i = $i;", range(1, 300))) . '
+                    case ID_1 = 1;
+                    case ID_2 = 2;
+                    case ID_3 = 3;
+                    case ID_4 = 4;
+                    case ID_5 = 5;
                 }
 
                 function label(Id $id): int {
                     return match ($id) {
-                        ' . implode("\n", array_map(static fn(int $i): string => "Id::ID_$i => $i,", range(1, 299))) . '
+                        Id::ID_1 => 1,
+                        Id::ID_2 => 2,
+                        Id::ID_3 => 3,
+                        Id::ID_4 => 4,
                     };
                 }',
         );
 
-        $start = hrtime(true);
         $this->analyzeFile($file_path, new Context());
-        $nanoseconds = hrtime(true) - $start;
 
         self::assertSame(
             ['UnhandledMatchCondition'],
@@ -795,7 +828,10 @@ final class MatchTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
-        // narrowing the subject in each arm by the arms before it takes more than ten seconds
-        self::assertLessThan(5_000_000_000, $nanoseconds);
+        // the conditions of all arms are analysed last, after the arms themselves
+        self::assertSame(
+            array_fill(0, 4, 'enum(Id::ID_1)|enum(Id::ID_2)|enum(Id::ID_3)|enum(Id::ID_4)'),
+            array_slice($hook::$subject_types, -4),
+        );
     }
 }
