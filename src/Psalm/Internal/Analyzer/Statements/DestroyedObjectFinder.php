@@ -790,7 +790,8 @@ final class DestroyedObjectFinder
         }
 
         if ($expr instanceof Expr\Throw_) {
-            $value = $this->analyzeExpr($expr->expr, $held);
+            // what is thrown leaves the function, or reaches a catch of it through its variable
+            $this->escape($this->analyzeExpr($expr->expr, $held), $held);
 
             if ($this->try_depth > 0) {
                 $held->replaced = [];
@@ -800,7 +801,6 @@ final class DestroyedObjectFinder
                 return ['objects' => [], 'vars' => []];
             }
 
-            $this->escape($value, $held);
             $this->leave($held);
 
             return ['objects' => [], 'vars' => []];
