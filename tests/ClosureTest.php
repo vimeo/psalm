@@ -846,6 +846,38 @@ final class ClosureTest extends TestCase
                     '$total===' => '0',
                 ],
             ],
+            'calledClosureKeepsTheFalseOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["k"] = "x";
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, false|string> */
+                    }',
+            ],
+            'calledClosureKeepsTheTrueAndFalseOfADeclaredShapeItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array{a: false, b: true, c: string} $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["c"] = "x";
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $env = array{a: false, b: true, c: string} */
+                    }',
+            ],
+            'calledClosureWidensTheFalseOfAnArrayLiteralItWritesAnElementOf' => [
+                'code' => '<?php
+                    $env = ["a" => false];
+                    $f = static function () use (&$env): void {
+                        $env["b"] = "x";
+                    };
+                    $env["a"] = true;
+                    $f();
+                    /** @psalm-check-type $env = array{a: bool, b: string}|array{a: true, b?: string} */',
+            ],
             'closureByRefWriteInABranchBeforeAReturnIsKept' => [
                 'code' => '<?php
                     $i = 0;
