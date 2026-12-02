@@ -11,6 +11,7 @@ use Amp\DeferredCancellation;
 use Amp\Future;
 use Closure;
 use JsonException;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Cli\IssueDocs;
 use Revolt\EventLoop;
 use Throwable;
@@ -19,6 +20,7 @@ use stdClass;
 use function Amp\ByteStream\getStdin;
 use function Amp\ByteStream\getStdout;
 use function Amp\async;
+use function array_column;
 use function array_filter;
 use function array_is_list;
 use function array_key_exists;
@@ -61,8 +63,12 @@ final class McpServer
     changed and fix what it reports; before you finish, call psalm_check without paths, which runs Psalm on the whole
     project like CI does. To see the type Psalm infers for a variable or an expression, or what a name refers to and
     where it is declared, call psalm_inspect. psalm_references lists where a class, function, method, property or
-    constant is used. psalm_explain prints the documentation of an issue type, with how to fix it. Paths are relative
-    to the project root. Lines and columns start at 1.
+    constant is used, psalm_symbols finds one by a part of its name, psalm_members lists what a type offers, and
+    psalm_implementations lists what extends a class or overrides a method: use them instead of searching the text.
+    psalm_trace shows the path of each taint issue from its source to its sink. psalm_explain prints the documentation
+    of an issue type, with how to fix it. psalm_fix, psalm_rename and psalm_move show the diff of a change and write
+    nothing: psalm_apply writes it. Paths are relative to the project root. Lines and columns
+    start at 1.
     TXT;
 
     /**
@@ -328,7 +334,7 @@ final class McpServer
             throw new McpError(McpError::INVALID_PARAMS, 'Invalid params: `arguments` must be an object');
         }
 
-        if (!in_array($name, ['psalm_check', 'psalm_inspect', 'psalm_references', 'psalm_explain'], true)) {
+        if (!in_array($name, array_column(self::getToolDefinitions(), 'name'), true)) {
             throw new McpError(McpError::INVALID_PARAMS, 'Unknown tool: ' . $name);
         }
 
@@ -393,7 +399,6 @@ final class McpServer
     }
 
     /**
-     * @param 'psalm_check'|'psalm_inspect'|'psalm_references'|'psalm_explain' $name
      * @param array<array-key, mixed> $arguments
      */
     private function runTool(string $name, array $arguments, Cancellation $cancellation): string
@@ -510,6 +515,186 @@ final class McpServer
                     ] + $position,
                 ],
                 'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_symbols',
+                'title' => 'Find symbols by name',
+                'description' => 'Finds the classes, interfaces, traits, enums and functions whose name has the query'
+                    . ' in it, and the methods, properties and constants of the project\'s classes, with where they are'
+                    . ' declared. Use it to get the fully qualified name that the other tools need.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'query' => [
+                            'type' => 'string',
+                            'description' => 'A part of the name in any case: `user`, or `user::get` for the members'
+                                . ' of the classes named so',
+                        ],
+                    ],
+                    'required' => ['query'],
+                ],
+                'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_members',
+                'title' => 'List the members of a type',
+                'description' => 'Lists the methods (with their signatures), properties and constants of a class or of'
+                    . ' another type, also the inherited and the magic ones, with the type arguments filled in. Give'
+                    . ' the `type`, or point at an expression with `file`, `line` and `column` or `text`. Use it'
+                    . ' instead of guessing what can be called on an object.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'type' => [
+                            'type' => 'string',
+                            'description' => 'A fully qualified class (`App\\User`) or type (`ArrayObject<int,'
+                                . ' App\\User>`)',
+                        ],
+                        'name' => [
+                            'type' => 'string',
+                            'description' => 'Only list the members whose name has this in it',
+                        ],
+                    ] + $position,
+                ],
+                'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_implementations',
+                'title' => 'Find implementations and overrides',
+                'description' => 'Lists the classes that extend or implement a class or interface or use a trait, or'
+                    . ' the methods that override or implement a method. Name it with `symbol` (`App\\User`,'
+                    . ' `App\\User::getName`), or point at it with `file`, `line` and `column` or `text`.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'symbol' => [
+                            'type' => 'string',
+                            'description' => 'The fully qualified name of the class or method',
+                        ],
+                    ] + $position,
+                ],
+                'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_trace',
+                'title' => 'Trace taint issues',
+                'description' => 'Runs the taint analysis of the whole project and returns each security issue with'
+                    . ' every step from the source (such as `$_GET`) to the sink. Use it to find where to escape or'
+                    . ' validate the value.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'file' => [
+                            'type' => 'string',
+                            'description' => 'Only the issues reported in this file, relative to the project root',
+                        ],
+                        'line' => [
+                            'type' => 'integer',
+                            'minimum' => 1,
+                            'description' => 'Only the issues reported on this line',
+                        ],
+                        'types' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'description' => 'Only these issue types, such as `TaintedSql`',
+                        ],
+                    ],
+                ],
+                'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_fix',
+                'title' => 'Fix issues automatically',
+                'description' => 'Fixes the issues that Psalm knows how to fix, such as `MissingReturnType`,'
+                    . ' `MissingParamType`, `UnusedVariable` or `RedundantCast`. Returns the diff and'
+                    . ' writes nothing: psalm_apply writes it.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'types' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string', 'enum' => ProjectAnalyzer::getSupportedIssuesToFix()],
+                            'description' => 'The issue types to fix',
+                        ],
+                        'paths' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'description' => 'Only change these files or directories, relative to the project root',
+                        ],
+                    ],
+                    'required' => ['types'],
+                ],
+                'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_rename',
+                'title' => 'Rename a symbol',
+                'description' => 'Renames a class, or a method (with its overrides), property or class constant, and'
+                    . ' the uses that Psalm finds in the project. Returns the diff and writes nothing: psalm_apply'
+                    . ' writes it. It does not change names in strings and comments.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'symbol' => [
+                            'type' => 'string',
+                            'description' => 'The fully qualified name: `App\\User`, `App\\User::getName`,'
+                                . ' `App\\User::$name` or `App\\User::ROLE`',
+                        ],
+                        'to' => [
+                            'type' => 'string',
+                            'description' => 'The new name: fully qualified for a class, whose file is moved to it'
+                                . ' (`App\\Model\\Customer`); for a member, its new name alone (`getFullName`)',
+                        ],
+                    ],
+                    'required' => ['symbol', 'to'],
+                ],
+                'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_move',
+                'title' => 'Move symbols',
+                'description' => 'Moves classes into a namespace, or static methods, static properties and constants'
+                    . ' into another class, and changes their uses in the project. Returns the diff and'
+                    . ' writes nothing: psalm_apply writes it.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'symbols' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'description' => 'The fully qualified names: `App\\User` or `App\\User::create`',
+                        ],
+                        'into' => [
+                            'type' => 'string',
+                            'description' => 'The namespace for classes (`App\\Model`), or the class for members'
+                                . ' (`App\\UserFactory`)',
+                        ],
+                    ],
+                    'required' => ['symbols', 'into'],
+                ],
+                'annotations' => $read_only,
+            ],
+            [
+                'name' => 'psalm_apply',
+                'title' => 'Write a previewed change',
+                'description' => 'Writes the change that psalm_fix, psalm_rename or psalm_move showed to the files,'
+                    . ' unless they changed since. Psalm can\'t undo it.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'change' => [
+                            'type' => 'string',
+                            'description' => 'The number at the end of the preview',
+                        ],
+                    ],
+                    'required' => ['change'],
+                ],
+                'annotations' => [
+                    'readOnlyHint' => false,
+                    'destructiveHint' => true,
+                    'idempotentHint' => false,
+                    'openWorldHint' => false,
+                ],
             ],
             [
                 'name' => 'psalm_explain',
