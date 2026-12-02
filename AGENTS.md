@@ -15,6 +15,7 @@ Domain skills (load them before touching the area):
 - `pr-description`: the PR description format, and reformatting existing descriptions
 - `bugbot-review`: requesting Cursor Bugbot reviews and handling their findings
 - `plugin-api-bc`: a failing BC check, the roave XML, and the psalm-plugin-api PR
+- `non-blocking-io`: sockets, pipes, processes and event loops (language server, MCP server, worker pool)
 
 `skills/psalm` is the skill Psalm ships to its users. A PR that changes a CLI option, an issue
 type or its docs page, or what a `psalm.xml` attribute does updates that skill too.
