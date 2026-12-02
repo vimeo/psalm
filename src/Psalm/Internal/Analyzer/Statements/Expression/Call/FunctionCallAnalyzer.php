@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -2016,6 +2017,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
             }
 
+            // what the closure was made of may hand its arguments over
+            if ($closure instanceof TClosure && $closure->callable_id !== null) {
+                ObjectHandOffAnalyzer::analyzeClosureCall(
+                    $statements_analyzer,
+                    $context,
+                    $closure->callable_id,
+                    $stmt->getArgs(),
+                    $function_name,
+                );
+            }
+
             GlobalStateAnalyzer::checkArguments(
                 $statements_analyzer,
                 $context,
@@ -2956,6 +2968,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
 
                 if (!$stmt->isFirstClassCallable()) {
+                    if ($function_call_info->function_storage !== null) {
+                        ObjectHandOffAnalyzer::analyzeCall(
+                            $statements_analyzer,
+                            $context,
+                            $function_call_info->function_storage,
+                            $stmt->getArgs(),
+                        );
+                    }
+
                     if ($reads_globals) {
                         $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
                     }

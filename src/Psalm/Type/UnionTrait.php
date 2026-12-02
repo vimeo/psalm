@@ -1739,6 +1739,13 @@ trait UnionTrait
             return false;
         }
 
+        if ($ensure_source_equality
+            && ($this->reference_free !== $other_type->reference_free
+                || $this->closure_state !== $other_type->closure_state)
+        ) {
+            return false;
+        }
+
         if (count($this->types) !== count($other_type->types)) {
             return false;
         }
