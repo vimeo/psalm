@@ -1049,6 +1049,8 @@ final class AtomicPropertyFetchAnalyzer
                     $stmt,
                     $class_storage,
                     $type,
+                    $added_taints,
+                    $removed_taints,
                 );
             }
 
