@@ -7832,33 +7832,6 @@ final class TaintTest extends TestCase
                         mysleep($true);
                     }',
             ],
-            'sleepAndCustomTaintsCutByIntOrBoolNarrowing' => [
-                'code' => '<?php
-                    /** @psalm-taint-sink sleep $s */
-                    function mysleep($s): void {}
-
-                    /** @psalm-taint-sink alpha $s */
-                    function sink($s): void {}
-
-                    /**
-                     * @psalm-taint-source input
-                     * @psalm-taint-source alpha
-                     */
-                    function input(): mixed {
-                        return null;
-                    }
-
-                    // a known false negative: following them through every number would cost too much memory
-                    $int = input();
-                    if (is_int($int) || $int === null) {
-                        sleep((int) $int);
-                        sink($int);
-                    }
-                    $bool = input();
-                    if (is_bool($bool)) {
-                        mysleep($bool);
-                    }',
-            ],
             'htmlSinkNotTaintedThroughNumericParam' => [
                 'code' => '<?php
                     /** @psalm-taint-sink html $s */
@@ -9562,6 +9535,29 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
+            'noTaintOfAComparisonOrALiteralNumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $a = input();
+                    sleep((int) ($a > 5));
+                    if ($a === 3) {
+                        sleep($a);
+                    }
+                    echo (int) input() + 1;',
+            ],
             'taintFreeByRefParamOverwrittenBeforeReturning' => [
                 'code' => '<?php
                     function fill(string &$out): void {
@@ -11197,6 +11193,129 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'sleepTaintOfAnIntNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $int = input();
+                    if (is_int($int)) {
+                        sleep($int);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfANumberComputed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    sleep((int) input() * 2 + 1);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfANegatedNumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    sleep(-(int) input());',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfABoolNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $bool = input();
+                    if (is_bool($bool)) {
+                        mysleep($bool);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'customTaintOfAnIntNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $int = input();
+                    if (is_int($int) || $int === null) {
+                        sink($int);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintOfStringsXored' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    echo ((string) input()) ^ "   ";',
+                'error_message' => 'TaintedHtml',
+            ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
                     interface P {
