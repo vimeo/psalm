@@ -514,8 +514,10 @@ final class AssertionFinder
                 $dim_fetch = $dim_fetch->var;
             }
 
-            foreach (self::getNullsafeReceiverIds($isset_var, $this_class_name, $source) as $receiver_id) {
-                $if_types[$receiver_id][] = [new IsNotType(new TNull())];
+            $receiver_assertions = self::getNullsafeReceiverAssertions($isset_var, $this_class_name, $source);
+
+            foreach ($receiver_assertions as $receiver_id => $receiver_assertion) {
+                $if_types[$receiver_id][] = [$receiver_assertion];
             }
         }
 
@@ -2713,27 +2715,63 @@ final class AssertionFinder
         return $receivers;
     }
 
+    public const RECEIVER_NOT_NULL = 0;
+    public const RECEIVER_NULLABLE = 1;
+    public const RECEIVER_UNDEFINED = 2;
+
     /**
-     * The ids of the receivers of the nullsafe links of a chain, which are not null where the chain is set
+     * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
+     * receiver is a variable that may be undefined (as for `isset($a)`). A receiver that cannot be null has none.
      *
-     * @return list<string>
+     * @return array<string, Assertion>
      */
-    private static function getNullsafeReceiverIds(
+    private static function getNullsafeReceiverAssertions(
         PhpParser\Node\Expr $chain,
         ?string $this_class_name,
         FileSource $source,
     ): array {
-        $ids = [];
+        $assertions = [];
 
         foreach (self::getReceiversOfNullsafeLinks($chain) as $receiver) {
+            $state = self::getNullsafeReceiverState($receiver, $source);
+
+            if ($state === self::RECEIVER_NOT_NULL) {
+                continue;
+            }
+
             $receiver_id = self::getNullsafeChainVarId($receiver, $this_class_name, $source);
 
             if ($receiver_id !== null) {
-                $ids[] = $receiver_id;
+                $assertions[$receiver_id] = $state === self::RECEIVER_UNDEFINED
+                    ? new IsIsset
+                    : new IsNotType(new TNull());
             }
         }
 
-        return $ids;
+        return $assertions;
+    }
+
+    /**
+     * Whether the receiver of a nullsafe link can be null, or is a variable that may be undefined
+     *
+     * @psalm-capabilities read-props
+     * @return self::RECEIVER_*
+     */
+    public static function getNullsafeReceiverState(PhpParser\Node\Expr $receiver, FileSource $source): int
+    {
+        $type = $source instanceof StatementsAnalyzer ? $source->node_data->getType($receiver) : null;
+
+        if ($type === null || $type->isMixed()) {
+            return self::RECEIVER_NULLABLE;
+        }
+
+        if ($receiver instanceof PhpParser\Node\Expr\Variable
+            && ($type->possibly_undefined || $type->possibly_undefined_from_try)
+        ) {
+            return self::RECEIVER_UNDEFINED;
+        }
+
+        return $type->isNullable() ? self::RECEIVER_NULLABLE : self::RECEIVER_NOT_NULL;
     }
 
     /**

@@ -1713,11 +1713,21 @@ final class FormulaGenerator
                 continue;
             }
 
-            $is_null = new VirtualIdentical(
-                $receiver_copy,
-                new VirtualConstFetch(new PhpParser\Node\Name('null'), $attributes),
-                $attributes,
-            );
+            $state = AssertionFinder::getNullsafeReceiverState($receiver, $source);
+
+            // a receiver that cannot be null says nothing, and a variable that may be undefined is checked like
+            // isset() does
+            if ($state === AssertionFinder::RECEIVER_NOT_NULL) {
+                continue;
+            }
+
+            $is_null = $state === AssertionFinder::RECEIVER_UNDEFINED
+                ? new VirtualBooleanNot(new VirtualIsset([$receiver_copy], $attributes), $attributes)
+                : new VirtualIdentical(
+                    $receiver_copy,
+                    new VirtualConstFetch(new PhpParser\Node\Name('null'), $attributes),
+                    $attributes,
+                );
 
             $expansion = $expansion === null ? $is_null : new VirtualBooleanOr($expansion, $is_null, $attributes);
         }

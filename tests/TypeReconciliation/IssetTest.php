@@ -3475,6 +3475,35 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
             ],
+            'issetOfANullsafeChainOfAPossiblyUndefinedReceiverIsNotRedundant' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                        public ?string $name = null;
+                    }
+
+                    function undefinedReceiver(): void {
+                        if (rand(0, 1)) {
+                            $b = new Box();
+                        }
+
+                        if (isset($b?->items["k"])) {
+                            echo $b->items["k"];
+                        }
+
+                        if (isset($b?->name)) {
+                            echo $b->name;
+                        }
+
+                        if (!empty($b?->name)) {
+                            echo $b->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedVariable'],
+                'php_version' => '8.0',
+            ],
             'issetOfANullsafeChainNarrowsEveryReceiver' => [
                 'code' => '<?php
                     final class Node {
@@ -3501,7 +3530,8 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
-            ],        ];
+            ],
+        ];
     }
 
     /**
@@ -4398,6 +4428,7 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.0',
-            ],        ];
+            ],
+        ];
     }
 }
