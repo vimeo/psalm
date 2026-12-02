@@ -15,7 +15,6 @@ use Psalm\Progress\Progress;
 use Psalm\Type\TaintKind;
 
 use function array_filter;
-use function array_intersect_key;
 use function array_key_exists;
 use function array_key_first;
 use function array_map;
@@ -542,8 +541,21 @@ final class TaintFlowResolution
      */
     private array $trace_origins = [];
 
-    /** @var array<int, array<int, true>> */
+    /**
+     * Position => the states the rest of the walk jumped to, as a set of $trace_jump_sets
+     *
+     * @var array<int, int>
+     */
     private array $trace_origin_jumps = [];
+
+    /**
+     * Sets of states, interned: id => a state of it, shifted 32 bits up, above the id of the set of the others. 0 is
+     * the empty set. The positions of a walk back share them: each has the states of the next one, and those the
+     * walk jumped to in between (see keepTraceOrigins()).
+     *
+     * @var non-empty-list<int>
+     */
+    private array $trace_jump_sets = [0];
 
     /** @var array<int, int> */
     private array $trace_origin_untils = [];
@@ -580,14 +592,15 @@ final class TaintFlowResolution
     private array $trace_frames = [];
 
     /**
-     * The stacks of calls a walk back is in (see buildTrace()), interned: id => the innermost call, and the id of the
-     * stack of the calls around it. 0 is the empty stack. A walk pushes the calls of a caller link at once, and
-     * pops them one by one; as arrays, each push copied the stack, and each position (see getTracePosition()) made
-     * a string of it. There are as many as stacks the caller links make, freed once reported.
+     * The stacks of calls a walk back is in (see buildTrace()), interned: id => the innermost call, shifted 32 bits
+     * up, above the id of the stack of the calls around it. 0 is the empty stack. A walk pushes the calls of a caller
+     * link at once, and pops them one by one; as arrays, each push copied the stack, and each position (see
+     * getTracePosition()) made a string of it. There are as many as stacks the caller links make, freed once
+     * reported.
      *
-     * @var non-empty-list<array{int, int}>
+     * @var non-empty-list<int>
      */
-    private array $call_stacks = [[-1, 0]];
+    private array $call_stacks = [-1 << 32];
 
     /**
      * Call and id of a stack, packed (see packKey()) => the id of the stack with that call on top of it
@@ -816,10 +829,10 @@ final class TaintFlowResolution
 
     /**
      * Entry => the flows entering it that gave it some taints first, which traces go back to (see buildTrace()),
-     * in order: list of [the state of the flow, those taints, when (see $sequence)]. A few flows give an entry all
-     * its taints: keyed by taint, it took millions of entries.
+     * in order: the state of the flow, those taints and when (see $sequence), for each of them in turn. A few flows
+     * give an entry all its taints: keyed by taint, it took millions of entries.
      *
-     * @var array<int, list<array{int, int, int}>>
+     * @var array<int, list<int>>
      */
     private array $entry_taint_callers = [];
 
@@ -870,29 +883,40 @@ final class TaintFlowResolution
     private array $entry_filter_counts = [];
 
     /**
-     * Entry => the flows of its walk entering another entry: (state << 32 | that entry) => true. One flat map per
+     * Entry => the flows of its walk entering another entry: list of state << 32 | that entry. One flat list per
      * entry: a nested array per state took a third of the memory of the resolution on large code bases.
      *
-     * @var array<int, array<int, true>>
+     * @var array<int, list<int>>
      */
     private array $entry_taint_dependents = [];
 
     /**
-     * Entry => the calls entering it: the state of the specialized node entered => the specialization key of
-     * the call (null for a convergence)
+     * Entry => the calls entering it: the state of the specialized node entered => the id of the specialization
+     * key of the call (see $specialization_keys) shifted 8 bits up, above how many times the call had got more
+     * taints (see $later_reaches) when it last entered it (fewer than 256: each gives it a taint it didn't have)
      *
-     * @var array<int, array<int, ?string>>
+     * @var array<int, array<int, int>>
      */
     private array $entry_callers = [];
 
     /**
-     * Entry => the calls entering it, as their state, or as -1 minus that of a copy entering it as such (see
-     * addEntryCaller()) => how many times they had got more taints (see $later_reaches) when they last did, for a
-     * copy shifted 16 bits up, above the positions it was copied for (see getPositionBit())
+     * The specialization keys of the calls entering entries, by id: 0 for a convergence
+     *
+     * @var non-empty-list<?string>
+     */
+    private array $specialization_keys = [null];
+
+    /** @var array<string, int> */
+    private array $specialization_key_ids = [];
+
+    /**
+     * Entry => the copies of calls entering it as such (see addEntryCaller()) => how many times they had got
+     * more taints when they last did, shifted 16 bits up, above the positions they were copied for (see
+     * getPositionBit())
      *
      * @var array<int, array<int, int>>
      */
-    private array $entry_caller_versions = [];
+    private array $entry_copy_versions = [];
 
     /**
      * State of a call => the states of its copies (see copyToFilter()) => true
@@ -969,14 +993,14 @@ final class TaintFlowResolution
     private array $entry_unshared_sinks = [];
 
     /**
-     * Caller links: the state of the outermost call a trace returns to, and the link of the calls inside it
-     * (0 for none): see buildTrace()
+     * Caller links: the state of the outermost call a trace returns to, shifted 32 bits up, above the link of the
+     * calls inside it (0 for none): see buildTrace()
      *
-     * @var array<int, array{int, int}>
+     * @var non-empty-list<int>
      */
-    private array $links = [0 => [-1, 0]];
+    private array $links = [-1 << 32];
 
-    /** @var array<string, int> */
+    /** @var array<int, int> */
     private array $link_ids = [];
 
     /**
@@ -3142,20 +3166,16 @@ final class TaintFlowResolution
         // What it gets only depends on its taints, and for a copy on the positions it was copied for: what the walks
         // of an entry reach later is applied to the calls entering it then.
         $version = count($this->later_reaches[$caller] ?? []);
-        $version_key = $caller;
 
         if ($as_copy) {
             $version = ($version << 16) | ($this->copy_positions[$caller] ?? 0);
-            $version_key = -1 - $caller;
-        }
 
-        if (($this->entry_caller_versions[$entry][$version_key] ?? null) === $version) {
-            return;
-        }
+            if (($this->entry_copy_versions[$entry][$caller] ?? null) === $version) {
+                return;
+            }
 
-        $this->entry_caller_versions[$entry][$version_key] = $version;
+            $this->entry_copy_versions[$entry][$caller] = $version;
 
-        if ($as_copy) {
             foreach ($this->entry_filters[$entry] as [$filter, $family, $depth, $fetched_key]) {
                 $this->addFilterCopy($filter, $family, $depth, $fetched_key, $caller, $specialization_key);
             }
@@ -3181,13 +3201,29 @@ final class TaintFlowResolution
             return;
         }
 
-        $this->entry_callers[$entry][$caller] = $specialization_key;
+        $previous = $this->entry_callers[$entry][$caller] ?? null;
+
+        if ($previous !== null && ($previous & 0xFF) === $version) {
+            return;
+        }
+
+        if ($specialization_key === null) {
+            $specialization_key_id = 0;
+        } elseif (isset($this->specialization_key_ids[$specialization_key])) {
+            $specialization_key_id = $this->specialization_key_ids[$specialization_key];
+        } else {
+            $specialization_key_id = count($this->specialization_keys);
+            $this->specialization_key_ids[$specialization_key] = $specialization_key_id;
+            $this->specialization_keys[] = $specialization_key;
+        }
+
+        $this->entry_callers[$entry][$caller] = ($specialization_key_id << 8) | $version;
         $this->entry_first_caller_times[$entry] ??= $this->sequence++;
 
         $caller_context = $this->state_contexts[$caller];
 
-        if ($caller_context !== -1) {
-            $this->entry_taint_dependents[$caller_context][($caller << 32) | $entry] = true;
+        if ($previous === null && $caller_context !== -1) {
+            $this->entry_taint_dependents[$caller_context][] = ($caller << 32) | $entry;
         }
 
         $this->addEntryTaints($entry, $caller);
@@ -3311,9 +3347,9 @@ final class TaintFlowResolution
         );
         $this->entry_filters[$entry][$filter_key] = [$filter, $family, $depth, $fetched_key];
 
-        foreach ($this->entry_callers[$entry] as $caller => $specialization_key) {
+        foreach ($this->entry_callers[$entry] as $caller => $call) {
             if ($this->passesFetch($caller, $family, $depth, $fetched_key, self::CONVERGENCE_LEVELS) === true) {
-                $this->addEntryCaller($filter, $caller, $specialization_key);
+                $this->addEntryCaller($filter, $caller, $this->specialization_keys[$call >> 8]);
             }
         }
 
@@ -3337,9 +3373,9 @@ final class TaintFlowResolution
         $copies = [];
         $pending = [];
 
-        foreach ($this->entry_callers[$entry] as $caller => $specialization_key) {
+        foreach ($this->entry_callers[$entry] as $caller => $call) {
             if (isset($this->state_copies[$caller])) {
-                $pending[] = [$caller, $specialization_key];
+                $pending[] = [$caller, $this->specialization_keys[$call >> 8]];
             }
         }
 
@@ -3462,9 +3498,9 @@ final class TaintFlowResolution
         $this->entry_conversion_filters[$entry][$filter_key] = $filter;
         $this->filter_conversions[$filter] = $closed;
 
-        foreach ($this->entry_callers[$entry] as $caller => $specialization_key) {
+        foreach ($this->entry_callers[$entry] as $caller => $call) {
             if ($this->passesConversion($caller, $closed)) {
-                $this->addEntryCaller($filter, $caller, $specialization_key);
+                $this->addEntryCaller($filter, $caller, $this->specialization_keys[$call >> 8]);
             }
         }
 
@@ -3530,9 +3566,9 @@ final class TaintFlowResolution
         $this->entry_anywhere_filters[$entry][$filter_key] = $filter;
         $this->filter_anywhere[$filter] = [$closed, $anywhere];
 
-        foreach ($this->entry_callers[$entry] as $caller => $specialization_key) {
+        foreach ($this->entry_callers[$entry] as $caller => $call) {
             if ($this->passesAnywhere($caller, $closed) === $anywhere) {
-                $this->addEntryCaller($filter, $caller, $specialization_key);
+                $this->addEntryCaller($filter, $caller, $this->specialization_keys[$call >> 8]);
             }
         }
 
@@ -3869,8 +3905,8 @@ final class TaintFlowResolution
         $this->entry_class_filters[$entry][$position] = [];
         $this->entry_class_levels[$entry][$position] = $levels;
 
-        foreach ($this->entry_callers[$entry] as $caller => $specialization_key) {
-            $this->addClassFilterCaller($entry, $position, $caller, $specialization_key);
+        foreach ($this->entry_callers[$entry] as $caller => $call) {
+            $this->addClassFilterCaller($entry, $position, $caller, $this->specialization_keys[$call >> 8]);
         }
 
         foreach ($this->getEntryCopies($entry) as $copy => $specialization_key) {
@@ -4017,7 +4053,7 @@ final class TaintFlowResolution
             $reaches,
         ];
 
-        foreach ($this->entry_callers[$entry] as $caller => $specialization_key) {
+        foreach ($this->entry_callers[$entry] as $caller => $call) {
             $this->exitThroughCaller(
                 $entry,
                 $exit_id,
@@ -4027,7 +4063,7 @@ final class TaintFlowResolution
                 $new_kept,
                 $new_added,
                 $caller,
-                $specialization_key,
+                $this->specialization_keys[$call >> 8],
             );
         }
     }
@@ -4327,7 +4363,7 @@ final class TaintFlowResolution
     {
         $passed_taints = $this->getPassedTaints($convergence, $this->getUnionTaints($caller));
         $new_taints = $passed_taints & ~($this->entry_taints[$convergence] ?? 0);
-        $specialization_key = $this->entry_callers[$convergence][$caller] ?? null;
+        $specialization_key = $this->specialization_keys[($this->entry_callers[$convergence][$caller] ?? 0) >> 8];
         $new_site_taints = 0;
 
         if ($specialization_key !== null) {
@@ -4355,7 +4391,9 @@ final class TaintFlowResolution
         $this->entry_taints[$convergence] = $old_taints | $new_taints;
 
         if ($new_taints !== 0) {
-            $this->entry_taint_callers[$convergence][] = [$caller, $new_taints, $this->sequence++];
+            $this->entry_taint_callers[$convergence][] = $caller;
+            $this->entry_taint_callers[$convergence][] = $new_taints;
+            $this->entry_taint_callers[$convergence][] = $this->sequence++;
         }
 
         // the flows of its walk that left the calls entering it get the new taints too (see leaveCalls())
@@ -4383,7 +4421,7 @@ final class TaintFlowResolution
         }
 
         // so do the flows of its walk entering other convergences
-        foreach ($this->entry_taint_dependents[$convergence] ?? [] as $pair => $_) {
+        foreach ($this->entry_taint_dependents[$convergence] ?? [] as $pair) {
             $this->addEntryTaints($pair & 0xFFFFFFFF, $pair >> 32);
         }
     }
@@ -4463,11 +4501,11 @@ final class TaintFlowResolution
      */
     private function getLink(int $caller, int $link): int
     {
-        $key = $caller . ' ' . $link;
+        $key = self::packKey($caller, $link, 32);
 
         if (!isset($this->link_ids[$key])) {
             $this->link_ids[$key] = count($this->links);
-            $this->links[] = [$caller, $link];
+            $this->links[] = ($caller << 32) | $link;
         }
 
         return $this->link_ids[$key];
@@ -4519,9 +4557,10 @@ final class TaintFlowResolution
         $this->flows = [];
         $this->trace_origins = [];
         $this->trace_origin_jumps = [];
+        $this->trace_jump_sets = [0];
         $this->trace_origin_untils = [];
         $this->trace_frames = [];
-        $this->call_stacks = [[-1, 0]];
+        $this->call_stacks = [-1 << 32];
         $this->call_stack_ids = [];
         $this->call_stack_pushes = [];
         $this->chain_lasts = [];
@@ -4599,13 +4638,12 @@ final class TaintFlowResolution
 
     /**
      * Keeps origin $origin for the positions of the current walk back (see $trace_positions), whose rest jumped to
-     * the states of $trace_jumps after each, and then to those of $later_jumps, and made the decisions of
-     * $trace_untils after each, and then held before time $until
+     * the states of $trace_jumps after each, and then to those of the set $later_jumps (see $trace_jump_sets), and
+     * made the decisions of $trace_untils after each, and then held before time $until
      *
-     * @param array<int, true> $later_jumps
      * @psalm-external-mutation-free
      */
-    private function keepTraceOrigins(string $origin, array $later_jumps, int $until): void
+    private function keepTraceOrigins(string $origin, int $later_jumps, int $until): void
     {
         $jumps = count($this->trace_jumps);
         $until_count = count($this->trace_untils);
@@ -4614,7 +4652,8 @@ final class TaintFlowResolution
             [$position, $jumps_before, $untils_before] = $this->trace_positions[$i];
 
             for ($jump = $jumps_before; $jump < $jumps; $jump++) {
-                $later_jumps[$this->trace_jumps[$jump]] = true;
+                $this->trace_jump_sets[] = ($this->trace_jumps[$jump] << 32) | $later_jumps;
+                $later_jumps = count($this->trace_jump_sets) - 1;
             }
 
             for ($decision = $untils_before; $decision < $until_count; $decision++) {
@@ -4626,7 +4665,7 @@ final class TaintFlowResolution
 
             $this->trace_origins[$position] = $origin;
 
-            if ($later_jumps) {
+            if ($later_jumps !== 0) {
                 $this->trace_origin_jumps[$position] = $later_jumps;
             } else {
                 unset($this->trace_origin_jumps[$position]);
@@ -4696,12 +4735,18 @@ final class TaintFlowResolution
     {
         $origin = $this->trace_origins[$position] ?? null;
 
-        if ($origin === null
-            || ($this->trace_origin_untils[$position] ?? PHP_INT_MAX) <= $time
-            || (isset($this->trace_origin_jumps[$position])
-                && array_intersect_key($jumped, $this->trace_origin_jumps[$position]) !== [])
-        ) {
+        if ($origin === null || ($this->trace_origin_untils[$position] ?? PHP_INT_MAX) <= $time) {
             return null;
+        }
+
+        $set = $this->trace_origin_jumps[$position] ?? 0;
+
+        while ($set !== 0) {
+            if (isset($jumped[$this->trace_jump_sets[$set] >> 32])) {
+                return null;
+            }
+
+            $set = $this->trace_jump_sets[$set] & 0xFFFFFFFF;
         }
 
         return $origin;
@@ -5010,7 +5055,7 @@ final class TaintFlowResolution
             );
 
             if ($predecessor === -1) {
-                $this->keepTraceOrigins($this->state_nodes[$state], [], PHP_INT_MAX);
+                $this->keepTraceOrigins($this->state_nodes[$state], 0, PHP_INT_MAX);
 
                 return $this->state_nodes[$state];
             }
@@ -5053,7 +5098,8 @@ final class TaintFlowResolution
         bool $stable_origin,
     ): ?array {
         if ($calls !== 0) {
-            [$caller, $calls] = $this->call_stacks[$calls];
+            $caller = $this->call_stacks[$calls] >> 32;
+            $calls = $this->call_stacks[$calls] & 0xFFFFFFFF;
         } else {
             $caller = $this->getRootCaller($state, $context, $taint, $time, $stable_origin);
 
@@ -5141,7 +5187,7 @@ final class TaintFlowResolution
 
         $this->keepTraceOrigins(
             $origin,
-            $this->trace_origin_jumps[$position] ?? [],
+            $this->trace_origin_jumps[$position] ?? 0,
             $this->trace_origin_untils[$position] ?? PHP_INT_MAX,
         );
 
@@ -5229,10 +5275,14 @@ final class TaintFlowResolution
     private function findTaintCaller(int $entry, int $taint, int $time): ?int
     {
         // each taint of an entry is given by one of them
-        foreach ($this->entry_taint_callers[$entry] ?? [] as [$caller, $taints, $at]) {
-            if (($taints & $taint) !== 0) {
+        $taint_callers = $this->entry_taint_callers[$entry] ?? [];
+
+        for ($i = 0, $count = count($taint_callers); $i < $count; $i += 3) {
+            if (($taint_callers[$i + 1] & $taint) !== 0) {
+                $at = $taint_callers[$i + 2];
+
                 if ($at < $time) {
-                    return $caller;
+                    return $taint_callers[$i];
                 }
 
                 $this->trace_untils[] = $at + 1;
@@ -5294,12 +5344,13 @@ final class TaintFlowResolution
 
         // a link starts with the outermost call: the innermost one ends up on top
         for ($next = $link; $next !== 0;) {
-            [$caller, $next] = $this->links[$next];
+            $caller = $this->links[$next] >> 32;
+            $next = $this->links[$next] & 0xFFFFFFFF;
             $key = self::packKey($caller, $pushed, 32);
 
             if (!isset($this->call_stack_ids[$key])) {
                 $this->call_stack_ids[$key] = count($this->call_stacks);
-                $this->call_stacks[] = [$caller, $pushed];
+                $this->call_stacks[] = ($caller << 32) | $pushed;
             }
 
             $pushed = $this->call_stack_ids[$key];
