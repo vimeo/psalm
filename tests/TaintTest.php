@@ -3590,6 +3590,17 @@ final class TaintTest extends TestCase
                     }
                     echo (int) input() + 1;',
             ],
+            'otherPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["kind"];',
+            ],
             'safeXmlNextToTaintedXml' => [
                 'code' => '<?php
                     $tainted = new SimpleXMLElement((string) $_GET["x"]);
@@ -11544,6 +11555,30 @@ final class TaintTest extends TestCase
                     function sink($s): void {}
 
                     echo ((string) input()) ^ "   ";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedPropertyOfAnObjectCastToAnArray' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo ((array) $item)["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["name"];',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedSimpleXmlChild' => [
