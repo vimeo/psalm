@@ -111,8 +111,67 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'aTemplateBoundedByAnotherTemplateIsNarrowedThroughIt' => [
+                'code' => '<?php
+                    /**
+                     * @template U of string
+                     * @template T of U|int
+                     * @param T $value
+                     */
+                    function ofAString($value): string {
+                        return is_string($value) ? $value : "";
+                    }
+
+                    /**
+                     * @template U of int
+                     * @template T of U|string
+                     * @param T $value
+                     */
+                    function ofAnInt($value): int {
+                        return is_int($value) ? $value : 0;
+                    }
+
+                    /**
+                     * @template U of bool
+                     * @template T of U|int
+                     * @param T $value
+                     */
+                    function ofABool($value): bool {
+                        return is_bool($value) ? $value : false;
+                    }
+
+                    /**
+                     * @template U of array<string>
+                     * @template T of U|int
+                     * @param T $value
+                     * @return array<string>
+                     */
+                    function ofAnArray($value): array {
+                        return is_array($value) ? $value : [];
+                    }
+
+                    /**
+                     * @template U of int
+                     * @template T of U|array<string>
+                     * @param T $value
+                     */
+                    function ofAScalar($value): int {
+                        return is_scalar($value) ? $value : 0;
+                    }
+
+                    /**
+                     * @template U of int
+                     * @template T of U|array<string>
+                     * @param T $value
+                     */
+                    function ofANumber($value): int {
+                        return is_numeric($value) ? $value : 0;
+                    }',
+            ],
             'isFloatKeepsTheTemplateOfAUnionBound' => [
                 'code' => '<?php
+                    function takesFloat(float $_f): void {}
+
                     /**
                      * @template T of int|float
                      * @param T $i
@@ -120,6 +179,8 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function ofIntOrFloat($i) {
                         if (is_float($i)) {
+                            takesFloat($i);
+
                             return $i;
                         }
 
@@ -133,6 +194,8 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function ofScalar($i) {
                         if (is_float($i)) {
+                            takesFloat($i);
+
                             return $i;
                         }
 
@@ -146,10 +209,43 @@ final class FunctionTemplateTest extends TestCase
                      */
                     function ofNumeric($i) {
                         if (is_float($i)) {
+                            takesFloat($i);
+
                             return $i;
                         }
 
                         return $i;
+                    }
+
+                    /**
+                     * @template T of 1.5|string
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofALiteralFloat($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     * @template T of U|string
+                     * @param T $i
+                     * @return T
+                     */
+                    function ofATemplate($i) {
+                        if (is_float($i)) {
+                            takesFloat($i);
+
+                            return $i;
+                        }
+
+                        throw new Exception();
                     }',
             ],
             'resourceIsAValidTemplateDefaultOfAFunction' => [

@@ -1258,7 +1258,8 @@ final class SimpleAssertionReconciler extends Reconciler
                 // a non-strict comparison with an int juggles the types: `"1" == 1`, `1.0 == 1`
                 $int_types[] = $assertion instanceof IsLooselyEqual ? $type : new TInt;
                 $redundant = false;
-            } elseif ($type instanceof TTemplateParam && $assertion instanceof IsLooselyEqual) {
+            } elseif ($type instanceof TTemplateParam) {
+                // the bound narrowed as the variable is; a bound that holds no int drops the template
                 $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
                 $as = self::reconcileInt(
                     $assertion,
@@ -1272,24 +1273,6 @@ final class SimpleAssertionReconciler extends Reconciler
 
                 if (!$as->isNever()) {
                     $int_types[] = $type->replaceAs($as);
-                }
-
-                $redundant = false;
-            } elseif ($type instanceof TTemplateParam) {
-                $bound = self::getTemplateBound($type);
-
-                if ($bound->hasInt() || $bound->hasMixed() || $bound->hasScalar() || $bound->hasNumeric()) {
-                    $type = $type->replaceAs(self::reconcileInt(
-                        $assertion,
-                        $type->as,
-                        null,
-                        false,
-                        null,
-                        $suppressed_issues,
-                        $failed_reconciliation,
-                    ));
-
-                    $int_types[] = $type;
                 }
 
                 $redundant = false;
@@ -1363,18 +1346,20 @@ final class SimpleAssertionReconciler extends Reconciler
                 $float_types[] = new TFloat();
                 $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
-                $bound = self::getTemplateBound($type);
+                // the bound narrowed as the variable is; a bound that holds no float drops the template
+                $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+                $as = self::reconcileFloat(
+                    $assertion,
+                    $type->as,
+                    null,
+                    false,
+                    null,
+                    $suppressed_issues,
+                    $bound_failed_reconciliation,
+                );
 
-                if ($bound->hasType('float') || $bound->hasMixed() || $bound->hasScalar() || $bound->hasNumeric()) {
-                    $float_types[] = $type->replaceAs(self::reconcileFloat(
-                        $assertion,
-                        $type->as,
-                        null,
-                        false,
-                        null,
-                        $suppressed_issues,
-                        $failed_reconciliation,
-                    ));
+                if (!$as->isNever()) {
+                    $float_types[] = $type->replaceAs($as);
                 }
 
                 $redundant = false;
@@ -3516,7 +3501,7 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
-     * What a template is bounded by, looking through the templates that bound it (`U of T`, `T of string`)
+     * What a template is bounded by, looking through the templates in its bound (`T of U|int`, `U of string`)
      *
      * @psalm-pure
      */
@@ -3524,17 +3509,23 @@ final class SimpleAssertionReconciler extends Reconciler
     {
         $bound = $template->as;
 
-        while ($bound->isSingleAtomic()) {
-            $atomic = $bound->getSingleAtomic();
-
-            if (!$atomic instanceof TTemplateParam) {
-                break;
-            }
-
-            $bound = $atomic->as;
+        if (!$bound->hasTemplate()) {
+            return $bound;
         }
 
-        return $bound;
+        // a template in the bound stands for its own bound, also beside other types (`U|string`)
+        $atomic_types = [];
+
+        foreach ($bound->getAtomicTypes() as $atomic) {
+            $atomic_types = [
+                ...$atomic_types,
+                ...($atomic instanceof TTemplateParam
+                    ? array_values(self::getTemplateBound($atomic)->getAtomicTypes())
+                    : [$atomic]),
+            ];
+        }
+
+        return new Union($atomic_types);
     }
 
     /**
