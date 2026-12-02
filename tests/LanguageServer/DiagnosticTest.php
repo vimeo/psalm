@@ -10,7 +10,14 @@ use Amp\DeferredFuture;
 use Amp\TimeoutCancellation;
 use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\DiagnosticSeverity;
+use LanguageServerProtocol\DocumentSymbolClientCapabilities;
+use LanguageServerProtocol\DocumentSymbolClientCapabilitiesSymbolKind;
+use LanguageServerProtocol\FileChangeType;
 use LanguageServerProtocol\MessageType;
+use LanguageServerProtocol\Range;
+use LanguageServerProtocol\SymbolInformation;
+use LanguageServerProtocol\TextDocumentClientCapabilities;
+use LanguageServerProtocol\TextDocumentIdentifier;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Codebase;
@@ -18,6 +25,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\LanguageServer\ClientConfiguration;
+use Psalm\Internal\LanguageServer\DocumentSymbol;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\LanguageServer\Message;
 use Psalm\Internal\LanguageServer\PathMapper;
@@ -49,6 +57,7 @@ use function json_decode;
 use function json_encode;
 use function ltrim;
 use function rand;
+use function range;
 use function str_repeat;
 use function str_replace;
 use function sys_get_temp_dir;
@@ -603,6 +612,48 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClosedFileChanges(): iterable
+    {
+        $with_method = "\nclass A { public function m(): void {} }";
+        yield 'removed method' => [$with_method, "\nclass A {}", ['UndefinedMethod']];
+        yield 'added method' => ["\nclass A {}", $with_method, []];
+    }
+
+    /**
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerClosedFileChanges')]
+    public function testAChangeOfAClosedFileReanalyzesTheOpenFiles(
+        string $buffer,
+        string $disk,
+        array $expected_issue_types,
+    ): void {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, $buffer),
+            $this->didOpen('b.php', 1, "\nclass B extends A { public function f(): void { \$this->m(); } }"),
+            $this->didClose('a.php'),
+            $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED),
+        ], 5, null, $times, issue_types: $issue_types, disk: ['a.php' => $disk]);
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
+    }
+
+    public function testADeletedFileReanalyzesTheOpenFiles(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+            $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
+        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"]);
+
+        $this->assertSame([['b.php', 1], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
+    }
+
+    /**
      * @return iterable<string, array{string, array{line: int, character: int}, string}>
      * @psalm-pure
      */
@@ -676,6 +727,209 @@ final class DiagnosticTest extends AsyncTestCase
         );
     }
 
+    private const DOCUMENT_SYMBOL_CODE = <<<'PHP'
+        <?php
+        namespace NS;
+
+        interface I
+        {
+            public function i(): void;
+        }
+
+        /** an abstract class */
+        abstract class A implements I
+        {
+            use T;
+            public const C = 1;
+            private string $p = '';
+
+            public function __construct(public int $promoted) {}
+
+            public function i(): void
+            {
+                $closure = function (): void {};
+                $arrow = fn(): int => 1;
+                new class {
+                    public function anonymous(): void {}
+                };
+            }
+        }
+
+        enum E: string
+        {
+            case One = 'one';
+            const D = self::One;
+        }
+
+        trait T
+        {
+            public function t(): void {}
+        }
+
+        function f(): void {}
+        PHP;
+
+    public function testDocumentSymbolsAreNested(): void
+    {
+        // kind, name, range, selection range
+        $this->assertSame(
+            <<<'SYMBOLS'
+            11 NS\I 3:0-6:1 3:10-3:11
+              6 i 5:4-5:30 5:20-5:21
+            5 NS\A 9:0-25:1 9:15-9:16
+              14 C 12:17-12:22 12:17-12:18
+              7 $p 13:4-13:27 13:19-13:21
+              9 __construct 15:4-15:56 15:20-15:31
+              7 $promoted 15:32-15:52 15:43-15:52
+              6 i 17:4-24:5 17:20-17:21
+            10 NS\E 27:0-31:1 27:5-27:6
+              22 One 29:4-29:21 29:4-29:21
+              14 D 30:10-30:23 30:10-30:11
+            5 NS\T 33:0-36:1 33:6-33:7
+              6 t 35:4-35:32 35:20-35:21
+            12 NS\f 38:0-38:21 38:9-38:10
+
+            SYMBOLS,
+            $this->documentSymbols(self::DOCUMENT_SYMBOL_CODE, true, range(1, 26)),
+        );
+    }
+
+    public function testDocumentSymbolsAreFlatWithoutHierarchicalSupport(): void
+    {
+        // kind, name, range, container
+        $this->assertSame(
+            <<<'SYMBOLS'
+            11 NS\I 3:0-6:1
+            6 i 5:4-5:30 NS\I
+            5 NS\A 9:0-25:1
+            14 C 12:17-12:22 NS\A
+            7 $p 13:4-13:27 NS\A
+            9 __construct 15:4-15:56 NS\A
+            7 $promoted 15:32-15:52 NS\A
+            6 i 17:4-24:5 NS\A
+            10 NS\E 27:0-31:1
+            14 One 29:4-29:21 NS\E
+            14 D 30:10-30:23 NS\E
+            5 NS\T 33:0-36:1
+            6 t 35:4-35:32 NS\T
+            12 NS\f 38:0-38:21
+
+            SYMBOLS,
+            $this->documentSymbols(self::DOCUMENT_SYMBOL_CODE, false),
+        );
+    }
+
+    public function testDocumentSymbolsLeaveOutTheInheritedConstants(): void
+    {
+        $this->assertSame(
+            <<<'SYMBOLS'
+            11 I 1:0-1:28 1:10-1:11
+              14 A 1:20-1:25 1:20-1:21
+            5 P 2:0-2:24 2:6-2:7
+              14 X 2:16-2:21 2:16-2:17
+            5 C 3:0-3:33 3:6-3:7
+
+            SYMBOLS,
+            $this->documentSymbols(<<<'PHP'
+                <?php
+                interface I { const A = 1; }
+                class P { const X = 1; }
+                class C extends P implements I {}
+                PHP, true),
+        );
+    }
+
+    public function testDocumentSymbolsCanBeDisabled(): void
+    {
+        $this->assertSame('', $this->documentSymbols("<?php\nclass A {}", true, enabled: false));
+    }
+
+    public function testADocumentSymbolRequestReadsThePendingChange(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A {}"),
+            $this->didChange('a.php', 2, "\nclass B {}"),
+            $this->request(1, 'textDocument/documentSymbol', 'a.php'),
+        ], 2, $clientConfiguration, $times, $responses);
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertStringContainsString('"name":"B"', json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+        $this->assertStringNotContainsString('"name":"A"', json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Analyzes the code as src/a.php and renders its document symbols, one per line
+     *
+     * @param ?list<int> $symbol_kinds the symbol kinds the client supports
+     */
+    private function documentSymbols(
+        string $code,
+        bool $hierarchical,
+        ?array $symbol_kinds = null,
+        bool $enabled = true,
+    ): string {
+        $file_path = self::filePath('a.php');
+        $this->codebase->config->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->file_provider->registerFile($file_path, $code);
+
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            new MockProtocolStream(),
+            $this->project_analyzer,
+            $this->codebase,
+            new ClientConfiguration(provideDocumentSymbols: $enabled),
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+        $server->initialize(new ClientCapabilities(
+            textDocument: new TextDocumentClientCapabilities(
+                documentSymbol: new DocumentSymbolClientCapabilities(
+                    symbolKind: new DocumentSymbolClientCapabilitiesSymbolKind($symbol_kinds),
+                    hierarchicalDocumentSymbolSupport: $hierarchical,
+                ),
+            ),
+        ));
+        $server->doVersionedAnalysis([$file_path => self::fileUri('a.php')], 1);
+
+        $symbols = $server->textDocument?->documentSymbol(new TextDocumentIdentifier(self::fileUri('a.php'))) ?? [];
+
+        return self::renderSymbols($symbols, '');
+    }
+
+    /**
+     * @param array<DocumentSymbol|SymbolInformation> $symbols
+     * @psalm-capabilities read-props
+     */
+    private static function renderSymbols(array $symbols, string $indent): string
+    {
+        $lines = '';
+        foreach ($symbols as $symbol) {
+            if ($symbol instanceof DocumentSymbol) {
+                $lines .= $indent . $symbol->kind . ' ' . $symbol->name . ' ' . self::renderRange($symbol->range)
+                    . ' ' . self::renderRange($symbol->selectionRange) . "\n"
+                    . self::renderSymbols($symbol->children, $indent . '  ');
+            } else {
+                $lines .= $symbol->kind . ' ' . $symbol->name . ' ' . self::renderRange($symbol->location->range)
+                    . ($symbol->containerName === null ? '' : ' ' . $symbol->containerName) . "\n";
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function renderRange(Range $range): string
+    {
+        return $range->start->line . ':' . $range->start->character
+            . '-' . $range->end->line . ':' . $range->end->character;
+    }
+
     /**
      * Sends the notifications about src/a.php and src/b.php after the initialize request, by default with a 100 ms
      * debounce of changes and none of opens. Waits for the expected number of publishDiagnostics notifications, and
@@ -685,6 +939,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @param-out list<float> $times the hrtime() of each publication, in seconds
      * @param-out array<int, mixed> $responses the result of each request, by id
      * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
+     * @param array<string, string> $disk the code that follows `echo 0;` in each file on disk
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -694,13 +949,14 @@ final class DiagnosticTest extends AsyncTestCase
         ?array &$times = null,
         ?array &$responses = null,
         ?array &$issue_types = null,
+        array $disk = [],
     ): array {
         $times = [];
         $responses = [];
         $issue_types = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
-            $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;");
+            $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;" . ($disk[$file_name] ?? ''));
         }
 
         if ($clientConfiguration === null) {
@@ -712,6 +968,7 @@ final class DiagnosticTest extends AsyncTestCase
         $clientConfiguration->provideHover = true;
         $clientConfiguration->provideCompletion = true;
         $clientConfiguration->provideSignatureHelp = true;
+        $clientConfiguration->provideDocumentSymbols = true;
         $clientConfiguration->logLevel = MessageType::ERROR;
 
         $read = new MockProtocolStream();
@@ -798,19 +1055,17 @@ final class DiagnosticTest extends AsyncTestCase
     }
 
     /**
-     * @param array{line: int, character: int} $position
+     * @param array{line: int, character: int}|null $position
      * @return array<string, mixed>
      */
-    private function request(int $id, string $method, string $file_name, array $position): array
+    private function request(int $id, string $method, string $file_name, ?array $position = null): array
     {
-        return [
-            'id' => $id,
-            'method' => $method,
-            'params' => [
-                'textDocument' => ['uri' => self::fileUri($file_name)],
-                'position' => $position,
-            ],
-        ];
+        $params = ['textDocument' => ['uri' => self::fileUri($file_name)]];
+        if ($position !== null) {
+            $params['position'] = $position;
+        }
+
+        return ['id' => $id, 'method' => $method, 'params' => $params];
     }
 
     /**
@@ -842,6 +1097,18 @@ final class DiagnosticTest extends AsyncTestCase
                 'textDocument' => ['uri' => self::fileUri($file_name)],
                 'text' => "<?php\necho $version;$text",
             ],
+        ];
+    }
+
+    /**
+     * @param FileChangeType::* $type
+     * @return array<string, mixed>
+     */
+    private function didChangeWatchedFile(string $file_name, int $type): array
+    {
+        return [
+            'method' => 'workspace/didChangeWatchedFiles',
+            'params' => ['changes' => [['uri' => self::fileUri($file_name), 'type' => $type]]],
         ];
     }
 
