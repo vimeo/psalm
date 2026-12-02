@@ -246,6 +246,17 @@ final class YieldAnalyzer
             );
         }
 
+        foreach ([$stmt->key, $stmt->value] as $yielded_expr) {
+            if ($yielded_expr !== null) {
+                ObjectHandOffAnalyzer::forgetFreshness(
+                    $statements_analyzer,
+                    $context,
+                    $yielded_expr,
+                    $statements_analyzer->node_data->getType($yielded_expr),
+                );
+            }
+        }
+
         if ($yield_type) {
             $expression_type = $expression_type->getBuilder()->substitute($expression_type, $yield_type)->freeze();
         }
