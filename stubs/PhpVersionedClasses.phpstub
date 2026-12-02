@@ -239,7 +239,7 @@ namespace {
         public function start(mixed ...$args): mixed {}
 
         /**
-         * @psalm-capabilities ($value is null|scalar|UnitEnum|array<null|scalar|UnitEnum|array<null|scalar|UnitEnum>> ? pure : write-this-props)
+         * @psalm-pure
          * @psalm-purity-from-template TPurity
          * @psalm-flow ($value) -> Fiber::$resumed[*]
          * @psalm-flow Fiber::$suspended[*] -> return
@@ -280,10 +280,9 @@ namespace {
 
         /**
          * Hands control back to whoever started or resumed the current fiber, like `yield`: what
-         * that code does until it resumes this fiber is its own effect, except to an object handed to
-         * it, which it may keep and write, like any object it can reach.
+         * that code does until it resumes this fiber is its own effect.
          *
-         * @psalm-capabilities ($value is null|scalar|UnitEnum|array<null|scalar|UnitEnum|array<null|scalar|UnitEnum>> ? pure : write-props)
+         * @psalm-pure
          * @psalm-flow ($value) -> Fiber::$suspended[*]
          * @psalm-flow Fiber::$resumed[*] -> return
          */
