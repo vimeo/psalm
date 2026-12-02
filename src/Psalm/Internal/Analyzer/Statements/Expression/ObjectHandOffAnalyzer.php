@@ -14,8 +14,10 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\TypeVisitor\FreshnessForgetter;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
@@ -28,11 +30,14 @@ use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
+use UnexpectedValueException;
 
 use function array_any;
 use function in_array;
 use function is_array;
 use function is_string;
+use function str_contains;
+use function str_ends_with;
 use function strcspn;
 use function strtolower;
 use function substr;
@@ -85,6 +90,63 @@ final class ObjectHandOffAnalyzer
                 $statements_analyzer->node_data->getType($receiver),
             );
         }
+    }
+
+    /**
+     * A call of a closure made of a closure, a function or a method: what it holds is what it captured, or the object
+     * of the method
+     *
+     * @param list<Arg> $args
+     */
+    public static function analyzeClosureCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $callable_id,
+        array $args,
+        Expr $closure,
+    ): void {
+        $storage = self::getCallableStorage($statements_analyzer, $callable_id);
+
+        if ($storage !== null) {
+            self::analyzeCall($statements_analyzer, $context, $storage, $args, $closure);
+        }
+    }
+
+    private static function getCallableStorage(
+        StatementsAnalyzer $statements_analyzer,
+        string $callable_id,
+    ): ?FunctionLikeStorage {
+        if (str_ends_with($callable_id, ':-:closure')) {
+            return FunctionCallReturnTypeFetcher::getClosureStorage($statements_analyzer, $callable_id);
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($callable_id === '') {
+            return null;
+        }
+
+        if (!str_contains($callable_id, '::')) {
+            try {
+                return $codebase->functions->getStorage($statements_analyzer, strtolower($callable_id));
+            } catch (UnexpectedValueException) {
+                return null;
+            }
+        }
+
+        $method_id = MethodIdentifier::wrap($callable_id);
+
+        if (!$codebase->classlike_storage_provider->has(
+            $codebase->classlikes->getUnAliasedName($method_id->fq_class_name),
+        )) {
+            return null;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        return $declaring_method_id !== null && $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)
+            : null;
     }
 
     /**

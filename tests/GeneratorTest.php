@@ -22,6 +22,24 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writingAnObjectAClosureOnlyRead' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function look(): int {
+                        $counter = new Counter();
+                        $read = static fn(Counter $counter): int => $counter->count;
+                        $read($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'handingOverObjectsIsNoEffect' => [
                 'code' => '<?php
                     final class Counter {
@@ -1835,6 +1853,109 @@ final class GeneratorTest extends TestCase
                     function hand(): int {
                         $counter = new Counter();
                         relay($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAFirstClassCallableOfSuspendHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $suspend = Fiber::suspend(...);
+                        $suspend($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAFirstClassCallableOfResumeHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Fiber[pure] $fiber
+                     */
+                    function hand(Fiber $fiber): int {
+                        $counter = new Counter();
+                        $resume = $fiber->resume(...);
+                        $resume($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAFirstClassCallableOfAFunctionHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function suspend(Counter $counter): int {
+                        Fiber::suspend($counter);
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $suspend = suspend(...);
+                        $suspend($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAClosureHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $suspend = static function (Counter $counter): void {
+                            Fiber::suspend($counter);
+                        };
+                        $suspend($counter);
+                        $counter->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'writingAnObjectAClosureCapturedAndHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $counter = new Counter();
+                        $suspend = static function () use ($counter): void {
+                            Fiber::suspend($counter);
+                        };
+                        $suspend();
                         $counter->count = 4;
                         return 1;
                     }',

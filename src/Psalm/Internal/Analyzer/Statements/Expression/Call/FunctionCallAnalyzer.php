@@ -2005,6 +2005,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
             }
 
+            // what the closure was made of may hand its arguments over
+            if ($closure instanceof TClosure && $closure->callable_id !== null) {
+                ObjectHandOffAnalyzer::analyzeClosureCall(
+                    $statements_analyzer,
+                    $context,
+                    $closure->callable_id,
+                    $stmt->getArgs(),
+                    $function_name,
+                );
+            }
+
             GlobalStateAnalyzer::checkArguments(
                 $statements_analyzer,
                 $context,

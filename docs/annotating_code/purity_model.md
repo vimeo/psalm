@@ -1106,6 +1106,34 @@ function counters(): Generator {
 }
 ```
 
+Psalm sees the hand-offs of the closures and first-class callables it knows the code of. It doesn't
+see those of a callable the function is given:
+
+```php
+<?php
+final class Counter { public int $count = 0; }
+
+/** @psalm-pure */
+function known(): int {
+    $counter = new Counter();
+    $suspend = Fiber::suspend(...);
+    $suspend($counter);
+    $counter->count = 2; // ImpurePropertyAssignment
+    return 1;
+}
+
+/**
+ * @psalm-pure
+ * @param Closure[pure](Counter): void $suspend
+ */
+function given(Closure $suspend): int {
+    $counter = new Counter();
+    $suspend($counter); // may be Fiber::suspend(...)
+    $counter->count = 2; // no issue
+    return 1;
+}
+```
+
 A class implementing `Iterator` or `IteratorAggregate` may bind `TPurity` in its `@implements`
 (`@implements Iterator[pure]<int, string>`); its iteration methods (or its `getIterator()` and
 what that returns) must then fit the binding. A class that doesn't bind it gets it from those
