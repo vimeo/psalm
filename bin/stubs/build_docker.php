@@ -69,8 +69,13 @@ const EXCLUDES = [
 
 /** Extension versions pinned for specific versions, by base extension name. */
 const PINS = [
-    // grpc 1.85.0 needs GCC 10, newer than that of the Alpine 3.10 base image
-    '7.1' => ['grpc' => '1.84.0'],
+    // grpc 1.85.0 needs GCC 10, newer than that of the Alpine 3.10 base image; event 4 needs PHP 8.1
+    '7.0' => ['event' => '3.2.0'],
+    '7.1' => ['grpc' => '1.84.0', 'event' => '3.2.0'],
+    '7.2' => ['event' => '3.2.0'],
+    '7.3' => ['event' => '3.2.0'],
+    '7.4' => ['event' => '3.2.0'],
+    '8.0' => ['event' => '3.2.0'],
 ];
 
 /**
