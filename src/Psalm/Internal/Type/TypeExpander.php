@@ -420,9 +420,12 @@ final class TypeExpander
                 );
             }
         } elseif ($return_type instanceof TTemplateParam) {
+            // a bound (`@template T of Foo`) constrains the arguments: `Foo` stands for its bounds, not its defaults
             $new_as_type = self::expandUnion(
                 $codebase,
-                $return_type->as,
+                $expand_generic
+                    ? TemplateDefaults::bindBareUsesToBounds($return_type->as, $codebase)
+                    : $return_type->as,
                 $self_class,
                 $static_class_type,
                 $parent_class,
@@ -1094,7 +1097,11 @@ final class TypeExpander
             // null for a class that exists but is not scanned yet
             $container_class_storage = $codebase->classlikes->getStorageFor($return_type->value);
 
-            if ($container_class_storage !== null
+            if ($container_class_storage !== null && TemplateDefaults::hasTypeDefaults($container_class_storage)) {
+                $return_type = TemplateDefaults::getBareUse($return_type, $container_class_storage, $codebase);
+
+                $expand_generic = false;
+            } elseif ($container_class_storage !== null
                 && $container_class_storage->template_types !== null
                 && $container_class_storage->template_types !== []
                 && array_any(
