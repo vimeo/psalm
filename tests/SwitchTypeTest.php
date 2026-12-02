@@ -132,6 +132,47 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'switchOnNumericStringsComparesThemAsNumbers' => [
+                'code' => '<?php
+                    /** @param "01"|"1"|"x" $a */
+                    function f(string $a): void {
+                        switch ($a) {
+                            case "1":
+                                /** @psalm-check-type-exact $a = "01"|"1" */;
+                                break;
+                            default:
+                                /** @psalm-check-type-exact $a = "x" */;
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c" $a */
+                    function g(string $a): void {
+                        switch ($a) {
+                            case "a":
+                                /** @psalm-check-type-exact $a = "a" */;
+                                break;
+                            case "b":
+                                /** @psalm-check-type-exact $a = "b" */;
+                                break;
+                            default:
+                                /** @psalm-check-type-exact $a = "c" */;
+                        }
+                    }',
+            ],
+            'groupedNumericStringCasesAreComparedAsNumbers' => [
+                'code' => '<?php
+                    /** @param "01"|"1"|"2"|"x" $a */
+                    function f(string $a): void {
+                        switch ($a) {
+                            case "1":
+                            case "2":
+                                /** @psalm-check-type-exact $a = "01"|"1"|"2" */;
+                                break;
+                            default:
+                                /** @psalm-check-type-exact $a = "x" */;
+                        }
+                    }',
+            ],
             'groupedCaseIsComparedWhereTheCaseBeforeItDidNotMatch' => [
                 'code' => '<?php
                     final class O {
@@ -2261,6 +2302,33 @@ final class SwitchTypeTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'defaultOfASwitchOnNumericStringsEqualToTheCasesIsImpossible' => [
+                'code' => '<?php
+                    /** @param "01"|"1" $a */
+                    function f(string $a): void {
+                        switch ($a) {
+                            case "1":
+                                break;
+                            default:
+                                echo "never";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition',
+            ],
+            'groupedNonNumericStringCasesAreComparedAsOneInArray' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $a */
+                    function f(string $a): void {
+                        switch ($a) {
+                            case "a":
+                            case "b":
+                            case "c":
+                                echo $a;
+                                break;
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
             'switchTrueCaseThatReassignsAVariableDropsTheEarlierNegations' => [
                 'code' => '<?php

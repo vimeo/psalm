@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\StringContext;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -70,6 +71,10 @@ final class EncapsulatedStringAnalyzer
         $string_context = null;
 
         $single_part_type = null;
+        $from_type_variable = false;
+
+        // those that don't depend on a part that may be something else than its type says
+        $known_prefixes = null;
 
         foreach ($stmt->parts as $part) {
             if ($part instanceof Expr) {
@@ -122,6 +127,7 @@ final class EncapsulatedStringAnalyzer
 
                 $non_empty = $non_empty || $non_falsy || self::isNonEmpty($casted_part_type);
                 $has_never_part = $has_never_part || $casted_part_type->isNever();
+                $from_type_variable = $from_type_variable || $casted_part_type->isFromTypeVariable();
 
                 if ($literal_string !== null) {
                     if ($casted_part_type->isSingleLiteral()) {
@@ -152,11 +158,19 @@ final class EncapsulatedStringAnalyzer
                     }
 
                     if ($casted_part_type->parent_nodes) {
-                        // after the start of a URL fixing its server, the part can't choose it
-                        $removed_taints |= ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes);
+                        // After the start of a URL fixing its server, the part can't choose it. What the part's own
+                        // start fixed holds only if nothing is before it (see TaintShadows).
+                        $position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins(
+                            $known_prefixes ?? $literal_prefixes,
+                        );
+                        $restored_taints = TaintShadows::restoredBy(
+                            $known_prefixes ?? $literal_prefixes,
+                            $known_prefixes === null && $literal_prefixes_extendable,
+                        );
 
                         if ($string_context !== null) {
                             $removed_taints |= $string_context->getRemovedTaints();
+                            $position_removed_taints |= $string_context->getPositionRemovedTaints();
                             ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $string_context, $part);
                         }
 
@@ -167,9 +181,15 @@ final class EncapsulatedStringAnalyzer
                                 'concat',
                                 $added_taints,
                                 $removed_taints,
+                                $position_removed_taints,
+                                $restored_taints,
                             );
                         }
                     }
+                }
+
+                if ($from_type_variable) {
+                    $known_prefixes ??= $literal_prefixes;
                 }
 
                 if ($literal_prefixes_extendable) {
@@ -199,7 +219,7 @@ final class EncapsulatedStringAnalyzer
         }
 
         if ($statements_analyzer->getDataFlowGraphWithSuppressed()) {
-            $statements_analyzer->node_data->setLiteralPrefixes($stmt, $literal_prefixes);
+            $statements_analyzer->node_data->setLiteralPrefixes($stmt, $known_prefixes ?? $literal_prefixes);
         }
 
         if ($tracks_contexts) {
@@ -245,6 +265,10 @@ final class EncapsulatedStringAnalyzer
                 [new TString()],
                 ['parent_nodes' => $parent_nodes],
             );
+        }
+
+        if ($from_type_variable) {
+            $stmt_type = $stmt_type->setFromTypeVariable(true);
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
