@@ -337,6 +337,26 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether a function-like needing the capabilities $capabilities can't pass what one of its calls gives it to
+     * another, so that its calls can be specialized: one that only reads what other calls can see too (properties,
+     * globals), as what it reads still flows out of all its calls (see the exits reached through shared state in
+     * TaintFlowResolution). What it writes through its by-reference parameters only reaches the variables of the call
+     * passing them, like its return (see ArgumentsAnalyzer::getByRefParamOutNode()), and one without `$this` (a
+     * function or a static method) can't write properties of its own.
+     *
+     * @psalm-pure
+     */
+    public static function keepsCallsApart(int $capabilities, bool $has_this = true): bool
+    {
+        if (!$has_this) {
+            $capabilities &= ~Capabilities::WRITE_THIS_PROPS;
+        }
+
+        return ($capabilities & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS))
+            === 0;
+    }
+
+    /**
      * The function-like node of $storage if its calls are specialized speculatively (see isCallSpecialized()).
      *
      * @psalm-capabilities read-props
@@ -484,14 +504,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($this->speculative_calls as $specialization_key => $callees) {
             foreach ($callees as $function_node_id => $_) {
-                // A callee that only reads what other calls can see too (properties, globals) can't pass what one
-                // call gives it to another: its call stays specialized, and what it reads still flows out of all
-                // its calls (see the exits reached through shared state in TaintFlowResolution). What it writes
-                // through its by-reference parameters only reaches the variables of the call passing them, like
-                // its return (see ArgumentsAnalyzer::getByRefParamOutNode()).
-                if ((($mutation_levels[$function_node_id] ?? Capabilities::ALL)
-                        & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS)) !== 0
-                ) {
+                if (!self::keepsCallsApart($mutation_levels[$function_node_id] ?? Capabilities::ALL)) {
                     $this->despecialized_calls[$specialization_key] = true;
                     break;
                 }

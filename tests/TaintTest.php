@@ -11146,6 +11146,25 @@ final class TaintTest extends TestCase
                     $t = f($_GET["a"]);
                     echo f("safe");',
             ],
+            'callsOfAFunctionLikeDeclaredUnableToPassTaintsBetweenCallsStayApart' => [
+                'code' => '<?php // --taint-analysis
+                    class Escaper {
+                        /** @psalm-external-mutation-free */
+                        public static function wrap(string $s): string {
+                            return "[" . $s . "]";
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|read-globals */
+                    function wrap(string $s): string {
+                        return "[" . $s . "]";
+                    }
+
+                    $t = Escaper::wrap($_GET["a"]);
+                    echo Escaper::wrap("safe");
+                    $u = wrap($_GET["a"]);
+                    echo wrap("safe");',
+            ],
             'specializedCallsStayApartThroughNestedDespecializedHelpers' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
