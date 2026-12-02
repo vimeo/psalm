@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\EndToEnd;
 
+use Amp\Ipc\Sync\ChannelException;
+use Amp\Serialization\PassthroughSerializer;
+use ArrayObject;
 use FilesystemIterator;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Mcp\SharedSession;
+use Psalm\Internal\Mcp\Worker;
 use Psalm\Internal\VersionUtils;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -15,6 +19,7 @@ use RuntimeException;
 use SplFileInfo;
 use Symfony\Component\Process\Process;
 
+use function Amp\Ipc\connect;
 use function basename;
 use function count;
 use function define;
@@ -45,8 +50,10 @@ use function proc_open;
 use function proc_terminate;
 use function realpath;
 use function rmdir;
+use function serialize;
 use function sprintf;
 use function str_contains;
+use function str_repeat;
 use function str_replace;
 use function stream_select;
 use function stream_set_blocking;
@@ -758,6 +765,15 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
             $this->assertStringContainsString("inferred type ''baz''", $output);
 
+            // in a file that the editor has analysed with another text
+            file_put_contents($file, str_replace("return 'bar';", "\$_s = 'baz'; return \$_s;", $contents));
+            $output = $this->callTool('psalm_inspect', [
+                'file' => 'src/FileWithErrors.php',
+                'line' => 7,
+                'text' => '$_s',
+            ]);
+            $this->assertStringContainsString("type: 'baz'", $output);
+
             // the editor keeps its own text
             $this->sendToLanguageServer($pipes[0], ['id' => 2, 'method' => 'textDocument/hover', 'params' => [
                 'textDocument' => ['uri' => 'file://' . (string) realpath($file)],
@@ -1082,6 +1098,48 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $client->disconnect();
             unlink($report_path);
             rmdir(dirname($report_path));
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
+    public function testTheLanguageServerAcceptsOnlyTextOfThisUser(): void
+    {
+        $this->skipWithoutFork();
+
+        $this->initPsalm();
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = str_replace("return 'bar';", 'return 12345;', (string) file_get_contents($file));
+        [$language_server, $pipes] = $this->startLanguageServer($file, $contents);
+
+        try {
+            if (!defined('PSALM_VERSION')) {
+                define('PSALM_VERSION', VersionUtils::getPsalmVersion());
+            }
+            $path = SharedSession::getPath(self::$tmpDir . '/psalm.xml');
+            $this->assertNotNull($path);
+            $perms = fileperms($path);
+            $this->assertIsInt($perms);
+            $this->assertSame(0600, $perms & 0777);
+
+            // the bytes as they come: a call, not an object
+            $client = connect($path, serializer: new PassthroughSerializer());
+            $client->send(serialize(new ArrayObject()));
+            $this->assertSame(Worker::encode(Worker::ACCEPTED, ''), $client->receive());
+            $client->disconnect();
+
+            $client = connect($path, serializer: new PassthroughSerializer());
+            try {
+                $client->send(serialize(str_repeat(' ', 16_000_000)));
+                $answer = $client->receive();
+            } catch (ChannelException) {
+                $answer = null;
+            }
+            $this->assertNull($answer);
+            $client->disconnect();
         } finally {
             proc_terminate($language_server);
             fclose($pipes[0]);
