@@ -1520,6 +1520,28 @@ final class Context
     }
 
     /**
+     * Whether the dynamic member access may name the property being forgotten
+     *
+     * @psalm-capabilities read-props
+     */
+    private function dynamicPropertyMayBe(string $member, string $property_name): bool
+    {
+        if (!str_ends_with($member, '}')) {
+            return true;
+        }
+
+        $name_type = $this->vars_in_scope[substr($member, 1, -1)] ?? null;
+
+        if ($name_type === null) {
+            return true;
+        }
+
+        $names = ExpressionIdentifier::getLiteralPropertyNames($name_type);
+
+        return $names === [] || in_array($property_name, $names, true);
+    }
+
+    /**
      * `$o->{$p}` is one of the properties `$p` names: a change of a property of `$o` changes it, and a change of it
      * changes the properties `$p` names (any property of `$o` when those are unknown)
      *
@@ -1582,7 +1604,9 @@ final class Context
             if ($member !== ''
                 && $member !== $property_name
                 && !str_ends_with($member, '()')
-                && (($is_dynamic && $named === []) || str_starts_with($member, '{'))
+                && (($is_dynamic && $named === [])
+                    || (str_starts_with($member, '{')
+                        && ($is_dynamic || $this->dynamicPropertyMayBe($member, $property_name))))
             ) {
                 $aliased_ids[$prefix . $member] = true;
             }
