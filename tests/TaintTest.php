@@ -9562,6 +9562,17 @@ final class TaintTest extends TestCase
                     $value = htmlspecialchars($value, ENT_QUOTES);
                     echo $value;',
             ],
+            'otherPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["kind"];',
+            ],
             'taintFreeByRefParamOverwrittenBeforeReturning' => [
                 'code' => '<?php
                     function fill(string &$out): void {
@@ -11197,6 +11208,30 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedPropertyOfAnObjectCastToAnArray' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo ((array) $item)["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
                     interface P {

@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -2308,6 +2309,18 @@ final class FunctionCallReturnTypeFetcher
                     : [],
                 DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $function_storage->params),
             );
+
+            // the properties of the object, under their names
+            $object_type = $function_id === 'get_object_vars' && isset($args[0]) && !$args[0]->unpack
+                ? $statements_analyzer->node_data->getType($args[0]->value)
+                : null;
+            $properties_node = $object_type === null
+                ? null
+                : ReceiverPropertyTaints::readAsArray($statements_analyzer, $object_type, $node_location, true);
+
+            if ($properties_node !== null) {
+                $taint_flow_graph->addPath($properties_node, $function_call_node, '=');
+            }
         }
 
         if (!$stmt->isFirstClassCallable()) {
