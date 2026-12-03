@@ -115,7 +115,7 @@ Add settings to `coc-settings.json`:
 
 The editor can change the command-line options while the server runs. The server reads the `psalm` section of the
 client configuration when it starts and whenever the configuration changes, and also takes the same keys from the
-`initializationOptions` of the initialize request:
+`initializationOptions` of the initialize request, as `{"psalm": {...}}`:
 
 ```jsonc
 {
@@ -138,7 +138,7 @@ client configuration when it starts and whenever the configuration changes, and 
 }
 ```
 
-A key the editor leaves out keeps its command-line value. Changing `provideDiagnostics`, `hideWarnings`,
+A key the editor leaves out keeps its current value. Changing `provideDiagnostics`, `hideWarnings`,
 `findUnusedVariables` or `baseline` analyzes the open files again.
 
 ## Running the server in a docker container

@@ -443,7 +443,7 @@ final class LanguageServer extends Dispatcher
                 => $initializationOptions->psalm,
             is_array($initializationOptions) && isset($initializationOptions['psalm'])
                 => $initializationOptions['psalm'],
-            default => $initializationOptions,
+            default => null,
         });
 
         if ($rootUri !== null) {
@@ -655,6 +655,9 @@ final class LanguageServer extends Dispatcher
             } else {
                 $this->codebase->find_unused_variables = false;
             }
+
+            // the issues of the methods that are not analyzed again are replayed from before the change
+            $this->codebase->file_reference_provider->setAnalyzedMethods([]);
         }
 
         if ($configuration->baseline !== $previous->baseline) {
@@ -669,7 +672,8 @@ final class LanguageServer extends Dispatcher
         $open_files = $this->codebase->file_provider->getOpenFilesPath();
 
         if ($open_files !== []
-            && ((!$previous->provideDiagnostics && $configuration->provideDiagnostics)
+            && $configuration->provideDiagnostics
+            && (!$previous->provideDiagnostics
                 || $configuration->hideWarnings !== $previous->hideWarnings
                 || $configuration->findUnusedVariables !== $previous->findUnusedVariables
                 || $configuration->baseline !== $previous->baseline)

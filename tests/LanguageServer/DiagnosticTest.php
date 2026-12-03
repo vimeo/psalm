@@ -908,6 +908,32 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
     }
 
+    public function testTurningUnusedVariablesOnReanalyzesTheUnchangedMethods(): void
+    {
+        $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
+        ], 2, null, $times, issue_types: $issue_types, after_published: [
+            $this->didChangeConfiguration(['findUnusedVariables' => true]),
+        ], published_before: 1);
+
+        $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
+    }
+
+    public function testTurningUnusedVariablesOffDropsThoseOfTheUnchangedMethods(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->findUnusedVariables = true;
+        $this->codebase->reportUnusedVariables();
+
+        $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
+        ], 2, $clientConfiguration, $times, issue_types: $issue_types, after_published: [
+            $this->didChangeConfiguration(['findUnusedVariables' => false]),
+        ], published_before: 1);
+
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
     public function testABaselineFromTheSettingsAppliesToTheOpenFiles(): void
     {
         $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
@@ -1070,12 +1096,16 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertFalse($clientConfiguration->provideHover);
     }
 
-    public function testCompletionCanBeTurnedOnAfterTheStart(): void
+    public function testInitializationOptionsOutsideThePsalmSectionAreIgnored(): void
     {
-        $clientConfiguration = new ClientConfiguration(provideCompletion: false);
-        $result = $this->initializeServer($this->generateInitializeRequest(), $clientConfiguration);
+        $clientConfiguration = new ClientConfiguration(provideHover: true);
 
-        $this->assertStringContainsString('"completionProvider":', $result);
+        $this->initializeServer(
+            $this->generateInitializeRequest(['provideHover' => false]),
+            $clientConfiguration,
+        );
+
+        $this->assertTrue($clientConfiguration->provideHover);
     }
 
     public function testTheLineLimitOfOnChangeAnalysisCanChange(): void
@@ -1098,14 +1128,15 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([['a.php', 1], ['a.php', 3]], $published);
     }
 
-    public function testDocumentsAreSyncedWhenOnChangeAnalysisStartsOff(): void
+    public function testTheCapabilitiesThatSettingsCanTurnOnAreAdvertisedWhileOff(): void
     {
         $this->project_analyzer->onchange_line_limit = 0;
         $result = $this->initializeServer(
             $this->generateInitializeRequest(),
-            new ClientConfiguration(onchangeLineLimit: 0),
+            new ClientConfiguration(provideCompletion: false, onchangeLineLimit: 0),
         );
 
+        $this->assertStringContainsString('"completionProvider":', $result);
         $this->assertStringContainsString('"change":1', $result);
     }
 
