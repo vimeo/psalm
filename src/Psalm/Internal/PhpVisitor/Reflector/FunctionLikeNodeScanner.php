@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\MethodSignatureInheritor;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -1491,6 +1492,7 @@ final class FunctionLikeNodeScanner
 
                 $is_functionlike_override = true;
                 $storage = $this->storage = $classlike_storage->methods[$method_name_lc];
+                MethodSignatureInheritor::resetMethod($storage);
 
                 // the `$this` return and the overloads refine the return type, so a docblock declaring the result
                 // replaces them

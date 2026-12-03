@@ -59,6 +59,11 @@ final class TaintKind
     public const SHADOW_REDIRECT = (1 << 30);
     /** @internal */
     public const SHADOW_REDIRECT_HOST = (1 << 31);
+    /**
+     * @internal User input encoded as hexadecimal digits (bin2hex()), which a builtin decoding them gives back (see
+     * DataFlowGraph::HEX_DECODING_PATH_TYPE): never a sink
+     */
+    public const ENCODED_INPUT = (1 << 32);
 
     /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
@@ -87,7 +92,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 32;
+    public const BUILTIN_TAINT_COUNT = 33;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations

@@ -675,7 +675,13 @@ final class ConstFetchAnalyzer
         $source = $statements_analyzer->getSource();
 
         if ($source instanceof NamespaceAnalyzer) {
-            $source->setConstType($const_name, $const_type);
+            // define() takes the fully qualified name, the namespace of the code doesn't apply to it
+            $const_name_parts = explode('\\', $const_name);
+            $short_const_name = array_pop($const_name_parts);
+
+            if (strtolower(implode('\\', $const_name_parts)) === strtolower($source->getNamespace())) {
+                $source->setConstType($short_const_name, $const_type);
+            }
         }
     }
 
