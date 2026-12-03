@@ -299,8 +299,8 @@ final class StringContext
     }
 
     /**
-     * The shadows a value embedded here gets back for its sinks (see TaintShadows): after a scheme running code, or text
-     * that isn't known, a start of the value's own fixing its scheme no longer keeps it from being code
+     * The shadows a value embedded here gets back for its sinks (see TaintShadows): after a scheme running code, or
+     * text that isn't known, a start of the value's own fixing its scheme no longer keeps it from being code
      *
      * @psalm-mutation-free
      */
@@ -364,7 +364,8 @@ final class StringContext
                 $same_scheme => $this->scheme,
                 $this->scheme === self::SCHEME_RUNNING_CODE, $other->scheme === self::SCHEME_RUNNING_CODE
                     => self::SCHEME_RUNNING_CODE,
-                $this->scheme === self::SCHEME_DECIDED && $other->scheme === self::SCHEME_DECIDED => self::SCHEME_DECIDED,
+                $this->scheme === self::SCHEME_DECIDED && $other->scheme === self::SCHEME_DECIDED
+                    => self::SCHEME_DECIDED,
                 default => self::SCHEME_UNKNOWN,
             },
             $this->after_query && $other->after_query,

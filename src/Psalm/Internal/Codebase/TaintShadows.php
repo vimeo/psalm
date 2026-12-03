@@ -12,8 +12,9 @@ use function preg_replace;
 /**
  * The place of a value in a string can remove some of its taints: after a literal start fixing the server of a URL
  * (`'https://example.com/' . $value`), the value can't choose that server, and after one fixing its scheme (`'/'`,
- * `'?page='`), it can't make the URL run code (`javascript:`). That only holds while the start stays there. Text put before it (`$base . $url`) can make the start choose nothing (`$base` may be `/`), and a function
- * cutting the string (`substr($url, 20)`) can return the value alone.
+ * `'?page='`), it can't make the URL run code (`javascript:`). That only holds while the start stays there. Text put
+ * before it (`$base . $url`) can make the start choose nothing (`$base` may be `/`), and a function cutting the string
+ * (`substr($url, 20)`) can return the value alone.
  *
  * So a place in a string removes these taints from a flow, but keeps their shadows: what the flow had of them.
  * Every other removal of a taint, an escape, removes its shadow too. Where text is put before the value, or a builtin
@@ -47,8 +48,8 @@ final class TaintShadows
      * What text put before a value gives back: whether it chooses a server or a file depends on all the text before it.
      * In the query or the path after the host (`url_path`, `redirect`), it stays there whatever comes before it. In the
      * first segment of a path from the root, it doesn't: `SHADOW_REDIRECT_HOST`, a shadow of `redirect` a flow has only
-     * with SHADOW_REDIRECT. Whether a URL runs code (`url_scheme`) depends on all the text before the value too: unknown
-     * text may be `javascript:`.
+     * with SHADOW_REDIRECT. Whether a URL runs code (`url_scheme`) depends on all the text before the value too:
+     * unknown text may be `javascript:`.
      */
     public const BEFORE_VALUE = TaintKind::SHADOW_SSRF
         | TaintKind::SHADOW_FILE
@@ -72,8 +73,9 @@ final class TaintShadows
      * - the start of a relative path, as `cache` or `cache/`: not a stream wrapper (`php://filter/read=`), nor a `/`
      *   making `/x` the start of `//x`. What was sent to a server can then be a local file.
      *
-     * A value that a URL start of its own kept from running code still can't when the text is nothing, or fixes a scheme
-     * that doesn't run code itself (see StringContext::fixesUrlScheme()) without opening a URL attribute in markup.
+     * A value that a URL start of its own kept from running code still can't when the text is nothing, or fixes a
+     * scheme that doesn't run code itself (see StringContext::fixesUrlScheme()) without opening a URL attribute in
+     * markup.
      *
      * @param list<string> $starts
      * @psalm-pure
