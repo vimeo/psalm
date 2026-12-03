@@ -4562,6 +4562,19 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => ['$b===' => 'Traversable<int, int>|array{0: 1, ...<int, int>}'],
                 'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
             ],
+            'offsetWrittenIntoATemplateBoundedByAnIterableMakesItsArrayAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): void {
+                        $b[0] = 1;
+                        /** @psalm-check-type-exact $b = Traversable<int, int>|array{0: 1, ...<int, int>} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
             'destructuredIterableGivesItsValue' => [
                 'code' => '<?php
                     /** @var iterable<int, int> $b */
