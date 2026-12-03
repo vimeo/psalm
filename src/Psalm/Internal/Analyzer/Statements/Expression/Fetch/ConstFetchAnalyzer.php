@@ -218,18 +218,13 @@ final class ConstFetchAnalyzer
             $fq_name ??= $name;
         }
 
-        $name_parts = explode('\\', (string) $fq_name);
-        $short_name = array_pop($name_parts);
-
         $analysed = $statements_analyzer->getFileAnalyzer()->analysed_constants;
 
         // a declaration on some path only (a define() in a branch) counts, as it does for the rest of the analysis
         if ($fq_name === null
             || !isset($declared[strtolower($fq_name)])
             || isset($analysed[strtolower($fq_name)])
-            || isset($analysed[strtolower($short_name)])
             || $context->hasVariable($fq_name)
-            || $context->hasVariable($short_name)
             || self::isDeclaredElsewhere($codebase, $statements_analyzer->getFilePath(), $fq_name)
         ) {
             return;
@@ -945,6 +940,7 @@ final class ConstFetchAnalyzer
 
         $context->vars_in_scope[$fq_const_name] = $const_type;
         $context->constants[$fq_const_name] = $const_type;
+        $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($fq_const_name)] = true;
 
         $source = $statements_analyzer->getSource();
 
