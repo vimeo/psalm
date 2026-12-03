@@ -329,6 +329,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     // from these very types, with their literals, the closure leaves what it left where it was created
                     if ($holds_creation_types) {
                         $written_type = $closure->byref_use_creation_types[$use_name]
+                            ->setByRef($written_type->by_ref)
                             ->setParentNodes($written_type->parent_nodes);
                     }
 
