@@ -424,6 +424,30 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'caseWritingOtherOffsetsOfTheArrayKeepsTheNarrowedOffset' => [
+                'code' => '<?php
+                    /** @param array{x: array<string, mixed>, z: array{y: mixed}} $a */
+                    function f(array $a, string $k, bool $c): string {
+                        if (is_string($a["z"]["y"])) {
+                            switch ($k) {
+                                case "a":
+                                    $a["x"]["y"] = 1;
+                                    break;
+                                case "b":
+                                    $a["z"]["w"] = 1;
+                                    if ($c) {
+                                        break;
+                                    }
+                                    $a["z"]["u"]["t"] = 2;
+                                    break;
+                                default:
+                                    break;
+                            }
+                            return $a["z"]["y"];
+                        }
+                        return "";
+                    }',
+            ],
             'caseNotChangingTheKeyOfANarrowedOffsetKeepsTheNarrowing' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $a */
@@ -2432,6 +2456,24 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'caseWritingADynamicKeyOfTheArrayForgetsTheNarrowedOffset' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a, string $k, string $j): string {
+                        if (isset($a["z"]) && is_string($a["z"])) {
+                            switch ($k) {
+                                case "a":
+                                    $a[$j] = 1;
+                                    break;
+                                default:
+                                    break;
+                            }
+                            return $a["z"];
+                        }
+                        return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - The inferred type \'1|string\' does not match',
+            ],
             'lastCaseFallingOffTheEndAssigningTheKeyOfANarrowedOffsetForgetsTheNarrowing' => [
                 'code' => '<?php
                     function takesInt(int $i): void {}
