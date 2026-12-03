@@ -94,8 +94,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         $method_name_lc = $method_id->method_name;
 
-        $cased_method_id = $fq_class_name . '::' . $stmt_name->name;
-
+        // a call through __call() runs its body
+        $cased_method_id = $fq_class_name . '::'
+            . ($method_name_lc === strtolower($stmt_name->name) ? $stmt_name->name : '__call');
 
         $result->existent_method_ids[$method_id->__toString()] = true;
 
@@ -324,7 +325,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $context,
             $method_id,
             $declaring_method_id,
-            $method_id,
+            // a return type provider of the class whose `@mixin` the method was found through types the call first
+            $mixin_user_class !== null ? new MethodIdentifier($mixin_user_class, $method_name_lc) : $method_id,
             $cased_method_id,
             $lhs_type_part,
             $static_type,

@@ -3335,7 +3335,7 @@ final class ClosureTest extends TestCase
 
                         $fromCallable = Closure::fromCallable([$c, 'm']);
                         $viaFromCallable = $fromCallable('a');
-                        /** @psalm-check-type-exact $viaFromCallable = bool|int */
+                        /** @psalm-check-type-exact $viaFromCallable = int */
                     }
                     PHP,
                 'assertions' => [],
@@ -3371,7 +3371,7 @@ final class ClosureTest extends TestCase
                     function check(C $c): void {
                         $string = Closure::fromCallable('C::s');
                         $viaString = $string('a');
-                        /** @psalm-check-type-exact $viaString = bool|int */
+                        /** @psalm-check-type-exact $viaString = int */
 
                         $viaArray = run([$c, 'm'], 'a');
                         /** @psalm-check-type-exact $viaArray = bool|int */

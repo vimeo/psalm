@@ -16,8 +16,10 @@ use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
@@ -69,6 +71,24 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('non-empty-string', TypeCombiner::combine([...$words, new TLiteralString('0')])->getId());
         $this->assertSame('string', TypeCombiner::combine([new TLiteralString(''), ...$words])->getId());
         $this->assertSame('string', TypeCombiner::combine([...$words, new TLiteralString('')])->getId());
+    }
+
+    public function testCombiningALiteralAlreadyHeldKeepsTheLiteralsAndMergesTheFlags(): void
+    {
+        $literals = TypeCombiner::combine([new TLiteralString('a'), new TLiteralString('b'), new TLiteralInt(1)]);
+        $held = (new Union([new TLiteralString('a')]))->setPossiblyUndefined(true);
+
+        $combined = Type::combineUnionTypes($literals, $held);
+        $this->assertSame("'a'|'b'|1", $combined->getId());
+        $this->assertTrue($combined->possibly_undefined);
+
+        $this->assertSame('1|non-falsy-string', Type::combineUnionTypes($literals, $held, null, false, true, 2)->getId());
+
+        $with_string = Type::combineUnionTypes(
+            new Union([new TLiteralString(''), new TLiteralString('b'), new TNonEmptyString()]),
+            new Union([new TLiteralString('b')]),
+        );
+        $this->assertSame('string', $with_string->getId());
     }
 
     public function testStaticIsKeptOnlyWhenEveryCombinedObjectIsStatic(): void
@@ -687,6 +707,29 @@ final class TypeCombinationTest extends TestCase
                 [
                     'array{a: int, ...<string, mixed>}',
                     'array{a?: string}',
+                ],
+            ],
+            'keyLackedBySealedShapesKeepsTheTypesOfTheShapesDeclaringIt' => [
+                'array{a: int, b?: int|string, c?: int, d?: int, e?: int, f?: int, g?: int, h?: int, i?: int, j?: int}',
+                [
+                    'array{a: int, b: int}',
+                    'array{a: int, c: int}',
+                    'array{a: int, d: int}',
+                    'array{a: int, e: int}',
+                    'array{a: int, f: int}',
+                    'array{a: int, g: int}',
+                    'array{a: int, h: int}',
+                    'array{a: int, i: int}',
+                    'array{a: int, j: int}',
+                    'array{a: int, b: string}',
+                ],
+            ],
+            'keyLackedBySealedShapesThenByAnUnsealedOneIsOptional' => [
+                'array{a?: int, b?: int, c?: int, ...<string, int>}',
+                [
+                    'array{a: int}',
+                    'array{b: int}',
+                    'array{c: int, ...<string, int>}',
                 ],
             ],
             'complexArrayFallback2' => [
@@ -1669,6 +1712,20 @@ final class TypeCombinationTest extends TestCase
                 [
                     'numeric-string',
                     'non-empty-string',
+                ],
+            ],
+            'combineNumericAndNonEmptyLowercaseString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-lowercase-string',
+                ],
+            ],
+            'combineCallableAndNumericString' => [
+                'non-empty-string',
+                [
+                    'callable-string',
+                    'numeric-string',
                 ],
             ],
             'combineNonEmptyLowercaseAndNonFalsyString' => [

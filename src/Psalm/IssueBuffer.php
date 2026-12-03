@@ -759,6 +759,101 @@ final class IssueBuffer
     }
 
     /**
+     * The baseline entries that more issues were expected for than were found
+     *
+     * @param array<string,array<string,array{o:int, s:array<int, string>}>> $issue_baseline what is left of the
+     *                                                                                      baseline after the issues
+     *                                                                                      consumed it
+     * @return array<string, list<IssueData>> the issues under the file names of the baseline
+     * @psalm-pure
+     */
+    public static function getUnusedBaselineEntries(array $issue_baseline): array
+    {
+        $issues = [];
+
+        foreach ($issue_baseline as $file_path => $baseline_issues) {
+            foreach ($baseline_issues as $issue_name => $issue) {
+                if ($issue['o'] !== 0) {
+                    $issues[$file_path][] = new IssueData(
+                        IssueData::SEVERITY_ERROR,
+                        0,
+                        0,
+                        UnusedBaselineEntry::getIssueType(),
+                        sprintf(
+                            'Baseline for issue "%s" has %d extra %s.',
+                            $issue_name,
+                            $issue['o'],
+                            $issue['o'] === 1 ? 'entry' : 'entries',
+                        ),
+                        $file_path,
+                        '',
+                        '',
+                        '',
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        UnusedBaselineEntry::SHORTCODE,
+                        UnusedBaselineEntry::ERROR_LEVEL,
+                    );
+                }
+            }
+        }
+
+        return $issues;
+    }
+
+    /**
+     * The `issueHandlers` suppressions of psalm.xml that no issue of a full run used
+     *
+     * @return list<IssueData>
+     * @psalm-mutation-free
+     */
+    public static function getUnusedIssueHandlerSuppressions(Config $config): array
+    {
+        $issues = [];
+
+        foreach ($config->getIssueHandlers() as $type => $handler) {
+            foreach ($handler->getFilters() as $filter) {
+                if ($filter->suppressions > 0 || $filter->getErrorLevel() != Config::REPORT_SUPPRESS) {
+                    continue;
+                }
+                $issues[] = new IssueData(
+                    IssueData::SEVERITY_ERROR,
+                    0,
+                    0,
+                    UnusedIssueHandlerSuppression::getIssueType(),
+                    sprintf(
+                        'Suppressed issue type "%s" for %s was not thrown.',
+                        $type,
+                        str_replace(
+                            $config->base_dir,
+                            '',
+                            implode(', ', [...$filter->getFiles(), ...$filter->getDirectories()]),
+                        ),
+                    ),
+                    $config->source_filename ?? '',
+                    '',
+                    '',
+                    '',
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    UnusedIssueHandlerSuppression::SHORTCODE,
+                    UnusedIssueHandlerSuppression::ERROR_LEVEL,
+                );
+            }
+        }
+
+        return $issues;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public static function getErrorCount(): int
@@ -882,34 +977,9 @@ final class IssueBuffer
             }
 
             if ($codebase->config->find_unused_baseline_entry) {
-                foreach ($issue_baseline as $file_path => $issues) {
-                    foreach ($issues as $issue_name => $issue) {
-                        if ($issue['o'] !== 0) {
-                            $issues_data[$file_path][] = new IssueData(
-                                IssueData::SEVERITY_ERROR,
-                                0,
-                                0,
-                                UnusedBaselineEntry::getIssueType(),
-                                sprintf(
-                                    'Baseline for issue "%s" has %d extra %s.',
-                                    $issue_name,
-                                    $issue['o'],
-                                    $issue['o'] === 1 ? 'entry' : 'entries',
-                                ),
-                                $file_path,
-                                '',
-                                '',
-                                '',
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                UnusedBaselineEntry::SHORTCODE,
-                                UnusedBaselineEntry::ERROR_LEVEL,
-                            );
-                        }
+                foreach (self::getUnusedBaselineEntries($issue_baseline) as $file_path => $file_issues) {
+                    foreach ($file_issues as $issue_data) {
+                        $issues_data[$file_path][] = $issue_data;
                     }
                 }
             }
@@ -917,39 +987,8 @@ final class IssueBuffer
 
         if ($codebase->config->find_unused_issue_handler_suppression) {
             if ($is_full && !$codebase->diff_run) {
-                foreach ($codebase->config->getIssueHandlers() as $type => $handler) {
-                    foreach ($handler->getFilters() as $filter) {
-                        if ($filter->suppressions > 0 || $filter->getErrorLevel() != Config::REPORT_SUPPRESS) {
-                            continue;
-                        }
-                        $issues_data['config'][] = new IssueData(
-                            IssueData::SEVERITY_ERROR,
-                            0,
-                            0,
-                            UnusedIssueHandlerSuppression::getIssueType(),
-                            sprintf(
-                                'Suppressed issue type "%s" for %s was not thrown.',
-                                $type,
-                                str_replace(
-                                    $codebase->config->base_dir,
-                                    '',
-                                    implode(', ', [...$filter->getFiles(), ...$filter->getDirectories()]),
-                                ),
-                            ),
-                            $codebase->config->source_filename ?? '',
-                            '',
-                            '',
-                            '',
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            UnusedIssueHandlerSuppression::SHORTCODE,
-                            UnusedIssueHandlerSuppression::ERROR_LEVEL,
-                        );
-                    }
+                foreach (self::getUnusedIssueHandlerSuppressions($codebase->config) as $issue_data) {
+                    $issues_data['config'][] = $issue_data;
                 }
             }
         }

@@ -7,6 +7,7 @@ namespace Psalm\Tests\EndToEnd;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
+use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 use function array_column;
@@ -15,13 +16,17 @@ use function basename;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function getmypid;
 use function json_decode;
+use function json_encode;
+use function ltrim;
 use function mkdir;
 use function preg_replace;
 use function realpath;
 use function sort;
 use function str_contains;
 use function str_replace;
+use function strlen;
 use function substr_count;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -79,6 +84,70 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Could not find any composer autoloaders', $analysis->getErrorOutput());
     }
 
+    /**
+     * @return iterable<string, array{string|null, string}>
+     * @psalm-pure
+     */
+    public static function providerPhpVersions(): iterable
+    {
+        yield 'of composer.json' => [null, 'ParseError'];
+        yield 'of the config' => ['8.1', '"diagnostics":[]'];
+    }
+
+    #[DataProvider('providerPhpVersions')]
+    public function testTheLanguageServerUsesThePhpVersionOfTheProject(?string $php_version, string $expected): void
+    {
+        $this->runPsalmInit(1);
+        if ($php_version !== null) {
+            $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+            file_put_contents(
+                self::$tmpDir . '/psalm.xml',
+                str_replace('<psalm', '<psalm phpVersion="' . $php_version . '"', $config),
+            );
+        }
+
+        $root = (string) realpath(self::$tmpDir);
+        $code = "<?php\nnamespace Acme\\SampleProject;\nenum Suit: string { case Hearts = 'h'; }\n";
+        file_put_contents($root . '/src/Suit.php', $code);
+
+        // the three slashes of a Windows path too
+        $uri = 'file:///' . ltrim(str_replace('\\', '/', $root), '/');
+        $input = new InputStream();
+        foreach ([
+            ['id' => 1, 'method' => 'initialize', 'params' => [
+                'processId' => getmypid(),
+                'rootUri' => $uri,
+                'capabilities' => (object) [],
+            ]],
+            ['method' => 'initialized', 'params' => (object) []],
+            ['method' => 'textDocument/didOpen', 'params' => ['textDocument' => [
+                'uri' => $uri . '/src/Suit.php',
+                'languageId' => 'php',
+                'version' => 1,
+                'text' => $code,
+            ]]],
+        ] as $message) {
+            $body = json_encode($message + ['jsonrpc' => '2.0'], JSON_THROW_ON_ERROR);
+            $input->write('Content-Length: ' . strlen($body) . "\r\n\r\n" . $body);
+        }
+
+        $server = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../psalm-language-server', '--root=' . $root],
+            $root,
+            self::agentEnvVarsToUnset(),
+        );
+        $server->setInput($input);
+        $server->start();
+        $output = '';
+        $server->waitUntil(static function (string $_, string $text) use (&$output): bool {
+            $output .= $text;
+            return str_contains($output, '"diagnostics":');
+        });
+        $server->stop(0);
+
+        $this->assertStringContainsString($expected, $output, $server->getErrorOutput());
+    }
+
     public function testExplainIgnoresTheProjectInTheCurrentDirectory(): void
     {
         $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndExplain_');
@@ -116,6 +185,15 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $this->runPsalmInit()['STDOUT'],
         );
         $this->assertFileExists(self::$tmpDir . '/psalm.xml');
+    }
+
+    public function testInitSaysALenientLevelIsWhereTheProjectStarts(): void
+    {
+        $output = $this->runPsalmInit(3)['STDOUT'];
+
+        $this->assertStringContainsString('Created psalm.xml with errorLevel 3', $output);
+        $this->assertStringContainsString('errorLevel 3 is where the project starts', $output);
+        $this->assertStringContainsString('until it is 1', $output);
     }
 
     public function testInitReportsMissingAutoloadDirectoriesWithoutCrashing(): void
@@ -186,6 +264,94 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         );
         $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
         $this->assertStringContainsString('No errors found!', $analysis->getOutput());
+    }
+
+    public function testTheScanCacheOfAnotherCliPhpVersionIsNotReused(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndCliPhpVersion_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\ntrait T {\n    public const C = 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $results = [];
+
+            foreach (['8.2', '8.1', '8.2', '8.1'] as $version) {
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress', '--php-version=' . $version],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $results[] = [$analysis->getExitCode(), $analysis->getOutput(), $analysis->getErrorOutput()];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertConstantDeclarationInTraitReported([false, true, false, true], $results);
+    }
+
+    public function testTheScanCacheOfAnotherComposerPhpVersionIsNotReused(): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndComposerPhpVersion_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        try {
+            mkdir($project_dir . '/vendor');
+            file_put_contents($project_dir . '/vendor/autoload.php', "<?php\n");
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/a.php', "<?php\ntrait T {\n    public const C = 1;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache">'
+                    . '<projectFiles><directory name="src"/></projectFiles></psalm>',
+            );
+
+            $results = [];
+
+            foreach (['^8.2', '^8.1'] as $constraint) {
+                file_put_contents($project_dir . '/composer.json', '{"require": {"php": "' . $constraint . '"}}');
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress'],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $results[] = [$analysis->getExitCode(), $analysis->getOutput(), $analysis->getErrorOutput()];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertConstantDeclarationInTraitReported([false, true], $results);
+    }
+
+    /**
+     * @param list<bool> $expected
+     * @param list<array{?int, string, string}> $results exit code, stdout and stderr of each run
+     */
+    private function assertConstantDeclarationInTraitReported(array $expected, array $results): void
+    {
+        foreach ($expected as $i => $reported) {
+            [$exit_code, $output, $error_output] = $results[$i];
+            $this->assertSame($reported ? 2 : 0, $exit_code, "run $i: " . $output . $error_output);
+            $this->assertSame(
+                $reported,
+                str_contains($output, 'ConstantDeclarationInTrait'),
+                "run $i: " . $output . $error_output,
+            );
+        }
     }
 
     /**
@@ -667,6 +833,78 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
         $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
         $this->assertSame('', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerRefactorings(): iterable
+    {
+        yield 'renamed method' => [
+            ['--rename', 'Acme\\SampleProject\\Moved::old', '--to', 'Acme\\SampleProject\\Moved::new'],
+            ['+echo Moved::new();', '2 files would be changed (dry run)'],
+        ];
+        // changes both files once for the calls and again for the method itself
+        yield 'moved method' => [
+            ['--move', 'Acme\\SampleProject\\Moved::old', '--into', 'Acme\\SampleProject\\Target'],
+            [
+                '-public static function old(): int { return 1; }',
+                '+public static function old(): int { return 1; }',
+                '+echo Target::old();',
+                '2 files would be changed (dry run)',
+            ],
+        ];
+        yield 'moved class' => [
+            ['--rename', 'Acme\\SampleProject\\Moved', '--to', 'Acme\\SampleProject\\Sub\\Other'],
+            [
+                '+final class Other ',
+                'src/Moved.php would be moved to src/Sub/Other.php',
+                '2 files would be changed (dry run)',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerRefactorings')]
+    public function testRefactorDryRunPrintsTheChangesAndWritesNothing(array $arguments, array $expected): void
+    {
+        $this->runPsalmInit(1);
+        $namespace = "<?php\nnamespace Acme\\SampleProject;\n";
+        $files = [
+            'Moved' => "final class Moved {\npublic static function old(): int { return 1; }\n}\n",
+            'Target' => "final class Target {\n}\nfunction call(): void {\necho Moved::old();\n}\n",
+        ];
+        foreach ($files as $name => $code) {
+            file_put_contents(self::$tmpDir . '/src/' . $name . '.php', $namespace . $code);
+        }
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-refactor',
+                ...$arguments,
+                '--dry-run',
+                '--monochrome',
+                '--no-progress',
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(2, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $output = str_replace('\\', '/', $process->getOutput());
+        foreach ($expected as $text) {
+            $this->assertStringContainsString($text, $output);
+        }
+        foreach ($files as $name => $code) {
+            $this->assertStringEqualsFile(self::$tmpDir . '/src/' . $name . '.php', $namespace . $code);
+        }
+        $this->assertDirectoryDoesNotExist(self::$tmpDir . '/src/Sub');
     }
 
     public function testRefactorHelpListsMonochromeOnceAndRejectsTheUnusedFileOption(): void

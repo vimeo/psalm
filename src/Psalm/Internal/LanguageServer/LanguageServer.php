@@ -11,6 +11,9 @@ use AdvancedJsonRpc\ErrorResponse;
 use AdvancedJsonRpc\Request;
 use AdvancedJsonRpc\Response;
 use AdvancedJsonRpc\SuccessResponse;
+use Amp\Sync\LocalMutex;
+use Amp\Sync\Mutex;
+use Fiber;
 use InvalidArgumentException;
 use JsonMapper;
 use LanguageServerProtocol\ClientCapabilities;
@@ -37,10 +40,17 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Cli\Mcp;
+use Psalm\Internal\Cli\ProjectBootstrap;
+use Psalm\Internal\Cli\ProjectBootstrapException;
+use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
+use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\LanguageServer\Provider\InMemoryProjectCacheProvider;
 use Psalm\Internal\LanguageServer\Server\TextDocument as ServerTextDocument;
 use Psalm\Internal\LanguageServer\Server\Workspace as ServerWorkspace;
+use Psalm\Internal\Mcp\Session;
+use Psalm\Internal\Mcp\SharedSession;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -51,9 +61,12 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Revolt\EventLoop;
+use Revolt\EventLoop\Driver\StreamSelectDriver;
 use Throwable;
 
+use function array_column;
 use function array_combine;
+use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -65,11 +78,13 @@ use function cli_set_process_title;
 use function explode;
 use function fwrite;
 use function get_object_vars;
+use function hrtime;
 use function implode;
 use function is_object;
 use function is_string;
 use function json_encode;
 use function max;
+use function min;
 use function parse_url;
 use function rawurlencode;
 use function realpath;
@@ -85,7 +100,6 @@ use function trim;
 use function uniqid;
 use function urldecode;
 
-use const ARRAY_FILTER_USE_KEY;
 use const JSON_PRETTY_PRINT;
 use const PHP_URL_PATH;
 use const STDERR;
@@ -117,12 +131,38 @@ final class LanguageServer extends Dispatcher
     public ?string $trace = null;
 
     /**
-     * The AMP Delay token
+     * The timer of the debounced analysis
      */
-    private string $versionedAnalysisDelayToken = '';
+    private string $pendingAnalysisToken = '';
+
+    /**
+     * The files waiting for analysis, with the document version to publish their diagnostics for and the time, in
+     * seconds of now(), after which they are analyzed
+     *
+     * @var array<string, array{uri: string, version: ?int, deadline: float}>
+     */
+    private array $pendingAnalysis = [];
 
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
+
+    /**
+     * The files that are analyzed now, whose diagnostics are published afterwards
+     *
+     * @var array<string, string>
+     */
+    private array $analyzedFiles = [];
+
+    /** Held by the analysis */
+    private readonly Mutex $analysis_mutex;
+
+    private bool $is_initializing = false;
+
+    /** @var list<Message> */
+    private array $messages_after_initialize = [];
+
+    /** What psalm-mcp asks, if this process is the one that shares its codebase */
+    private ?SharedSession $shared_session = null;
 
     /**
      * This should actually be a private property on `parent`
@@ -142,6 +182,7 @@ final class LanguageServer extends Dispatcher
     ) {
         parent::__construct($this, '/');
 
+        $this->analysis_mutex = new LocalMutex();
         $progress->setServer($this);
         $this->protocolReader->on(
             'close',
@@ -153,48 +194,11 @@ final class LanguageServer extends Dispatcher
         $this->protocolReader->on(
             'message',
             function (Message $msg): void {
-                if (!$msg->body) {
-                    return;
-                }
-
-                // Ignore responses, this is the handler for requests and notifications
-                if (Response::isResponse($msg->body)) {
-                    return;
-                }
-
-                $result = null;
-                $error = null;
-                try {
-                    // Invoke the method handler to get a result
-                    $result = $this->dispatch($msg->body);
-                } catch (Error $e) {
-                    // If a ResponseError is thrown, send it back in the Response
-                    $error = $e;
-                } catch (Throwable $e) {
-                    // If an unexpected error occurred, send back an INTERNAL_ERROR error response
-                    $error = new Error(
-                        (string) $e,
-                        ErrorCode::INTERNAL_ERROR,
-                        null,
-                        $e,
-                    );
-                }
-                if ($error !== null) {
-                    $this->logError($error->message);
-                }
-                // Only send a Response for a Request
-                // Notifications do not send Responses
-                /**
-                 * @psalm-suppress UndefinedPropertyFetch
-                 * @psalm-suppress MixedArgument
-                 */
-                if (Request::isRequest($msg->body)) {
-                    if ($error !== null) {
-                        $responseBody = new ErrorResponse($msg->body->id, $error);
-                    } else {
-                        $responseBody = new SuccessResponse($msg->body->id, $result);
-                    }
-                    $this->protocolWriter->write(new Message($responseBody));
+                // started at once, so that the messages are handled in their order until one waits for an analysis
+                if ($this->is_initializing) {
+                    $this->messages_after_initialize[] = $msg;
+                } else {
+                    (new Fiber($this->handleMessage(...)))->start($msg);
                 }
             },
         );
@@ -213,8 +217,70 @@ final class LanguageServer extends Dispatcher
         $this->logInfo("Psalm Language Server ".PSALM_VERSION." has started.");
     }
 
+    private function handleMessage(Message $msg): void
+    {
+        if (!$msg->body) {
+            return;
+        }
+
+        // Ignore responses, this is the handler for requests and notifications
+        if (Response::isResponse($msg->body)) {
+            return;
+        }
+
+        $is_initialize = $msg->body instanceof Request && $msg->body->method === 'initialize';
+        $this->is_initializing = $is_initialize;
+
+        $result = null;
+        $error = null;
+        try {
+            // Invoke the method handler to get a result
+            $result = $this->dispatch($msg->body);
+        } catch (Error $e) {
+            // If a ResponseError is thrown, send it back in the Response
+            $error = $e;
+        } catch (Throwable $e) {
+            // If an unexpected error occurred, send back an INTERNAL_ERROR error response
+            $error = new Error(
+                (string) $e,
+                ErrorCode::INTERNAL_ERROR,
+                null,
+                $e,
+            );
+        }
+        if ($error !== null) {
+            $this->logError($error->message);
+        }
+        // Only send a Response for a Request
+        // Notifications do not send Responses
+        /**
+         * @psalm-suppress UndefinedPropertyFetch
+         * @psalm-suppress MixedArgument
+         */
+        if (Request::isRequest($msg->body)) {
+            if ($error !== null) {
+                $responseBody = new ErrorResponse($msg->body->id, $error);
+            } else {
+                $responseBody = new SuccessResponse($msg->body->id, $result);
+            }
+            $this->protocolWriter->write(new Message($responseBody));
+        }
+
+        if ($is_initialize) {
+            $this->is_initializing = false;
+
+            foreach ($this->messages_after_initialize as $message) {
+                (new Fiber($this->handleMessage(...)))->start($message);
+            }
+
+            $this->messages_after_initialize = [];
+        }
+    }
+
     /**
      * Start the Server
+     *
+     * @param int<1, max> $scan_threads
      */
     public static function run(
         Config $config,
@@ -222,8 +288,16 @@ final class LanguageServer extends Dispatcher
         string $base_dir,
         PathMapper $path_mapper,
         bool $inMemory = false,
+        int $scan_threads = 1,
     ): void {
+        // can't fork while the event loop runs on a driver with a native handle (see Pool)
+        if (EventLoop::getDriver()->getHandle() !== null) {
+            EventLoop::setDriver(new StreamSelectDriver());
+        }
+
         $progress = new Progress();
+
+        CliUtils::initCachePhpVersion([], $config);
 
         if ($inMemory) {
             $providers = new Providers(
@@ -267,10 +341,12 @@ final class LanguageServer extends Dispatcher
             null,
             [],
             1,
-            1,
+            $scan_threads,
             $progress,
             $codebase,
         );
+
+        CliUtils::initPhpVersion([], $config, $project_analyzer);
 
         if ($clientConfiguration->onchangeLineLimit) {
             $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
@@ -371,6 +447,8 @@ final class LanguageServer extends Dispatcher
         $this->logInfo("Initializing...");
         $progress->begin('Psalm', 'initializing');
 
+        $session = $this->createSharedSession();
+
         $this->project_analyzer->serverMode($this);
 
         $this->logInfo("Initializing: Getting code base...");
@@ -387,6 +465,12 @@ final class LanguageServer extends Dispatcher
         $this->codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );
+
+        if ($session !== null) {
+            $session->setReady();
+            $path = SharedSession::getPath($this->codebase->config->source_filename);
+            $this->shared_session = $path === null ? null : SharedSession::listen($path, $session);
+        }
 
         if ($this->textDocument === null) {
             $this->textDocument = new ServerTextDocument(
@@ -447,7 +531,7 @@ final class LanguageServer extends Dispatcher
          * The server provides document symbol support.
          * Support "Find all symbols"
          */
-        $serverCapabilities->documentSymbolProvider = false;
+        $serverCapabilities->documentSymbolProvider = true;
         /**
          * The server provides workspace symbol support.
          * Support "Find all symbols in workspace"
@@ -494,36 +578,11 @@ final class LanguageServer extends Dispatcher
              */
             $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':',"[", "(", ",", " "];
         }
-                /**
-                 * The server provides document symbol support.
-                 * Support "Find all symbols"
-                 */
-                $serverCapabilities->documentSymbolProvider = false;
-                /**
-                 * The server provides workspace symbol support.
-                 * Support "Find all symbols in workspace"
-                 */
-                $serverCapabilities->workspaceSymbolProvider = false;
-                /**
-                 * The server provides goto definition support.
-                 * Support "Go to definition"
-                 */
-                $serverCapabilities->definitionProvider = true;
-                /**
-                 * The server provides find references support.
-                 * Support "Find all references"
-                 */
-                $serverCapabilities->referencesProvider = false;
-                /**
-                 * The server provides hover support.
-                 * Support "Hover"
-                 */
-                $serverCapabilities->hoverProvider = true;
-                /**
-                 * The server does not support documentHighlight-ing
-                 * Ref: https://github.com/vimeo/psalm/issues/10397
-                 */
-                $serverCapabilities->documentHighlightProvider = false;
+        /**
+         * The server does not support documentHighlight-ing
+         * Ref: https://github.com/vimeo/psalm/issues/10397
+         */
+        $serverCapabilities->documentHighlightProvider = false;
 
         /**
          * Whether code action supports the `data` property which is
@@ -581,11 +640,34 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
+     * The session that psalm-mcp can ask, before the project is scanned
+     */
+    private function createSharedSession(): ?Session
+    {
+        $config = $this->codebase->config;
+
+        if (SharedSession::getPath($config->source_filename) === null || !Snapshot::isSupported()) {
+            return null;
+        }
+
+        try {
+            return Session::createShared(
+                $this->project_analyzer,
+                $config->error_baseline === null ? [] : ProjectBootstrap::readBaselineFile($config->error_baseline),
+                Mcp::getSetupFiles($config, $config->base_dir, CliUtils::getVendorDir($config->base_dir)),
+                $config->base_dir,
+            );
+        } catch (ProjectBootstrapException) {
+            return null;
+        }
+    }
+
+    /**
      * Queue Change File Analysis
      */
     public function queueChangeFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
-        $this->doVersionedAnalysisOnChangeDebounce([$file_path => $uri], $version);
+        $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onChangeDebounceMs);
     }
 
     /**
@@ -593,15 +675,7 @@ final class LanguageServer extends Dispatcher
      */
     public function queueOpenFileAnalysis(string $file_path, string $uri, ?int $version = null): void
     {
-        $this->doVersionedAnalysisOnOpenDebounce([$file_path => $uri], $version);
-    }
-
-    /**
-     * Queue Closed File Analysis
-     */
-    public function queueClosedFileAnalysis(string $file_path, string $uri): void
-    {
-        $this->doVersionedAnalysis([$file_path => $uri]);
+        $this->scheduleAnalysis([$file_path => $uri], $version, $this->client->clientConfiguration->onOpenDebounceMs);
     }
 
     /**
@@ -609,6 +683,8 @@ final class LanguageServer extends Dispatcher
      */
     public function queueSaveFileAnalysis(string $file_path, string $uri): void
     {
+        // the saved text may be newer than the version of a pending change, e.g. after a change over the line limit
+        $this->cancelPendingAnalysis($file_path);
         $this->queueFileAnalysisWithOpenedFiles([$file_path => $uri]);
     }
 
@@ -635,62 +711,155 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
-     * Debounced Queue File Analysis with optional version for onChange events
+     * Drops a file from the pending analysis and from the one that runs, so that a file closed before its analysis
+     * ends gets no diagnostics after the client cleared them.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function cancelPendingAnalysis(string $file_path): void
+    {
+        unset($this->pendingAnalysis[$file_path], $this->analyzedFiles[$file_path]);
+    }
+
+    /**
+     * Analyzes a file that waits for a debounced analysis right away, so that a request about it reads the analysis of
+     * its current contents. The other pending files keep their deadlines.
+     */
+    public function analyzePendingFile(string $file_path): void
+    {
+        if (!isset($this->pendingAnalysis[$file_path])) {
+            if (isset($this->analyzedFiles[$file_path])) {
+                $this->analysis_mutex->acquire()->release();
+            }
+
+            return;
+        }
+
+        $this->pendingAnalysis[$file_path]['deadline'] = 0.0;
+        $this->analyzePendingFiles();
+    }
+
+    /**
+     * Adds the files to the pending analysis, due after the debounce of this event. One analysis runs at a time: the
+     * events that arrive meanwhile only update the pending files, and each file is analyzed once, at its latest
+     * version. Each event only moves the deadline of its own files.
      *
      * @param array<string, string> $files
      */
-    public function doVersionedAnalysisOnChangeDebounce(array $files, ?int $version = null): void
+    private function scheduleAnalysis(array $files, ?int $version, ?int $debounce_ms): void
     {
-        EventLoop::cancel($this->versionedAnalysisDelayToken);
-        if ($this->client->clientConfiguration->onChangeDebounceMs === null) {
-            $this->doVersionedAnalysis($files, $version);
+        $this->addPendingAnalysis($files, $version, ($debounce_ms ?? 0) / 1000);
+
+        if ($debounce_ms === null) {
+            $this->analyzePendingFiles();
         } else {
-            /** @psalm-suppress MixedAssignment,UnusedPsalmSuppress */
-            $this->versionedAnalysisDelayToken = EventLoop::delay(
-                $this->client->clientConfiguration->onChangeDebounceMs / 1000,
-                fn() => $this->doVersionedAnalysis($files, $version),
-            );
+            $this->armPendingAnalysisTimer();
         }
     }
 
     /**
-     * Debounced Queue File Analysis with optional version for onOpen events
-     *
      * @param array<string, string> $files
+     * @psalm-capabilities read-props|write-this-props|write-refs|time
      */
-    public function doVersionedAnalysisOnOpenDebounce(array $files, ?int $version = null): void
+    private function addPendingAnalysis(array $files, ?int $version, float $delay = 0.0): void
     {
-        if ($this->client->clientConfiguration->onOpenDebounceMs === null) {
-            $this->doVersionedAnalysis($files, $version);
-        } else {
-            EventLoop::delay(
-                $this->client->clientConfiguration->onOpenDebounceMs / 1000,
-                function () use ($files, $version): void {
-                    $files = array_filter(
-                        $files,
-                        fn(string $file_path) => $this->project_analyzer->getCodebase()->file_provider
-                        ->isOpen($file_path),
-                        ARRAY_FILTER_USE_KEY,
-                    );
-                    $this->doVersionedAnalysis($files, $version);
-                },
-            );
+        $deadline = self::now() + $delay;
+        foreach ($files as $file_path => $uri) {
+            $this->pendingAnalysis[$file_path] = [
+                'uri' => $uri,
+                'version' => $version ?? $this->pendingAnalysis[$file_path]['version'] ?? null,
+                'deadline' => $deadline,
+            ];
         }
     }
 
+    private function armPendingAnalysisTimer(): void
+    {
+        EventLoop::cancel($this->pendingAnalysisToken);
+        if ($this->pendingAnalysis === []) {
+            return;
+        }
+
+        $deadline = min(array_column($this->pendingAnalysis, 'deadline'));
+        /** @psalm-suppress MixedAssignment,UnusedPsalmSuppress */
+        $this->pendingAnalysisToken = EventLoop::delay(
+            max(0.0, $deadline - self::now()),
+            $this->analyzePendingFiles(...),
+        );
+    }
+
     /**
-     * Queue File Analysis with optional version
+     * Queue File Analysis with optional version, together with the pending files that are due
      *
      * @param array<string, string> $files
      */
     public function doVersionedAnalysis(array $files, ?int $version = null): void
     {
-        EventLoop::cancel($this->versionedAnalysisDelayToken);
+        $this->addPendingAnalysis($files, $version);
+        $this->analyzePendingFiles();
+    }
+
+    /**
+     * @psalm-capabilities time
+     */
+    private static function now(): float
+    {
+        return (float) hrtime(true) / 1e9;
+    }
+
+    /**
+     * Analyzes the pending files whose deadline has passed, and arms the timer for the others
+     */
+    private function analyzePendingFiles(): void
+    {
+        $lock = $this->analysis_mutex->acquire();
+
         try {
-            $this->logDebug("Doing Analysis from version: $version");
+            $now = self::now();
+            $pending = array_filter($this->pendingAnalysis, static fn(array $file): bool => $file['deadline'] <= $now);
+            $this->pendingAnalysis = array_diff_key($this->pendingAnalysis, $pending);
+            $this->armPendingAnalysisTimer();
+
+            if ($pending !== []) {
+                $this->analyze(
+                    array_map(static fn(array $file): string => $file['uri'], $pending),
+                    array_map(static fn(array $file): ?int => $file['version'], $pending),
+                    false,
+                );
+            }
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * Analyzes a file and the files that depend on it, also if it did not change
+     */
+    public function analyzeAgain(string $file_path, string $uri): void
+    {
+        $lock = $this->analysis_mutex->acquire();
+
+        try {
+            $this->analyze([$file_path => $uri], [], true);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
+     * @param array<string, string> $files
+     * @param array<string, ?int> $versions
+     */
+    private function analyze(array $files, array $versions, bool $force): void
+    {
+        $this->analyzedFiles = $files;
+
+        try {
+            $this->logDebug('Doing Analysis', ['versions' => $versions]);
             $this->codebase->reloadFiles(
                 $this->project_analyzer,
                 array_keys($files),
+                $force,
             );
 
             $this->codebase->analyzer->addFilesToAnalyze(
@@ -698,11 +867,19 @@ final class LanguageServer extends Dispatcher
             );
 
             $this->logDebug("Reloading Files");
-            $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+            $this->codebase->analyzer->analyzeFiles(
+                $this->project_analyzer,
+                1,
+                false,
+                in_copy: EventLoop::getDriver()->isRunning(),
+            );
 
-            $this->emitVersionedIssues($files, $version);
+            // without those of a file that was closed or saved meanwhile
+            $this->emitVersionedIssues($this->analyzedFiles, $versions);
         } catch (Throwable $e) {
             $this->logError((string) $e);
+        } finally {
+            $this->analyzedFiles = [];
         }
     }
 
@@ -710,12 +887,13 @@ final class LanguageServer extends Dispatcher
      * Emit Publish Diagnostics
      *
      * @param array<string, string> $files
+     * @param array<string, ?int> $versions the document version of each file, if known
      */
-    public function emitVersionedIssues(array $files, ?int $version = null): void
+    public function emitVersionedIssues(array $files, array $versions = []): void
     {
         $this->logDebug("Perform Analysis", [
             'files' => array_keys($files),
-            'version' => $version,
+            'versions' => $versions,
         ]);
 
         //Copy variable here to be able to process it
@@ -802,7 +980,11 @@ final class LanguageServer extends Dispatcher
                 ),
             );
 
-            $this->client->textDocument->publishDiagnostics($uri, array_values($diagnostics), $version);
+            $this->client->textDocument->publishDiagnostics(
+                $uri,
+                array_values($diagnostics),
+                $versions[$file_path] ?? null,
+            );
         }
     }
 
@@ -850,12 +1032,6 @@ final class LanguageServer extends Dispatcher
     {
         $this->clientStatus('closing');
         $this->logInfo("Shutting down...");
-        $codebase = $this->project_analyzer->getCodebase();
-        $scanned_files = $codebase->scanner->getScannedFiles();
-        $codebase->file_reference_provider->updateReferenceCache(
-            $codebase,
-            $scanned_files,
-        );
         $this->clientStatus('closed');
     }
 
@@ -863,11 +1039,10 @@ final class LanguageServer extends Dispatcher
      * A notification to ask the server to exit its process.
      * The server should exit with success code 0 if the shutdown request has been received before;
      * otherwise with error code 1.
-     *
-     * @psalm-pure
      */
     public function exit(): never
     {
+        $this->shared_session?->close();
         exit(0);
     }
 

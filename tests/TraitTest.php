@@ -2474,6 +2474,31 @@ final class TraitTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MutableDependency'],
             ],
+            'traitMethodReturningStaticKeepsItWhenTheInterfaceMethodOnlyDocumentsItsParams' => [
+                'code' => '<?php
+                    interface Console {
+                        /** @param positive-int $n */
+                        public function times(int $n): self;
+                    }
+
+                    trait HasTimes {
+                        public function times(int $n): static {
+                            return $this;
+                        }
+
+                        /** @param positive-int $n */
+                        public function twice(int $n): static {
+                            return $this->times($n)->times($n);
+                        }
+                    }
+
+                    class GenericConsole implements Console {
+                        use HasTimes;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 

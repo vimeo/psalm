@@ -77,6 +77,70 @@ final class ArrayAssignmentTest extends TestCase
             ['$a' => 'array{a: 1, b: \'x\', c: null, ...<\'d\'|\'e\', 3|mixed>}'],
         ];
 
+        yield 'count of a list of at least more items' => [
+            '<?php
+                /** @return list<int> */
+                function getList(): array {
+                    return [];
+                }
+                $a = getList();
+                assert(count($a) >= 65536);
+                $b = getList();
+                assert(count($b) >= 2);',
+            [
+                '$a' => 'list{int, int, ...<int>}',
+                '$b' => 'list{int, int, ...<int>}',
+            ],
+        ];
+
+        yield 'count of a list of exactly more items' => [
+            '<?php
+                /** @return list<int> */
+                function getList(): array {
+                    return [];
+                }
+                $a = getList();
+                assert(count($a) === 65536);
+                $b = getList();
+                assert(count($b) === 2);',
+            [
+                '$a' => 'list{int, int, ...<int>}',
+                '$b' => 'list{int, int}',
+            ],
+        ];
+
+        yield 'count of a list of fewer items' => [
+            '<?php
+                /** @return list<int> */
+                function getList(): array {
+                    return [];
+                }
+                $a = getList();
+                assert(count($a) < 65536);
+                $b = getList();
+                assert(count($b) < 3);',
+            [
+                '$a' => 'list<int>',
+                '$b' => 'list{0?: int, 1?: int}',
+            ],
+        ];
+
+        yield 'count of a list shape longer than the limit' => [
+            '<?php
+                /** @return list{int, int, int, ...<int>} */
+                function getList(): array {
+                    return [1, 2, 3];
+                }
+                $a = getList();
+                assert(count($a) >= 5);
+                $b = getList();
+                assert(count($b) === 5);',
+            [
+                '$a' => 'list{int, int, int, ...<int>}',
+                '$b' => 'list{int, int, int, ...<int>}',
+            ],
+        ];
+
         yield 'constants' => [
             '<?php
                 class C {
@@ -132,6 +196,61 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writeUnderATemplateKeyWithASingleLiteralBoundIsAWriteUnderThatKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of \'a\'
+                     * @param T $k
+                     */
+                    function single(string $k): void {
+                        $a = [\'a\' => 1, \'b\' => 2];
+                        $a[$k] = 3;
+                        /** @psalm-check-type-exact $a = array{a: 3, b: 2} */;
+                    }
+
+                    /**
+                     * @template T of 1
+                     * @param T $k
+                     */
+                    function singleInt(int $k): void {
+                        $a = [1 => \'x\', 2 => \'y\'];
+                        $a[$k] = \'z\';
+                        /** @psalm-check-type-exact $a = array{1: \'z\', 2: \'y\'} */;
+                    }
+
+                    /**
+                     * @template T of \'a\'
+                     * @template U of T
+                     * @param U $k
+                     */
+                    function nested(string $k): void {
+                        $a = [\'a\' => 1, \'b\' => 2];
+                        $a[$k] = 3;
+                        /** @psalm-check-type-exact $a = array{a: 3, b: 2} */;
+                    }
+
+                    /**
+                     * @template T of \'a\'|\'b\'
+                     * @param T $k
+                     */
+                    function union(string $k): void {
+                        $a = [\'a\' => 1, \'b\' => 2];
+                        $a[$k] = 3;
+                        $b = $a[\'b\'];
+                        /** @psalm-check-type-exact $b = 2|3 */;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $k
+                     */
+                    function nonLiteral(string $k): void {
+                        $a = [\'a\' => 1, \'b\' => 2];
+                        $a[$k] = 3;
+                        $b = $a[\'b\'];
+                        /** @psalm-check-type-exact $b = 2|3 */;
+                    }',
+            ],
             'nestedWriteUnderAListedKeyOfAShapeWithAMixedFallback' => [
                 'code' => '<?php
                     /** @param array{meta: array<string, string>, ...} $payload */
@@ -4344,6 +4463,46 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $p = ArrayAccess<string, string> */;
                     }',
             ],
+            'writeToAnOffsetOfATemplateBoundedByAnArrayAccessOrAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int}
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+            ],
+            'appendToATemplateBoundedByAnArrayAccessOrAList' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|list<int>
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p[] = 3;
+                    }',
+            ],
+            'writeToANestedOffsetOfATemplateBoundedByAnArrayAccessOrAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, array<string, int>>|array{a?: array<string, int>}
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"]["b"] = 1;
+                    }',
+            ],
+            'writeToAnOffsetOfATemplateBoundedByAnArrayOrNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>|null
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+            ],
         ];
     }
 
@@ -5326,6 +5485,50 @@ final class ArrayAssignmentTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'writeToAnOffsetOfATemplateBoundedByAnArrayOrAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>|int
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Cannot access array value on non-array variable \$p['a'] of type int",
+            ],
+            'writeToAnOffsetOfATemplateBoundedByAnIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<string, int>
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Cannot access array value on non-array variable \$p['a'] of type Traversable",
+            ],
+            'writeOfAWrongValueToATemplateBoundedByAnArrayAccessOrAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int}
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = "s";
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . "somefile.php:7:35 - Argument 2 of ArrayAccess::offsetSet expects int, but 's' provided",
+            ],
+            'writeToAnOffsetOfATemplateBoundedByMixedOrNothing' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $p
+                     */
+                    function f($p): void {
+                        $p["a"] = 3;
+                    }',
+                'error_message' => 'MixedArrayAssignment',
             ],
         ];
     }
