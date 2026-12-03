@@ -155,6 +155,9 @@ final class LanguageServer extends Dispatcher
      */
     private array $skippedChanges = [];
 
+    /** The findUnusedVariables setting that the cached results of the methods are for, null before one is applied */
+    private ?bool $appliedFindUnusedVariables = null;
+
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
 
@@ -1021,14 +1024,17 @@ final class LanguageServer extends Dispatcher
 
     /**
      * Applies the findUnusedVariables setting, between two analyses: one that runs while the setting changes records
-     * the methods it analyzed under the previous value when it ends
+     * the methods it analyzed under the previous value when it ends. The first value drops the cached results even
+     * when the codebase has it already, as the run that wrote the reference cache may have had another.
      */
     private function applyFindUnusedVariables(): void
     {
         $find_unused_variables = $this->client->clientConfiguration->findUnusedVariables;
-        if ($find_unused_variables === null || $find_unused_variables === $this->codebase->find_unused_variables) {
+        if ($find_unused_variables === null || $find_unused_variables === $this->appliedFindUnusedVariables) {
             return;
         }
+
+        $this->appliedFindUnusedVariables = $find_unused_variables;
 
         if ($find_unused_variables) {
             $this->codebase->reportUnusedVariables();

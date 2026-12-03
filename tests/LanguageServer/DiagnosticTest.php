@@ -1146,6 +1146,64 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertFalse($clientConfiguration->provideHover);
     }
 
+    /**
+     * @psalm-pure
+     */
+    public static function providerUnusedVariablesAndAReferenceCache(): iterable
+    {
+        yield 'turned on after a run without them' => [true, false, ['UnusedVariable']];
+        yield 'turned off after a run with them' => [false, true, []];
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerUnusedVariablesAndAReferenceCache')]
+    public function testTheInitializationOptionsApplyToTheCachedMethods(
+        bool $find_unused_variables,
+        bool $cached_unused_variable,
+        array $expected,
+    ): void {
+        $file_path = self::filePath('a.php');
+        $this->file_reference_cache->setCachedCodeUseGraph(['edges' => [], 'node_files' => [], 'mutation_info' => []]);
+        $this->file_reference_cache->setCachedFileReferences([]);
+        $this->file_reference_cache->setCachedMethodDependencies([]);
+        $this->file_reference_cache->setCachedMixedMemberNameReferences([]);
+        $this->file_reference_cache->setAnalyzedMethodCache([$file_path => ['a::f' => 1]]);
+        $this->file_reference_cache->setCachedIssues($cached_unused_variable ? [$file_path => [new IssueData(
+            IssueData::SEVERITY_ERROR,
+            3,
+            3,
+            'UnusedVariable',
+            '$unused is never referenced',
+            'src/a.php',
+            $file_path,
+            '',
+            '$unused',
+            // the offsets of $unused, by which a cached issue is found in its method
+            52,
+            59,
+            14,
+            73,
+            39,
+            46,
+        )]] : []);
+        $this->file_reference_cache->setCachedMethodParamUses([]);
+        $this->file_reference_cache->setTypeCoverage([]);
+        $this->file_reference_cache->setCachedClassLikeFiles([]);
+
+        $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }")],
+            1,
+            null,
+            $times,
+            issue_types: $issue_types,
+            initialization_options: ['psalm' => ['findUnusedVariables' => $find_unused_variables]],
+        );
+
+        $this->assertSame($expected, $issue_types['a.php'] ?? null);
+    }
+
     public function testInitializationOptionsOutsideThePsalmSectionAreIgnored(): void
     {
         $clientConfiguration = new ClientConfiguration(provideHover: true);
@@ -1158,7 +1216,7 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertTrue($clientConfiguration->provideHover);
     }
 
-    public function testTheLineLimitOfOnChangeAnalysisCanChange(): void
+    public function testALineLimitOfZeroSetAtRuntimeSkipsEveryChange(): void
     {
         $published = $this->publishedDiagnostics([
             $this->didOpen('a.php', 1),
@@ -1171,11 +1229,9 @@ final class DiagnosticTest extends AsyncTestCase
                     'contentChanges' => [['range' => null, 'rangeLength' => null, 'text' => '<?php echo 2;']],
                 ],
             ],
-            $this->didChangeConfiguration(['onchangeLineLimit' => 100]),
-            $this->didChange('a.php', 3),
-        ], 2, new ClientConfiguration()); // version 3 replaces version 2, which waits for the analysis of the open
+        ], 1, new ClientConfiguration()); // no debounce, so that an accepted change is analyzed
 
-        $this->assertSame([['a.php', 1], ['a.php', 3]], $published);
+        $this->assertSame([['a.php', 1]], $published);
     }
 
     /**
@@ -1539,6 +1595,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
      * @param array<string, string> $disk the code that follows `echo 0;` in each file on disk
      * @param-out array<string, list<int>> $severities the severities of the last publication of each file
+     * @param array<string, mixed>|null $initialization_options those of the initialize request
      * @param array<string, string> $disk_writes the contents written to each path before $after_published is sent
      * @return list<array{string, ?int}>
      */
@@ -1554,6 +1611,7 @@ final class DiagnosticTest extends AsyncTestCase
         int $published_before = 0,
         ?array &$severities = null,
         array $disk_writes = [],
+        ?array $initialization_options = null,
     ): array {
         $times = [];
         $responses = [];
@@ -1579,7 +1637,7 @@ final class DiagnosticTest extends AsyncTestCase
         $read = new MockProtocolStream();
         $write = new MockProtocolStream();
 
-        $read->write(new Message(MessageBody::parseArray($this->generateInitializeRequest())));
+        $read->write(new Message(MessageBody::parseArray($this->generateInitializeRequest($initialization_options))));
         foreach ($notifications as $notification) {
             $read->write(new Message(MessageBody::parseArray($notification)));
         }
