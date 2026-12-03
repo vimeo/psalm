@@ -8,43 +8,28 @@ chdir(__DIR__.'/../../');
 
 require 'vendor/autoload.php';
 
-const EXCLUDE = [
-    'vendor/amphp/parallel/src/Context/functions.php',
-    'vendor/amphp/sync/src/functions.php',
-    'vendor/amphp/socket/src/functions.php',
-    'vendor/amphp/socket/src/Internal/functions.php',
-    'vendor/amphp/socket/src/SocketAddress/functions.php',
-    'vendor/amphp/serialization/src/functions.php',
-    'vendor/amphp/parallel/src/Context/Internal/functions.php',
-    'vendor/amphp/parallel/src/Ipc/functions.php',
-    'vendor/amphp/parallel/src/Worker/functions.php',
-    'vendor/amphp/dns/src/functions.php',
-    'vendor/amphp/byte-stream/src/functions.php',
-    'vendor/amphp/byte-stream/src/Internal/functions.php',
-    'vendor/amphp/process/src/functions.php',
-    'vendor/amphp/amp/src/functions.php',
-    'vendor/amphp/amp/src/Future/functions.php',
-    'vendor/amphp/amp/src/Internal/functions.php',
-];
-
+// ClassFinder includes the files of the namespaces it scans: empty the ones vendor/autoload.php already included, so
+// that their functions aren't declared again
 $excludes = [];
-foreach (EXCLUDE as $f) {
+foreach (require 'vendor/composer/autoload_files.php' as $f) {
     $excludes[$f] = file_get_contents($f);
     file_put_contents($f, '');
     clearstatcache(true, $f);
 }
 
-$classes = array_fill_keys(
-    ClassFinder::getClassesInNamespace('PhpParser', ClassFinder::ALLOW_ALL|ClassFinder::RECURSIVE_MODE),
-    true,
-);
-$classes += array_fill_keys(
-    ClassFinder::getClassesInNamespace('Amp', ClassFinder::ALLOW_ALL|ClassFinder::RECURSIVE_MODE),
-    true,
-);
-
-foreach ($excludes as $f => $content) {
-    file_put_contents($f, $content);
+try {
+    $classes = array_fill_keys(
+        ClassFinder::getClassesInNamespace('PhpParser', ClassFinder::ALLOW_ALL|ClassFinder::RECURSIVE_MODE),
+        true,
+    );
+    $classes += array_fill_keys(
+        ClassFinder::getClassesInNamespace('Amp', ClassFinder::ALLOW_ALL|ClassFinder::RECURSIVE_MODE),
+        true,
+    );
+} finally {
+    foreach ($excludes as $f => $content) {
+        file_put_contents($f, $content);
+    }
 }
 
 foreach (new RecursiveIteratorIterator(

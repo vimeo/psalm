@@ -283,6 +283,13 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $despecialized_calls = [];
 
     /**
+     * The callees of $despecialized_calls that aren't pure: lowercase function-like id => true
+     *
+     * @var array<string, true>
+     */
+    private array $impure_functions = [];
+
+    /**
      * @psalm-capabilities read-props
      */
     public function __construct()
@@ -493,7 +500,11 @@ final class TaintFlowGraph extends DataFlowGraph
                         & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS)) !== 0
                 ) {
                     $this->despecialized_calls[$specialization_key] = true;
-                    break;
+                    $function_id = CodeUseGraph::getMemberId($function_node_id);
+
+                    if ($function_id !== null) {
+                        $this->impure_functions[$function_id] = true;
+                    }
                 }
             }
         }
@@ -1476,6 +1487,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->specializations,
             $this->specialized_calls,
             $this->despecialized_calls,
+            $this->impure_functions,
             $this->shared_state,
             $this->table,
             Config::getInstance(),
