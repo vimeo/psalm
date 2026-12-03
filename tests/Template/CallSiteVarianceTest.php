@@ -412,6 +412,84 @@ final class CallSiteVarianceTest extends TestCase
                     '$mapped===' => 'Node',
                 ],
             ],
+            'firstClassCallableGivenToAContravariantArgumentTakesTheBound' => [
+                'code' => '<?php
+                    class Node {}
+                    class LeafNode extends Node {}
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return T
+                     */
+                    function identity($v) { return $v; }
+
+                    /** @template T of Node */
+                    final class Checker
+                    {
+                        /**
+                         * @template U
+                         * @param callable(T): U $f
+                         * @return list<U>
+                         */
+                        public function map(callable $f): array { return []; }
+                    }
+
+                    /**
+                     * @param Checker<contravariant LeafNode> $c
+                     * @param Checker<*> $s
+                     */
+                    function test(Checker $c, Checker $s): void {
+                        $a = $c->map(identity(...));
+                        /** @psalm-check-type-exact $a = list<Node> */
+                        $b = $s->map(identity(...));
+                        /** @psalm-check-type-exact $b = list<Node> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
+            'contravariantArgumentHoldingTheBoundOfTheTemplateIsExactlyIt' => [
+                'code' => '<?php
+                    class Node {}
+                    class LeafNode extends Node { public int $x = 0; }
+
+                    /** @template T of LeafNode */
+                    final class Holder
+                    {
+                        /** @param (T is Node ? int : string) $c */
+                        public function cond(mixed $c): void {}
+
+                        /**
+                         * @param properties-of<T> $p
+                         * @psalm-suppress MismatchingDocblockParamType
+                         */
+                        public function props(array $p): void {}
+                    }
+
+                    /** @template T of array{a: int, b: int} */
+                    final class Keys
+                    {
+                        /**
+                         * @template K of key-of<T>
+                         * @param K $k
+                         */
+                        public function key(string $k): void {}
+                    }
+
+                    /**
+                     * @param Holder<contravariant LeafNode> $contra
+                     * @param Keys<contravariant array{a: int, b: int}> $kcontra
+                     */
+                    function test(Holder $contra, Keys $kcontra): void {
+                        $contra->cond(1);
+                        $contra->props(["x" => 1]);
+                        $kcontra->key("a");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'contravariantArgumentReadsTheBound' => [
                 'code' => self::BOX . '
                     /** @return Box<contravariant LeafNode> */
