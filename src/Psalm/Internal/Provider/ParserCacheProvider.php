@@ -65,6 +65,17 @@ final class ParserCacheProvider
         ];
     }
 
+    /**
+     * Drops the statements of a file from memory. A persistent cache reads them again from disk, the memory one
+     * parses the file again.
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictStatements(string $file_path): void
+    {
+        $this->stmtCache->evictItem($file_path);
+    }
+
     public function getHash(string $file_path): ?string
     {
         return $this->stmtCache->getHash($file_path);

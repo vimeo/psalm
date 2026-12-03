@@ -22,6 +22,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_keys;
 use function dirname;
 use function in_array;
@@ -119,6 +120,111 @@ final class NativeClassTaintAnalyzer
     }
 
     /**
+     * The builtin classes whose properties give back, and put, what their objects keep
+     */
+    private const CLASSES_WITH_PROPERTIES = [
+        'dom\\htmlcollection',
+        'dom\\namednodemap',
+        'dom\\node',
+        'dom\\nodelist',
+        'dom\\tokenlist',
+        'dom\\xpath',
+        'domnamednodemap',
+        'domnamespacenode',
+        'domnode',
+        'domnodelist',
+        'domxpath',
+        'xmlreader',
+    ];
+
+    /**
+     * Gives what a property of a builtin object reads the taints of what the object keeps
+     */
+    public static function taintPropertyFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        ClassLikeStorage $class_storage,
+        Union $type,
+        int $added_taints,
+        int $removed_taints,
+    ): Union {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        $object_nodes = $statements_analyzer->node_data->getType($stmt->var)->parent_nodes ?? [];
+        $taints = $added_taints & ~$removed_taints;
+
+        if ($graph === null || ($object_nodes === [] && $taints === 0) || !self::hasProperties($class_storage)) {
+            return $type;
+        }
+
+        $fetch_node = DataFlowNode::getForAssignment(
+            $class_storage->name . ' property',
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        );
+        $graph->addNode($fetch_node);
+
+        foreach ($object_nodes as $object_node) {
+            $graph->addPath(
+                $object_node,
+                $fetch_node,
+                '=',
+                $added_taints,
+                $removed_taints,
+                0,
+                TaintShadows::ALL,
+            );
+        }
+
+        if ($taints !== 0) {
+            $graph->addSource($fetch_node->setTaints($taints));
+        }
+
+        return $type->addParentNodes([$fetch_node->id => $fetch_node]);
+    }
+
+    /**
+     * Puts what a property of a builtin object is set to in the object
+     */
+    public static function taintPropertyAssignment(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        ClassLikeStorage $class_storage,
+        Union $value_type,
+        Context $context,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || !self::hasProperties($class_storage)) {
+            return;
+        }
+
+        self::taintObject(
+            $statements_analyzer,
+            $graph,
+            $stmt,
+            $context,
+            [$value_type],
+            ['='],
+            null,
+            TaintShadows::ALL,
+        );
+    }
+
+    /**
+     * Whether what the properties of the class' objects hold flows through each object (see taintPropertyFetch() and
+     * taintPropertyAssignment()) instead of through one node shared by all the objects of the class
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasProperties(ClassLikeStorage $class_storage): bool
+    {
+        return in_array(strtolower($class_storage->name), self::CLASSES_WITH_PROPERTIES, true)
+            || array_any(
+                self::CLASSES_WITH_PROPERTIES,
+                static fn(string $class_name): bool => isset($class_storage->parent_classes[$class_name]),
+            );
+    }
+
+    /**
      * The path along which what the object the method is called on keeps flows into what the method returns, from
      * the entry of dictionaries/InternalTaintObjectFlowMap.php for the method (see getObjectFlow()): null if the
      * method gives back none of it. When the method takes the key of the element it returns, a literal key among
@@ -204,7 +310,7 @@ final class NativeClassTaintAnalyzer
     private static function taintObject(
         StatementsAnalyzer $statements_analyzer,
         DataFlowGraph $graph,
-        PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
         array $arg_types,
         array $inputs,

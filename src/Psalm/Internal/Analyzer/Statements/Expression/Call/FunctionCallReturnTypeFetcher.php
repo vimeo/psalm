@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -1713,6 +1714,9 @@ final class FunctionCallReturnTypeFetcher
             $stmt_type,
         );
 
+        $stmt_type = MemoryStreamTaints::taintCall($statements_analyzer, $stmt, $function_id, $context, $stmt_type);
+        $stmt_type = RekeyedArrayTaints::taintCall($statements_analyzer, $stmt, $function_id, $context, $stmt_type);
+
         self::taintTerminalCallback($statements_analyzer, $stmt, $function_id, $context);
 
         $taints = InternalTaintSourceMap::getTaints(
@@ -1810,6 +1814,20 @@ final class FunctionCallReturnTypeFetcher
 
         foreach ($callable_return_nodes as [$callable_return_node, $path_type]) {
             $graph->addPath($callable_return_node, $return_node, $path_type, 0, $removed_taints);
+        }
+
+        // the properties of the object, under their names
+        $properties_node = $function_id === 'get_object_vars' && isset($args[0]) && !$args[0]->unpack
+            ? ReceiverPropertyTaints::readAsArray(
+                $statements_analyzer,
+                $statements_analyzer->node_data->getType($args[0]->value) ?? Type::getMixed(),
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                true,
+            )
+            : null;
+
+        if ($properties_node !== null) {
+            $graph->addPath($properties_node, $return_node, '=');
         }
 
         $stmt_type = $stmt_type->addParentNodes([$return_node->id => $return_node]);
@@ -2898,6 +2916,11 @@ final class FunctionCallReturnTypeFetcher
             $specialization_location,
         );
 
+        if (DecodingCalls::isHarmlessEncoder($function_id)) {
+            $added_taints |= TaintKind::ENCODED_INPUT;
+            $path_removed_taints |= $input_taints | TaintShadows::of($input_taints);
+        }
+
         $graph->addNode($function_param_sink);
 
         $graph->addPath(
@@ -2918,7 +2941,8 @@ final class FunctionCallReturnTypeFetcher
      * The taints the flows through a `@psalm-flow` of $function_id get back of the shadows they have (see
      * TaintShadows): what follows a URL start can choose its server again once a builtin cuts the string, or puts
      * text before it. trim(), ltrim() and their multibyte versions keep the start of a URL when they only remove
-     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value.
+     * whitespace: a URL start doesn't begin with any. So does filter_var() when its filter only validates the value,
+     * and str_replace() when it replaces whitespace (see isStartKeepingReplacement()).
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
@@ -2932,6 +2956,7 @@ final class FunctionCallReturnTypeFetcher
                 && count($args) === 1
                 && !reset($args)->unpack)
             || ($function_id === 'filter_var' && self::isStartKeepingFilter(array_values($args)))
+            || ($function_id === 'str_replace' && self::isStartKeepingReplacement(array_values($args)))
         ) {
             return 0;
         }
@@ -2956,6 +2981,51 @@ final class FunctionCallReturnTypeFetcher
                 && ($filter->name === null || $filter->name->name === 'filter')
                 && $filter->value instanceof PhpParser\Node\Expr\ConstFetch
                 && isset(self::START_KEEPING_FILTERS[$filter->value->name->name]));
+    }
+
+    /**
+     * Whether str_replace() only replaces whitespace, which the scheme and the host of a URL start have none of, with
+     * text that can't choose a server: none that is empty, which would join what is around the whitespace (`/ /`), nor
+     * a slash, nor what browsers skip
+     *
+     * @param list<PhpParser\Node\Arg> $args the arguments given to str_replace()
+     * @psalm-mutation-free
+     */
+    private static function isStartKeepingReplacement(array $args): bool
+    {
+        if (count($args) < 3) {
+            return false;
+        }
+
+        foreach ($args as $arg) {
+            if ($arg->unpack || $arg->name !== null) {
+                return false;
+            }
+        }
+
+        return self::areLiteralStrings($args[0]->value, '/\A\s+\z/')
+            && $args[1]->value instanceof PhpParser\Node\Scalar\String_
+            && preg_match('/\A[A-Za-z0-9%+_-]+\z/', $args[1]->value->value) === 1;
+    }
+
+    /**
+     * Whether an expression is a string, or an array of strings, written in the code that match a pattern
+     *
+     * @param non-empty-string $pattern
+     * @psalm-mutation-free
+     */
+    private static function areLiteralStrings(PhpParser\Node\Expr $expr, string $pattern): bool
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return preg_match($pattern, $expr->value) === 1;
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\Array_ && array_all(
+            $expr->items,
+            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                && $item->value instanceof PhpParser\Node\Scalar\String_
+                && preg_match($pattern, $item->value->value) === 1,
+        );
     }
 
     /**
