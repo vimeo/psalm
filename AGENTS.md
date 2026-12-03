@@ -15,6 +15,7 @@ Domain skills (load them before touching the area):
 - `pr-description`: the PR description format, and reformatting existing descriptions
 - `bugbot-review`: requesting Cursor Bugbot reviews and handling their findings
 - `plugin-api-bc`: a failing BC check, the roave XML, and the psalm-plugin-api PR
+- `non-blocking-io`: sockets, pipes, processes and event loops (language server, MCP server, worker pool)
 
 `skills/psalm` is the skill Psalm ships to its users. A PR that changes a CLI option, an issue
 type or its docs page, or what a `psalm.xml` attribute does updates that skill too.
@@ -181,6 +182,11 @@ workaround explicitly in the report.
     `php_version`/missing extension making the code path not run;
   - harness differences: e.g. TaintTest provider cases don't initialize plugins (skill
     `taint-analysis`).
+- Add a new provider case right after the existing case closest to it (same function,
+  sink or feature), never at the start or end of the provider. Git reports a conflict
+  when two branches insert at the same spot, and the start and end are the spots every
+  PR would pick (`providerValidCodeParse` and `providerInvalidCodeParse` in
+  `tests/TaintTest.php` especially).
 - Data-provider entries are passed **by position**; string keys are ignored. To pin a PHP
   version write `'assertions' => [], 'ignored_issues' => [], 'php_version' => '8.1'`
   (valid) or `'error_levels' => [], 'php_version' => ...` (invalid). `'php_version'`
@@ -203,7 +209,11 @@ workaround explicitly in the report.
   can drop an entry's `error_message` or duplicate a `],`, and `php -l` still passes.
   Afterwards, check with a script that every 12-space-indented `'name' => [ ... ]` entry
   of both parents appears verbatim in the result, unless the other side changed it on
-  purpose (compare with the merge base).
+  purpose (compare with the merge base). Check the rest of the file too: with the entries
+  removed, every line each side added or removed since the merge base must be added or
+  removed in the result. Rebuilding the file from one side plus the other side's new
+  entries drops the other side's edits to test methods and to entries indented
+  differently (`providerRequestFunctions`), and only CI notices.
 
 ## Code style
 

@@ -1532,7 +1532,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$clientConfiguration->TCPServerAddress]]></code>
       <code><![CDATA[$clientConfiguration->TCPServerAddress]]></code>
-      <code><![CDATA[$clientConfiguration->onchangeLineLimit]]></code>
       <code><![CDATA[empty($additional_info)]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -2706,9 +2705,6 @@
     <ReferenceConstraintViolation>
       <code><![CDATA[$value]]></code>
     </ReferenceConstraintViolation>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[strpos($value, '-')]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/Atomic/CallableTrait.php">
     <ImpureMethodCall>
@@ -3388,6 +3384,7 @@
       <code><![CDATA[ParserCacheProvider]]></code>
     </InvalidExtendClass>
     <MethodSignatureMismatch>
+      <code><![CDATA[#[Override]]]></code>
       <code><![CDATA[#[Override]]]></code>
       <code><![CDATA[#[Override]]]></code>
       <code><![CDATA[#[Override]]]></code>
