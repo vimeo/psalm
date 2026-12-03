@@ -12,6 +12,7 @@ use LanguageServerProtocol\ClientCapabilities;
 use LanguageServerProtocol\DiagnosticSeverity;
 use LanguageServerProtocol\DocumentSymbolClientCapabilities;
 use LanguageServerProtocol\DocumentSymbolClientCapabilitiesSymbolKind;
+use LanguageServerProtocol\FileChangeType;
 use LanguageServerProtocol\MessageType;
 use LanguageServerProtocol\Range;
 use LanguageServerProtocol\SymbolInformation;
@@ -23,14 +24,17 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\LanguageServer\ClientConfiguration;
 use Psalm\Internal\LanguageServer\DocumentSymbol;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\LanguageServer\Message;
 use Psalm\Internal\LanguageServer\PathMapper;
 use Psalm\Internal\LanguageServer\Progress;
+use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
+use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
@@ -83,8 +87,8 @@ final class DiagnosticTest extends AsyncTestCase
         $providers = new Providers(
             $this->file_provider,
             new ParserCacheProvider($config, '', CacheMode::Memory),
-            null,
-            null,
+            new FileStorageCacheProvider($config, '', CacheMode::Memory),
+            new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             $this->file_reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory),
             new ProjectCacheProvider(),
         );
@@ -486,10 +490,14 @@ final class DiagnosticTest extends AsyncTestCase
             $this->didOpen('a.php', 1),
             $this->didChange('a.php', 2),
             $this->didClose('a.php'),
-        ], 2);
+        ], Snapshot::isSupported() ? 1 : 2);
 
-        // the didClose notification clears the diagnostics, without a version
-        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        // the didClose notification clears the diagnostics, without a version, and comes during the analysis of the
+        // opened file if that does not block
+        $this->assertSame(
+            Snapshot::isSupported() ? [['a.php', null]] : [['a.php', 1], ['a.php', null]],
+            $published,
+        );
     }
 
     public function testASaveAfterAChangeOverTheLineLimitPublishesNoVersion(): void
@@ -525,10 +533,134 @@ final class DiagnosticTest extends AsyncTestCase
             $this->didOpen('a.php', 1, "\nclass A { public function m(): void {} }"),
             $this->didOpen('b.php', 1, "\nclass B extends A {}\n(new B)->m();"),
             $this->didSave('a.php', 2, "\nclass A {}"),
+        ], Snapshot::isSupported() ? 2 : 4, null, $times, issue_types: $issue_types);
+
+        // the save comes during the analysis of the first file if that does not block
+        $this->assertSame(
+            Snapshot::isSupported()
+                ? [['b.php', 1], ['a.php', null]]
+                : [['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]],
+            $published,
+        );
+        $this->assertSame(['UndefinedMethod'], $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerInheritedMemberChanges(): iterable
+    {
+        $uses_constant = "\nclass B extends A { public function f(): int { return self::C; } }";
+        yield 'removed constant' => ["\nclass A { const C = 1; }", "\nclass A {}", $uses_constant, ['UndefinedConstant', 'MixedReturnStatement']];
+        yield 'added constant' => ["\nclass A {}", "\nclass A { const C = 1; }", $uses_constant, []];
+        yield 'removed constant of a grandparent' => [
+            "\nclass A { const C = 1; }",
+            "\nclass A {}",
+            "\nclass M extends A {}\nclass B extends M { public function f(): int { return self::C; } }",
+            ['UndefinedConstant', 'MixedReturnStatement'],
+        ];
+        yield 'removed interface constant' => [
+            "\ninterface A { const C = 1; }",
+            "\ninterface A {}",
+            "\nclass B implements A { public function f(): int { return self::C; } }",
+            ['UndefinedConstant', 'MixedReturnStatement'],
+        ];
+        yield 'added constant fetched in a closure' => [
+            "\nclass A {}",
+            "\nclass A { const C = 1; }",
+            "\nclass B extends A { public function f(): int { return (fn(): int => self::C)(); } }",
+            [],
+        ];
+        $uses_property = "\nclass B extends A { public function f(): int { return \$this->p; } }";
+        yield 'added property' => ["\nclass A {}", "\nclass A { public int \$p = 0; }", $uses_property, []];
+        yield 'added property of a trait used by the parent' => [
+            "\ntrait T {}",
+            "\ntrait T { public int \$p = 0; }",
+            "\nclass A { use T; }\nclass B extends A { public function f(): int { return \$this->p; } }",
+            [],
+        ];
+        yield 'added property of a nested trait' => [
+            "\ntrait T {}",
+            "\ntrait T { public int \$p = 0; }",
+            "\ntrait M { use T; }\nclass B { use M; public function f(): int { return \$this->p; } }",
+            [],
+        ];
+        yield 'protected constant made public' => [
+            "\nclass A { protected const C = 1; }",
+            "\nclass A { public const C = 1; }",
+            "\nclass B extends A {}\nclass D { public function f(): int { return B::C; } }",
+            [],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerInheritedMemberChanges')]
+    public function testASaveReanalyzesTheMethodsUsingAnInheritedMemberThatChanged(
+        string $parent_before,
+        string $parent_after,
+        string $child,
+        array $expected_issue_types,
+    ): void {
+        $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, $parent_before),
+            $this->didOpen('b.php', 1, $child),
+            $this->didSave('a.php', 2, $parent_after),
         ], 4, null, $times, issue_types: $issue_types);
 
-        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
-        $this->assertSame(['UndefinedMethod'], $issue_types['b.php'] ?? null);
+        $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerClosedFileChanges(): iterable
+    {
+        $with_method = "\nclass A { public function m(): void {} }";
+        yield 'removed method' => [$with_method, "\nclass A {}", ['UndefinedMethod']];
+        yield 'added method' => ["\nclass A {}", $with_method, []];
+    }
+
+    /**
+     * @param list<string> $expected_issue_types
+     */
+    #[DataProvider('providerClosedFileChanges')]
+    public function testAChangeOfAClosedFileReanalyzesTheOpenFiles(
+        string $buffer,
+        string $disk,
+        array $expected_issue_types,
+    ): void {
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $buffer),
+                $this->didOpen('b.php', 1, "\nclass B extends A { public function f(): void { \$this->m(); } }"),
+            ],
+            5,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => $disk],
+            // a file closed during its analysis gets no diagnostics
+            after_published: [$this->didClose('a.php'), $this->didChangeWatchedFile('a.php', FileChangeType::CHANGED)],
+            published_before: 2,
+        );
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['a.php', null], ['b.php', null]], $published);
+        $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
+    }
+
+    public function testADeletedFileReanalyzesTheOpenFiles(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('b.php', 1, "\nfunction f(): void { new A(); }"),
+            $this->didChangeWatchedFile('a.php', FileChangeType::DELETED),
+        ], 2, null, $times, issue_types: $issue_types, disk: ['a.php' => "\nclass A {}"]);
+
+        $this->assertSame([['b.php', 1], ['b.php', null]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['b.php'] ?? null);
     }
 
     /**
@@ -1007,9 +1139,11 @@ final class DiagnosticTest extends AsyncTestCase
      * 0.5 s longer for unexpected ones, and returns the file and version of each, in order.
      *
      * @param list<array<string, mixed>> $notifications the notifications and requests
+     * @param list<array<string, mixed>> $after_published sent when $published_before publications arrived
      * @param-out list<float> $times the hrtime() of each publication, in seconds
      * @param-out array<int, mixed> $responses the result of each request, by id
      * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
+     * @param array<string, string> $disk the code that follows `echo 0;` in each file on disk
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -1019,13 +1153,16 @@ final class DiagnosticTest extends AsyncTestCase
         ?array &$times = null,
         ?array &$responses = null,
         ?array &$issue_types = null,
+        array $disk = [],
+        array $after_published = [],
+        int $published_before = 0,
     ): array {
         $times = [];
         $responses = [];
         $issue_types = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
-            $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;");
+            $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;" . ($disk[$file_name] ?? ''));
         }
 
         if ($clientConfiguration === null) {
@@ -1062,7 +1199,17 @@ final class DiagnosticTest extends AsyncTestCase
         $all_published = new DeferredFuture;
         $write->on(
             'message',
-            static function (Message $message) use (&$published, &$times, &$responses, &$issue_types, $expected, $all_published): void {
+            static function (Message $message) use (
+                &$published,
+                &$times,
+                &$responses,
+                &$issue_types,
+                $expected,
+                $all_published,
+                $read,
+                $after_published,
+                $published_before,
+            ): void {
                 if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
                     /** @psalm-suppress MixedAssignment */
                     $responses[$message->body->id] = $message->body->result;
@@ -1081,6 +1228,11 @@ final class DiagnosticTest extends AsyncTestCase
                     $params->diagnostics ?? [],
                 );
                 $times[] = (float) hrtime(true) / 1e9;
+                if (count($published) === $published_before) {
+                    foreach ($after_published as $notification) {
+                        $read->write(new Message(MessageBody::parseArray($notification)));
+                    }
+                }
                 if (count($published) === $expected && !$all_published->isComplete()) {
                     $all_published->complete(null);
                 }
@@ -1166,6 +1318,18 @@ final class DiagnosticTest extends AsyncTestCase
                 'textDocument' => ['uri' => self::fileUri($file_name)],
                 'text' => "<?php\necho $version;$text",
             ],
+        ];
+    }
+
+    /**
+     * @param FileChangeType::* $type
+     * @return array<string, mixed>
+     */
+    private function didChangeWatchedFile(string $file_name, int $type): array
+    {
+        return [
+            'method' => 'workspace/didChangeWatchedFiles',
+            'params' => ['changes' => [['uri' => self::fileUri($file_name), 'type' => $type]]],
         ];
     }
 

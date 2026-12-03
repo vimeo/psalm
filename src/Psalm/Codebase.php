@@ -562,6 +562,28 @@ final class Codebase
     }
 
     /**
+     * Records a reference to a class constant that does not exist (yet), so that the
+     * referencing code is re-analysed if the constant gets added.
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @param string $const_name case-sensitive constant name
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addReferenceToMissingClassConstant(
+        string $fq_class_name_lc,
+        string $const_name,
+        ?CodeLocation $location = null,
+        ?Context $context = null,
+    ): void {
+        $this->code_use_graph->addReference(
+            CodeUseGraph::missingClassConstantNode($fq_class_name_lc, $const_name),
+            $context,
+            $location,
+            CodeUseGraph::EDGE_USE,
+        );
+    }
+
+    /**
      * @param lowercase-string $fq_class_name_lc
      * @param string $const_name case-sensitive constant name
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -621,7 +643,7 @@ final class Codebase
             return $this->getTaintComplement($taint_type, $location);
         }
 
-        // `@psalm-taint-sink none $param`: a parameter without sinks
+        // `@psalm-taint-sink none $param`: a parameter without sinks, `@psalm-taint-source none`: not a source
         if ($taint_type === 'none') {
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
@@ -824,7 +846,7 @@ final class Codebase
             throw new AssertionError("A taint called $taint_type is already registered!");
         }
 
-        if ($alias & TaintShadows::ALL) {
+        if ($alias & TaintShadows::INTERNAL) {
             throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 

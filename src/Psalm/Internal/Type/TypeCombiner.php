@@ -124,7 +124,8 @@ final class TypeCombiner
      * @psalm-external-mutation-free
      * @param  non-empty-list<Atomic>    $types
      * @param  int    $literal_limit any greater number of literal types than this
-     *                               will be merged to a scalar
+     *                               will be merged to a scalar; 512 keeps every set of a
+     *                               9-bit mask, such as capability sets
      * @param  bool   $overwrite_array_values whether $overwrite_empty_array applies to the values of the arrays too,
      *                               and not only to the empty arrays among them
      */
@@ -133,7 +134,7 @@ final class TypeCombiner
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 500,
+        int $literal_limit = 512,
         bool $overwrite_array_values = true,
     ): Union {
         if (count($types) === 1) {
@@ -1044,7 +1045,10 @@ final class TypeCombiner
             }
 
             $existing_objectlike_entries = (bool) $combination->objectlike_entries;
-            $missing_entries = $combination->objectlike_entries;
+            // a sealed array lacking a settled key leaves it as it is
+            $missing_entries = $type->fallback_params === null
+                ? $combination->objectlike_unsettled_keys
+                : $combination->objectlike_entries;
             $combination->objectlike_sealed = $combination->objectlike_sealed
                 && $type->fallback_params === null;
 
@@ -1189,6 +1193,19 @@ final class TypeCombiner
                             $combination->objectlike_entries[$k],
                         ),
                     );
+                }
+            }
+
+            foreach ([$type->properties, $missing_entries] as $changed_entries) {
+                foreach ($changed_entries as $k => $_) {
+                    if ($combination->objectlike_entries[$k]->possibly_undefined
+                        && (!$combination->objectlike_same_fallback_key
+                            || ($combination->objectlike_missing_keys[$k] ?? true) === false)
+                    ) {
+                        unset($combination->objectlike_unsettled_keys[$k]);
+                    } else {
+                        $combination->objectlike_unsettled_keys[$k] = true;
+                    }
                 }
             }
 
@@ -1439,6 +1456,7 @@ final class TypeCombiner
                 unset($combination->value_types['string']);
             } elseif (!empty($combination->objectlike_entries) && $combination->all_arrays_callable) {
                 $combination->objectlike_entries = [];
+                $combination->objectlike_unsettled_keys = [];
             } else {
                 foreach ($combination->value_types as $key => $value_type) {
                     if ($value_type instanceof TCallableObject) {
@@ -2106,7 +2124,9 @@ final class TypeCombiner
         }
 
         if ($type instanceof TLiteralInt) {
-            $is_below_limit = $combination->ints !== null && count($combination->ints) < $literal_limit;
+            // a literal already combined adds nothing
+            $is_below_limit = $combination->ints !== null
+                && (isset($combination->ints[$type_key]) || count($combination->ints) < $literal_limit);
             $combination->ints[$type_key] = $type;
 
             if (!$is_below_limit) {
@@ -2581,7 +2601,7 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                     true,
-                    500,
+                    512,
                     false,
                 );
 
@@ -2601,7 +2621,7 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                     true,
-                    500,
+                    512,
                     false,
                 );
             }

@@ -603,8 +603,8 @@ class Reconciler
                 continue;
             }
 
-            // a value narrowed to a type holding no input (a literal-string a validation asserts) can't carry taints.
-            // An int or a bool can't either: following their taints through every number costs too much memory
+            // a value narrowed to a type holding no input (a literal a validation asserts) can't carry taints. An int
+            // or a bool still carries what a number can: the time it makes the code wait, what it decodes to, ...
             $input_taints = $codebase->getInputTaints();
 
             // what narrowing left of a type that isn't all the value can be isn't either, but for what the checks tell
@@ -625,9 +625,8 @@ class Reconciler
             }
 
             $taints_to_remove = $result_type->getTaintsToRemove($input_taints) | $taints_removed_by_checks;
-            $can_carry_taints = $taints_to_remove !== $input_taints
-                && ($result_type->hasArray()
-                    || ($taints_to_remove | TaintKind::NUMERIC_ONLY | TaintKind::BOOL_ONLY) !== $input_taints);
+            $input_taints_to_remove = $taints_to_remove & $input_taints;
+            $can_carry_taints = $input_taints_to_remove !== $input_taints;
 
             if ($graph = $statements_analyzer->data_flow_graph) {
                 $parent_nodes = null;
