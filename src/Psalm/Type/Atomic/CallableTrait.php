@@ -363,15 +363,7 @@ trait CallableTrait
                 ));
 
                 if ($upper_bounds_before !== null) {
-                    foreach ($upper_bounds_before as $template_name => $bounds_by_class) {
-                        foreach ($bounds_by_class as $defining_class => $upper_bound) {
-                            if ($upper_bound === null) {
-                                unset($template_result->upper_bounds[$template_name][$defining_class]);
-                            } else {
-                                $template_result->upper_bounds[$template_name][$defining_class] = $upper_bound;
-                            }
-                        }
-                    }
+                    $template_result->restoreUpperBounds($upper_bounds_before);
                 }
                 $replaced = $replaced || $new_param !== $param;
                 $params[$offset] = $new_param;
