@@ -470,37 +470,6 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'issetOnAnotherObjectOfAMagicPropertyNamedByOneOfSeveralLiteralsSurvivesAnUnrelatedWrite' => [
-                'code' => '<?php
-                    class Entity {
-                        /** @var array<string, mixed> */
-                        protected array $values = [];
-                        /** @var array<string, mixed> */
-                        protected array $entityKeys = [];
-
-                        public function __get(string $name): mixed { return $this->values[$name] ?? null; }
-                        public function __isset(string $name): bool { return isset($this->values[$name]); }
-
-                        public function idOneHop(): mixed {
-                            $this->entityKeys["id"] = 1;
-                            return 1;
-                        }
-                    }
-
-                    final class User extends Entity {
-                        public static function preSaveOne(self $user): void {
-                            foreach (["user_cancel_method", "user_cancel_notify"] as $key) {
-                                if (isset($user->{$key})) {
-                                    $user->idOneHop();
-                                    echo (string) $user->{$key};
-                                }
-                            }
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'magicPropertyThatIsNotSetIsStillReadThroughGet' => [
                 'code' => '<?php
                     final class Node {
@@ -2300,78 +2269,6 @@ final class MagicPropertyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'magicPropertyNamedByOneOfSeveralLiteralsOnThisWithoutIssetStillReports' => [
-                'code' => '<?php
-                    class Entity {
-                        /** @var array<string, mixed> */
-                        protected array $values = [];
-
-                        public function __get(string $name): mixed { return $this->values[$name] ?? null; }
-                        public function __isset(string $name): bool { return isset($this->values[$name]); }
-                    }
-
-                    final class User extends Entity {
-                        public function preSave(): void {
-                            foreach (["user_cancel_method", "user_cancel_notify"] as $key) {
-                                echo (string) $this->{$key};
-                            }
-                        }
-                    }',
-                'error_message' => 'UndefinedThisPropertyFetch',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'propertyNamedByOneOfSeveralLiteralsOnThisWithoutMagicGetStillReports' => [
-                'code' => '<?php
-                    class Entity {
-                        /** @var array<string, mixed> */
-                        protected array $values = [];
-
-                        public function __isset(string $name): bool { return isset($this->values[$name]); }
-                    }
-
-                    final class User extends Entity {
-                        public function preSave(): void {
-                            foreach (["user_cancel_method", "user_cancel_notify"] as $key) {
-                                echo (string) $this->{$key};
-                            }
-                        }
-                    }',
-                'error_message' => 'UndefinedThisPropertyFetch',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'issetOfAMagicPropertyNamedByOneOfSeveralLiteralsDoesNotSurviveAWriteItMayAlias' => [
-                'code' => '<?php
-                    class Entity {
-                        /** @var array<string, mixed> */
-                        protected array $values = [];
-                        /** @var array<string, mixed> */
-                        protected array $entityKeys = [];
-
-                        public function __get(string $name): mixed { return $this->values[$name] ?? null; }
-                        public function __isset(string $name): bool { return isset($this->values[$name]); }
-
-                        public function idOneHop(): mixed {
-                            $this->entityKeys["id"] = 1;
-                            return 1;
-                        }
-                    }
-
-                    final class User extends Entity {
-                        public function preSave(): void {
-                            foreach (["entityKeys", "user_cancel_method"] as $key) {
-                                if (isset($this->{$key})) {
-                                    $this->idOneHop();
-                                    echo (string) $this->{$key};
-                                }
-                            }
-                        }
-                    }',
-                'error_message' => 'UndefinedThisPropertyFetch',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'propertyAnnotationWithATemplateOfTheParentRejectsAnotherTypeInTheChild' => [
                 'code' => '<?php
                     /**

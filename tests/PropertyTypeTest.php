@@ -1361,14 +1361,27 @@ final class PropertyTypeTest extends TestCase
                         public string $x = "";
                         public ?string $n = null;
                         public ?string $m = null;
+                        public ?string $a = null;
+                        public ?string $b = null;
                     }
 
                     function takesString(string $s): void {}
 
                     /** @param "x"|"m" $p */
-                    function f(A $o, string $p): void {
+                    function namedWrite(A $o, string $p): void {
                         if ($o->{$p} !== null) {
                             $o->n = null;
+                            takesString($o->{$p});
+                        }
+                    }
+
+                    /**
+                     * @param "x"|"m" $p
+                     * @param "a"|"b" $q
+                     */
+                    function dynamicWrite(A $o, string $p, string $q): void {
+                        if ($o->{$p} !== null) {
+                            $o->{$q} = null;
                             takesString($o->{$p});
                         }
                     }',
@@ -6255,6 +6268,30 @@ final class PropertyTypeTest extends TestCase
                         return (string) $o->{$p};
                     }',
                 'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenItsNameIsBoundByReference' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var "x"|"y" */
+                        public string $key = "x";
+                        public ?string $x = "";
+                        public ?string $y = null;
+
+                        public function pickY(): void {
+                            $this->key = "y";
+                        }
+                    }
+
+                    function takesString(string $s): void {}
+
+                    function f(A $o): void {
+                        $p = &$o->key;
+                        if ($o->{$p} !== null) {
+                            $o->pickY();
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenTheNameChanges' => [
                 'code' => '<?php
