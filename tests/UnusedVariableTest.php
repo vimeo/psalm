@@ -44,6 +44,88 @@ final class UnusedVariableTest extends TestCase
         );
     }
 
+    public function testGlobalVariableIsUnusedWhenTheFunctionBindingItDoesNotReadIt(): void
+    {
+        self::assertSame(
+            [
+                'UnusedVariable 5 $a is never referenced or the value is not used',
+                'UnusedVariable 2 $a is never referenced or the value is not used',
+            ],
+            $this->getIssues(
+                '<?php
+                    $a = 0;
+                    function foo(): void
+                    {
+                        global $a;
+                    }',
+            ),
+        );
+    }
+
+    public function testGlobalVariableIsUnusedWhenTheClosureBindingItDoesNotReadIt(): void
+    {
+        self::assertSame(
+            [
+                'UnusedVariable 4 $a is never referenced or the value is not used',
+                'UnusedVariable 2 $a is never referenced or the value is not used',
+            ],
+            $this->getIssues(
+                '<?php
+                    $a = 0;
+                    $f = function (): void {
+                        global $a;
+                    };
+                    $f();',
+            ),
+        );
+    }
+
+    public function testGlobalVariableIsUsedWhenOneOfTheFunctionsBindingItReadsIt(): void
+    {
+        self::assertSame(
+            [
+                'UnusedVariable 7 $a is never referenced or the value is not used',
+                'UnusedVariable 7 $c is never referenced or the value is not used',
+                'UnusedVariable 12 $a is never referenced or the value is not used',
+                'UnusedVariable 2 $a is never referenced or the value is not used',
+            ],
+            $this->getIssues(
+                '<?php
+                    $a = 0;
+                    $b = 1;
+                    $c = 2;
+                    function foo(): void
+                    {
+                        global $a, $b, $c;
+                        echo $b;
+                    }
+                    function bar(): void
+                    {
+                        global $a, $c;
+                        echo $c;
+                    }',
+            ),
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getIssues(string $code): array
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        return array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ' ' . $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+    }
+
     #[Override]
     public function setUp(): void
     {
@@ -1229,6 +1311,15 @@ final class UnusedVariableTest extends TestCase
                         $a = "hello";
                     }
                     example();',
+            ],
+            'globalVariableBoundWhereVariablesAreNotChecked' => [
+                'code' => '<?php
+                    $a = "hello";
+                    function example(array $vars) : void {
+                        global $a;
+                        extract($vars);
+                    }
+                    example([]);',
             ],
             'staticVar' => [
                 'code' => '<?php
@@ -4986,15 +5077,18 @@ final class UnusedVariableTest extends TestCase
                 ',
                 'error_message' => 'UnusedParam',
             ],
-            'SKIPPED-unusedGlobalVariable' => [ // #13917
+            'unusedGlobalVariableAssignedAfterTheFunction' => [
                 'code' => '<?php
                     $a = 0;
+                    echo $a;
                     function foo(): void
                     {
+                        /** @psalm-suppress UnusedVariable */
                         global $a;
                     }
+                    $a = 1;
                 ',
-                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21 - $a',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21 - $a',
             ],
             'unusedUndeclaredGlobalVariable' => [
                 'code' => '<?php
