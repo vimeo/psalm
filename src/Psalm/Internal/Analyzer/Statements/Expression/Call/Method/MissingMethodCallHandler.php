@@ -163,6 +163,8 @@ final class MissingMethodCallHandler
             return null;
         }
 
+        $result->magic_call_classes[(string) $method_id] = $fq_class_name;
+
         $found_method_and_class_storage = self::findPseudoMethodAndClassStorages(
             $codebase,
             $pseudo_method_class_storage,
@@ -373,12 +375,16 @@ final class MissingMethodCallHandler
         $result->has_valid_method_call_type = true;
         $result->existent_method_ids[$method_id->__toString()] = true;
 
+        // the call of __call() itself
+        unset($result->magic_call_classes[(string) $method_id]);
+
         $array_values = array_map(
             static fn(PhpParser\Node\Arg $arg): PhpParser\Node\ArrayItem => new VirtualArrayItem(
                 $arg->value,
-                null,
+                $arg->name ? new VirtualString($arg->name->name, $arg->name->getAttributes()) : null,
                 false,
                 $arg->getAttributes(),
+                $arg->unpack,
             ),
             $stmt->getArgs(),
         );
@@ -737,6 +743,8 @@ final class MissingMethodCallHandler
                 );
                 return;
             }
+
+            $result->magic_call_classes[(string) $method_id] = $fq_class_name;
 
             if (!$context->isSuppressingExceptions($statements_analyzer)) {
                 $context->mergeFunctionExceptions(

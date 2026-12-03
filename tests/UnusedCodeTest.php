@@ -1284,6 +1284,31 @@ final class UnusedCodeTest extends TestCase
                     }',
                 'ignored_issues' => ['UndefinedClass'],
             ],
+            'emptyPrivateConstructorThatForbidsInstantiation' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct()
+                        {
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+            ],
+            'privateConstructorWithOnlyACommentThatForbidsInstantiation' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const A = "a";
+
+                        private function __construct()
+                        {
+                            // static class, prevents instantiation
+                        }
+                    }
+
+                    echo Events::A;',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromAParentScopeIsUsed' => [
                 'code' => '<?php
                     class Row {
@@ -3747,6 +3772,34 @@ final class UnusedCodeTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'unusedPrivateConstructorWithABody' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct()
+                        {
+                            echo "created";
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+                'error_message' => 'UnusedConstructor',
+            ],
+            'unusedPrivateConstructorWithAParameter' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct(int $id)
+                        {
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+                'error_message' => 'UnusedConstructor',
+                'error_levels' => ['UnusedParam'],
+            ],
             'privateMethodNotNamedByALiteralIsUnused' => [
                 'code' => '<?php
                     final class Foo {
@@ -3805,6 +3858,19 @@ final class UnusedCodeTest extends TestCase
                     echo count((new Sibling(1))->notes([new ChildRow(1, "a")]));',
                 'error_message' => 'Cannot find any references to property ChildRow::$note',
                 'php_version' => '8.0',
+            ],
+            'propertyOnlyWrittenAtAStringOffset' => [
+                'code' => '<?php
+                    final class A {
+                        public string $s = "abc";
+                    }
+
+                    function f(A $a): void {
+                        $a->s[0] = "x";
+                    }
+
+                    f(new A());',
+                'error_message' => 'PossiblyUnusedProperty',
             ],
             'propertyNotReadAsAColumnByArrayColumnIsUnused' => [
                 'code' => '<?php

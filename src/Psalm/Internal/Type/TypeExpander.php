@@ -459,6 +459,12 @@ final class TypeExpander
                     $self_class,
                 );
             }
+            if ($parent_class !== null) {
+                $return_type = $return_type->replaceClassLike(
+                    'parent',
+                    $parent_class,
+                );
+            }
             $static_class = $static_class_type instanceof TNamedObject
                 ? $static_class_type->value
                 : $static_class_type;
@@ -1227,6 +1233,9 @@ final class TypeExpander
         ) {
             $return_type = $return_type->setValueIsStatic($static_class_type, true, true);
         } elseif ($return_type->is_static
+            // a `static` resolved to another class, as the caller's, is not the called class's
+            && (!$return_type->is_static_resolved
+                || strtolower($return_type->value) === strtolower((string) $static_class_type))
             && is_string($static_class_type)
             && $final
             && (
@@ -1243,6 +1252,8 @@ final class TypeExpander
                 false,
             );
         } elseif ($return_type->is_static
+            && (!$return_type->is_static_resolved
+                || strtolower($return_type->value) === strtolower((string) $static_class_type))
             && is_string($static_class_type)
             && $final
             && $self_class !== null
@@ -1762,6 +1773,10 @@ final class TypeExpander
 
             if ($self_class) {
                 $type_param = $type_param->replaceClassLike('self', $self_class);
+            }
+
+            if ($parent_class !== null) {
+                $type_param = $type_param->replaceClassLike('parent', $parent_class);
             }
 
             if ($throw_on_unresolvable_constant

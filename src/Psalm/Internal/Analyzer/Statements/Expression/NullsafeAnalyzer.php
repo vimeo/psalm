@@ -310,6 +310,12 @@ final class NullsafeAnalyzer
 
         $statements_analyzer->node_data = $old_node_data;
 
+        // the copy of the node data shares the types, and a receiver analysed as it stands was read again where it is
+        // not null, which is not its type for the chain
+        if ($tmp_var === $stmt->var && $var_type !== null) {
+            $statements_analyzer->node_data->setType($stmt->var, $var_type);
+        }
+
         if ($stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $if_true_assertions !== null
             && $if_true_assertions !== []
