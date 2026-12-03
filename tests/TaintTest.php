@@ -2827,6 +2827,60 @@ final class TaintTest extends TestCase
                 function plain(string $msgKey, string $plain): bool {
                     return $msgKey != substr(Hasher::sha256($plain), 8, 16);
                 }',
+            // what a helper returns goes back only to the call it was given the secret at, not to its other calls
+            'secretsReturnedOnlyToTheCallTheyWereGivenAt' => '
+                final class Hasher {
+                    public static function sha256(string $data): string { return hash("sha256", $data, true); }
+                }
+                /** @psalm-taint-source secret_key */
+                function authKey(): string { return ""; }
+                function verify(string $msgKey, string $plain): bool {
+                    $secret = Hasher::sha256(authKey() . $plain);
+                    $public = Hasher::sha256($plain);
+                    if ($msgKey == $public) {
+                        return true;
+                    }
+                    return $msgKey == $secret; // TaintedTimingComparison
+                }',
+            'secretsReturnedThroughNestedHelpers' => '
+                final class Hasher {
+                    public static function sha256(string $data): string { return self::digest("sha256", $data); }
+                    private static function digest(string $algo, string $data): string { return hash($algo, $data, true); }
+                }
+                /** @psalm-taint-source secret_key */
+                function authKey(): string { return ""; }
+                function verify(string $msgKey): bool {
+                    return $msgKey != Hasher::sha256(authKey()); // TaintedTimingComparison
+                }',
+            // a secret is followed into two calls in one another at most (see TaintFlowGraph::MAX_FOLLOWED_CALLS)
+            'secretsReturnedPastTheCallsFollowed' => '
+                final class Hasher {
+                    public static function sha256(string $data): string { return self::digest("sha256", $data); }
+                    private static function digest(string $algo, string $data): string { return self::raw($algo, $data); }
+                    private static function raw(string $algo, string $data): string { return hash($algo, $data, true); }
+                }
+                /** @psalm-taint-source secret_key */
+                function authKey(): string { return ""; }
+                function verify(string $msgKey): bool {
+                    return $msgKey != Hasher::sha256(authKey());
+                }',
+            // a call given an array holding a secret under a key returns what it takes from that key only
+            'secretsGivenUnderTheirKey' => '
+                final class Pick {
+                    /** @param array{k: string, id: string} $a */
+                    public static function id(array $a): string { return $a["id"]; }
+                    /** @param array{k: string, id: string} $a */
+                    public static function key(array $a): string { return hash("sha256", $a["k"], true); }
+                }
+                /** @psalm-taint-source secret_key */
+                function authKey(): string { return ""; }
+                function verify(string $msgKey): bool {
+                    $a = ["k" => authKey(), "id" => (string) $_GET["id"]];
+                    if ($msgKey === Pick::id($a)) {
+                        return true;
+                    }
+                    return $msgKey === Pick::key($a); // TaintedTimingComparison
+                }',
             'declaredSecrets' => '
                 /** @psalm-taint-source secret_key */
                 function token(): string { return ""; }
