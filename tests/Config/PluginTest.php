@@ -27,6 +27,8 @@ use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
+use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
@@ -34,6 +36,8 @@ use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
+use Psalm\Type;
+use Psalm\Type\Union;
 
 use function array_fill_keys;
 use function array_keys;
@@ -2092,6 +2096,75 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ],
             $plugin::$calls,
         );
+    }
+
+    public function testReturnTypeProviderOfTheMixinHostTypesTheCallsOfMixinMethods(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+
+        $plugin = new class implements MethodReturnTypeProviderInterface {
+            /**
+             * @return array<string>
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Host'];
+            }
+
+            #[Override]
+            public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+            {
+                return $event->getMethodNameLowercase() === 'read' ? Type::getString() : null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class Mixin {
+                public function read(): string|int {
+                    return 1;
+                }
+
+                public function other(): string|int {
+                    return 1;
+                }
+            }
+
+            /** @mixin Mixin */
+            final class Host {
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    return (new Mixin())->$name(...$args);
+                }
+            }
+
+            $read = (new Host())->read();
+            $other = (new Host())->other();
+            ',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        // the provider of Host types read(), other() keeps the type Mixin declares
+        $this->assertSame('string', $context->vars_in_scope['$read']->getId());
+        $this->assertSame('int|string', $context->vars_in_scope['$other']->getId());
     }
 
     public function testAfterEveryFunctionPluginIsCalledInAllCases(): void

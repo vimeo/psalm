@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -1407,6 +1408,13 @@ final class NewAnalyzer extends CallAnalyzer
         $resolved_capabilities = $template_capabilities
             | ($own_capabilities & ~(Capabilities::READ_PROPS | Capabilities::WRITE_THIS_PROPS));
 
+        // what it writes to the new object after handing it over
+        $hands_over_this = ObjectHandOffAnalyzer::handsOverThis($statements_analyzer, $method_storage);
+
+        if ($hands_over_this && ($own_capabilities & Capabilities::WRITE_THIS_PROPS) !== 0) {
+            $resolved_capabilities |= Capabilities::WRITE_PROPS;
+        }
+
         $args = $stmt->getArgs();
 
         $constructor_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
@@ -1452,7 +1460,9 @@ final class NewAnalyzer extends CallAnalyzer
             $cased_method_id,
         );
 
-        return ($resolved_capabilities
+        ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args);
+
+        return !$hands_over_this && ($resolved_capabilities
             & (Capabilities::WRITE_PROPS | Capabilities::WRITE_GLOBALS | Capabilities::WRITE_REFS)) === 0;
     }
 

@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -301,6 +302,20 @@ final class CastAnalyzer
 
             if ($statements_analyzer->data_flow_graph) {
                 $type = $type->setParentNodes($stmt_expr_type->parent_nodes ?? []);
+
+                // an object gives its properties
+                $properties_node = $stmt_expr_type === null
+                    ? null
+                    : ReceiverPropertyTaints::readAsArray(
+                        $statements_analyzer,
+                        $stmt_expr_type,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        false,
+                    );
+
+                if ($properties_node !== null) {
+                    $type = $type->addParentNodes([$properties_node->id => $properties_node]);
+                }
             }
 
             $statements_analyzer->node_data->setType($stmt, $type);

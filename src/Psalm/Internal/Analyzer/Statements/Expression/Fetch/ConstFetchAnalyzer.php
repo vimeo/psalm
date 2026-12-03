@@ -55,12 +55,7 @@ final class ConstFetchAnalyzer
         PhpParser\Node\Expr\ConstFetch $stmt,
         Context $context,
     ): void {
-        // `namespace\FOO` names a constant of the current namespace, and `use const` doesn't apply to it
-        $is_fully_qualified = $stmt->name instanceof PhpParser\Node\Name\FullyQualified
-            || $stmt->name instanceof PhpParser\Node\Name\Relative;
-        $const_name = $stmt->name instanceof PhpParser\Node\Name\Relative
-            ? Type::getFQCLNFromString($stmt->name->toCodeString(), $statements_analyzer->getAliases())
-            : $stmt->name->toString();
+        [$const_name, $is_fully_qualified] = self::getFetchedConstName($statements_analyzer, $stmt);
 
         switch (strtolower($const_name)) {
             case 'null':
@@ -473,6 +468,23 @@ final class ConstFetchAnalyzer
         ];
     }
 
+    /**
+     * The name of a fetched constant, and whether it is fully qualified
+     *
+     * @return array{string, bool}
+     */
+    public static function getFetchedConstName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ConstFetch $stmt,
+    ): array {
+        // `namespace\FOO` names a constant of the current namespace, and `use const` doesn't apply to it
+        if ($stmt->name instanceof PhpParser\Node\Name\Relative) {
+            return [Type::getFQCLNFromString($stmt->name->toCodeString(), $statements_analyzer->getAliases()), true];
+        }
+
+        return [$stmt->name->toString(), $stmt->name instanceof PhpParser\Node\Name\FullyQualified];
+    }
+
     public static function getConstType(
         StatementsAnalyzer $statements_analyzer,
         string $const_name,
@@ -663,7 +675,13 @@ final class ConstFetchAnalyzer
         $source = $statements_analyzer->getSource();
 
         if ($source instanceof NamespaceAnalyzer) {
-            $source->setConstType($const_name, $const_type);
+            // define() takes the fully qualified name, the namespace of the code doesn't apply to it
+            $const_name_parts = explode('\\', $const_name);
+            $short_const_name = array_pop($const_name_parts);
+
+            if (strtolower(implode('\\', $const_name_parts)) === strtolower($source->getNamespace())) {
+                $source->setConstType($short_const_name, $const_type);
+            }
         }
     }
 
@@ -706,12 +724,38 @@ final class ConstFetchAnalyzer
 
             ExpressionAnalyzer::analyze($statements_analyzer, $const->value, $context);
 
-            self::setConstType(
+            self::setDeclaredConstType(
                 $statements_analyzer,
                 $const->name->name,
                 $statements_analyzer->node_data->getType($const->value) ?? Type::getMixed(),
                 $context,
             );
+        }
+    }
+
+    /**
+     * Sets the type of a constant declared with `const` in the current namespace
+     */
+    public static function setDeclaredConstType(
+        StatementsAnalyzer $statements_analyzer,
+        string $const_name,
+        Union $const_type,
+        Context $context,
+    ): void {
+        $namespace = $statements_analyzer->getNamespace();
+
+        // the context is shared by the namespaces of a file, so it knows the constant by its fully qualified name
+        $fq_const_name = $namespace !== null && $namespace !== ''
+            ? $namespace . '\\' . $const_name
+            : $const_name;
+
+        $context->vars_in_scope[$fq_const_name] = $const_type;
+        $context->constants[$fq_const_name] = $const_type;
+
+        $source = $statements_analyzer->getSource();
+
+        if ($source instanceof NamespaceAnalyzer) {
+            $source->setConstType($const_name, $const_type);
         }
     }
 

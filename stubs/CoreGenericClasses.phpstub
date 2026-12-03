@@ -76,7 +76,7 @@ final class Generator implements Iterator {
     public function getReturn() {}
 
     /**
-     * @psalm-capabilities (TSend is null|scalar|UnitEnum|array<null|scalar|UnitEnum|array<null|scalar|UnitEnum>> ? pure : write-this-props)
+     * @psalm-pure
      * @psalm-purity-from-template TPurity
      * @param TSend $value
      * @psalm-ignore-nullable-return
