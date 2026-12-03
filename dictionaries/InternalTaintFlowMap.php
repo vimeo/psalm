@@ -169,6 +169,8 @@ return [
     'transliterator_transliterate' => ['string'],
     'uconverter::convert' => ['str'],
     'uconverter::transcode' => ['str'],
+    // xml
+    'xmlreader::xml' => ['source'],
     // random
     'random\randomizer::getbytesfromstring' => ['string'],
     'random\randomizer::pickarraykeys' => ['array'],

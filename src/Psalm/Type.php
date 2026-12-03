@@ -72,6 +72,7 @@ use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_values;
+use function count;
 use function explode;
 use function implode;
 use function is_int;
@@ -658,7 +659,7 @@ abstract class Type
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 500,
+        int $literal_limit = 512,
         ?bool $possibly_undefined = null,
     ): Union {
         return self::combineUnions(
@@ -693,7 +694,7 @@ abstract class Type
             $codebase,
             true,
             true,
-            500,
+            512,
             null,
             $overwrite_array_values,
         );
@@ -768,17 +769,20 @@ abstract class Type
                 ]);
             }
 
-            $combined_type = TypeCombiner::combine(
-                array_merge(
-                    array_values($type_1->getAtomicTypes()),
-                    array_values($type_2->getAtomicTypes()),
-                ),
-                $codebase,
-                $overwrite_empty_array,
-                $allow_mixed_union,
-                $literal_limit,
-                $overwrite_array_values,
-            );
+            $combined_type = self::holdsLiteral($type_1, $type_2, $literal_limit)
+                // combining keeps the last of equal literals, in the place of the first
+                ? new Union([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()])
+                : TypeCombiner::combine(
+                    array_merge(
+                        array_values($type_1->getAtomicTypes()),
+                        array_values($type_2->getAtomicTypes()),
+                    ),
+                    $codebase,
+                    $overwrite_empty_array,
+                    $allow_mixed_union,
+                    $literal_limit,
+                    $overwrite_array_values,
+                );
 
             if (!$type_1->initialized || !$type_2->initialized) {
                 $combined_type->initialized = false;
@@ -853,6 +857,55 @@ abstract class Type
         }
 
         return $combined_type;
+    }
+
+    /**
+     * Whether $type_2 is a literal string or int that $type_1, a union of such literals, already holds, so that
+     * combining them gives the types of $type_1: combining many literals one at a time would otherwise recombine
+     * every literal held
+     *
+     * @psalm-mutation-free
+     */
+    private static function holdsLiteral(Union $type_1, Union $type_2, int $literal_limit): bool
+    {
+        if (count($type_2->getAtomicTypes()) !== 1) {
+            return false;
+        }
+
+        $literal = $type_2->getSingleAtomic();
+        if (($literal::class !== TLiteralString::class && $literal::class !== TLiteralInt::class)
+            || $literal->from_type_variable
+        ) {
+            return false;
+        }
+
+        $types = $type_1->getAtomicTypes();
+        $held = $types[$literal->getKey()] ?? null;
+
+        if ($held === null
+            || $held::class !== $literal::class
+            || $held->getId() !== $literal->getId()
+            || $held->from_docblock !== $literal->from_docblock
+            || count($types) >= $literal_limit
+        ) {
+            return false;
+        }
+
+        // other types may absorb a literal combined after them, and combining puts the strings before the ints
+        $has_int = false;
+        foreach ($types as $type) {
+            if ($type->from_type_variable) {
+                return false;
+            }
+
+            if ($type::class === TLiteralInt::class) {
+                $has_int = true;
+            } elseif ($type::class !== TLiteralString::class || $has_int) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

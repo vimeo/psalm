@@ -22,11 +22,13 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Symfony\Component\Filesystem\Path;
 
+use function array_any;
 use function assert;
 use function defined;
 use function dirname;
@@ -55,6 +57,7 @@ final class ExpressionScanner
     ): void {
         if ($functionlike_storage) {
             self::scanGlobalWrites($node, $aliases, $functionlike_storage);
+            self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
         }
 
         if ($node instanceof PhpParser\Node\Expr\Include_ && !$skip_if_descendants) {
@@ -125,6 +128,49 @@ final class ExpressionScanner
     {
         foreach ($extensions as $extension) {
             $file_storage->referenced_extensions[$extension] = true;
+        }
+    }
+
+    /**
+     * The calls are told apart by the names of their methods: the type of what a method is called on is not known yet.
+     */
+    private static function scanObjectHandOffs(
+        PhpParser\Node\Expr $node,
+        Aliases $aliases,
+        FunctionLikeStorage $functionlike_storage,
+    ): void {
+        if ($node instanceof PhpParser\Node\Expr\StaticCall) {
+            $is_hand_off = $node->class instanceof PhpParser\Node\Name
+                && $node->name instanceof PhpParser\Node\Identifier
+                && $node->name->toLowerString() === 'suspend'
+                && strtolower(ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $aliases)) === 'fiber';
+        } elseif ($node instanceof PhpParser\Node\Expr\MethodCall
+            || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            $is_hand_off = $node->name instanceof PhpParser\Node\Identifier
+                && in_array($node->name->toLowerString(), ['send', 'throw', 'start', 'resume'], true);
+        } else {
+            return;
+        }
+
+        if (!$is_hand_off || $node->isFirstClassCallable() || $node->getArgs() === []) {
+            return;
+        }
+
+        $functionlike_storage->hands_over_objects = true;
+
+        $variables = (new PhpParser\NodeFinder())->findInstanceOf(
+            $node->getArgs(),
+            PhpParser\Node\Expr\Variable::class,
+        );
+
+        foreach ($variables as $variable) {
+            if (!array_any(
+                $functionlike_storage->params,
+                static fn(FunctionLikeParameter $param): bool => $param->name === $variable->name,
+            )) {
+                $functionlike_storage->hands_over_this = true;
+            }
         }
     }
 
