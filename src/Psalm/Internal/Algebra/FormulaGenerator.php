@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -1717,11 +1718,11 @@ final class FormulaGenerator
 
             // a receiver that cannot be null says nothing, and a variable that may be undefined is checked like
             // isset() does
-            if ($state === AssertionFinder::RECEIVER_NOT_NULL) {
+            if ($state === NullsafeReceiverState::NotNull) {
                 continue;
             }
 
-            $is_null = $state === AssertionFinder::RECEIVER_UNDEFINED
+            $is_null = $state === NullsafeReceiverState::Undefined
                 ? new VirtualBooleanNot(new VirtualIsset([$receiver_copy], $attributes), $attributes)
                 : new VirtualIdentical(
                     $receiver_copy,

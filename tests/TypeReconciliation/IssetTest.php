@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -19,6 +20,44 @@ final class IssetTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    public function testIssetOfANullsafePropertyOffsetOfANonNullableReceiverIsOneRedundantCondition(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Box {
+                /** @var array<string, int> */
+                public array $items = [];
+            }
+
+            function f(Box $box): int {
+                if (isset($box?->items["k"])) {
+                    return $box->items["k"];
+                }
+
+                return 0;
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ': ' . $issue->message;
+        }
+
+        sort($issues);
+
+        self::assertSame(
+            [
+                'RedundantCondition 8: Type Box for $box is never null',
+                'TypeDoesNotContainNull 8: Box does not contain null',
+            ],
+            $issues,
+        );
+    }
 
     public function testIssetNarrowingOfObjectShapeIsForgottenAfterACallWhenPropertiesAreForgotten(): void
     {
@@ -3502,6 +3541,37 @@ final class IssetTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedVariable'],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafeMethodChainNarrowsANullableVariableReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        /** @return array<string, int> */
+                        public function arr(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    function f(?Box $box): int {
+                        if (isset($box?->arr()["k"])) {
+                            return $box->arr()["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    function g(?Box $box): int {
+                        if (!empty($box?->arr()["k"])) {
+                            return $box->arr()["k"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
             ],
             'issetOfANullsafeChainNarrowsEveryReceiver' => [

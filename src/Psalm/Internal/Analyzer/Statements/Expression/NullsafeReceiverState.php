@@ -1,0 +1,22 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Analyzer\Statements\Expression;
+
+/**
+ * What the receiver of a `?->` link is before the link
+ *
+ * @internal
+ */
+enum NullsafeReceiverState
+{
+    /** The receiver cannot be null */
+    case NotNull;
+
+    /** The receiver can be null */
+    case Nullable;
+
+    /** The receiver is a variable that may be undefined */
+    case Undefined;
+}

@@ -2715,10 +2715,6 @@ final class AssertionFinder
         return $receivers;
     }
 
-    public const RECEIVER_NOT_NULL = 0;
-    public const RECEIVER_NULLABLE = 1;
-    public const RECEIVER_UNDEFINED = 2;
-
     /**
      * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
      * receiver is a variable that may be undefined (as for `isset($a)`). A receiver that cannot be null has none.
@@ -2735,14 +2731,14 @@ final class AssertionFinder
         foreach (self::getReceiversOfNullsafeLinks($chain) as $receiver) {
             $state = self::getNullsafeReceiverState($receiver, $source);
 
-            if ($state === self::RECEIVER_NOT_NULL) {
+            if ($state === NullsafeReceiverState::NotNull) {
                 continue;
             }
 
             $receiver_id = self::getNullsafeChainVarId($receiver, $this_class_name, $source);
 
             if ($receiver_id !== null) {
-                $assertions[$receiver_id] = $state === self::RECEIVER_UNDEFINED
+                $assertions[$receiver_id] = $state === NullsafeReceiverState::Undefined
                     ? new IsIsset
                     : new IsNotType(new TNull());
             }
@@ -2755,23 +2751,24 @@ final class AssertionFinder
      * Whether the receiver of a nullsafe link can be null, or is a variable that may be undefined
      *
      * @psalm-capabilities read-props
-     * @return self::RECEIVER_*
      */
-    public static function getNullsafeReceiverState(PhpParser\Node\Expr $receiver, FileSource $source): int
-    {
+    public static function getNullsafeReceiverState(
+        PhpParser\Node\Expr $receiver,
+        FileSource $source,
+    ): NullsafeReceiverState {
         $type = $source instanceof StatementsAnalyzer ? $source->node_data->getType($receiver) : null;
 
         if ($type === null || $type->isMixed()) {
-            return self::RECEIVER_NULLABLE;
+            return NullsafeReceiverState::Nullable;
         }
 
         if ($receiver instanceof PhpParser\Node\Expr\Variable
             && ($type->possibly_undefined || $type->possibly_undefined_from_try)
         ) {
-            return self::RECEIVER_UNDEFINED;
+            return NullsafeReceiverState::Undefined;
         }
 
-        return $type->isNullable() ? self::RECEIVER_NULLABLE : self::RECEIVER_NOT_NULL;
+        return $type->isNullable() ? NullsafeReceiverState::Nullable : NullsafeReceiverState::NotNull;
     }
 
     /**
