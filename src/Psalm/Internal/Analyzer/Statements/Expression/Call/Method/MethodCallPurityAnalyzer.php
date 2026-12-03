@@ -1166,6 +1166,26 @@ final class MethodCallPurityAnalyzer
             $class_storage,
         );
 
+        if ($declared_type === null && !isset($class_storage->declaring_property_ids[$name])) {
+            // a private property of a parent class, declared there or in a trait it uses, which a method of the parent
+            // class writes
+            foreach ($class_storage->parent_classes as $parent_class) {
+                $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+
+                if (isset($parent_storage->declaring_property_ids[$name])) {
+                    $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
+                        $codebase,
+                        $parent_storage->name,
+                        $name,
+                        $parent_storage,
+                    );
+
+                    // the template types of the parent class are not those of the receiver
+                    return $declared_type?->hasTemplate() ? null : $declared_type;
+                }
+            }
+        }
+
         if ($declared_type === null || !$class_template_params) {
             return $declared_type;
         }

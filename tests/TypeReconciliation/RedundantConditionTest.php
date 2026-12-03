@@ -2536,6 +2536,70 @@ final class RedundantConditionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingOverrideAttribute'],
             ],
+            'privatePropertyOfTheParentClassThatAnOverridingMethodWritesThroughTheParentMethod' => [
+                'code' => '<?php
+                    class Counter {
+                        private int $n = 1;
+
+                        public function reset(): bool {
+                            $this->n = 0;
+                            return true;
+                        }
+
+                        public static function f(SubCounter $c): int {
+                            if ($c->n && $c->reset() && $c->n) {
+                                echo "if";
+                            }
+
+                            $c->n = 1;
+                            $c->reset();
+
+                            return $c->n + 1;
+                        }
+                    }
+
+                    final class SubCounter extends Counter {
+                        public function reset(): bool {
+                            return parent::reset();
+                        }
+                    }
+
+                    trait Resets {
+                        private int $n = 1;
+
+                        public function reset(): bool {
+                            $this->n = 0;
+                            return true;
+                        }
+                    }
+
+                    class TraitCounter {
+                        use Resets;
+
+                        public static function f(SubTraitCounter|InheritingTraitCounter $c): int {
+                            if ($c->n && $c->reset() && $c->n) {
+                                echo "if";
+                            }
+
+                            $c->n = 1;
+                            $c->reset();
+
+                            return $c->n + 1;
+                        }
+                    }
+
+                    final class SubTraitCounter extends TraitCounter {
+                        public function reset(): bool {
+                            return parent::reset();
+                        }
+                    }
+
+                    final class InheritingTraitCounter extends TraitCounter {
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
             'propertyOfANamedArgumentAfterAnUnpackedOneThatAFunctionWrites' => [
                 'code' => '<?php
                     final class Counter {
