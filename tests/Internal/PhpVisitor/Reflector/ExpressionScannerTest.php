@@ -34,6 +34,7 @@ final class ExpressionScannerTest extends TestCase
 
     /**
      * @return iterable<string, array{string, string, list<array{string, string, int|string|null}>}>
+     * @psalm-pure
      */
     public static function providerParamCalls(): iterable
     {
