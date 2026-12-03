@@ -6028,6 +6028,14 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => ['MissingConstructor'],
                 'php_version' => '8.0',
             ],
+            'optionalObjectShapePropertyAssignedToAVariableIsNotPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param object{p?: bool} $o */
+                    function f(object $o): void {
+                        $x = $o->p;
+                        echo $x;
+                    }',
+            ],
         ];
     }
 
@@ -9036,6 +9044,14 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImplicitToStringCast',
+            ],
+            'optionalObjectShapePropertyReadsAsNullableNotAsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param object{p?: bool} $o */
+                    function f(object $o): bool {
+                        return $o->p;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
         ];
     }

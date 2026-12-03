@@ -126,12 +126,21 @@ final class AtomicPropertyFetchAnalyzer
 
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
+            // an optional property reads as its type or null, the flag must not leak into the read value
+            $shape_property_type = $lhs_type_part->properties[$prop_name];
+            if ($shape_property_type->possibly_undefined) {
+                $shape_property_type = $shape_property_type->getBuilder()
+                    ->addType(new TNull())
+                    ->freeze()
+                    ->setPossiblyUndefined(false);
+            }
+
             $statements_analyzer->node_data->setType(
                 $stmt,
                 Type::combineUnionTypes(
                     TypeExpander::expandUnion(
                         $statements_analyzer->getCodebase(),
-                        $lhs_type_part->properties[$prop_name],
+                        $shape_property_type,
                         null,
                         null,
                         null,
@@ -1022,15 +1031,17 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$class_storage->specialize_instance) {
-            self::processUnspecialTaints(
-                $statements_analyzer,
-                $stmt,
-                $type,
-                $property_id,
-                $in_assignment,
-                $added_taints,
-                $removed_taints,
-            );
+            if (!$statements_analyzer->taint_flow_graph || !NativeClassTaintAnalyzer::hasProperties($class_storage)) {
+                self::processUnspecialTaints(
+                    $statements_analyzer,
+                    $stmt,
+                    $type,
+                    $property_id,
+                    $in_assignment,
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
 
             if (!$in_assignment) {
                 $type = NativeClassTaintAnalyzer::taintPropertyFetch(
@@ -1038,6 +1049,8 @@ final class AtomicPropertyFetchAnalyzer
                     $stmt,
                     $class_storage,
                     $type,
+                    $added_taints,
+                    $removed_taints,
                 );
             }
 

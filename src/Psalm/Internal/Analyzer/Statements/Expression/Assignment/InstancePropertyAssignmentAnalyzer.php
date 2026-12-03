@@ -723,6 +723,17 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
         ?string $var_property_id,
     ): void {
+        if ($statements_analyzer->taint_flow_graph
+            && $stmt instanceof PropertyFetch
+            && NativeClassTaintAnalyzer::hasProperties($class_storage)
+        ) {
+            if (!$statements_analyzer->variable_use_graph) {
+                return;
+            }
+
+            $graph = $statements_analyzer->variable_use_graph;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
 
         $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);

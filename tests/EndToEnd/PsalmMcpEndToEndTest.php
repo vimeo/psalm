@@ -953,6 +953,159 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    public function testALongAnalysisOfAnOpenFileDoesNotBlockTheLanguageServer(): void
+    {
+        $this->skipWithoutFork();
+        $this->initPsalm();
+        $this->writeSlowPlugin();
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = str_replace("return 'bar';", 'return 12345;', (string) file_get_contents($file));
+        [$language_server, $pipes] = $this->startLanguageServer($file, $contents);
+        $uri = 'file://' . (string) realpath($file);
+        $slow_uri = 'file://' . (string) realpath(self::$tmpDir . '/src/Slow.php');
+        $slow = (string) file_get_contents(self::$tmpDir . '/src/Slow.php');
+
+        try {
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didOpen', 'params' => ['textDocument' => [
+                'uri' => $slow_uri,
+                'languageId' => 'php',
+                'version' => 1,
+                'text' => $slow . "undefined_function_1();\n",
+            ]]]);
+            $pid = $this->waitForSlowAnalysis();
+
+            // the other file
+            $hover = ['textDocument' => ['uri' => $uri], 'position' => ['line' => 5, 'character' => 12]];
+            $this->sendToLanguageServer($pipes[0], ['id' => 2, 'method' => 'textDocument/hover', 'params' => $hover]);
+            $output = $this->readFromLanguageServer($pipes[1], '"id":2');
+            $this->assertStringContainsString('"id":2', $output);
+            $this->assertStringNotContainsString('undefined_function_1', $output);
+
+            // a request about the file waits for its analysis
+            $this->sendToLanguageServer($pipes[0], ['id' => 3, 'method' => 'textDocument/hover', 'params' => [
+                'textDocument' => ['uri' => $slow_uri],
+                'position' => ['line' => 3, 'character' => 3],
+            ]]);
+            // a change of the file is analysed afterwards
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didChange', 'params' => [
+                'textDocument' => ['uri' => $slow_uri, 'version' => 2],
+                'contentChanges' => [['text' => $slow . "undefined_function_2();\n"]],
+            ]]);
+            $this->sendToLanguageServer($pipes[0], ['id' => 4, 'method' => 'textDocument/hover', 'params' => $hover]);
+            $output = $this->readFromLanguageServer($pipes[1], '"id":4');
+            $this->assertStringContainsString('"id":4', $output);
+            $this->assertStringNotContainsString('"id":3', $output);
+            $this->assertTrue(posix_kill($pid, 0));
+
+            file_put_contents(self::$tmpDir . '/go.txt', '');
+            $output = $this->readFromLanguageServer($pipes[1], 'undefined_function_2');
+            $this->assertStringContainsString('"id":3', $output);
+            $this->assertMatchesRegularExpression('/undefined_function_1.*"version":1.*undefined_function_2/s', $output);
+            $this->waitForTheEndOf($pid);
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
+    /**
+     * Psalm only analyses the changed methods again, with what it knows from the analysis before
+     */
+    public function testTheUnchangedMethodsOfAChangedFileKeepTheirIssuesAndTypes(): void
+    {
+        $this->skipWithoutFork();
+        $this->initPsalm();
+        $file = self::$tmpDir . '/src/Methods.php';
+        $code = "<?php\nnamespace Acme\\SampleProject;\nfinal class Methods\n{\n"
+            . "    public function one(): int { return 1; }\n"
+            . "    public function two(): int { \$two = 'b'; return \$two; }\n"
+            . "    public function three(): int { return \$this->one(); }\n}\n";
+        file_put_contents($file, str_replace("'b'", '2', $code));
+        [$language_server, $pipes] = $this->startLanguageServer($file, str_replace("'b'", '2', $code));
+        $uri = 'file://' . (string) realpath($file);
+
+        $change = function (int $version, string $text) use ($pipes, $uri): string {
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didChange', 'params' => [
+                'textDocument' => ['uri' => $uri, 'version' => $version],
+                'contentChanges' => [['text' => $text]],
+            ]]);
+
+            return $this->readDiagnostics($pipes[1]);
+        };
+
+        try {
+            $output = $change(2, $code);
+            $this->assertStringContainsString('"line":5', $output);
+            $this->assertStringNotContainsString('"line":4', $output);
+
+            $output = $change(3, str_replace('return 1;', "return 'a';", $code));
+            $this->assertStringContainsString('"line":4', $output);
+            $this->assertStringContainsString('"line":5', $output);
+
+            $output = $change(4, $code);
+            $this->assertStringNotContainsString('"line":4', $output);
+            $this->assertStringContainsString('"line":5', $output);
+
+            $this->sendToLanguageServer($pipes[0], ['id' => 2, 'method' => 'textDocument/hover', 'params' => [
+                'textDocument' => ['uri' => $uri],
+                'position' => ['line' => 6, 'character' => 51],
+            ]]);
+            $this->assertStringContainsString(
+                'function one',
+                $this->readFromLanguageServer($pipes[1], '"id":2'),
+            );
+
+            $this->assertStringContainsString('"diagnostics":[]', $change(5, str_replace("'b'", '2', $code)));
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
+    public function testAFileClosedDuringItsAnalysisGetsNoDiagnostics(): void
+    {
+        $this->skipWithoutFork();
+        $this->initPsalm();
+        $this->writeSlowPlugin();
+        $file = self::$tmpDir . '/src/FileWithErrors.php';
+        $contents = str_replace("return 'bar';", 'return 12345;', (string) file_get_contents($file));
+        [$language_server, $pipes] = $this->startLanguageServer($file, $contents);
+        $slow_uri = 'file://' . (string) realpath(self::$tmpDir . '/src/Slow.php');
+
+        try {
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didOpen', 'params' => ['textDocument' => [
+                'uri' => $slow_uri,
+                'languageId' => 'php',
+                'version' => 1,
+                'text' => (string) file_get_contents(self::$tmpDir . '/src/Slow.php') . "undefined_function_1();\n",
+            ]]]);
+            $this->waitForSlowAnalysis();
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didClose', 'params' => [
+                'textDocument' => ['uri' => $slow_uri],
+            ]]);
+            $this->assertStringContainsString('"diagnostics":[]', $this->readDiagnostics($pipes[1]));
+            file_put_contents(self::$tmpDir . '/go.txt', '');
+
+            // the analysis of the other file comes after it
+            $this->sendToLanguageServer($pipes[0], ['method' => 'textDocument/didChange', 'params' => [
+                'textDocument' => ['uri' => 'file://' . (string) realpath($file), 'version' => 2],
+                'contentChanges' => [['text' => str_replace('12345', "'text'", $contents)]],
+            ]]);
+            $output = $this->readFromLanguageServer($pipes[1], 'InvalidReturn');
+            $this->assertStringContainsString('InvalidReturn', $output);
+            $this->assertStringNotContainsString('undefined_function_1', $output);
+        } finally {
+            proc_terminate($language_server);
+            fclose($pipes[0]);
+            fclose($pipes[1]);
+            proc_close($language_server);
+        }
+    }
+
     /**
      * @return iterable<string, array{string}>
      * @psalm-pure
