@@ -420,7 +420,9 @@ final class Session
         }
 
         if ($this->config->find_unused_baseline_entry) {
-            $issues = [...$issues, ...IssueBuffer::getUnusedBaselineEntries($issue_baseline)];
+            foreach (IssueBuffer::getUnusedBaselineEntries($issue_baseline) as $file_issues) {
+                $issues = [...$issues, ...$file_issues];
+            }
         }
 
         if ($this->config->find_unused_issue_handler_suppression) {

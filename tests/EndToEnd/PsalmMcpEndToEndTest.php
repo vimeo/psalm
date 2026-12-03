@@ -1706,6 +1706,35 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('2 issues found in 1 file.', self::string($response, 'result', 'content', 0, 'text'));
     }
 
+    public function testAFixWaitsForTheCheckOfTheWholeProject(): void
+    {
+        $this->skipOnWindows();
+        // slows the check down: the worker loads it, `psalm --alter` doesn't
+        file_put_contents(
+            self::$tmpDir . '/src/Slow.php',
+            '<?php if (in_array("--worker", (array) ($_SERVER["argv"] ?? []), true)) { sleep(10); }',
+        );
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm autoloader="src/Slow.php"', $config),
+        );
+        $this->startServer();
+
+        $this->send(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+        $this->send(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_fix',
+            'arguments' => ['types' => ['MissingReturnType']],
+        ]]);
+
+        $this->assertSame(1, self::at($this->readResponse(), 'id'));
+        $this->assertSame(2, self::at($this->readResponse(), 'id'));
+    }
+
     public function testACancelledCheckIsStoppedAndGetsNoResponse(): void
     {
         $this->skipOnWindows();

@@ -97,7 +97,8 @@ final class WorkerTools implements Tools
     private readonly Mutex $worker_mutex;
 
     /**
-     * Held while `psalm` changes files or shows what it would change, so that two runs don't share its cache and memory
+     * Held while `psalm` changes files or shows what it would change, and while the worker analyses the whole project,
+     * so that none of them reads files that another one writes
      */
     private readonly Mutex $project_mutex;
 
@@ -127,11 +128,15 @@ final class WorkerTools implements Tools
         }
 
         if (($name === 'psalm_check' && Arguments::getPaths($arguments) === []) || $name === 'psalm_trace') {
-            // the analysis of the whole project would block a language server for long
+            // not while `psalm` writes files, and not in a language server, which it would block for long
             return self::exclusive(
-                $this->worker_mutex,
+                $this->project_mutex,
                 $cancellation,
-                fn(): string => $this->callWorker($name, $arguments, $cancellation),
+                fn(): string => self::exclusive(
+                    $this->worker_mutex,
+                    $cancellation,
+                    fn(): string => $this->callWorker($name, $arguments, $cancellation),
+                ),
             );
         }
 

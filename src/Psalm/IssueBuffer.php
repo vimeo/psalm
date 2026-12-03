@@ -764,7 +764,7 @@ final class IssueBuffer
      * @param array<string,array<string,array{o:int, s:array<int, string>}>> $issue_baseline what is left of the
      *                                                                                      baseline after the issues
      *                                                                                      consumed it
-     * @return list<IssueData>
+     * @return array<string, list<IssueData>> the issues under the file names of the baseline
      * @psalm-pure
      */
     public static function getUnusedBaselineEntries(array $issue_baseline): array
@@ -774,7 +774,7 @@ final class IssueBuffer
         foreach ($issue_baseline as $file_path => $baseline_issues) {
             foreach ($baseline_issues as $issue_name => $issue) {
                 if ($issue['o'] !== 0) {
-                    $issues[] = new IssueData(
+                    $issues[$file_path][] = new IssueData(
                         IssueData::SEVERITY_ERROR,
                         0,
                         0,
@@ -977,8 +977,10 @@ final class IssueBuffer
             }
 
             if ($codebase->config->find_unused_baseline_entry) {
-                foreach (self::getUnusedBaselineEntries($issue_baseline) as $issue_data) {
-                    $issues_data[$issue_data->file_path][] = $issue_data;
+                foreach (self::getUnusedBaselineEntries($issue_baseline) as $file_path => $file_issues) {
+                    foreach ($file_issues as $issue_data) {
+                        $issues_data[$file_path][] = $issue_data;
+                    }
                 }
             }
         }
