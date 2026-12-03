@@ -154,6 +154,51 @@ final class FunctionTemplateTest extends TestCase
                         return $t;
                     }',
             ],
+            'isResourceKeepsTheTemplateOfAResourceBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of resource
+                     * @param T $t
+                     * @return T
+                     */
+                    function ofResource($t) {
+                        if (is_resource($t)) {
+                            /** @psalm-check-type $t = resource */;
+                            return $t;
+                        }
+
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T of resource|string
+                     * @param T $t
+                     * @return T
+                     */
+                    function ofResourceOrString($t) {
+                        if (is_resource($t)) {
+                            /** @psalm-check-type $t = resource */;
+                            return $t;
+                        }
+
+                        /** @psalm-check-type $t = string */;
+                        return $t;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return T|null
+                     */
+                    function ofMixed($t) {
+                        if (is_resource($t)) {
+                            /** @psalm-check-type $t = resource */;
+                            return $t;
+                        }
+
+                        return null;
+                    }',
+            ],
             'closureParamWithTemplatesNamingKeyOfAnotherTemplateNotInItsType' => [
                 'code' => '<?php
                     /**
@@ -4925,6 +4970,19 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isResourceOfATemplateBoundByIntIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_resource($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'classStringAndInvariantParamsOfDifferentClassesAreIncompatible' => [
                 'code' => '<?php
                     final class A {}
