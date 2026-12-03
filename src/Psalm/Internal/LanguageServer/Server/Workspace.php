@@ -85,6 +85,11 @@ final class Workspace
 
             $this->codebase->file_provider->forgetContents($file_path);
 
+            if ($this->server->reloadBaselineIfItIs($file_path)) {
+                $reanalyze = true;
+                continue;
+            }
+
             if ($change->type === FileChangeType::DELETED) {
                 $this->codebase->invalidateInformationForFile($file_path);
                 $reanalyze = true;

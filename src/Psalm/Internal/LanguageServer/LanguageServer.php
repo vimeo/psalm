@@ -62,6 +62,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Revolt\EventLoop;
 use Revolt\EventLoop\Driver\StreamSelectDriver;
+use Symfony\Component\Filesystem\Path;
 use Throwable;
 
 use function array_column;
@@ -78,6 +79,7 @@ use function cli_set_process_title;
 use function explode;
 use function fwrite;
 use function get_object_vars;
+use function getcwd;
 use function hrtime;
 use function implode;
 use function is_array;
@@ -659,14 +661,12 @@ final class LanguageServer extends Dispatcher
             $this->loadBaseline();
         }
 
-        $open_files = $this->codebase->file_provider->getOpenFilesPath();
-
         if ($previous->provideDiagnostics && !$configuration->provideDiagnostics) {
-            foreach ($open_files as $file_path) {
-                $this->client->textDocument->clearDiagnostics($this->pathToUri($file_path));
-            }
+            $this->client->textDocument->clearAllDiagnostics();
             return;
         }
+
+        $open_files = $this->codebase->file_provider->getOpenFilesPath();
 
         if ($open_files !== []
             && ((!$previous->provideDiagnostics && $configuration->provideDiagnostics)
@@ -678,6 +678,23 @@ final class LanguageServer extends Dispatcher
         }
     }
 
+    /**
+     * Reads the baseline of the settings again if the file is that baseline
+     *
+     * @return bool whether it was
+     */
+    public function reloadBaselineIfItIs(string $file_path): bool
+    {
+        $baseline = $this->client->clientConfiguration->baseline;
+        if ($baseline === null || Path::makeAbsolute($baseline, (string) getcwd()) !== $file_path) {
+            return false;
+        }
+
+        $this->loadBaseline();
+
+        return true;
+    }
+
     private function loadBaseline(): void
     {
         $baseline = $this->client->clientConfiguration->baseline;
@@ -687,8 +704,11 @@ final class LanguageServer extends Dispatcher
         }
 
         $this->logInfo('Utilizing Baseline: ' . $baseline);
+        $file_provider = new FileProvider;
+        // the contents read before are those the file had then
+        $file_provider->forgetContents($baseline);
         try {
-            $this->issue_baseline = ErrorBaseline::read(new FileProvider, $baseline);
+            $this->issue_baseline = ErrorBaseline::read($file_provider, $baseline);
         } catch (Throwable $e) {
             $this->issue_baseline = [];
             $this->logError('Could not read the baseline ' . $baseline . ': ' . $e->getMessage());
@@ -1018,6 +1038,8 @@ final class LanguageServer extends Dispatcher
                             $issue_data->type,
                             $issue_data->selected_text,
                         )) {
+                            // the issues of the methods that are not analyzed again are those the cache holds
+                            $issue_data = clone $issue_data;
                             $issue_data->severity = IssueData::SEVERITY_INFO;
                         }
 

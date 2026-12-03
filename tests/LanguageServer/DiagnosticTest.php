@@ -47,6 +47,7 @@ use Revolt\EventLoop;
 
 use function Amp\delay;
 use function array_map;
+use function array_slice;
 use function basename;
 use function count;
 use function defined;
@@ -70,6 +71,17 @@ use const JSON_THROW_ON_ERROR;
 
 final class DiagnosticTest extends AsyncTestCase
 {
+    private const BASELINED_A = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <files>
+          <file src="src/a.php">
+            <UndefinedFunction>
+              <code><![CDATA[undefined_function()]]></code>
+            </UndefinedFunction>
+          </file>
+        </files>
+        XML;
+
     protected Codebase $codebase;
     private FileReferenceCacheProvider $file_reference_cache;
     /** @psalm-suppress UnusedProperty used only by the parked jestRun helper */
@@ -866,6 +878,23 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([], $issue_types['a.php'] ?? null);
     }
 
+    public function testTurningDiagnosticsOffClearsThoseOfTheClosedFiles(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nundefined_function();"),
+            [
+                'id' => 1,
+                'method' => 'workspace/executeCommand',
+                'params' => ['command' => 'psalm.analyze.uri', 'arguments' => ['uri' => self::fileUri('b.php')]],
+            ],
+        ], 4, null, $times, issue_types: $issue_types, disk: ['b.php' => "\nundefined_function();"], after_published: [
+            $this->didChangeConfiguration(['provideDiagnostics' => false]),
+        ], published_before: 2);
+
+        $this->assertSame([['a.php', null], ['b.php', null]], array_slice($published, 2));
+        $this->assertSame(['a.php' => [], 'b.php' => []], $issue_types);
+    }
+
     public function testASettingThatChangesTheDiagnosticsReanalyzesTheOpenFiles(): void
     {
         $published = $this->publishedDiagnostics([
@@ -904,6 +933,91 @@ final class DiagnosticTest extends AsyncTestCase
 
         $this->assertSame([['a.php', 1], ['a.php', null]], $published);
         $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testAnIssueIsAnErrorAgainOnceItsBaselineIsRemoved(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, <<<'XML'
+            <?xml version="1.0" encoding="UTF-8"?>
+            <files>
+              <file src="src/a.php">
+                <UndefinedFunction>
+                  <code><![CDATA[undefined_function()]]></code>
+                </UndefinedFunction>
+              </file>
+            </files>
+            XML);
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->baseline = $baseline;
+        $clientConfiguration->hideWarnings = false;
+
+        try {
+            $published = $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nclass A { public function f(): void { undefined_function(); } }"),
+            ], 2, $clientConfiguration, $times, issue_types: $issue_types, after_published: [
+                $this->didChangeConfiguration(['baseline' => '']),
+            ], published_before: 1, severities: $severities);
+        } finally {
+            unlink($baseline);
+        }
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame(['UndefinedFunction'], $issue_types['a.php'] ?? null);
+        $this->assertSame([DiagnosticSeverity::ERROR], $severities['a.php'] ?? null);
+    }
+
+    public function testAChangeOfTheBaselineOnDiskApplies(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files/>');
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->baseline = $baseline;
+        $clientConfiguration->hideWarnings = false;
+
+        try {
+            $published = $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nundefined_function();"),
+            ], 2, $clientConfiguration, $times, after_published: [
+                [
+                    'method' => 'workspace/didChangeWatchedFiles',
+                    'params' => ['changes' => [['uri' => 'file:///' . ltrim($baseline, '/'), 'type' => FileChangeType::CHANGED]]],
+                ],
+            ], published_before: 1, severities: $severities, disk_writes: [$baseline => self::BASELINED_A]);
+        } finally {
+            unlink($baseline);
+        }
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([DiagnosticSeverity::WARNING], $severities['a.php'] ?? null);
+    }
+
+    public function testABaselineSetAgainIsReadAgain(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, self::BASELINED_A);
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->baseline = $baseline;
+        $clientConfiguration->hideWarnings = false;
+
+        try {
+            $published = $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nundefined_function();"),
+            ], 3, $clientConfiguration, $times, after_published: [
+                $this->didChangeConfiguration(['baseline' => '']),
+                $this->didChangeConfiguration(['baseline' => $baseline]),
+            ], published_before: 1, severities: $severities, disk_writes: [
+                $baseline => '<?xml version="1.0" encoding="UTF-8"?><files/>',
+            ]);
+        } finally {
+            unlink($baseline);
+        }
+
+        $this->assertCount(3, $published);
+        $this->assertSame([DiagnosticSeverity::ERROR], $severities['a.php'] ?? null);
     }
 
     public function testTheInitializationOptionsApply(): void
@@ -1147,6 +1261,8 @@ final class DiagnosticTest extends AsyncTestCase
      * @param-out array<int, mixed> $responses the result of each request, by id
      * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
      * @param array<string, string> $disk the code that follows `echo 0;` in each file on disk
+     * @param-out array<string, list<int>> $severities the severities of the last publication of each file
+     * @param array<string, string> $disk_writes the contents written to each path before $after_published is sent
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -1159,10 +1275,13 @@ final class DiagnosticTest extends AsyncTestCase
         array $disk = [],
         array $after_published = [],
         int $published_before = 0,
+        ?array &$severities = null,
+        array $disk_writes = [],
     ): array {
         $times = [];
         $responses = [];
         $issue_types = [];
+        $severities = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
             $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;" . ($disk[$file_name] ?? ''));
@@ -1207,11 +1326,13 @@ final class DiagnosticTest extends AsyncTestCase
                 &$times,
                 &$responses,
                 &$issue_types,
+                &$severities,
                 $expected,
                 $all_published,
                 $read,
                 $after_published,
                 $published_before,
+                $disk_writes,
             ): void {
                 if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
                     /** @psalm-suppress MixedAssignment */
@@ -1223,15 +1344,22 @@ final class DiagnosticTest extends AsyncTestCase
                 ) {
                     return;
                 }
-                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}}>} $params */
+                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}, severity?: int}>} $params */
                 $params = $message->body->params;
                 $published[] = [basename($params->uri ?? ''), $params->version ?? null];
                 $issue_types[basename($params->uri ?? '')] = array_map(
                     static fn(object $diagnostic): string => $diagnostic->data->type ?? '',
                     $params->diagnostics ?? [],
                 );
+                $severities[basename($params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): int => $diagnostic->severity ?? 0,
+                    $params->diagnostics ?? [],
+                );
                 $times[] = (float) hrtime(true) / 1e9;
                 if (count($published) === $published_before) {
+                    foreach ($disk_writes as $path => $contents) {
+                        file_put_contents($path, $contents);
+                    }
                     foreach ($after_published as $notification) {
                         $read->write(new Message(MessageBody::parseArray($notification)));
                     }

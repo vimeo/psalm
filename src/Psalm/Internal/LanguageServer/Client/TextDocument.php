@@ -16,6 +16,13 @@ use Psalm\Internal\LanguageServer\LanguageServer;
 final class TextDocument
 {
     /**
+     * The documents that the client shows diagnostics for, open or not
+     *
+     * @var array<string, true>
+     */
+    private array $with_diagnostics = [];
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -37,6 +44,12 @@ final class TextDocument
 
         $this->server->logDebug("textDocument/publishDiagnostics");
 
+        if ($diagnostics === []) {
+            unset($this->with_diagnostics[$uri]);
+        } else {
+            $this->with_diagnostics[$uri] = true;
+        }
+
         $this->handler->notify('textDocument/publishDiagnostics', [
             'uri' => $uri,
             'diagnostics' => $diagnostics,
@@ -49,9 +62,21 @@ final class TextDocument
      */
     public function clearDiagnostics(string $uri): void
     {
+        unset($this->with_diagnostics[$uri]);
+
         $this->handler->notify('textDocument/publishDiagnostics', [
             'uri' => $uri,
             'diagnostics' => [],
         ]);
+    }
+
+    /**
+     * Removes the diagnostics of every document that has some
+     */
+    public function clearAllDiagnostics(): void
+    {
+        foreach ($this->with_diagnostics as $uri => $_) {
+            $this->clearDiagnostics($uri);
+        }
     }
 }
