@@ -1750,10 +1750,66 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAssignment'],
             ],
+            'stringOffsetCombinedWithOtherNonEmptyStrings' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-string $non_empty
+                     * @param non-falsy-string $non_falsy
+                     * @param numeric-string $numeric
+                     */
+                    function f(string $s, string $non_empty, string $non_falsy, string $numeric): void {
+                        if ($s === "") {
+                            return;
+                        }
+
+                        $letter = $s[0];
+                        $with_non_empty = rand(0, 1) ? $letter : $non_empty;
+                        $non_empty_first = rand(0, 1) ? $non_empty : $letter;
+                        $with_non_falsy = rand(0, 1) ? $letter : $non_falsy;
+                        $with_numeric = rand(0, 1) ? $numeric : $letter;
+                        $with_empty = rand(0, 1) ? $letter : "";
+
+                        /** @psalm-check-type-exact $with_non_empty = non-empty-string */;
+                        /** @psalm-check-type-exact $non_empty_first = non-empty-string */;
+                        /** @psalm-check-type-exact $with_non_falsy = non-empty-string */;
+                        /** @psalm-check-type-exact $with_numeric = non-empty-string */;
+                        /** @psalm-check-type-exact $with_empty = string */;
+                    }',
+            ],
             'offsetOfADomNamedNodeMapOfEitherKindIsRead' => [
                 'code' => '<?php
                     function either(DOMNamedNodeMap $attributes, int|string $key): ?DOMNode {
                         return $attributes[$key];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int}
+                     * @param T $p
+                     */
+                    function tplCoalesce($p): int {
+                        return $p["a"] ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetThenReadOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int, b?: int}
+                     * @param T $p
+                     */
+                    function tplIsset($p): ?int {
+                        if (isset($p["a"])) {
+                            return $p["a"];
+                        }
+
+                        return null;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -4477,6 +4533,125 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
             ],
+            'offsetOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    $x = $b[0];',
+                'assertions' => ['$x===' => 'int'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfStringOrIterableHasTheIterableValue' => [
+                'code' => '<?php
+                    /** @var string|iterable<int, int> $b */
+                    $x = $b[0] ?? null;',
+                'assertions' => ['$x===' => 'int|null|string'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfStringOrIterableMayBeAnArray' => [
+                'code' => '<?php
+                    function h(string|iterable $b): bool {
+                        return is_array($b[0] ?? null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+                'php_version' => '8.0',
+            ],
+            'issetOffsetNarrowsIterableToItsArray' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    if (isset($b[0])) {
+                        $c = $b;
+                    }',
+                'assertions' => ['$c===' => 'array{0: int, ...<int, int>}'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyUndefinedGlobalVariable'],
+            ],
+            'issetOffsetOfStringOrIterableIsValidForTheString' => [
+                'code' => '<?php
+                    /** @param string|iterable<string, int> $b */
+                    function f($b): bool {
+                        return isset($b[0]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'issetStringOffsetOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<string, int> $b */
+                    if (isset($b["a"])) {
+                        $c = $b["a"];
+                    }',
+                'assertions' => ['$c===' => 'int'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyUndefinedGlobalVariable'],
+            ],
+            'offsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): int {
+                        return $b[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'coalescedOffsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): ?int {
+                        return $b[0] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'issetOffsetOfTemplateOfIterableIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>
+                     * @param T $b
+                     */
+                    function f($b): int {
+                        if (isset($b[0])) {
+                            return $b[0];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetOfTemplateOfIterableOrStringIsItsValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable<int, int>|string
+                     * @param T $b
+                     * @return int|string
+                     */
+                    function f($b) {
+                        return $b[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetWrittenIntoIterableMakesItsArrayAShape' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    $b[0] = 1;',
+                'assertions' => ['$b===' => 'Traversable<int, int>|array{0: 1, ...<int, int>}'],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'destructuredIterableGivesItsValue' => [
+                'code' => '<?php
+                    /** @var iterable<int, int> $b */
+                    [$a] = $b;
+
+                    foreach ([$b] as [$c]) {}',
+                'assertions' => ['$a===' => 'int', '$c===' => 'int'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
         ];
     }
 
@@ -4507,6 +4682,23 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'InvalidArrayAccess',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'otherOffsetOfATemplateBoundedByAnObjectAndAShapeIsStillReportedAfterIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int, b?: int}
+                     * @param T $p
+                     */
+                    function tplOther($p): ?int {
+                        if (isset($p["a"])) {
+                            return $p["b"];
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'offsetOfATemplateBoundedByLiteralsOutsideIssetIsStillReported' => [
                 'code' => '<?php
@@ -5346,7 +5538,14 @@ final class ArrayAccessTest extends TestCase
                     function foo(iterable $i) {
                         echo $i[0];
                     }',
-                'error_message' => 'InvalidArrayAccess',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Cannot access array value on non-array variable $i of type Traversable',
+            ],
+            'arrayAssignmentOnIterable' => [
+                'code' => '<?php
+                    function foo(iterable $i): void {
+                        $i[0] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Cannot access array value on non-array variable $i[0] of type Traversable',
             ],
             'arrayKeyCannotBeBool' => [
                 'code' => '<?php
