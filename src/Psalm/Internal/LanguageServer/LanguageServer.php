@@ -686,7 +686,13 @@ final class LanguageServer extends Dispatcher
     public function reloadBaselineIfItIs(string $file_path): bool
     {
         $baseline = $this->client->clientConfiguration->baseline;
-        if ($baseline === null || Path::makeAbsolute($baseline, (string) getcwd()) !== $file_path) {
+        if ($baseline === null) {
+            return false;
+        }
+
+        // the path of a URI is a real path, with the separators of the system
+        $baseline = Path::makeAbsolute($baseline, (string) getcwd());
+        if (Path::canonicalize(realpath($baseline) ?: $baseline) !== Path::canonicalize($file_path)) {
             return false;
         }
 

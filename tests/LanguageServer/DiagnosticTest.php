@@ -62,6 +62,7 @@ use function rand;
 use function range;
 use function str_repeat;
 use function str_replace;
+use function symlink;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
@@ -983,7 +984,10 @@ final class DiagnosticTest extends AsyncTestCase
             ], 2, $clientConfiguration, $times, after_published: [
                 [
                     'method' => 'workspace/didChangeWatchedFiles',
-                    'params' => ['changes' => [['uri' => 'file:///' . ltrim($baseline, '/'), 'type' => FileChangeType::CHANGED]]],
+                    'params' => ['changes' => [[
+                        'uri' => 'file:///' . ltrim(str_replace('\\', '/', $baseline), '/'),
+                        'type' => FileChangeType::CHANGED,
+                    ]]],
                 ],
             ], published_before: 1, severities: $severities, disk_writes: [$baseline => self::BASELINED_A]);
         } finally {
@@ -991,6 +995,40 @@ final class DiagnosticTest extends AsyncTestCase
         }
 
         $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([DiagnosticSeverity::WARNING], $severities['a.php'] ?? null);
+    }
+
+    public function testAChangeOfABaselineReachedThroughASymlinkApplies(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files/>');
+        $link = $baseline . '-link';
+        if (!@symlink($baseline, $link)) {
+            unlink($baseline);
+            $this->markTestSkipped('Symlinks cannot be created');
+        }
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->baseline = $link;
+        $clientConfiguration->hideWarnings = false;
+
+        try {
+            $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nundefined_function();"),
+            ], 2, $clientConfiguration, $times, after_published: [
+                [
+                    'method' => 'workspace/didChangeWatchedFiles',
+                    'params' => ['changes' => [[
+                        'uri' => 'file:///' . ltrim(str_replace('\\', '/', $link), '/'),
+                        'type' => FileChangeType::CHANGED,
+                    ]]],
+                ],
+            ], published_before: 1, severities: $severities, disk_writes: [$baseline => self::BASELINED_A]);
+        } finally {
+            unlink($link);
+            unlink($baseline);
+        }
+
         $this->assertSame([DiagnosticSeverity::WARNING], $severities['a.php'] ?? null);
     }
 
