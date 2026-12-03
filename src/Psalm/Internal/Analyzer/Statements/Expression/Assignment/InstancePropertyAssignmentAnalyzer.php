@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -702,6 +703,13 @@ final class InstancePropertyAssignmentAnalyzer
                 $context,
                 $var_property_id,
             );
+            NativeClassTaintAnalyzer::taintPropertyAssignment(
+                $statements_analyzer,
+                $stmt,
+                $class_storage,
+                $assignment_value_type,
+                $context,
+            );
         }
     }
 
@@ -715,6 +723,17 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
         ?string $var_property_id,
     ): void {
+        if ($statements_analyzer->taint_flow_graph
+            && $stmt instanceof PropertyFetch
+            && NativeClassTaintAnalyzer::hasProperties($class_storage)
+        ) {
+            if (!$statements_analyzer->variable_use_graph) {
+                return;
+            }
+
+            $graph = $statements_analyzer->variable_use_graph;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
 
         $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);

@@ -10,6 +10,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
@@ -249,8 +250,8 @@ final class TaintTest extends TestCase
 
         for ($i = 0; $i < TaintKind::BUILTIN_TAINT_COUNT; $i++) {
             $current = 1 << $i;
-            // the shadows are internal: no annotation, plugin or issue names them
-            if ((TaintShadows::ALL & $current) !== 0) {
+            // the shadows and encoded input are internal: no annotation, plugin or issue names them
+            if ((TaintShadows::INTERNAL & $current) !== 0) {
                 continue;
             }
 
@@ -2093,6 +2094,39 @@ final class TaintTest extends TestCase
         );
     }
 
+    public function testPluginAddsTaintsToAPropertyOfADomNode(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function show(DOMElement $node): void {
+                $text = $node->textContent;
+                echo $text;
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AddTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                return $event->getExpr() instanceof PropertyFetch ? TaintKind::INPUT_HTML : 0;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/\bTaintedHtml\b/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testASinkOfAVariadicParameterReportsAnArgumentAfterItsFirstOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -3074,7 +3108,7 @@ final class TaintTest extends TestCase
                 function filtered(int $filter): void {
                     shell_exec((string) filter_input(INPUT_GET, "a", $filter)); // TaintedShell
                 }
-                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT])); // TaintedShell
+                shell_exec((string) filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT]));
                 $options = ["options" => ["default" => (string) $_GET["b"]]];
                 shell_exec((string) filter_input(INPUT_GET, "a", FILTER_SANITIZE_NUMBER_INT, $options)); // TaintedShell
                 filter_input(INPUT_GET, "a");
@@ -3567,6 +3601,81 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'escapedTextWithReplacementsThatDecodeNothing' => [
+                'code' => '<?php
+                    $x = htmlspecialchars((string) $_GET["x"], ENT_QUOTES);
+                    echo str_replace(["&nbsp;", "[b]", "[/b]"], [" ", "<b>", "</b>"], $x);
+                    echo str_replace("\n", "<br>", $x);
+                    echo (string) preg_replace("~\[i\]~", "<i>", $x);
+                    echo strtr($x, ["a" => "b"]);
+                    echo strtr($x, "ab", "-_");',
+            ],
+            'noTaintOfAComparisonOrALiteralNumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $a = input();
+                    sleep((int) ($a > 5));
+                    if ($a === 3) {
+                        sleep($a);
+                    }
+                    echo (int) input() + 1;',
+            ],
+            'otherPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["kind"];',
+            ],
+            'safeXmlNextToTaintedXml' => [
+                'code' => '<?php
+                    $tainted = new SimpleXMLElement((string) $_GET["x"]);
+                    $safe = new SimpleXMLElement("<a><b>c</b></a>");
+                    echo $safe->b;
+                    $taintedDocument = new DOMDocument();
+                    $taintedDocument->loadXML((string) $tainted->asXML());
+                    $document = new DOMDocument();
+                    $document->loadXML("<a/>");
+                    echo (string) $document->saveXML();',
+            ],
+            'domPropertyWrittenOnAnotherNode' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $tainted = $document->createElement("p");
+                    $safe = $document->createElement("p");
+                    if ($tainted !== false && $safe !== false) {
+                        $value = (string) $_GET["x"];
+                        $tainted->nodeValue = $value;
+                        echo $safe->nodeValue ?? "";
+                    }',
+            ],
+            'domPropertyWrittenOnANodeOfAnotherFunction' => [
+                'code' => '<?php
+                    function write(DOMElement $node): void {
+                        $node->textContent = (string) $_GET["x"];
+                    }
+
+                    function read(DOMNode $node): void {
+                        echo $node->textContent;
+                    }',
+            ],
             'overrideOptingOutOfASourceIsNoSource' => [
                 'code' => '<?php
                     abstract class Request {
@@ -7991,33 +8100,6 @@ final class TaintTest extends TestCase
                         mysleep($true);
                     }',
             ],
-            'sleepAndCustomTaintsCutByIntOrBoolNarrowing' => [
-                'code' => '<?php
-                    /** @psalm-taint-sink sleep $s */
-                    function mysleep($s): void {}
-
-                    /** @psalm-taint-sink alpha $s */
-                    function sink($s): void {}
-
-                    /**
-                     * @psalm-taint-source input
-                     * @psalm-taint-source alpha
-                     */
-                    function input(): mixed {
-                        return null;
-                    }
-
-                    // a known false negative: following them through every number would cost too much memory
-                    $int = input();
-                    if (is_int($int) || $int === null) {
-                        sleep((int) $int);
-                        sink($int);
-                    }
-                    $bool = input();
-                    if (is_bool($bool)) {
-                        mysleep($bool);
-                    }',
-            ],
             'htmlSinkNotTaintedThroughNumericParam' => [
                 'code' => '<?php
                     /** @psalm-taint-sink html $s */
@@ -11416,6 +11498,313 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'entitiesReplacedByTheirCharacters' => [
+                'code' => '<?php
+                    echo str_replace(["&lt;", "&gt;"], ["<", ">"], htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReplacedByASpecialCharacter' => [
+                'code' => '<?php
+                    echo str_replace("[", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesReplacedByTheirCharactersWithARegex' => [
+                'code' => '<?php
+                    echo (string) preg_replace("~&lt;~", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesTranslatedToTheirCharacters' => [
+                'code' => '<?php
+                    echo strtr(htmlspecialchars((string) $_GET["x"]), ["&lt;" => "<"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'charactersTranslatedToSpecialOnesWithNamedArguments' => [
+                'code' => '<?php
+                    echo strtr(string: htmlspecialchars((string) $_GET["x"]), to: "<>", from: "[]");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'entitiesReplacedByTheirCharactersWithAFilteringRegex' => [
+                'code' => '<?php
+                    echo implode("", (array) preg_filter("~&lt;~", "<", htmlspecialchars((string) $_GET["x"])));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'textReplacedByASpecialCharacterWithARegexExcludingOthers' => [
+                'code' => '<?php
+                    echo (string) preg_replace("~[^a-z<>]~", "<", htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'charactersTranslatedToSpecialOnes' => [
+                'code' => '<?php
+                    echo strtr(htmlspecialchars((string) $_GET["x"]), "[]", "<>");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sleepTaintOfAnIntNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $int = input();
+                    if (is_int($int)) {
+                        sleep($int);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfANumberComputed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    sleep((int) input() * 2 + 1);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfANegatedNumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    sleep(-(int) input());',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepTaintOfABoolNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $bool = input();
+                    if (is_bool($bool)) {
+                        mysleep($bool);
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'customTaintOfAnIntNarrowed' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    $int = input();
+                    if (is_int($int) || $int === null) {
+                        sink($int);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintOfStringsXored' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink sleep $s */
+                    function mysleep($s): void {}
+
+                    /**
+                     * @psalm-taint-source input
+                     * @psalm-taint-source alpha
+                     */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink($s): void {}
+
+                    echo ((string) input()) ^ "   ";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedPropertyOfAnObjectCastToAnArray' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo ((array) $item)["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedPropertyOfTheVarsOfAnObject' => [
+                'code' => '<?php
+                    final class Item {
+                        public string $name = "";
+                        public string $kind = "safe";
+                    }
+
+                    $item = new Item();
+                    $item->name = (string) $_GET["x"];
+                    echo get_object_vars($item)["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedSimpleXmlChild' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement((string) $_GET["x"]);
+                    echo $xml->child;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedSimpleXmlAttribute' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement((string) $_GET["x"]);
+                    $child = $xml->child;
+                    if ($child !== null) {
+                        echo $child["id"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedSimpleXmlOfAString' => [
+                'code' => '<?php
+                    $xml = simplexml_load_string((string) $_GET["x"]);
+                    if ($xml !== false) {
+                        foreach ($xml->children() ?? [] as $child) {
+                            echo $child;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedSimpleXmlSaved' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement((string) $_GET["x"]);
+                    echo (string) $xml->asXML();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomDocumentSaved' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $document->loadXML((string) $_GET["x"]);
+                    echo (string) $document->saveHTML();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomText' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $document->loadXML((string) $_GET["x"]);
+                    echo $document->documentElement?->textContent ?? "";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomAttribute' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $document->loadXML((string) $_GET["x"]);
+                    foreach ($document->getElementsByTagName("a") as $link) {
+                        echo $link->getAttribute("href");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomTextNode' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $text = $document->createTextNode((string) $_GET["x"]);
+                    echo $text->nodeValue ?? "";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomXPath' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $document->loadXML((string) $_GET["x"]);
+                    $path = new DOMXPath($document);
+                    $nodes = $path->query("//a");
+                    if ($nodes !== false) {
+                        foreach ($nodes as $node) {
+                            echo $node->nodeValue ?? "";
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomTextWritten' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $node = $document->createElement("p");
+                    if ($node !== false) {
+                        $node->textContent = (string) $_GET["x"];
+                        echo $node->textContent;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDomTextWrittenInAnotherFunction' => [
+                'code' => '<?php
+                    function write(DOMElement $node): DOMElement {
+                        $node->textContent = (string) $_GET["x"];
+                        return $node;
+                    }
+
+                    $node = (new DOMDocument())->createElement("p");
+                    if ($node !== false) {
+                        echo write($node)->textContent;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedXmlWritten' => [
+                'code' => '<?php
+                    $writer = new XMLWriter();
+                    $writer->openMemory();
+                    $writer->writeRaw((string) $_GET["x"]);
+                    echo $writer->outputMemory();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedStaticPropertyOfADomElementSubclass' => [
+                'code' => '<?php
+                    final class Paragraph extends DOMElement {
+                        public static string $data = "";
+                    }
+
+                    function write(): void {
+                        Paragraph::$data = (string) $_GET["x"];
+                    }
+
+                    function read(): void {
+                        echo Paragraph::$data;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedItemPushedToAnArrayPassedByReferenceOfTheSameTemplate' => [
                 'code' => '<?php
                     /**
