@@ -904,7 +904,8 @@ final class MethodCallPurityAnalyzer
             ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
 
         if (!$config->remember_property_assignments_after_call
-            && ($method_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0
+            && ($method_capabilities
+                & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_CACHES)) !== 0
         ) {
             $context->removeMutableObjectVars(false, $method_capabilities);
         } elseif ($this_property_mutations !== null && $this_property_mutations !== []) {

@@ -82,10 +82,10 @@ final class Capabilities
     public const TIME = 1 << 7;
 
     /**
-     * Writing caches, memoized values and telemetry: global state whose writes don't change what
-     * the code computes. Only a function-like declaring it may use it, and its body may then write
-     * global state; for its callers it stands for those writes alone, so that it may be called
-     * where writing other global state isn't allowed.
+     * Writing caches, memoized values and telemetry: state whose writes don't change what the code
+     * computes. Only a function-like declaring it may use it, and its body may then write global
+     * state and the properties of any object; for its callers it stands for those writes alone, so
+     * that it may be called where writing other state isn't allowed.
      */
     public const WRITE_CACHES = 1 << 8;
 
@@ -192,8 +192,9 @@ final class Capabilities
 
     /**
      * What the body of a function-like with $capabilities may do: declaring `write-caches` lets it write
-     * global state, which its callers see as `write-caches` only. Without the declaration, e.g. in the
-     * methods of a class whose capabilities include it, it allows calling such function-likes only.
+     * global state and the properties of `$this` and of other objects, which its callers see as
+     * `write-caches` only. Without the declaration, e.g. in the methods of a class whose capabilities
+     * include it, it allows calling such function-likes only.
      *
      * @param CapabilitySet $capabilities
      * @return CapabilitySet
@@ -202,7 +203,7 @@ final class Capabilities
     public static function forBody(int $capabilities, bool $declared): int
     {
         return $declared && ($capabilities & self::WRITE_CACHES) !== 0
-            ? $capabilities | self::WRITE_GLOBALS
+            ? $capabilities | self::WRITE_GLOBALS | self::WRITE_THIS_PROPS | self::WRITE_PROPS
             : $capabilities;
     }
 
