@@ -57,7 +57,7 @@ final class ExpressionScanner
         ?int $skip_if_descendants,
     ): void {
         if ($functionlike_storage) {
-            self::scanGlobalWrites($node, $aliases, $functionlike_storage);
+            self::scanGlobalWrites($codebase, $node, $aliases, $functionlike_storage);
             self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
 
             if ($functionlike_storage->params) {
@@ -184,6 +184,7 @@ final class ExpressionScanner
      * calls by name, which may write some (see GlobalAnalyzer::getGlobalsWrittenBy())
      */
     private static function scanGlobalWrites(
+        Codebase $codebase,
         PhpParser\Node\Expr $node,
         Aliases $aliases,
         FunctionLikeStorage $storage,
@@ -222,14 +223,15 @@ final class ExpressionScanner
             $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $aliases);
             $fq_class_name = match (strtolower($fq_class_name)) {
                 'self', 'static' => $storage instanceof MethodStorage ? $storage->defining_fqcln : null,
-                'parent' => null,
+                'parent' => $storage instanceof MethodStorage ? self::getParentClass($codebase, $storage) : null,
                 default => $fq_class_name,
             };
 
             if ($fq_class_name !== null && $fq_class_name !== '') {
                 $storage->called_function_like_ids[strtolower($fq_class_name . '::' . $node->name->name)] = true;
             }
-        } elseif ($node instanceof PhpParser\Node\Expr\MethodCall
+        } elseif (($node instanceof PhpParser\Node\Expr\MethodCall
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
             && $node->var instanceof PhpParser\Node\Expr\Variable
             && $node->var->name === 'this'
             && $node->name instanceof PhpParser\Node\Identifier
@@ -239,6 +241,23 @@ final class ExpressionScanner
         ) {
             $storage->called_function_like_ids[strtolower($storage->defining_fqcln . '::' . $node->name->name)] = true;
         }
+    }
+
+    /**
+     * The parent class of the class declaring the method of $storage, as its scan recorded it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getParentClass(Codebase $codebase, MethodStorage $storage): ?string
+    {
+        if ($storage->defining_fqcln === null
+            || $storage->defining_fqcln === ''
+            || !$codebase->classlike_storage_provider->has($storage->defining_fqcln)
+        ) {
+            return null;
+        }
+
+        return $codebase->classlike_storage_provider->get($storage->defining_fqcln)->parent_class;
     }
 
     /**
@@ -272,6 +291,17 @@ final class ExpressionScanner
             } else {
                 return;
             }
+        } elseif ($node instanceof PhpParser\Node\Expr\StaticCall
+            && $node->class instanceof PhpParser\Node\Expr\Variable
+            && is_string($node->class->name)
+            && $node->name instanceof PhpParser\Node\Identifier
+        ) {
+            // a static method of the class of a parameter has no `$this`: only its arguments may be written
+            if (!self::isParam($storage, $node->class->name)) {
+                return;
+            }
+
+            $callee_ids = [strtolower('$' . $node->class->name . '::' . $node->name->name)];
         } elseif (($node instanceof PhpParser\Node\Expr\StaticCall || $node instanceof PhpParser\Node\Expr\New_)
             && $node->class instanceof PhpParser\Node\Name
         ) {

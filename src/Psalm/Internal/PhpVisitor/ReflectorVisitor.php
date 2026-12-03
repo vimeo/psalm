@@ -575,7 +575,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         }
 
-        $this->recordThisMethodCall($node);
         $this->recordExternalEffects($node);
 
         return null;
@@ -703,48 +702,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         return false;
-    }
-
-    /**
-     * Records that the method being scanned calls a method of `$this` (see MethodStorage::$this_method_calls)
-     */
-    private function recordThisMethodCall(PhpParser\Node $node): void
-    {
-        if (!$this->functionlike_node_scanners) {
-            return;
-        }
-
-        if ($node instanceof PhpParser\Node\Expr\MethodCall
-            || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
-        ) {
-            if (!$node->var instanceof PhpParser\Node\Expr\Variable || $node->var->name !== 'this') {
-                return;
-            }
-
-            $prefix = '';
-        } elseif ($node instanceof PhpParser\Node\Expr\StaticCall && $node->class instanceof PhpParser\Node\Name) {
-            $prefix = match ($node->class->toLowerString()) {
-                'self', 'static' => '',
-                'parent' => 'parent::',
-                default => null,
-            };
-
-            if ($prefix === null) {
-                return;
-            }
-        } else {
-            return;
-        }
-
-        $storage = end($this->functionlike_node_scanners)->storage;
-
-        if ($storage instanceof MethodStorage
-            && !$storage->is_static
-            && $node->name instanceof PhpParser\Node\Identifier
-            && !$node->isFirstClassCallable()
-        ) {
-            $storage->this_method_calls[$prefix . strtolower($node->name->name)] = true;
-        }
     }
 
     /**

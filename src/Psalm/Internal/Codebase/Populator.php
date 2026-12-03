@@ -60,10 +60,8 @@ use function explode;
 use function in_array;
 use function key;
 use function reset;
-use function str_starts_with;
 use function strpos;
 use function strtolower;
-use function substr;
 
 /**
  * @internal
@@ -464,8 +462,12 @@ final class Populator
 
             foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
                 foreach ($class_storage->methods as $method_storage) {
-                    foreach ($method_storage->this_method_calls as $call => $_) {
-                        $callee_storage = $this->getCalledMethodStorage($class_storage, $call);
+                    if ($method_storage->is_static) {
+                        continue;
+                    }
+
+                    foreach ($method_storage->called_function_like_ids as $function_like_id => $_) {
+                        $callee_storage = $this->getCalledMethodStorage($class_storage, $function_like_id);
 
                         if ($callee_storage === null
                             || $callee_storage === $method_storage
@@ -502,22 +504,33 @@ final class Populator
     }
 
     /**
-     * The method a call recorded in MethodStorage::$this_method_calls of a method of the class runs
+     * The method of `$this` a call of FunctionLikeStorage::$called_function_like_ids of a method of the class runs:
+     * one of the class (`$this->m()`, `self::m()`, `static::m()`) or of a parent class (`parent::m()`)
      *
+     * @param lowercase-string $function_like_id
      * @psalm-capabilities read-props
      */
-    private function getCalledMethodStorage(ClassLikeStorage $storage, string $call): ?MethodStorage
+    private function getCalledMethodStorage(ClassLikeStorage $storage, string $function_like_id): ?MethodStorage
     {
-        if (str_starts_with($call, 'parent::')) {
-            if ($storage->parent_class === null || !$this->classlike_storage_provider->has($storage->parent_class)) {
+        $parts = explode('::', $function_like_id, 2);
+
+        if (!isset($parts[1])) {
+            return null;
+        }
+
+        [$fq_class_name, $method_name] = $parts;
+
+        if ($fq_class_name !== strtolower($storage->name)) {
+            if (!isset($storage->parent_classes[$fq_class_name])
+                || !$this->classlike_storage_provider->has($fq_class_name)
+            ) {
                 return null;
             }
 
-            $storage = $this->classlike_storage_provider->get($storage->parent_class);
-            $call = substr($call, 8);
+            $storage = $this->classlike_storage_provider->get($fq_class_name);
         }
 
-        return $this->getDeclaringMethodStorage($storage, $call);
+        return $this->getDeclaringMethodStorage($storage, $method_name);
     }
 
     /**

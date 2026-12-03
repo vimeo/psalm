@@ -2445,6 +2445,29 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfAnArgumentThatAStaticMethodCalledOnTheClassOfAParameterWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    final class Resetter {
+                        public static function reset(Counter $c): void {
+                            $c->n = 0;
+                        }
+                    }
+
+                    function viaStaticMethod(Resetter $r, Counter $c): bool {
+                        $r::reset($c);
+                        return true;
+                    }
+
+                    function f(Resetter $r, Counter $c): void {
+                        if ($c->n && viaStaticMethod($r, $c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+            ],
             'propertyOfAnArgumentThatAMethodPassesToItsOwnHelper' => [
                 'code' => '<?php
                     final class Counter {
