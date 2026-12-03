@@ -883,6 +883,9 @@ final class AtomicStaticCallAnalyzer
                 $context->calling_method_id,
                 $with_pseudo,
                 $context,
+                // at the name, like the check of $naive_method_exists: a reference at the whole call too would list
+                // each call twice
+                new CodeLocation($statements_analyzer, $stmt_name),
             );
         } else {
             $does_method_exist = null;
