@@ -21,6 +21,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
@@ -738,8 +739,21 @@ final class FunctionLikeDocblockScanner
 
         $storage->has_mutations_annotation = $docblock_info->has_mutations_annotation;
 
+        // like those of a callee whose capabilities are inferred (see TaintFlowGraph::despecializeImpureCalls()),
+        // the calls of one declaring that it can't pass what a call gives it to another, which its overrides can't
+        // contradict, as they may need fewer capabilities, never more (those of its conditionals included): a
+        // function or a static method has no `$this` whose properties it could write (a closure keeps the
+        // capability, for what it captures)
         if ($docblock_info->capabilities === Capabilities::NONE
             || $docblock_info->specialize_call
+            || ($docblock_info->has_mutations_annotation
+                && $deferred_capabilities === []
+                && $docblock_info->purity_from_templates === []
+                && TaintFlowGraph::keepsCallsApart(
+                    $docblock_info->capabilities,
+                    !$stmt instanceof PhpParser\Node\Stmt\Function_
+                        && !($storage instanceof MethodStorage && $storage->is_static),
+                ))
         ) {
             $storage->specialize_call = true;
         }

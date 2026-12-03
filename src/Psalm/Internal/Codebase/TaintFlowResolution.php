@@ -142,16 +142,24 @@ final class TaintFlowResolution
 
     /**
      * How many of them a flow in the walk of an entry keeps at most, counting those of the call entering it
-     * it closed. Fewer: a walk is told apart in a filter for each open assignment of the calls entering it a
-     * fetch observes (see getFilter()), and the deeper one the more.
+     * it closed: as many. Most calls are walked as entries (see TaintFlowGraph::isCallSpecialized()), where
+     * fewer would make a fetch take what it ignores outside of any. A walk is told apart in a filter for each
+     * open assignment of the calls entering it a fetch observes (see getFilter()), the deeper one the more,
+     * but few fetches observe one that deep.
      */
-    private const MAX_CALL_OPEN_ASSIGNMENT_DEPTH = 4;
+    private const MAX_CALL_OPEN_ASSIGNMENT_DEPTH = self::MAX_OPEN_ASSIGNMENT_DEPTH;
 
     /**
      * The number of open assignments of the call entering its context a flow closed (see
      * $open_assignments) when it doesn't know them anymore, and when it is in no context
      */
     private const FORGOTTEN = self::MAX_CALL_OPEN_ASSIGNMENT_DEPTH + 1;
+
+    /**
+     * The width of a bit set of positions of the open assignments of the calls entering a context (see
+     * getPositionBit()): one bit per depth, up to MAX_CALL_OPEN_ASSIGNMENT_DEPTH, for each expression type
+     */
+    private const POSITION_SET_BITS = (self::PROPERTY_FAMILY + 1) * (self::MAX_CALL_OPEN_ASSIGNMENT_DEPTH + 1);
     private const NO_CALL = -1;
 
     /**
@@ -3034,7 +3042,7 @@ final class TaintFlowResolution
         $version_key = $caller;
 
         if ($as_copy) {
-            $version = ($version << 16) | ($this->copy_positions[$caller] ?? 0);
+            $version = ($version << self::POSITION_SET_BITS) | ($this->copy_positions[$caller] ?? 0);
             $version_key = -1 - $caller;
         }
 
