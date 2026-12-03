@@ -191,7 +191,6 @@ final class IfAnalyzer
         $assigned_var_ids = $if_context->assigned_var_ids;
         $possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
         $if_context->assigned_var_ids = [];
-        $if_context->fully_assigned_var_ids = [];
         $if_context->possibly_assigned_var_ids = [];
 
         if ($statements_analyzer->analyze(
@@ -236,11 +235,11 @@ final class IfAnalyzer
             $new_possibly_assigned_var_ids,
         );
 
-        $outer_context->references_rebound_in_blocks
+        $if_scope->references_rebound_in_blocks
             += $outer_context->mergeConstraintsOfReferencesReboundIn($if_context, $stmt->stmts, $codebase);
 
         foreach ($if_context->byref_constraints as $var_id => $byref_constraint) {
-            if (isset($outer_context->references_rebound_in_blocks[$var_id])) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
                 continue;
             }
 
@@ -642,7 +641,6 @@ final class IfAnalyzer
         }
 
         $if_scope->possibly_assigned_var_ids += $possibly_assigned_var_ids;
-        $if_scope->reassigned_var_ids += $if_context->fully_assigned_var_ids;
 
         if ($if_scope->redefined_vars === null) {
             $if_scope->redefined_vars = $redefined_vars;

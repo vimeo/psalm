@@ -110,6 +110,14 @@ final class TypeCombination
     public array $objectlike_missing_keys = [];
 
     /**
+     * Keys of objectlike_entries that a sealed keyed array lacking them would still change: the others are
+     * already possibly undefined and, while objectlike_same_fallback_key holds, missing from a sealed array.
+     *
+     * @var array<string|int, true>
+     */
+    public array $objectlike_unsettled_keys = [];
+
+    /**
      * What iterating over any of the iterables combined may do (arrays do nothing).
      */
     public ?Union $iterable_purity = null;
@@ -131,6 +139,14 @@ final class TypeCombination
 
     /** @var array<string, TNamedObject|TObject>|null */
     public ?array $class_string_types = [];
+
+    /**
+     * [is_interface, is_enum] shared by every class-string merged into the same `class_string_types` key.
+     * Holds only non-plain kinds; an absent key means a plain class-string.
+     *
+     * @var array<string, array{bool, bool}>
+     */
+    public array $class_string_kinds = [];
 
     /**
      * @var array<string, TNamedObject|TTemplateParam|TIterable|TObject>
