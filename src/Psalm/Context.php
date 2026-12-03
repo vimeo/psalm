@@ -1621,7 +1621,11 @@ final class Context
      */
     private function propertyReferenceMayBeOneOf(string $reference_id, array $written_names): bool
     {
-        $divider = strpos($reference_id, '->');
+        if (str_contains($reference_id, '::')) {
+            return true;
+        }
+
+        $divider = strrpos($reference_id, '->');
 
         if ($divider === false) {
             return false;
