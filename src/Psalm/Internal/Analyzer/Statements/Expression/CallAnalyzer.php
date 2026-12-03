@@ -79,6 +79,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
@@ -402,6 +403,14 @@ abstract class CallAnalyzer
                     $context->forgetPropertyOfHeldObject($property_id);
                 }
 
+                if (isset($context->vars_in_scope[$arg_var_id])) {
+                    $context->vars_in_scope[$arg_var_id] = self::forgetPropertyInCreationShape(
+                        $statements_analyzer->getCodebase(),
+                        $context->vars_in_scope[$arg_var_id],
+                        $name,
+                    );
+                }
+
                 $context->forgetMethodResultsDependingOn($property_id);
 
                 if ($context->inside_conditional) {
@@ -409,6 +418,39 @@ abstract class CallAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * The type with what the property holds forgotten in the shapes of objects of a class that takes any property, as
+     * `(object) [...]` gives: such a shape records what the object held when it was created, which a write changes
+     *
+     * @psalm-mutation-free
+     */
+    public static function forgetPropertyInCreationShape(Codebase $codebase, Union $object_type, string $name): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TObjectWithProperties && isset($atomic->properties[$name])) {
+                foreach ($atomic->getIntersectionTypes() as $intersection_type) {
+                    if ($intersection_type instanceof TNamedObject
+                        && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name)
+                    ) {
+                        $properties = $atomic->properties;
+                        $properties[$name] = Type::getMixed();
+                        $atomic = $atomic->setProperties($properties);
+                        $changed = true;
+
+                        break;
+                    }
+                }
+            }
+
+            $atomic_types[] = $atomic;
+        }
+
+        return $changed ? $object_type->getBuilder()->setTypes($atomic_types)->freeze() : $object_type;
     }
 
     /**

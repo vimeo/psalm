@@ -1432,6 +1432,14 @@ final class MethodCallPurityAnalyzer
             if ($declared_type === null) {
                 $context->forgetPropertyOfHeldObject($property_id);
 
+                if (isset($context->vars_in_scope[$property_id])) {
+                    $context->vars_in_scope[$property_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$property_id],
+                        $name,
+                    );
+                }
+
                 return;
             }
 

@@ -2247,6 +2247,66 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfAnObjectCastFromAnArrayThatACallWritesIsNotTheTypeItWasCreatedWith' => [
+                'code' => '<?php
+                    function write(stdClass $s): void {
+                        $s->r = "x";
+                    }
+
+                    function writeItem(stdClass $s): void {
+                        $s->items[] = "x";
+                    }
+
+                    $s = (object) ["r" => [], "items" => [], "m" => 0];
+                    write($s);
+                    writeItem($s);
+                    $r = $s->r;
+                    $items = $s->items;
+                    $m = $s->m;',
+                'assertions' => [
+                    '$r===' => 'mixed',
+                    '$items===' => 'mixed',
+                    '$m===' => '0',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayAssignment'],
+            ],
+            'propertyOfAnObjectCastFromAnArrayHeldByAPropertyThatAPrivateMethodWrites' => [
+                'code' => '<?php
+                    final class Dumper {
+                        private stdClass $state;
+
+                        public function __construct() {
+                            $this->state = new stdClass();
+                        }
+
+                        public function dump(): string {
+                            $this->state = (object) ["regex" => []];
+                            $this->writeRegex();
+
+                            return $this->state->regex . "y";
+                        }
+
+                        private function writeRegex(): void {
+                            $this->state->regex = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand'],
+            ],
+            'propertyOfADeclaredObjectShapeThatAFunctionWritesHasItsDeclaredType' => [
+                'code' => '<?php
+                    /** @param object{r: array} $s */
+                    function write(object $s): void {
+                        $s->r = [1];
+                    }
+
+                    /** @param object{r: array} $s */
+                    function f(object $s): array {
+                        write($s);
+
+                        return $s->r;
+                    }',
+            ],
             'propertyOfAnArgumentThatAMethodOfAnotherObjectWrites' => [
                 'code' => '<?php
                     final class Counter {
@@ -3878,6 +3938,20 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $c->n has already been asserted',
+            ],
+            'propertyOfAnObjectCastFromAnArrayReassignedBeforeACallWritesIt' => [
+                'code' => '<?php
+                    function write(stdClass $s): void {
+                        $s->r = "x";
+                    }
+
+                    function f(): string {
+                        $s = (object) ["r" => [], "m" => 0];
+                        $s->r = "a";
+                        write($s);
+                        return $s->r . "b";
+                    }',
+                'error_message' => 'MixedOperand',
             ],
             'issetOfAPropertyThatTheConstructorAssignsThroughAPrivateMethod' => [
                 'code' => '<?php
