@@ -785,6 +785,13 @@ final class ClassConstAnalyzer
                     $file_manipulations = [];
 
                     if (strtolower($new_fq_class_name) !== $fq_class_name_lc) {
+                        // an expression other than a variable (`$r->get()::C`) is more than a class name to replace
+                        if ($stmt->class instanceof PhpParser\Node\Expr
+                            && !$stmt->class instanceof PhpParser\Node\Expr\Variable
+                        ) {
+                            continue;
+                        }
+
                         $file_manipulations[] = new FileManipulation(
                             (int) $stmt->class->getAttribute('startFilePos'),
                             (int) $stmt->class->getAttribute('endFilePos') + 1,
