@@ -14,6 +14,7 @@ use Psalm\Internal\Perf;
 use Psalm\Progress\Progress;
 use Psalm\Type\TaintKind;
 
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_exists;
@@ -94,6 +95,13 @@ final class TaintFlowResolution
      * it, a fetch of an array key doesn't.
      */
     private const KEY_CLASS = 'key';
+
+    /**
+     * The key a fetch of the values of an array under any key, such as a foreach loop, fetches (see
+     * getPathTypeEffects()): it takes what was assigned under any key, but not to a key (see classPassesFetch()).
+     * No key of a path type is a bare '*' (see DataFlowGraph::keysMayBeEqual()).
+     */
+    private const VALUES_KEY = '*';
 
     /**
      * The class (see getAssignmentClass()) of an open assignment of the calls entering a filter not split by class
@@ -1289,11 +1297,6 @@ final class TaintFlowResolution
             return $result;
         }
 
-        if ($this->path_types[$path_type] === 'arrayvalue-fetch') {
-            // it ignores an innermost array key (see getNextOpenAssignments())
-            $observed_family = self::ARRAY_FAMILY;
-        }
-
         if ($observed_family === -1 && $closed_family === -1 && $added_family === -1) {
             return $depths;
         }
@@ -1454,6 +1457,12 @@ final class TaintFlowResolution
                 $observed_family = $family;
                 $observed_key = substr($path_type, strlen($expression_type) + 7);
             }
+        }
+
+        if ($path_type === 'arrayvalue-fetch' || $fetches_elements) {
+            // the values under any key: not what was assigned to a key (see VALUES_KEY)
+            $observed_family = self::ARRAY_FAMILY;
+            $observed_key = self::VALUES_KEY;
         }
 
         foreach (self::FAMILIES as $family => $expression_type) {
@@ -1623,15 +1632,6 @@ final class TaintFlowResolution
                     ? self::OBSERVES_CALL
                     : ($anywhere ? $this->addOverwrite($open_assignments, $path_type) : $open_assignments);
             }
-        } elseif ($innermost >= 0
-            && $this->path_types[$innermost] === 'arraykey-assignment'
-            && ($this->path_types[$path_type] === 'arrayvalue-fetch'
-                || str_starts_with($this->path_types[$path_type], 'arrayvalue-fetch@'))
-        ) {
-            // The value of an item under an unknown key doesn't take what was assigned to its key either. Only
-            // where the flow knows that's the innermost one: an unknown key is fetched too often for the walks
-            // to be told apart by it in filters (see getFilter()).
-            $next = self::IGNORED;
         } elseif ($observed_family === -1) {
             $next = $this->applyPathType($open_assignments, $path_type);
         } elseif ($made[$observed_family] && $made[$observed_family][count($made[$observed_family]) - 1] < 0) {
@@ -2538,8 +2538,8 @@ final class TaintFlowResolution
             $depth = $this->getObservedCallDepth($open_assignments, $observed_family);
             $fact = $this->entry_facts[$context][self::getPosition($observed_family, $depth)] ?? null;
 
-            if ($fact !== null && $fact[0] !== null && !self::isDeferredClass($fact[0])) {
-                if (!self::classPassesFetch($fact[0], $observed_key)) {
+            if ($fact !== null && self::classDecidesFetch($fact[0], $observed_key)) {
+                if (!self::classPassesFetch((string) $fact[0], $observed_key)) {
                     return;
                 }
             } elseif ($fact !== null && $fact[0] === self::EXACT_KEY_CLASS && $observed_key === '') {
@@ -3188,7 +3188,10 @@ final class TaintFlowResolution
             // the keys passes none)
             $facts[$position] = [':' . $fetched_key, []];
         } else {
-            $facts[$position] = count($passed_keys) > 1 ? ['', []] : [$fact[0], $passed_keys];
+            // (a fetch of the values passes most classes)
+            $facts[$position] = count(array_diff_key($passed_keys, [self::VALUES_KEY => true])) > 1
+                ? ['', []]
+                : [$fact[0], $passed_keys];
         }
 
         $filter = $this->addEntry(
@@ -3314,7 +3317,7 @@ final class TaintFlowResolution
 
         [$class, $passed_keys] = $this->entry_facts[($this->state_keys[$copy] >> 32) - 1][$position] ?? [null, []];
 
-        if ($fetched_key === null || ($class !== null && !self::isDeferredClass($class))) {
+        if ($fetched_key === null || self::classDecidesFetch($class, $fetched_key)) {
             return $class !== null;
         }
 
@@ -3498,8 +3501,8 @@ final class TaintFlowResolution
 
         $fact = $this->entry_facts[$context][self::getPosition($family, $call_depth)] ?? null;
 
-        if ($fact !== null && $fact[0] !== null && !self::isDeferredClass($fact[0])) {
-            return self::classPassesFetch($fact[0], $fetched_key);
+        if ($fact !== null && self::classDecidesFetch($fact[0], $fetched_key)) {
+            return self::classPassesFetch((string) $fact[0], $fetched_key);
         }
 
         if ($fact !== null && isset($fact[1][$fetched_key])) {
@@ -3680,6 +3683,20 @@ final class TaintFlowResolution
     }
 
     /**
+     * Whether class $class (see getClass()) of an open assignment decides whether a fetch of key $fetched_key ignores
+     * it, without asking the calls entering the context: the class of a key known exactly does for a fetch of the
+     * values, which takes what was assigned under any key (see VALUES_KEY).
+     *
+     * @psalm-pure
+     */
+    private static function classDecidesFetch(?string $class, string $fetched_key): bool
+    {
+        return $class !== null
+            && (!self::isDeferredClass($class)
+                || ($class === self::EXACT_KEY_CLASS && $fetched_key === self::VALUES_KEY));
+    }
+
+    /**
      * @psalm-pure
      */
     private static function classPassesFetch(string $class, string $fetched_key): bool
@@ -3688,6 +3705,10 @@ final class TaintFlowResolution
             // the replacement of the value under a key (see getPathTypeEffects()): only what was assigned under
             // that key goes
             return $class !== ':' . substr($fetched_key, 1);
+        }
+
+        if ($fetched_key === self::VALUES_KEY) {
+            return $class !== self::KEY_CLASS;
         }
 
         if ($class === self::KEY_CLASS) {

@@ -5816,6 +5816,30 @@ final class TaintTest extends TestCase
                     show(["p" => (string)($_GET["p"] ?? "")]);
                 ',
             ],
+            // The values of an array a call is given, under any key, take nothing assigned to its keys: not in a
+            // call entered through it either.
+            'valuesOfAnArrayWithKeysAssignedInTheCallerTakeNoKey' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function joined(array $a): string {
+                        $s = "";
+                        foreach ($a as $v) {
+                            $s .= $v;
+                        }
+                        return $s;
+                    }
+
+                    /** @param array<string, string> $a */
+                    function values(array $a): string {
+                        return implode(",", array_values($a));
+                    }
+
+                    $rows = [];
+                    $rows[(string) $_GET["a"]] = "safe";
+                    echo joined($rows);
+                    echo values($rows);
+                    echo values(["a" => "safe"]);',
+            ],
             'fetchOfAKeySixLevelsDeep' => [
                 // The value assigned to key "cost" is wrapped in five more arrays: the fetch of key "callback"
                 // past the fetches of those still ignores it, whatever the keys of the unkeyed ones.
@@ -11498,6 +11522,36 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'keysOfAnArrayWithKeysAssignedInTheCaller' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function keys(array $a): string {
+                        $s = "";
+                        foreach ($a as $k => $_) {
+                            $s .= $k;
+                        }
+                        return $s;
+                    }
+
+                    $rows = [];
+                    $rows[(string) $_GET["a"]] = "safe";
+                    echo keys($rows);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valuesOfAnArrayWithKeysAssignedInTheCaller' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function values(array $a): string {
+                        return implode(",", array_values($a));
+                    }
+
+                    $key = (string) $_GET["a"];
+                    $rows = [];
+                    $rows[$key] = "safe";
+                    values($rows);
+                    echo values(["a" => $key]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'entitiesReplacedByTheirCharacters' => [
                 'code' => '<?php
                     echo str_replace(["&lt;", "&gt;"], ["<", ">"], htmlspecialchars((string) $_GET["x"]));',
