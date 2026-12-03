@@ -1223,6 +1223,28 @@ final class UnusedCodeTest extends TestCase
 
                     (new Factorials)->run();',
             ],
+            'resultOfARecursiveCallStoredInTheReturnValue' => [
+                'code' => '<?php
+                    final class Factorials {
+                        /** @var array<int, int> */
+                        private array $cache = [];
+
+                        public function run(): void {
+                            $this->fill(3);
+                            echo count($this->cache);
+                        }
+
+                        private function fill(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            return $this->cache[$id] = $id * $this->fill($id - 1);
+                        }
+                    }
+
+                    (new Factorials)->run();',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromAParentScopeIsUsed' => [
                 'code' => '<?php
                     class Row {
@@ -4267,6 +4289,44 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     (new Factorials)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'resultOfARecursiveCallPassedToACallInTheReturnValueIsUnused' => [
+                'code' => '<?php
+                    final class Factorials {
+                        public function run(): void {
+                            $this->factorial(3);
+                        }
+
+                        private function factorial(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            return max(1, $id * $this->factorial($id - 1));
+                        }
+                    }
+
+                    (new Factorials)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'resultOfARecursiveCallTestedInTheReturnValueIsUnused' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function run(): void {
+                            $this->count(3);
+                        }
+
+                        private function count(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            return $this->count($id - 1) > 0 ? $id : 0;
+                        }
+                    }
+
+                    (new Counter)->run();',
                 'error_message' => 'UnusedReturnValue',
             ],
             'methodThatOnlyUsesItsOwnResultIsUnused' => [

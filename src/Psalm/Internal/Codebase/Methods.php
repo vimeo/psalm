@@ -1474,13 +1474,15 @@ final class Methods
         ?CodeLocation $code_location,
         string $file_path,
     ): void {
+        // in a return, a call, a condition or an isset() only computes the return value
         if ($context->calling_method_id === null
             || !($context->inside_assignment
-                || $context->inside_call
-                || $context->inside_general_use
-                || $context->inside_conditional
                 || $context->inside_throw
-                || $context->inside_isset)
+                || (!$context->inside_return
+                    && ($context->inside_call
+                        || $context->inside_general_use
+                        || $context->inside_conditional
+                        || $context->inside_isset)))
         ) {
             return;
         }
