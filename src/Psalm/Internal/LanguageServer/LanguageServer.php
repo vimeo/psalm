@@ -99,6 +99,7 @@ use function stream_socket_accept;
 use function stream_socket_client;
 use function stream_socket_server;
 use function substr;
+use function substr_count;
 use function trim;
 use function uniqid;
 use function urldecode;
@@ -145,6 +146,14 @@ final class LanguageServer extends Dispatcher
      * @var array<string, array{uri: string, version: ?int, deadline: float}>
      */
     private array $pendingAnalysis = [];
+
+    /**
+     * The latest text of the files whose last change is over the on-change line limit. It replaces the analyzed text
+     * only when an analysis follows, so that requests keep reading the text the file maps are made from.
+     *
+     * @var array<string, array{uri: string, text: string, version: ?int}>
+     */
+    private array $skippedChanges = [];
 
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
@@ -484,7 +493,6 @@ final class LanguageServer extends Dispatcher
             $this->textDocument = new ServerTextDocument(
                 $this,
                 $this->codebase,
-                $this->project_analyzer,
             );
         }
 
@@ -647,39 +655,69 @@ final class LanguageServer extends Dispatcher
             $this->project_analyzer->onchange_line_limit = $configuration->onchangeLineLimit;
         }
 
-        if ($configuration->findUnusedVariables !== $previous->findUnusedVariables
-            && $configuration->findUnusedVariables !== null
-        ) {
-            if ($configuration->findUnusedVariables) {
-                $this->codebase->reportUnusedVariables();
-            } else {
-                $this->codebase->find_unused_variables = false;
-            }
-
-            // the issues of the methods that are not analyzed again are replayed from before the change
-            $this->codebase->file_reference_provider->setAnalyzedMethods([]);
-        }
-
         if ($configuration->baseline !== $previous->baseline) {
             $this->loadBaseline();
         }
 
         if ($previous->provideDiagnostics && !$configuration->provideDiagnostics) {
             $this->client->textDocument->clearAllDiagnostics();
-            return;
-        }
-
-        $open_files = $this->codebase->file_provider->getOpenFilesPath();
-
-        if ($open_files !== []
+        } elseif ($this->codebase->file_provider->getOpenFilesPath() !== []
             && $configuration->provideDiagnostics
             && (!$previous->provideDiagnostics
                 || $configuration->hideWarnings !== $previous->hideWarnings
                 || $configuration->findUnusedVariables !== $previous->findUnusedVariables
                 || $configuration->baseline !== $previous->baseline)
         ) {
+            // with the changes skipped before
             $this->queueFileAnalysisWithOpenedFiles();
+            return;
         }
+
+        if ($configuration->onchangeLineLimit !== $previous->onchangeLineLimit) {
+            foreach ($this->skippedChanges as $file_path => $change) {
+                $this->changeDocument($file_path, $change['uri'], $change['text'], $change['version']);
+            }
+        }
+    }
+
+    /**
+     * Takes the new text of an open document, and queues its analysis unless it is over the on-change line limit
+     */
+    public function changeDocument(string $file_path, string $uri, string $text, ?int $version): void
+    {
+        $line_limit = $this->project_analyzer->onchange_line_limit;
+
+        if ($line_limit === 0 || ($line_limit !== null && substr_count($text, "\n") > $line_limit)) {
+            $this->skippedChanges[$file_path] = ['uri' => $uri, 'text' => $text, 'version' => $version];
+            return;
+        }
+
+        unset($this->skippedChanges[$file_path]);
+        $this->codebase->addTemporaryFileChanges($file_path, $text, $version);
+        $this->queueChangeFileAnalysis($file_path, $uri, $version);
+    }
+
+    /**
+     * Makes the skipped text of a file the one to analyze, also for an analysis of an older version that is pending
+     *
+     * @return ?int the version of that text
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function applySkippedChange(string $file_path): ?int
+    {
+        if (!isset($this->skippedChanges[$file_path])) {
+            return null;
+        }
+
+        ['text' => $text, 'version' => $version] = $this->skippedChanges[$file_path];
+        unset($this->skippedChanges[$file_path]);
+        $this->codebase->addTemporaryFileChanges($file_path, $text, $version);
+
+        if (isset($this->pendingAnalysis[$file_path])) {
+            $this->pendingAnalysis[$file_path]['version'] = $version;
+        }
+
+        return $version;
     }
 
     /**
@@ -796,18 +834,26 @@ final class LanguageServer extends Dispatcher
             $files,
         );
 
+        foreach ($this->skippedChanges as $file_path => ['uri' => $uri]) {
+            $this->addPendingAnalysis([$file_path => $uri], $this->applySkippedChange($file_path));
+        }
+
         $this->doVersionedAnalysis($opened);
     }
 
     /**
      * Drops a file from the pending analysis and from the one that runs, so that a file closed before its analysis
-     * ends gets no diagnostics after the client cleared them.
+     * ends gets no diagnostics after the client cleared them. A change of it that was skipped is outdated too.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function cancelPendingAnalysis(string $file_path): void
     {
-        unset($this->pendingAnalysis[$file_path], $this->analyzedFiles[$file_path]);
+        unset(
+            $this->pendingAnalysis[$file_path],
+            $this->analyzedFiles[$file_path],
+            $this->skippedChanges[$file_path],
+        );
     }
 
     /**
@@ -929,7 +975,7 @@ final class LanguageServer extends Dispatcher
         $lock = $this->analysis_mutex->acquire();
 
         try {
-            $this->analyze([$file_path => $uri], [], true);
+            $this->analyze([$file_path => $uri], [$file_path => $this->applySkippedChange($file_path)], true);
         } finally {
             $lock->release();
         }
@@ -945,6 +991,7 @@ final class LanguageServer extends Dispatcher
 
         try {
             $this->logDebug('Doing Analysis', ['versions' => $versions]);
+            $this->applyFindUnusedVariables();
             $this->codebase->reloadFiles(
                 $this->project_analyzer,
                 array_keys($files),
@@ -970,6 +1017,27 @@ final class LanguageServer extends Dispatcher
         } finally {
             $this->analyzedFiles = [];
         }
+    }
+
+    /**
+     * Applies the findUnusedVariables setting, between two analyses: one that runs while the setting changes records
+     * the methods it analyzed under the previous value when it ends
+     */
+    private function applyFindUnusedVariables(): void
+    {
+        $find_unused_variables = $this->client->clientConfiguration->findUnusedVariables;
+        if ($find_unused_variables === null || $find_unused_variables === $this->codebase->find_unused_variables) {
+            return;
+        }
+
+        if ($find_unused_variables) {
+            $this->codebase->reportUnusedVariables();
+        } else {
+            $this->codebase->find_unused_variables = false;
+        }
+
+        // the issues of the methods that are not analyzed again are replayed from before the change
+        $this->codebase->file_reference_provider->setAnalyzedMethods([]);
     }
 
     /**

@@ -934,6 +934,56 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([], $issue_types['a.php'] ?? null);
     }
 
+    /**
+     * @psalm-pure
+     */
+    public static function providerUnusedVariablesChangesDuringAnAnalysis(): iterable
+    {
+        yield 'turned on' => [null, [true], ['UnusedVariable']];
+        yield 'turned off' => [true, [false], []];
+        yield 'turned on and off again' => [null, [true, false], []];
+    }
+
+    /**
+     * @param list<bool> $changes
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerUnusedVariablesChangesDuringAnAnalysis')]
+    public function testUnusedVariablesChangedDuringAnAnalysisApplyAfterIt(
+        ?bool $initial,
+        array $changes,
+        array $expected,
+    ): void {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->findUnusedVariables = $initial;
+        if ($initial) {
+            $this->codebase->reportUnusedVariables();
+        }
+
+        // sent at once, so that the settings change while the opened file is analyzed
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
+            ...array_map(
+                fn(bool $find): array => $this->didChangeConfiguration(['findUnusedVariables' => $find]),
+                $changes,
+            ),
+        ], 2, $clientConfiguration, $times, issue_types: $issue_types);
+
+        // the changes that wait for the analysis share the one that follows it
+        $this->assertCount(2, $published);
+        $this->assertSame($expected, $issue_types['a.php'] ?? null);
+    }
+
+    public function testUnusedVariablesTurnedOnWithoutOpenFilesApplyToTheNextAnalysis(): void
+    {
+        $this->publishedDiagnostics([
+            $this->didChangeConfiguration(['findUnusedVariables' => true]),
+            $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
+        ], 1, null, $times, issue_types: $issue_types);
+
+        $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
+    }
+
     public function testABaselineFromTheSettingsAppliesToTheOpenFiles(): void
     {
         $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
@@ -1123,9 +1173,167 @@ final class DiagnosticTest extends AsyncTestCase
             ],
             $this->didChangeConfiguration(['onchangeLineLimit' => 100]),
             $this->didChange('a.php', 3),
-        ], 2, new ClientConfiguration()); // no debounce, so that the change to version 3 doesn't replace version 2
+        ], 2, new ClientConfiguration()); // version 3 replaces version 2, which waits for the analysis of the open
 
         $this->assertSame([['a.php', 1], ['a.php', 3]], $published);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function providerAnalysesAfterASkippedChange(): iterable
+    {
+        yield 'on-change analysis turned on again with another setting' => [
+            ['onchangeLineLimit' => 100, 'hideWarnings' => false],
+        ];
+        yield 'the line limit raised' => [['onchangeLineLimit' => 100]];
+        yield 'a setting changed while on-change analysis is off' => [['hideWarnings' => false]];
+    }
+
+    /**
+     * @param array<string, mixed> $settings changed after the skipped change
+     */
+    #[DataProvider('providerAnalysesAfterASkippedChange')]
+    public function testASkippedChangeIsAnalyzedLater(array $settings): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nundefined_function();")],
+            2,
+            new ClientConfiguration(),
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+                $this->didChange('a.php', 2),
+                $this->didChangeConfiguration($settings),
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testAChangeStillOverTheRaisedLineLimitStaysSkipped(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1),
+            $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+            $this->didChange('a.php', 2, "\n\n\n\n\n"),
+            $this->didChangeConfiguration(['onchangeLineLimit' => 2]),
+        ], 1, new ClientConfiguration());
+
+        $this->assertSame([['a.php', 1]], $published);
+    }
+
+    public function testASettingsChangeReplacesThePendingAnalysisOfAnOlderVersionByTheSkippedOne(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+        $clientConfiguration->onchangeLineLimit = 5;
+        $this->project_analyzer->onchange_line_limit = 5;
+
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1)],
+            2,
+            $clientConfiguration,
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChange('a.php', 2, "\nundefined_function();"),
+                $this->didChange('a.php', 3, "\n\n\n\n\nnew Missing();"),
+                $this->didChangeConfiguration(['hideWarnings' => false]),
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', 3]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['a.php'] ?? null);
+    }
+
+    public function testASaveAnalyzesTheSkippedChangeOfAnotherFile(): void
+    {
+        $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nundefined_function();"), $this->didOpen('b.php', 1)],
+            4,
+            new ClientConfiguration(),
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+                $this->didChange('a.php', 2),
+                $this->didSave('b.php', 2, ''),
+            ],
+            published_before: 2,
+        );
+
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testAnAnalyzeCommandReadsTheSkippedChange(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nundefined_function();")],
+            2,
+            new ClientConfiguration(),
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+                $this->didChange('a.php', 2),
+                [
+                    'id' => 1,
+                    'method' => 'workspace/executeCommand',
+                    'params' => [
+                        'command' => 'psalm.analyze.uri',
+                        'arguments' => ['uri' => self::fileUri('a.php')],
+                    ],
+                ],
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function providerEventsThatOutdateASkippedChange(): iterable
+    {
+        yield 'a save' => ['save', 3];
+        yield 'a close and an open' => ['reopen', 4];
+        yield 'a change within the line limit' => ['change', 3];
+    }
+
+    #[DataProvider('providerEventsThatOutdateASkippedChange')]
+    public function testASkippedChangeThatIsOutdatedIsDropped(string $event, int $expected): void
+    {
+        $newer = "\nundefined_function();";
+        $events = match ($event) {
+            'save' => [$this->didSave('a.php', 3, $newer)],
+            'reopen' => [$this->didClose('a.php'), $this->didOpen('a.php', 3, $newer)],
+            default => [$this->didChange('a.php', 3, $newer)],
+        };
+
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1)],
+            $expected,
+            new ClientConfiguration(),
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 5]),
+                $this->didChange('a.php', 2, "\n\n\n\n\n"),
+                ...$events,
+                $this->didChangeConfiguration(['hideWarnings' => false]),
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame(['a.php', null], $published[$expected - 1] ?? null);
+        $this->assertSame(['UndefinedFunction'], $issue_types['a.php'] ?? null);
     }
 
     public function testTheCapabilitiesThatSettingsCanTurnOnAreAdvertisedWhileOff(): void

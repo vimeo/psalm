@@ -139,7 +139,8 @@ client configuration when it starts and whenever the configuration changes, and 
 ```
 
 A key the editor leaves out keeps its current value. Changing `provideDiagnostics`, `hideWarnings`,
-`findUnusedVariables` or `baseline` analyzes the open files again.
+`findUnusedVariables` or `baseline` analyzes the open files again. A change over `onchangeLineLimit` is analyzed once the
+limit allows it, or together with the open files.
 
 ## Running the server in a docker container
 
