@@ -135,11 +135,22 @@ final class Worker
     private function call(string $name, array $arguments, string $report_path): string
     {
         return match ($name) {
-            'psalm_check' => $this->session->check(
-                Arguments::getPaths($arguments),
-                Arguments::getBool($arguments, 'show_info') ?? true,
+            'psalm_check' => Arguments::getPaths($arguments) === []
+                ? $this->session->checkProject(
+                    Arguments::getBool($arguments, 'show_info') ?? true,
+                    Arguments::getStrings($arguments, 'types'),
+                    $report_path,
+                )
+                : $this->session->check(
+                    Arguments::getPaths($arguments),
+                    Arguments::getBool($arguments, 'show_info') ?? true,
+                    Arguments::getStrings($arguments, 'types'),
+                    $report_path,
+                ),
+            'psalm_trace' => $this->session->trace(
+                Arguments::getString($arguments, 'file'),
+                Arguments::getInt($arguments, 'line'),
                 Arguments::getStrings($arguments, 'types'),
-                $report_path,
             ),
             'psalm_inspect' => $this->session->inspect(
                 Arguments::getString($arguments, 'file') ?? throw new ToolError('`file` is required.'),

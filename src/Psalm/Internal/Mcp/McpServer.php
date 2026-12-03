@@ -60,8 +60,8 @@ final class McpServer
 
     private const INSTRUCTIONS = <<<'TXT'
     Psalm, the static analyzer of this PHP project. After editing PHP files, call psalm_check with the files you changed
-    and fix what it reports; before you finish, call psalm_check without paths, which runs Psalm on the whole project
-    like CI does. Its INFO issues are bugs as much as its errors: the errorLevel of psalm.xml only downgrades them. Fix
+    and fix what it reports; before you finish, call psalm_check without paths, which checks the whole project like CI
+    does. Its INFO issues are bugs as much as its errors: the errorLevel of psalm.xml only downgrades them. Fix
     those of the files you change, and offer the user to bring the project to errorLevel 1. To see the type Psalm infers
     for a variable or an expression, or what a name refers to and where it is declared, call psalm_inspect.
     psalm_references lists where a class, function, method, property or constant is used, psalm_symbols finds one by a
@@ -458,7 +458,7 @@ final class McpServer
                 'title' => 'Check PHP code with Psalm',
                 'description' => 'Runs Psalm and returns the issues it reports, each with its location, issue type,'
                     . ' message and code snippet. Give the files or directories you changed for a fast check'
-                    . ' (incremental, in memory). Without paths it runs Psalm on the whole project, like CI does,'
+                    . ' (incremental, in memory). Without paths it checks the whole project, like CI does,'
                     . ' which also finds unused code and taint paths between files: do that before you finish.',
                 'inputSchema' => [
                     'type' => 'object',
