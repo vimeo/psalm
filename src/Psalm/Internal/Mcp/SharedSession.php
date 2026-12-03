@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Mcp;
 
-use Amp\ByteStream\ReadableResourceStream;
-use Amp\ByteStream\WritableResourceStream;
 use Amp\Cancellation;
 use Amp\CancelledException;
 use Amp\DeferredCancellation;
@@ -14,11 +12,13 @@ use Amp\Ipc\IpcServerException;
 use Amp\Ipc\Sync\ChannelException;
 use Amp\Ipc\Sync\ChannelledSocket;
 use Amp\Ipc\Sync\SerializationException;
+use Amp\Serialization\PassthroughSerializer;
 use Amp\Sync\LocalMutex;
 use Amp\Sync\Mutex;
 use Psalm\Internal\Fork\Snapshot;
 use RuntimeException;
 
+use function Amp\Ipc\connect;
 use function Amp\async;
 use function extension_loaded;
 use function hash;
@@ -28,13 +28,9 @@ use function lstat;
 use function mkdir;
 use function posix_geteuid;
 use function realpath;
-use function stream_socket_client;
 use function strlen;
 use function substr;
 use function sys_get_temp_dir;
-
-use const STREAM_CLIENT_ASYNC_CONNECT;
-use const STREAM_CLIENT_CONNECT;
 
 /**
  * The codebase of a running language server, which psalm-mcp asks instead of loading the project a second time. It is
@@ -45,6 +41,9 @@ use const STREAM_CLIENT_CONNECT;
  */
 final class SharedSession
 {
+    /** The longest call or answer, in bytes */
+    private const MAX_LENGTH = 16_000_000;
+
     /**
      * @psalm-mutation-free
      */
@@ -95,8 +94,14 @@ final class SharedSession
         }
 
         try {
-            // only a Unix socket: any user of the machine can connect to a TCP port
-            $server = new IpcServer($path, IpcServer::TYPE_UNIX);
+            // a Unix socket that only this user can connect to: any user of the machine can connect to a TCP port
+            $server = new IpcServer(
+                $path,
+                IpcServer::TYPE_UNIX,
+                new PassthroughSerializer(),
+                self::MAX_LENGTH,
+                0600,
+            );
         } catch (IpcServerException) {
             return null;
         }
@@ -125,18 +130,11 @@ final class SharedSession
      */
     public static function connect(string $path): ?ChannelledSocket
     {
-        // not the connect() of danog/ipc, which blocks while many clients wait
-        $client = @stream_socket_client(
-            'unix://' . $path,
-            $_,
-            $_,
-            0,
-            STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT,
-        );
-
-        return $client === false
-            ? null
-            : new ChannelledSocket(new ReadableResourceStream($client), new WritableResourceStream($client));
+        try {
+            return connect($path, serializer: new PassthroughSerializer(), maxLength: self::MAX_LENGTH);
+        } catch (RuntimeException) {
+            return null;
+        }
     }
 
     /**

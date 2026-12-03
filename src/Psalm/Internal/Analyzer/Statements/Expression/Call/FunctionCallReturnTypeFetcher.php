@@ -27,6 +27,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
+use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -1815,6 +1816,20 @@ final class FunctionCallReturnTypeFetcher
 
         foreach ($callable_return_nodes as [$callable_return_node, $path_type]) {
             $graph->addPath($callable_return_node, $return_node, $path_type, 0, $removed_taints);
+        }
+
+        // the properties of the object, under their names
+        $properties_node = $function_id === 'get_object_vars' && isset($args[0]) && !$args[0]->unpack
+            ? ReceiverPropertyTaints::readAsArray(
+                $statements_analyzer,
+                $statements_analyzer->node_data->getType($args[0]->value) ?? Type::getMixed(),
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                true,
+            )
+            : null;
+
+        if ($properties_node !== null) {
+            $graph->addPath($properties_node, $return_node, '=');
         }
 
         $stmt_type = $stmt_type->addParentNodes([$return_node->id => $return_node]);

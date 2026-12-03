@@ -56,6 +56,9 @@ abstract class DataFlowGraph
      */
     public const BINARY_DECODING_PATH_TYPE = 'binary-decoding';
 
+    /** The same for what only decodes quotes: str_replace('&quot;', '"', ...) */
+    public const QUOTE_DECODING_PATH_TYPE = 'quote-decoding';
+
     /** The same for what only decodes the special characters of HTML: htmlspecialchars_decode() */
     public const HTML_DECODING_PATH_TYPE = 'html-decoding';
 
@@ -94,6 +97,12 @@ abstract class DataFlowGraph
         self::HTML_DECODING_WITHOUT_QUOTES_PATH_TYPE => TaintKind::INPUT_HTML
             | TaintKind::INPUT_HTML_ATTRIBUTE
             | TaintKind::INPUT_XPATH,
+        // " and ', but for has_quotes and html_attribute: text with typographic quotes is seldom put in an attribute
+        self::QUOTE_DECODING_PATH_TYPE => TaintKind::INPUT_SQL
+            | TaintKind::INPUT_SQL_UNQUOTED
+            | TaintKind::INPUT_SHELL
+            | TaintKind::INPUT_EVAL
+            | TaintKind::INPUT_XPATH_LITERAL,
         // it undoes the escapes adding backslashes before quotes
         self::UNSLASHING_PATH_TYPE => TaintKind::INPUT_SQL
             | TaintKind::INPUT_SQL_UNQUOTED

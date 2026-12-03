@@ -294,6 +294,103 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'assertionOfAUnionWithAReceiverThatNeverReturns' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert string $x */
+                        public static function checkStatically(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true string $x */
+                        public function isString(mixed $x): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    final class B {
+                        /** @return never */
+                        public function check(mixed $x): void {
+                            throw new Exception();
+                        }
+
+                        /** @return never */
+                        public static function checkStatically(mixed $x): void {
+                            throw new Exception();
+                        }
+
+                        /** @return never */
+                        public function isString(mixed $x): bool {
+                            throw new Exception();
+                        }
+                    }
+
+                    function check(A|B $o, mixed $x): string {
+                        $o->check($x);
+                        return $x;
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function checkStatically(string $class, mixed $x): string {
+                        $class::checkStatically($x);
+                        return $x;
+                    }
+
+                    function isString(A|B $o, mixed $x): string {
+                        return $o->isString($x) ? $x : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOnAUnionWithACallableObject' => [
+                'code' => '<?php
+                    final class A {
+                        public function __invoke(): void {}
+                    }
+
+                    final class B {
+                        /** @return never */
+                        public function __invoke() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param callable-object|A $o */
+                    function callAUnion(object $o): void {
+                        $o->__invoke();
+                    }
+
+                    /** @param callable-object|B $o */
+                    function callAReceiverThatNeverReturns(object $o): void {
+                        $o->__invoke();
+                    }
+
+                    /** @param callable|Closure|null $o */
+                    function callAnObject($o): void {
+                        if (is_object($o)) {
+                            $o->__invoke();
+                        }
+                    }
+
+                    function callAMethodThatExists(stdClass|A $o): void {
+                        if (method_exists($o, "run")) {
+                            $o->run();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertIfTrueOfAMethodNotReturningABoolComparedWithFalseKeepsTheMethodNarrowing' => [
                 'code' => '<?php
                     final class Box {
@@ -6372,6 +6469,49 @@ final class AssertAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'assertionOfAUnionWithAReceiverThatAssertsNothing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    final class B {
+                        public function check(mixed $x): void {}
+                    }
+
+                    function check(A|B $o, mixed $x): string {
+                        $o->check($x);
+                        return $x;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAUnionWithACallableObject' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert string $x */
+                        public function __invoke(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    /** @param callable-object|A $o */
+                    function check(object $o, mixed $x): string {
+                        $o->__invoke($x);
+                        return $x;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['TooManyArguments'],
+                'php_version' => '8.0',
+            ],
             'methodCallOnSeveralTypesRedundantForEachOfThem' => [
                 'code' => '<?php
                     class Model {
