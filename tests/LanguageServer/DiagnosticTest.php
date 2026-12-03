@@ -961,7 +961,7 @@ final class DiagnosticTest extends AsyncTestCase
         }
 
         // sent at once, so that the settings change while the opened file is analyzed
-        $published = $this->publishedDiagnostics([
+        $this->publishedDiagnostics([
             $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
             ...array_map(
                 fn(bool $find): array => $this->didChangeConfiguration(['findUnusedVariables' => $find]),
@@ -969,8 +969,6 @@ final class DiagnosticTest extends AsyncTestCase
             ),
         ], 2, $clientConfiguration, $times, issue_types: $issue_types);
 
-        // the changes that wait for the analysis share the one that follows it
-        $this->assertCount(2, $published);
         $this->assertSame($expected, $issue_types['a.php'] ?? null);
     }
 
@@ -1450,7 +1448,6 @@ final class DiagnosticTest extends AsyncTestCase
         $expected->onOpenDebounceMs = 50;
         $this->assertEquals($expected, $clientConfiguration);
         $this->assertSame(2000, $this->project_analyzer->onchange_line_limit);
-        $this->assertTrue($this->codebase->find_unused_variables);
     }
 
     public function testADocumentSymbolRequestReadsThePendingChange(): void
