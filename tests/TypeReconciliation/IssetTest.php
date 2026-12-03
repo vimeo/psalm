@@ -14,6 +14,8 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function sort;
+
 use const DIRECTORY_SEPARATOR;
 
 final class IssetTest extends TestCase
