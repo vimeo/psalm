@@ -903,6 +903,28 @@ final class ReferenceConstraintTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticVariableWhoseNameIsWrittenInANestedScopeHasTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function memoized(): int {
+                        static $value = 1;
+
+                        $f = function (): void { $value = "a"; echo $value; };
+                        $g = function () use ($value): void { $value = "a"; echo $value; };
+                        $h = fn(): string => $value = "a";
+                        $f(); $g(); echo $h();
+                        echo array_sum(array_map(fn(int $i): int => $i + $value, [1, 2]));
+
+                        function inner(): void { $value = "a"; echo $value; }
+
+                        $o = new class { public function m(): void { $value = "a"; echo $value; } };
+                        $o->m();
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticVariableKeepsItsConstraint' => [
                 'code' => '<?php
                     function counter(): int {
@@ -1066,6 +1088,40 @@ final class ReferenceConstraintTest extends TestCase
                         }
 
                         $other = &$value; $other = "a";
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsExtractedIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        extract(["value" => "a"]);
+
+                        return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableThatIsWrittenByEvalIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function f(): int {
+                        static $value = 1;
+
+                        if (rand(0, 1)) {
+                            return $value;
+                        }
+
+                        eval(\'$value = "a";\');
 
                         return 0;
                     }',

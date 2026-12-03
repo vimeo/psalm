@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements;
 
+use Closure;
+use Override;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
@@ -21,6 +23,7 @@ use Psalm\Type;
 use Psalm\Type\Union;
 
 use function is_string;
+use function strtolower;
 
 /**
  * @internal
@@ -140,15 +143,14 @@ final class StaticAnalyzer
         }
 
         $name = $var->var->name;
-        $node_finder = new PhpParser\NodeFinder();
         $names_variable = static fn(?PhpParser\Node $node): bool => $node !== null
-            && $node_finder->findFirst(
+            && self::isFoundInScope(
                 [$node],
                 static fn(PhpParser\Node $inner): bool => $inner instanceof PhpParser\Node\Expr\Variable
                     && $inner->name === $name,
-            ) !== null;
+            );
 
-        $write = $node_finder->findFirst(
+        $written = self::isFoundInScope(
             $source->getFunctionLikeNode()->getStmts() ?? [],
             static fn(PhpParser\Node $node): bool => match (true) {
                 $node instanceof PhpParser\Node\Expr\Assign,
@@ -169,14 +171,68 @@ final class StaticAnalyzer
                 $node instanceof PhpParser\Node\Stmt\Unset_,
                 $node instanceof PhpParser\Node\Stmt\Global_ => $names_variable($node),
                 $node instanceof PhpParser\Node\StaticVar => $node !== $var && $node->var->name === $name,
-                // a variable variable or an included file may write any variable
+                // a variable variable, an included file, eval() or extract() may write any variable
                 $node instanceof PhpParser\Node\Expr\Variable => !is_string($node->name),
-                $node instanceof PhpParser\Node\Expr\Include_ => true,
+                $node instanceof PhpParser\Node\Expr\Include_,
+                $node instanceof PhpParser\Node\Expr\Eval_ => true,
+                $node instanceof PhpParser\Node\Expr\FuncCall => $node->name instanceof PhpParser\Node\Name
+                    && strtolower($node->name->getLast()) === 'extract',
                 default => false,
             },
         );
 
-        return $write === null ? $default_type : null;
+        return $written ? null : $default_type;
+    }
+
+    /**
+     * Whether a node of the current scope matches: the body of a closure, an arrow function, a function or a class
+     * has variables of its own, so only what a closure uses is looked at.
+     *
+     * @param array<PhpParser\Node> $nodes
+     * @param Closure(PhpParser\Node): bool $filter
+     */
+    private static function isFoundInScope(array $nodes, Closure $filter): bool
+    {
+        $visitor = new class ($filter) extends PhpParser\NodeVisitorAbstract {
+            public bool $found = false;
+
+            /** @param Closure(PhpParser\Node): bool $filter */
+            public function __construct(
+                private readonly Closure $filter,
+            ) {
+            }
+
+            #[Override]
+            public function enterNode(PhpParser\Node $node): ?int
+            {
+                if ($node instanceof PhpParser\Node\Expr\ArrowFunction
+                    || $node instanceof PhpParser\Node\Stmt\Function_
+                    || $node instanceof PhpParser\Node\Stmt\ClassLike
+                ) {
+                    return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
+                }
+
+                $candidates = $node instanceof PhpParser\Node\Expr\Closure ? $node->uses : [$node];
+
+                foreach ($candidates as $candidate) {
+                    if (($this->filter)($candidate)) {
+                        $this->found = true;
+
+                        return PhpParser\NodeVisitor::STOP_TRAVERSAL;
+                    }
+                }
+
+                return $node instanceof PhpParser\Node\Expr\Closure
+                    ? PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN
+                    : null;
+            }
+        };
+
+        $traverser = new PhpParser\NodeTraverser();
+        $traverser->addVisitor($visitor);
+        $traverser->traverse($nodes);
+
+        return $visitor->found;
     }
 
     /**
