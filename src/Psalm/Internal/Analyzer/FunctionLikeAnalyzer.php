@@ -565,7 +565,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        $context->capabilities = $storage->capabilities;
+        $context->capabilities = Capabilities::forBody($storage->capabilities, $storage->has_mutations_annotation);
         if ($storage instanceof MethodStorage) {
             if (
                 // Allow constructors to mutate (override immutability)
