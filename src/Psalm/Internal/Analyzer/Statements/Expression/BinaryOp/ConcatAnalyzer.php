@@ -278,7 +278,7 @@ final class ConcatAnalyzer
         $graph->addSink($sink);
 
         foreach ($parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints);
+            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints, 0, $context->getPositionRestoredTaints());
         }
     }
 

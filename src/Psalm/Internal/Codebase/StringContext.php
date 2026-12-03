@@ -64,13 +64,15 @@ final class StringContext
     /**
      * the scheme of a URL value: decided (a path, a query, or a scheme of SAFE_SCHEMES), not started, started by the
      * characters known so far, in a character reference (`&#106;`), which an attribute value decodes to a character
-     * that may be part of a scheme, or decided to be a scheme that may run code (`javascript:`, `data:`)
+     * that may be part of a scheme, decided to be a scheme that may run code (`javascript:`, `data:`), or open with
+     * characters that aren't known (a value embedded before, or literals ending in different places)
      */
     private const SCHEME_DECIDED = 0;
     private const SCHEME_NOT_STARTED = 1;
     private const SCHEME_STARTED = 2;
     private const SCHEME_IN_REFERENCE = 3;
     private const SCHEME_RUNNING_CODE = 4;
+    private const SCHEME_UNKNOWN = 5;
 
     /** The schemes a browser doesn't run code for */
     private const SAFE_SCHEMES = [
@@ -253,7 +255,7 @@ final class StringContext
                 self::HTML_UNQUOTED_VALUE,
                 $this->tag,
                 $this->attribute,
-                $this->scheme === self::SCHEME_RUNNING_CODE ? self::SCHEME_RUNNING_CODE : self::SCHEME_DECIDED,
+                self::SCHEME_UNKNOWN,
                 $this->after_query,
             ),
             self::HTML_UNQUOTED_VALUE, self::HTML_SINGLE_QUOTED_VALUE, self::HTML_DOUBLE_QUOTED_VALUE => new self(
@@ -261,7 +263,9 @@ final class StringContext
                 $this->html,
                 $this->tag,
                 $this->attribute,
-                $this->scheme === self::SCHEME_RUNNING_CODE ? self::SCHEME_RUNNING_CODE : self::SCHEME_DECIDED,
+                $this->scheme === self::SCHEME_DECIDED || $this->scheme === self::SCHEME_RUNNING_CODE
+                    ? $this->scheme
+                    : self::SCHEME_UNKNOWN,
                 $this->after_query,
             ),
             default => $this,
@@ -291,6 +295,19 @@ final class StringContext
     {
         return $this->after_query
             ? TaintKind::INPUT_REDIRECT | TaintKind::INPUT_URL_PATH | TaintKind::SHADOW_REDIRECT_HOST
+            : 0;
+    }
+
+    /**
+     * The shadows a value embedded here gets back for its sinks (see TaintShadows): after a scheme running code, or text
+     * that isn't known, a start of the value's own fixing its scheme no longer keeps it from being code
+     *
+     * @psalm-mutation-free
+     */
+    public function getPositionRestoredTaints(): int
+    {
+        return $this->scheme === self::SCHEME_RUNNING_CODE || $this->scheme === self::SCHEME_UNKNOWN
+            ? TaintKind::SHADOW_URL_SCHEME
             : 0;
     }
 
@@ -334,18 +351,24 @@ final class StringContext
     {
         $same_html = $this->html === $other->html
             && $this->tag === $other->tag
-            && $this->attribute === $other->attribute
-            && $this->scheme === $other->scheme
-            && $this->scheme_start === $other->scheme_start;
+            && $this->attribute === $other->attribute;
+        $same_scheme = $this->scheme === $other->scheme && $this->scheme_start === $other->scheme_start;
 
         return new self(
             $this->sql === $other->sql ? $this->sql : null,
             $same_html ? $this->html : null,
             $same_html ? $this->tag : '',
             $same_html ? $this->attribute : '',
-            $same_html ? $this->scheme : self::SCHEME_DECIDED,
+            match (true) {
+                !$same_html => self::SCHEME_DECIDED,
+                $same_scheme => $this->scheme,
+                $this->scheme === self::SCHEME_RUNNING_CODE, $other->scheme === self::SCHEME_RUNNING_CODE
+                    => self::SCHEME_RUNNING_CODE,
+                $this->scheme === self::SCHEME_DECIDED && $other->scheme === self::SCHEME_DECIDED => self::SCHEME_DECIDED,
+                default => self::SCHEME_UNKNOWN,
+            },
             $this->after_query && $other->after_query,
-            $same_html ? $this->scheme_start : '',
+            $same_html && $same_scheme ? $this->scheme_start : '',
         );
     }
 
@@ -580,7 +603,7 @@ final class StringContext
         }
 
         if (ord($char) >= 0x80) {
-            return [self::SCHEME_STARTED, $scheme_start . $char];
+            return [$scheme === self::SCHEME_UNKNOWN ? $scheme : self::SCHEME_STARTED, $scheme_start . $char];
         }
 
         if ($scheme === self::SCHEME_IN_REFERENCE) {
@@ -595,6 +618,8 @@ final class StringContext
             $scheme = self::SCHEME_STARTED;
         }
 
+        $is_scheme_character = ctype_alnum($char) || $char === '+' || $char === '-' || $char === '.';
+
         if ($scheme === self::SCHEME_NOT_STARTED) {
             if (ord($char) <= 0x20) {
                 return [$scheme, $scheme_start];
@@ -603,12 +628,17 @@ final class StringContext
             return ctype_alpha($char) ? [self::SCHEME_STARTED, strtolower($char)] : [self::SCHEME_DECIDED, ''];
         }
 
-        if (ctype_alnum($char) || $char === '+' || $char === '-' || $char === '.') {
+        // what is before may be nothing, or end with letters: only another character than these decides
+        if ($scheme === self::SCHEME_UNKNOWN && (ord($char) <= 0x20 || $is_scheme_character)) {
+            return [$scheme, $scheme_start];
+        }
+
+        if ($scheme === self::SCHEME_STARTED && $is_scheme_character) {
             return [self::SCHEME_STARTED, $scheme_start . strtolower($char)];
         }
 
         if ($char === ':') {
-            return isset(self::SAFE_SCHEMES[$scheme_start])
+            return $scheme === self::SCHEME_STARTED && isset(self::SAFE_SCHEMES[$scheme_start])
                 ? [self::SCHEME_DECIDED, '']
                 : [self::SCHEME_RUNNING_CODE, ''];
         }

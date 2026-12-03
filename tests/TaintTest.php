@@ -882,15 +882,16 @@ final class TaintTest extends TestCase
     /**
      * After a literal start fixing the scheme of a URL to one that doesn't run code (a path, a query, `https:`), the
      * value can't make it a `javascript:` URL, wherever the URL is printed later. Unknown text put before it (which may
-     * be `javascript:`) and a builtin cutting the URL give the taint back. A scheme that runs code, a character
-     * reference, which an attribute value decodes, and a character a builtin may map to a letter leave it open.
+     * be `javascript:`), a scheme running code before it, and a builtin cutting the URL give the taint back. A scheme
+     * that runs code, also after a value that isn't known, a character reference, which an attribute value decodes, a
+     * character a builtin may map to a letter, and literals ending in different places of a scheme leave it open.
      */
     public function testUrlSchemeFixedByTheStartOfAValue(): void
     {
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
-            function run(string $base): void {
+            function run(string $base, bool $flag): void {
                 $url = (string) ($_GET["url"] ?? "");
                 $path = "/user/" . $url;
                 echo "<a href=\"" . htmlspecialchars($path) . "\">";
@@ -918,6 +919,10 @@ final class TaintTest extends TestCase
                 if (str_starts_with($url, "javascript:")) {
                     echo "<a href=\"" . htmlspecialchars($url) . "\">";
                 }
+                echo "<a href=\"javascript:" . htmlspecialchars($path) . "\">";
+                echo "<a href=\"" . $base . "javascript:" . htmlspecialchars($url) . "\">";
+                $start = $flag ? "<a href=\"java" : "<a href=\"/x";
+                echo $start . htmlspecialchars($url) . "\">";
             }
         ');
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
@@ -943,6 +948,9 @@ final class TaintTest extends TestCase
                 [24, 'TaintedUrlScheme'],
                 [26, 'TaintedUrlScheme'],
                 [28, 'TaintedUrlScheme'],
+                [30, 'TaintedUrlScheme'],
+                [31, 'TaintedUrlScheme'],
+                [33, 'TaintedUrlScheme'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );

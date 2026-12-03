@@ -73,7 +73,7 @@ final class TaintShadows
      *   making `/x` the start of `//x`. What was sent to a server can then be a local file.
      *
      * A value that a URL start of its own kept from running code still can't when the text is nothing, or fixes a scheme
-     * that doesn't run code itself (see StringContext::fixesUrlScheme()).
+     * that doesn't run code itself (see StringContext::fixesUrlScheme()) without opening a URL attribute in markup.
      *
      * @param list<string> $starts
      * @psalm-pure
@@ -87,7 +87,11 @@ final class TaintShadows
         $restored_taints = 0;
 
         foreach ($starts as $start) {
-            if (!($complete && $start === '') && !StringContext::fixesUrlScheme($start)) {
+            // the start of a URL, or markup in which a URL attribute is open (`<a href="`)
+            if (!($complete && $start === '')
+                && (!StringContext::fixesUrlScheme($start)
+                    || (StringContext::getForLiterals([$start])->getSinkTaints() & TaintKind::INPUT_URL_SCHEME) !== 0)
+            ) {
                 $restored_taints |= TaintKind::SHADOW_URL_SCHEME;
             }
 
