@@ -47,10 +47,13 @@ final class TaintShadows
      * What text put before a value gives back: whether it chooses a server or a file depends on all the text before it.
      * In the query or the path after the host (`url_path`, `redirect`), it stays there whatever comes before it. In the
      * first segment of a path from the root, it doesn't: `SHADOW_REDIRECT_HOST`, a shadow of `redirect` a flow has only
-     * with SHADOW_REDIRECT. A scheme a start fixed stays fixed too (`url_scheme`): text before the start can only fix it
-     * earlier.
+     * with SHADOW_REDIRECT. Whether a URL runs code (`url_scheme`) depends on all the text before the value too: unknown
+     * text may be `javascript:`.
      */
-    public const BEFORE_VALUE = TaintKind::SHADOW_SSRF | TaintKind::SHADOW_FILE | TaintKind::SHADOW_REDIRECT_HOST;
+    public const BEFORE_VALUE = TaintKind::SHADOW_SSRF
+        | TaintKind::SHADOW_FILE
+        | TaintKind::SHADOW_REDIRECT_HOST
+        | TaintKind::SHADOW_URL_SCHEME;
 
     /** INPUT_SSRF and INPUT_FILE are bits 9 and 10, their shadows 27 and 28 */
     private const SERVER_SHIFT = 18;
@@ -69,6 +72,9 @@ final class TaintShadows
      * - the start of a relative path, as `cache` or `cache/`: not a stream wrapper (`php://filter/read=`), nor a `/`
      *   making `/x` the start of `//x`. What was sent to a server can then be a local file.
      *
+     * A value that a URL start of its own kept from running code still can't when the text is nothing, or fixes a scheme
+     * that doesn't run code itself (see StringContext::fixesUrlScheme()).
+     *
      * @param list<string> $starts
      * @psalm-pure
      */
@@ -81,6 +87,10 @@ final class TaintShadows
         $restored_taints = 0;
 
         foreach ($starts as $start) {
+            if (!($complete && $start === '') && !StringContext::fixesUrlScheme($start)) {
+                $restored_taints |= TaintKind::SHADOW_URL_SCHEME;
+            }
+
             $start = (string) preg_replace('/^\s*location\s*:\s*/i', '', $start);
 
             if (($complete && $start === '') || preg_match('~^(?:https?|ftps?)://[^/?#\\\\\s]~i', $start) === 1) {
@@ -92,7 +102,7 @@ final class TaintShadows
                 $start,
             ) === 1
                 ? TaintKind::SHADOW_FILE
-                : self::BEFORE_VALUE;
+                : self::BEFORE_VALUE & ~TaintKind::SHADOW_URL_SCHEME;
         }
 
         return $restored_taints;

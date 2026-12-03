@@ -62,13 +62,26 @@ final class StringContext
     private const HTML_DOUBLE_QUOTED_VALUE = 9;
 
     /**
-     * the scheme of a URL value: decided, not started, started by the letters known so far, or in a character
-     * reference (`&#106;`), which an attribute value decodes to a character that may be part of a scheme
+     * the scheme of a URL value: decided (a path, a query, or a scheme of SAFE_SCHEMES), not started, started by the
+     * characters known so far, in a character reference (`&#106;`), which an attribute value decodes to a character
+     * that may be part of a scheme, or decided to be a scheme that may run code (`javascript:`, `data:`)
      */
     private const SCHEME_DECIDED = 0;
     private const SCHEME_NOT_STARTED = 1;
     private const SCHEME_STARTED = 2;
     private const SCHEME_IN_REFERENCE = 3;
+    private const SCHEME_RUNNING_CODE = 4;
+
+    /** The schemes a browser doesn't run code for */
+    private const SAFE_SCHEMES = [
+        'http' => true,
+        'https' => true,
+        'ftp' => true,
+        'ftps' => true,
+        'mailto' => true,
+        'tel' => true,
+        'sms' => true,
+    ];
 
     private const HTML_WHITESPACE = " \t\n\r\x0C";
 
@@ -96,6 +109,8 @@ final class StringContext
         private readonly string $attribute = '',
         private readonly int $scheme = self::SCHEME_DECIDED,
         private readonly bool $after_query = false,
+        /** the characters of the scheme started so far, lowercase */
+        private readonly string $scheme_start = '',
     ) {
     }
 
@@ -238,7 +253,7 @@ final class StringContext
                 self::HTML_UNQUOTED_VALUE,
                 $this->tag,
                 $this->attribute,
-                self::SCHEME_DECIDED,
+                $this->scheme === self::SCHEME_RUNNING_CODE ? self::SCHEME_RUNNING_CODE : self::SCHEME_DECIDED,
                 $this->after_query,
             ),
             self::HTML_UNQUOTED_VALUE, self::HTML_SINGLE_QUOTED_VALUE, self::HTML_DOUBLE_QUOTED_VALUE => new self(
@@ -246,7 +261,7 @@ final class StringContext
                 $this->html,
                 $this->tag,
                 $this->attribute,
-                self::SCHEME_DECIDED,
+                $this->scheme === self::SCHEME_RUNNING_CODE ? self::SCHEME_RUNNING_CODE : self::SCHEME_DECIDED,
                 $this->after_query,
             ),
             default => $this,
@@ -320,7 +335,8 @@ final class StringContext
         $same_html = $this->html === $other->html
             && $this->tag === $other->tag
             && $this->attribute === $other->attribute
-            && $this->scheme === $other->scheme;
+            && $this->scheme === $other->scheme
+            && $this->scheme_start === $other->scheme_start;
 
         return new self(
             $this->sql === $other->sql ? $this->sql : null,
@@ -329,6 +345,7 @@ final class StringContext
             $same_html ? $this->attribute : '',
             $same_html ? $this->scheme : self::SCHEME_DECIDED,
             $this->after_query && $other->after_query,
+            $same_html ? $this->scheme_start : '',
         );
     }
 
@@ -384,6 +401,7 @@ final class StringContext
         $tag = $this->tag;
         $attribute = $this->attribute;
         $scheme = $this->scheme;
+        $scheme_start = $this->scheme_start;
         $i = 0;
 
         // where the markup is isn't known: from the last start tag on, it is
@@ -476,11 +494,12 @@ final class StringContext
                     if ($char === '"' || $char === "'") {
                         $state = $char === '"' ? self::HTML_DOUBLE_QUOTED_VALUE : self::HTML_SINGLE_QUOTED_VALUE;
                         $scheme = self::SCHEME_NOT_STARTED;
+                        $scheme_start = '';
                     } elseif ($char === '>') {
                         $state = self::HTML_TEXT;
                     } elseif (!$is_whitespace) {
                         $state = self::HTML_UNQUOTED_VALUE;
-                        $scheme = self::afterSchemeCharacter(self::SCHEME_NOT_STARTED, $char);
+                        [$scheme, $scheme_start] = self::afterSchemeCharacter(self::SCHEME_NOT_STARTED, '', $char);
                     }
 
                     break;
@@ -491,7 +510,7 @@ final class StringContext
                     } elseif ($char === '>') {
                         $state = self::HTML_TEXT;
                     } else {
-                        $scheme = self::afterSchemeCharacter($scheme, $char);
+                        [$scheme, $scheme_start] = self::afterSchemeCharacter($scheme, $scheme_start, $char);
                     }
 
                     break;
@@ -500,7 +519,7 @@ final class StringContext
                     if ($char === ($state === self::HTML_DOUBLE_QUOTED_VALUE ? '"' : "'")) {
                         $state = self::HTML_TAG;
                     } else {
-                        $scheme = self::afterSchemeCharacter($scheme, $char);
+                        [$scheme, $scheme_start] = self::afterSchemeCharacter($scheme, $scheme_start, $char);
                     }
             }
 
@@ -509,23 +528,26 @@ final class StringContext
                 && $state !== self::HTML_DOUBLE_QUOTED_VALUE
             ) {
                 $scheme = self::SCHEME_DECIDED;
+                $scheme_start = '';
             }
         }
 
-        return new self($sql, $state, $tag, $attribute, $scheme, $after_query);
+        return new self($sql, $state, $tag, $attribute, $scheme, $after_query, $scheme_start);
     }
 
     /**
-     * Whether a URL starting with $start has a scheme the value after it can't choose: `https://`, a path, ...
+     * Whether a URL starting with $start has a scheme the value after it can't choose, and that doesn't run code:
+     * `https://`, a path, a query... but not `javascript:`
      *
      * @psalm-pure
      */
     public static function fixesUrlScheme(string $start): bool
     {
         $scheme = self::SCHEME_NOT_STARTED;
+        $scheme_start = '';
 
         for ($i = 0, $length = strlen($start); $i < $length; $i++) {
-            $scheme = self::afterSchemeCharacter($scheme, $start[$i]);
+            [$scheme, $scheme_start] = self::afterSchemeCharacter($scheme, $scheme_start, $start[$i]);
         }
 
         return $scheme === self::SCHEME_DECIDED;
@@ -533,29 +555,41 @@ final class StringContext
 
     /**
      * Browsers drop the whitespace and control characters a URL starts with, and the tabs and line breaks in it: a
-     * scheme is letters, then letters, digits, `+`, `-` or `.`, up to a `:`. In an attribute value, a character
-     * reference (`&#106;`, `&colon;`) is decoded first, to any character: it leaves the scheme open, and the character
-     * ending it is read as if after a letter.
+     * scheme is letters, then letters, digits, `+`, `-` or `.`, up to a `:`. Only SAFE_SCHEMES decide it: after any
+     * other scheme, what follows may be code. In an attribute value, a character reference (`&#106;`, `&colon;`) is
+     * decoded first, to any character: it leaves the scheme open, and the character ending it is read as if after a
+     * letter. A character that isn't ASCII leaves it open too: a builtin may map it to a letter
+     * (`mb_strtoupper('ſ')` is `S`) or drop it (`mb_trim()`), keeping what follows at the start.
      *
+     * @return array{int, string} the scheme, and the characters of the scheme started so far
      * @psalm-pure
      */
-    private static function afterSchemeCharacter(int $scheme, string $char): int
+    private static function afterSchemeCharacter(int $scheme, string $scheme_start, string $char): array
     {
-        if ($scheme === self::SCHEME_DECIDED || $char === "\t" || $char === "\n" || $char === "\r") {
-            return $scheme;
+        if ($scheme === self::SCHEME_DECIDED
+            || $scheme === self::SCHEME_RUNNING_CODE
+            || $char === "\t"
+            || $char === "\n"
+            || $char === "\r"
+        ) {
+            return [$scheme, $scheme_start];
         }
 
         if ($char === '&') {
-            return self::SCHEME_IN_REFERENCE;
+            return [self::SCHEME_IN_REFERENCE, $scheme_start . $char];
+        }
+
+        if (ord($char) >= 0x80) {
+            return [self::SCHEME_STARTED, $scheme_start . $char];
         }
 
         if ($scheme === self::SCHEME_IN_REFERENCE) {
             if (ctype_alnum($char) || $char === '#') {
-                return $scheme;
+                return [$scheme, $scheme_start . $char];
             }
 
             if ($char === ';') {
-                return self::SCHEME_STARTED;
+                return [self::SCHEME_STARTED, $scheme_start . $char];
             }
 
             $scheme = self::SCHEME_STARTED;
@@ -563,14 +597,22 @@ final class StringContext
 
         if ($scheme === self::SCHEME_NOT_STARTED) {
             if (ord($char) <= 0x20) {
-                return $scheme;
+                return [$scheme, $scheme_start];
             }
 
-            return ctype_alpha($char) ? self::SCHEME_STARTED : self::SCHEME_DECIDED;
+            return ctype_alpha($char) ? [self::SCHEME_STARTED, strtolower($char)] : [self::SCHEME_DECIDED, ''];
         }
 
-        return ctype_alnum($char) || $char === '+' || $char === '-' || $char === '.'
-            ? self::SCHEME_STARTED
-            : self::SCHEME_DECIDED;
+        if (ctype_alnum($char) || $char === '+' || $char === '-' || $char === '.') {
+            return [self::SCHEME_STARTED, $scheme_start . strtolower($char)];
+        }
+
+        if ($char === ':') {
+            return isset(self::SAFE_SCHEMES[$scheme_start])
+                ? [self::SCHEME_DECIDED, '']
+                : [self::SCHEME_RUNNING_CODE, ''];
+        }
+
+        return [self::SCHEME_DECIDED, ''];
     }
 }

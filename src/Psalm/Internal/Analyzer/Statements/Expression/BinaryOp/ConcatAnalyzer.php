@@ -87,8 +87,8 @@ final class ConcatAnalyzer
      * redirected to again, so it keeps the shadow of that (see TaintShadows), which one after the host of a URL or the
      * first segment doesn't.
      *
-     * After a prefix fixing the scheme of a URL (see StringContext::fixesUrlScheme()), a path, a query or a network
-     * scheme, what follows can't make it a `javascript:` URL either (`url_scheme` taint).
+     * After a prefix fixing the scheme of a URL to one that doesn't run code (see StringContext::fixesUrlScheme()), a
+     * path, a query or `https:`, what follows can't make it a `javascript:` URL either (`url_scheme` taint).
      *
      * @psalm-pure
      */

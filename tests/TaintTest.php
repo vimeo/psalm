@@ -880,9 +880,10 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * After a literal start fixing the scheme of a URL (a path, a query, a network scheme), the value can't make it a
-     * `javascript:` URL, wherever the URL is printed later, and whatever is put before it. A builtin cutting the URL
-     * gives the taint back, and a character reference, which an attribute value decodes, leaves the scheme open.
+     * After a literal start fixing the scheme of a URL to one that doesn't run code (a path, a query, `https:`), the
+     * value can't make it a `javascript:` URL, wherever the URL is printed later. Unknown text put before it (which may
+     * be `javascript:`) and a builtin cutting the URL give the taint back. A scheme that runs code, a character
+     * reference, which an attribute value decodes, and a character a builtin may map to a letter leave it open.
      */
     public function testUrlSchemeFixedByTheStartOfAValue(): void
     {
@@ -897,6 +898,8 @@ final class TaintTest extends TestCase
                 echo "<a href=\"" . htmlspecialchars($query) . "\">";
                 $https = sprintf("https://example.com/%s", $url);
                 echo "<a href=\"" . htmlspecialchars($https) . "\">";
+                $origin = "https://example.com" . $path;
+                echo "<a href=\"" . htmlspecialchars($origin) . "\">";
                 $based = $base . $path;
                 echo "<a href=\"" . htmlspecialchars($based) . "\">";
                 $letters = "java" . $url;
@@ -907,6 +910,14 @@ final class TaintTest extends TestCase
                 echo "<a href=\"" . $reference . "\">";
                 $ampersand = "&/" . $url;
                 echo "<a href=\"" . htmlspecialchars($ampersand) . "\">";
+                $script = "javascript:" . $url;
+                echo "<a href=\"" . htmlspecialchars($script) . "\">";
+                echo "<a href=\"javascript:" . htmlspecialchars($url) . "\">";
+                $upper = mb_strtoupper("java\u{17F}" . $url);
+                echo "<a href=\"" . htmlspecialchars($upper) . "\">";
+                if (str_starts_with($url, "javascript:")) {
+                    echo "<a href=\"" . htmlspecialchars($url) . "\">";
+                }
             }
         ');
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
@@ -924,9 +935,14 @@ final class TaintTest extends TestCase
             [
                 [13, 'TaintedUrlScheme'],
                 [15, 'TaintedUrlScheme'],
-                [17, 'TaintedHtml'],
-                [17, 'TaintedTextWithQuotes'],
                 [17, 'TaintedUrlScheme'],
+                [19, 'TaintedHtml'],
+                [19, 'TaintedTextWithQuotes'],
+                [19, 'TaintedUrlScheme'],
+                [23, 'TaintedUrlScheme'],
+                [24, 'TaintedUrlScheme'],
+                [26, 'TaintedUrlScheme'],
+                [28, 'TaintedUrlScheme'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );
