@@ -2468,6 +2468,74 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfAnArgumentThatAMethodOfTheParentClassWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    class Grand {
+                        public function reset(Counter $c): bool {
+                            $c->n = 0;
+                            return true;
+                        }
+                    }
+
+                    class Base extends Grand {
+                        public function __construct(Counter $c) {
+                            $c->n = 0;
+                        }
+
+                        public static function staticReset(Counter $c): bool {
+                            $c->n = 0;
+                            return true;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public function __construct(Counter $c) {
+                            parent::__construct($c);
+                        }
+
+                        public function reset(Counter $c): bool {
+                            return parent::reset($c);
+                        }
+
+                        public static function staticReset(Counter $c): bool {
+                            return parent::staticReset($c);
+                        }
+
+                        public function viaNew(Counter $c): bool {
+                            new parent($c);
+                            return true;
+                        }
+                    }
+
+                    function f(Counter $c, Child $r): void {
+                        if ($c->n && $r->reset($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && Child::staticReset($c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && $r->viaNew($c) && $c->n) {
+                            echo "if";
+                        }
+                    }
+
+                    function g(Counter $c): void {
+                        if ($c->n) {
+                            new Child($c);
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
             'propertyOfANamedArgumentAfterAnUnpackedOneThatAFunctionWrites' => [
                 'code' => '<?php
                     final class Counter {

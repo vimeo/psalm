@@ -61,7 +61,7 @@ final class ExpressionScanner
             self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
 
             if ($functionlike_storage->params) {
-                self::scanParamCalls($node, $aliases, $functionlike_storage);
+                self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage);
             }
         }
 
@@ -265,6 +265,7 @@ final class ExpressionScanner
      * with (see FunctionLikeStorage::$param_calls)
      */
     private static function scanParamCalls(
+        Codebase $codebase,
         PhpParser\Node\Expr $node,
         Aliases $aliases,
         FunctionLikeStorage $storage,
@@ -319,7 +320,7 @@ final class ExpressionScanner
             $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject($node->class, $aliases);
             $fq_class_name = match (strtolower($fq_class_name)) {
                 'self', 'static' => $defining_fqcln,
-                'parent' => null,
+                'parent' => $storage instanceof MethodStorage ? self::getParentClass($codebase, $storage) : null,
                 default => $fq_class_name,
             };
 
