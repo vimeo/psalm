@@ -47,6 +47,7 @@ use Revolt\EventLoop;
 
 use function Amp\delay;
 use function array_map;
+use function array_slice;
 use function basename;
 use function count;
 use function defined;
@@ -61,6 +62,7 @@ use function rand;
 use function range;
 use function str_repeat;
 use function str_replace;
+use function symlink;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
@@ -70,6 +72,17 @@ use const JSON_THROW_ON_ERROR;
 
 final class DiagnosticTest extends AsyncTestCase
 {
+    private const BASELINED_A = <<<'XML'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <files>
+          <file src="src/a.php">
+            <UndefinedFunction>
+              <code><![CDATA[undefined_function()]]></code>
+            </UndefinedFunction>
+          </file>
+        </files>
+        XML;
+
     protected Codebase $codebase;
     private FileReferenceCacheProvider $file_reference_cache;
     /** @psalm-suppress UnusedProperty used only by the parked jestRun helper */
@@ -854,6 +867,589 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame('', $this->documentSymbols("<?php\nclass A {}", true, enabled: false));
     }
 
+    public function testTheSettingsOfAConfigurationChangeApply(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nundefined_function();"),
+        ], 2, null, $times, issue_types: $issue_types, after_published: [
+            $this->didChangeConfiguration(['provideDiagnostics' => false]),
+        ], published_before: 1);
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testTurningDiagnosticsOffClearsThoseOfTheClosedFiles(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nundefined_function();"),
+            [
+                'id' => 1,
+                'method' => 'workspace/executeCommand',
+                'params' => ['command' => 'psalm.analyze.uri', 'arguments' => ['uri' => self::fileUri('b.php')]],
+            ],
+        ], 4, null, $times, issue_types: $issue_types, disk: ['b.php' => "\nundefined_function();"], after_published: [
+            $this->didChangeConfiguration(['provideDiagnostics' => false]),
+        ], published_before: 2);
+
+        $this->assertSame([['a.php', null], ['b.php', null]], array_slice($published, 2));
+        $this->assertSame(['a.php' => [], 'b.php' => []], $issue_types);
+    }
+
+    public function testASettingThatChangesTheDiagnosticsReanalyzesTheOpenFiles(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nfunction f(): void { \$unused = 1; }"),
+        ], 2, null, $times, issue_types: $issue_types, after_published: [
+            $this->didChangeConfiguration(['findUnusedVariables' => true]),
+        ], published_before: 1);
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
+    }
+
+    public function testTurningUnusedVariablesOnReanalyzesTheUnchangedMethods(): void
+    {
+        $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
+        ], 2, null, $times, issue_types: $issue_types, after_published: [
+            $this->didChangeConfiguration(['findUnusedVariables' => true]),
+        ], published_before: 1);
+
+        $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
+    }
+
+    public function testTurningUnusedVariablesOffDropsThoseOfTheUnchangedMethods(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->findUnusedVariables = true;
+        $this->codebase->reportUnusedVariables();
+
+        $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
+        ], 2, $clientConfiguration, $times, issue_types: $issue_types, after_published: [
+            $this->didChangeConfiguration(['findUnusedVariables' => false]),
+        ], published_before: 1);
+
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function providerUnusedVariablesChangesDuringAnAnalysis(): iterable
+    {
+        yield 'turned on' => [null, [true], ['UnusedVariable']];
+        yield 'turned off' => [true, [false], []];
+        yield 'turned on and off again' => [null, [true, false], []];
+    }
+
+    /**
+     * @param list<bool> $changes
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerUnusedVariablesChangesDuringAnAnalysis')]
+    public function testUnusedVariablesChangedDuringAnAnalysisApplyAfterIt(
+        ?bool $initial,
+        array $changes,
+        array $expected,
+    ): void {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->findUnusedVariables = $initial;
+        if ($initial) {
+            $this->codebase->reportUnusedVariables();
+        }
+
+        // sent at once, so that the settings change while the opened file is analyzed
+        $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
+            ...array_map(
+                fn(bool $find): array => $this->didChangeConfiguration(['findUnusedVariables' => $find]),
+                $changes,
+            ),
+        ], 2, $clientConfiguration, $times, issue_types: $issue_types);
+
+        $this->assertSame($expected, $issue_types['a.php'] ?? null);
+    }
+
+    public function testUnusedVariablesTurnedOnWithoutOpenFilesApplyToTheNextAnalysis(): void
+    {
+        $this->publishedDiagnostics([
+            $this->didChangeConfiguration(['findUnusedVariables' => true]),
+            $this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }"),
+        ], 1, null, $times, issue_types: $issue_types);
+
+        $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
+    }
+
+    public function testABaselineFromTheSettingsAppliesToTheOpenFiles(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, <<<'XML'
+            <?xml version="1.0" encoding="UTF-8"?>
+            <files>
+              <file src="src/a.php">
+                <UndefinedFunction>
+                  <code><![CDATA[undefined_function()]]></code>
+                </UndefinedFunction>
+              </file>
+            </files>
+            XML);
+
+        try {
+            $published = $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nundefined_function();"),
+            ], 2, null, $times, issue_types: $issue_types, after_published: [
+                $this->didChangeConfiguration(['baseline' => $baseline, 'hideWarnings' => true]),
+            ], published_before: 1);
+        } finally {
+            unlink($baseline);
+        }
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testAnIssueIsAnErrorAgainOnceItsBaselineIsRemoved(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, <<<'XML'
+            <?xml version="1.0" encoding="UTF-8"?>
+            <files>
+              <file src="src/a.php">
+                <UndefinedFunction>
+                  <code><![CDATA[undefined_function()]]></code>
+                </UndefinedFunction>
+              </file>
+            </files>
+            XML);
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->baseline = $baseline;
+        $clientConfiguration->hideWarnings = false;
+
+        try {
+            $published = $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nclass A { public function f(): void { undefined_function(); } }"),
+            ], 2, $clientConfiguration, $times, issue_types: $issue_types, after_published: [
+                $this->didChangeConfiguration(['baseline' => '']),
+            ], published_before: 1, severities: $severities);
+        } finally {
+            unlink($baseline);
+        }
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame(['UndefinedFunction'], $issue_types['a.php'] ?? null);
+        $this->assertSame([DiagnosticSeverity::ERROR], $severities['a.php'] ?? null);
+    }
+
+    public function testAChangeOfTheBaselineOnDiskApplies(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files/>');
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->baseline = $baseline;
+        $clientConfiguration->hideWarnings = false;
+
+        try {
+            $published = $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nundefined_function();"),
+            ], 2, $clientConfiguration, $times, after_published: [
+                [
+                    'method' => 'workspace/didChangeWatchedFiles',
+                    'params' => ['changes' => [[
+                        'uri' => 'file:///' . ltrim(str_replace('\\', '/', $baseline), '/'),
+                        'type' => FileChangeType::CHANGED,
+                    ]]],
+                ],
+            ], published_before: 1, severities: $severities, disk_writes: [$baseline => self::BASELINED_A]);
+        } finally {
+            unlink($baseline);
+        }
+
+        $this->assertSame([['a.php', 1], ['a.php', null]], $published);
+        $this->assertSame([DiagnosticSeverity::WARNING], $severities['a.php'] ?? null);
+    }
+
+    public function testAChangeOfABaselineReachedThroughASymlinkApplies(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, '<?xml version="1.0" encoding="UTF-8"?><files/>');
+        $link = $baseline . '-link';
+        if (!@symlink($baseline, $link)) {
+            unlink($baseline);
+            $this->markTestSkipped('Symlinks cannot be created');
+        }
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->baseline = $link;
+        $clientConfiguration->hideWarnings = false;
+
+        try {
+            $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nundefined_function();"),
+            ], 2, $clientConfiguration, $times, after_published: [
+                [
+                    'method' => 'workspace/didChangeWatchedFiles',
+                    'params' => ['changes' => [[
+                        'uri' => 'file:///' . ltrim(str_replace('\\', '/', $link), '/'),
+                        'type' => FileChangeType::CHANGED,
+                    ]]],
+                ],
+            ], published_before: 1, severities: $severities, disk_writes: [$baseline => self::BASELINED_A]);
+        } finally {
+            unlink($link);
+            unlink($baseline);
+        }
+
+        $this->assertSame([DiagnosticSeverity::WARNING], $severities['a.php'] ?? null);
+    }
+
+    public function testABaselineSetAgainIsReadAgain(): void
+    {
+        $baseline = (string) tempnam(sys_get_temp_dir(), 'psalm-baseline');
+        file_put_contents($baseline, self::BASELINED_A);
+
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->baseline = $baseline;
+        $clientConfiguration->hideWarnings = false;
+
+        try {
+            $published = $this->publishedDiagnostics([
+                $this->didOpen('a.php', 1, "\nundefined_function();"),
+            ], 3, $clientConfiguration, $times, after_published: [
+                $this->didChangeConfiguration(['baseline' => '']),
+                $this->didChangeConfiguration(['baseline' => $baseline]),
+            ], published_before: 1, severities: $severities, disk_writes: [
+                $baseline => '<?xml version="1.0" encoding="UTF-8"?><files/>',
+            ]);
+        } finally {
+            unlink($baseline);
+        }
+
+        $this->assertCount(3, $published);
+        $this->assertSame([DiagnosticSeverity::ERROR], $severities['a.php'] ?? null);
+    }
+
+    public function testTheInitializationOptionsApply(): void
+    {
+        $clientConfiguration = new ClientConfiguration(provideHover: true);
+
+        $this->initializeServer(
+            $this->generateInitializeRequest(['psalm' => ['provideHover' => false]]),
+            $clientConfiguration,
+        );
+
+        $this->assertFalse($clientConfiguration->provideHover);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function providerUnusedVariablesAndAReferenceCache(): iterable
+    {
+        yield 'turned on after a run without them' => [true, false, ['UnusedVariable']];
+        yield 'turned off after a run with them' => [false, true, []];
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerUnusedVariablesAndAReferenceCache')]
+    public function testTheInitializationOptionsApplyToTheCachedMethods(
+        bool $find_unused_variables,
+        bool $cached_unused_variable,
+        array $expected,
+    ): void {
+        $file_path = self::filePath('a.php');
+        $this->file_reference_cache->setCachedCodeUseGraph(['edges' => [], 'node_files' => [], 'mutation_info' => []]);
+        $this->file_reference_cache->setCachedFileReferences([]);
+        $this->file_reference_cache->setCachedMethodDependencies([]);
+        $this->file_reference_cache->setCachedMixedMemberNameReferences([]);
+        $this->file_reference_cache->setAnalyzedMethodCache([$file_path => ['a::f' => 1]]);
+        $this->file_reference_cache->setCachedIssues($cached_unused_variable ? [$file_path => [new IssueData(
+            IssueData::SEVERITY_ERROR,
+            3,
+            3,
+            'UnusedVariable',
+            '$unused is never referenced',
+            'src/a.php',
+            $file_path,
+            '',
+            '$unused',
+            // the offsets of $unused, by which a cached issue is found in its method
+            52,
+            59,
+            14,
+            73,
+            39,
+            46,
+        )]] : []);
+        $this->file_reference_cache->setCachedMethodParamUses([]);
+        $this->file_reference_cache->setTypeCoverage([]);
+        $this->file_reference_cache->setCachedClassLikeFiles([]);
+
+        $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nclass A { public function f(): void { \$unused = 1; } }")],
+            1,
+            null,
+            $times,
+            issue_types: $issue_types,
+            initialization_options: ['psalm' => ['findUnusedVariables' => $find_unused_variables]],
+        );
+
+        $this->assertSame($expected, $issue_types['a.php'] ?? null);
+    }
+
+    public function testInitializationOptionsOutsideThePsalmSectionAreIgnored(): void
+    {
+        $clientConfiguration = new ClientConfiguration(provideHover: true);
+
+        $this->initializeServer(
+            $this->generateInitializeRequest(['provideHover' => false]),
+            $clientConfiguration,
+        );
+
+        $this->assertTrue($clientConfiguration->provideHover);
+    }
+
+    public function testALineLimitOfZeroSetAtRuntimeSkipsEveryChange(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1),
+            $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+            // a single line, which no line limit but 0 skips
+            [
+                'method' => 'textDocument/didChange',
+                'params' => [
+                    'textDocument' => ['uri' => self::fileUri('a.php'), 'version' => 2],
+                    'contentChanges' => [['range' => null, 'rangeLength' => null, 'text' => '<?php echo 2;']],
+                ],
+            ],
+        ], 1, new ClientConfiguration()); // no debounce, so that an accepted change is analyzed
+
+        $this->assertSame([['a.php', 1]], $published);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function providerAnalysesAfterASkippedChange(): iterable
+    {
+        yield 'on-change analysis turned on again with another setting' => [
+            ['onchangeLineLimit' => 100, 'hideWarnings' => false],
+        ];
+        yield 'the line limit raised' => [['onchangeLineLimit' => 100]];
+        yield 'a setting changed while on-change analysis is off' => [['hideWarnings' => false]];
+    }
+
+    /**
+     * @param array<string, mixed> $settings changed after the skipped change
+     */
+    #[DataProvider('providerAnalysesAfterASkippedChange')]
+    public function testASkippedChangeIsAnalyzedLater(array $settings): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nundefined_function();")],
+            2,
+            new ClientConfiguration(),
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+                $this->didChange('a.php', 2),
+                $this->didChangeConfiguration($settings),
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testAChangeStillOverTheRaisedLineLimitStaysSkipped(): void
+    {
+        $published = $this->publishedDiagnostics([
+            $this->didOpen('a.php', 1),
+            $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+            $this->didChange('a.php', 2, "\n\n\n\n\n"),
+            $this->didChangeConfiguration(['onchangeLineLimit' => 2]),
+        ], 1, new ClientConfiguration());
+
+        $this->assertSame([['a.php', 1]], $published);
+    }
+
+    public function testASettingsChangeReplacesThePendingAnalysisOfAnOlderVersionByTheSkippedOne(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $clientConfiguration->onChangeDebounceMs = 2000;
+        $clientConfiguration->onchangeLineLimit = 5;
+        $this->project_analyzer->onchange_line_limit = 5;
+
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1)],
+            2,
+            $clientConfiguration,
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChange('a.php', 2, "\nundefined_function();"),
+                $this->didChange('a.php', 3, "\n\n\n\n\nnew Missing();"),
+                $this->didChangeConfiguration(['hideWarnings' => false]),
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', 3]], $published);
+        $this->assertSame(['UndefinedClass'], $issue_types['a.php'] ?? null);
+    }
+
+    public function testASaveAnalyzesTheSkippedChangeOfAnotherFile(): void
+    {
+        $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nundefined_function();"), $this->didOpen('b.php', 1)],
+            4,
+            new ClientConfiguration(),
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+                $this->didChange('a.php', 2),
+                $this->didSave('b.php', 2, ''),
+            ],
+            published_before: 2,
+        );
+
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    public function testAnAnalyzeCommandReadsTheSkippedChange(): void
+    {
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1, "\nundefined_function();")],
+            2,
+            new ClientConfiguration(),
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 0]),
+                $this->didChange('a.php', 2),
+                [
+                    'id' => 1,
+                    'method' => 'workspace/executeCommand',
+                    'params' => [
+                        'command' => 'psalm.analyze.uri',
+                        'arguments' => ['uri' => self::fileUri('a.php')],
+                    ],
+                ],
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
+        $this->assertSame([], $issue_types['a.php'] ?? null);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function providerEventsThatOutdateASkippedChange(): iterable
+    {
+        yield 'a save' => ['save', 3];
+        yield 'a close and an open' => ['reopen', 4];
+        yield 'a change within the line limit' => ['change', 3];
+    }
+
+    #[DataProvider('providerEventsThatOutdateASkippedChange')]
+    public function testASkippedChangeThatIsOutdatedIsDropped(string $event, int $expected): void
+    {
+        $newer = "\nundefined_function();";
+        $events = match ($event) {
+            'save' => [$this->didSave('a.php', 3, $newer)],
+            'reopen' => [$this->didClose('a.php'), $this->didOpen('a.php', 3, $newer)],
+            default => [$this->didChange('a.php', 3, $newer)],
+        };
+
+        $published = $this->publishedDiagnostics(
+            [$this->didOpen('a.php', 1)],
+            $expected,
+            new ClientConfiguration(),
+            $times,
+            issue_types: $issue_types,
+            after_published: [
+                $this->didChangeConfiguration(['onchangeLineLimit' => 5]),
+                $this->didChange('a.php', 2, "\n\n\n\n\n"),
+                ...$events,
+                $this->didChangeConfiguration(['hideWarnings' => false]),
+            ],
+            published_before: 1,
+        );
+
+        $this->assertSame(['a.php', null], $published[$expected - 1] ?? null);
+        $this->assertSame(['UndefinedFunction'], $issue_types['a.php'] ?? null);
+    }
+
+    public function testTheCapabilitiesThatSettingsCanTurnOnAreAdvertisedWhileOff(): void
+    {
+        $this->project_analyzer->onchange_line_limit = 0;
+        $result = $this->initializeServer(
+            $this->generateInitializeRequest(),
+            new ClientConfiguration(provideCompletion: false, onchangeLineLimit: 0),
+        );
+
+        $this->assertStringContainsString('"completionProvider":', $result);
+        $this->assertStringContainsString('"change":1', $result);
+    }
+
+    public function testTheSettingsSetEachOption(): void
+    {
+        $clientConfiguration = new ClientConfiguration();
+        $server = new LanguageServer(
+            new MockProtocolStream(),
+            new MockProtocolStream(),
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+
+        $server->client->applySettings((object) [
+            'hideWarnings' => false,
+            'provideCompletion' => false,
+            'provideDefinition' => false,
+            'provideHover' => false,
+            'provideSignatureHelp' => false,
+            'provideDocumentSymbols' => false,
+            'provideCodeActions' => 'false',
+            'provideDiagnostics' => false,
+            'findUnusedVariables' => true,
+            'onChangeDebounceMs' => 300,
+            'onOpenDebounceMs' => 50,
+            'onchangeLineLimit' => 2000,
+            'logLevel' => MessageType::WARNING,
+        ]);
+
+        $expected = new ClientConfiguration(
+            hideWarnings: false,
+            provideCompletion: false,
+            provideDefinition: false,
+            provideHover: false,
+            provideSignatureHelp: false,
+            provideDocumentSymbols: false,
+            provideCodeActions: false,
+            provideDiagnostics: false,
+            findUnusedVariables: true,
+            logLevel: MessageType::WARNING,
+            onchangeLineLimit: 2000,
+        );
+        $expected->onChangeDebounceMs = 300;
+        $expected->onOpenDebounceMs = 50;
+        $this->assertEquals($expected, $clientConfiguration);
+        $this->assertSame(2000, $this->project_analyzer->onchange_line_limit);
+    }
+
     public function testADocumentSymbolRequestReadsThePendingChange(): void
     {
         $clientConfiguration = new ClientConfiguration();
@@ -868,6 +1464,50 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([['a.php', 1], ['a.php', 2]], $published);
         $this->assertStringContainsString('"name":"B"', json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
         $this->assertStringNotContainsString('"name":"A"', json_encode($responses[1] ?? null, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @param array<string, mixed> $settings the psalm section
+     * @return array<string, mixed>
+     * @psalm-pure
+     */
+    private function didChangeConfiguration(array $settings): array
+    {
+        return [
+            'method' => 'workspace/didChangeConfiguration',
+            'params' => ['settings' => ['psalm' => $settings]],
+        ];
+    }
+
+    /**
+     * Sends the initialize request and returns its result as JSON
+     */
+    private function initializeServer(array $request, ClientConfiguration $clientConfiguration): string
+    {
+        $request['id'] = 1;
+        $read = new MockProtocolStream();
+        $write = new MockProtocolStream();
+        $read->write(new Message(MessageBody::parseArray($request)));
+
+        /** @var DeferredFuture<string> */
+        $result = new DeferredFuture;
+        $write->on('message', static function (Message $message) use ($result): void {
+            if ($message->body instanceof SuccessResponse && $message->body->id === 1 && !$result->isComplete()) {
+                $result->complete(json_encode($message->body->result, JSON_THROW_ON_ERROR));
+            }
+        });
+
+        new LanguageServer(
+            $read,
+            $write,
+            $this->project_analyzer,
+            $this->codebase,
+            $clientConfiguration,
+            new Progress,
+            new PathMapper((string) getcwd(), (string) getcwd()),
+        );
+
+        return $result->getFuture()->await(new TimeoutCancellation(30));
     }
 
     /**
@@ -951,6 +1591,9 @@ final class DiagnosticTest extends AsyncTestCase
      * @param-out array<int, mixed> $responses the result of each request, by id
      * @param-out array<string, list<string>> $issue_types the issue types of the last publication of each file
      * @param array<string, string> $disk the code that follows `echo 0;` in each file on disk
+     * @param-out array<string, list<int>> $severities the severities of the last publication of each file
+     * @param array<string, mixed>|null $initialization_options those of the initialize request
+     * @param array<string, string> $disk_writes the contents written to each path before $after_published is sent
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -963,10 +1606,14 @@ final class DiagnosticTest extends AsyncTestCase
         array $disk = [],
         array $after_published = [],
         int $published_before = 0,
+        ?array &$severities = null,
+        array $disk_writes = [],
+        ?array $initialization_options = null,
     ): array {
         $times = [];
         $responses = [];
         $issue_types = [];
+        $severities = [];
         $this->codebase->config->throw_exception = false;
         foreach (['a.php', 'b.php'] as $file_name) {
             $this->file_provider->registerFile(self::filePath($file_name), "<?php\necho 0;" . ($disk[$file_name] ?? ''));
@@ -987,7 +1634,7 @@ final class DiagnosticTest extends AsyncTestCase
         $read = new MockProtocolStream();
         $write = new MockProtocolStream();
 
-        $read->write(new Message(MessageBody::parseArray($this->generateInitializeRequest())));
+        $read->write(new Message(MessageBody::parseArray($this->generateInitializeRequest($initialization_options))));
         foreach ($notifications as $notification) {
             $read->write(new Message(MessageBody::parseArray($notification)));
         }
@@ -1011,11 +1658,13 @@ final class DiagnosticTest extends AsyncTestCase
                 &$times,
                 &$responses,
                 &$issue_types,
+                &$severities,
                 $expected,
                 $all_published,
                 $read,
                 $after_published,
                 $published_before,
+                $disk_writes,
             ): void {
                 if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
                     /** @psalm-suppress MixedAssignment */
@@ -1027,15 +1676,22 @@ final class DiagnosticTest extends AsyncTestCase
                 ) {
                     return;
                 }
-                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}}>} $params */
+                /** @var object{uri?: string, version?: ?int, diagnostics?: list<object{data?: object{type?: string}, severity?: int}>} $params */
                 $params = $message->body->params;
                 $published[] = [basename($params->uri ?? ''), $params->version ?? null];
                 $issue_types[basename($params->uri ?? '')] = array_map(
                     static fn(object $diagnostic): string => $diagnostic->data->type ?? '',
                     $params->diagnostics ?? [],
                 );
+                $severities[basename($params->uri ?? '')] = array_map(
+                    static fn(object $diagnostic): int => $diagnostic->severity ?? 0,
+                    $params->diagnostics ?? [],
+                );
                 $times[] = (float) hrtime(true) / 1e9;
                 if (count($published) === $published_before) {
+                    foreach ($disk_writes as $path => $contents) {
+                        file_put_contents($path, $contents);
+                    }
                     foreach ($after_published as $notification) {
                         $read->write(new Message(MessageBody::parseArray($notification)));
                     }
@@ -1322,9 +1978,12 @@ final class DiagnosticTest extends AsyncTestCase
         return IssueBuffer::clear();
     }
 
-    private function generateInitializeRequest(): array
+    /**
+     * @param ?array<string, mixed> $initialization_options
+     */
+    private function generateInitializeRequest(?array $initialization_options = null): array
     {
-        return [
+        $request = [
           'method' => 'initialize',
           'params' => [
               'processId' => rand(),
@@ -1715,6 +2374,12 @@ final class DiagnosticTest extends AsyncTestCase
               'trace' => 'off',
             ],
         ];
+
+        if ($initialization_options !== null) {
+            $request['params']['initializationOptions'] = $initialization_options;
+        }
+
+        return $request;
     }
 
     private function generateDidChangeRequest(): array

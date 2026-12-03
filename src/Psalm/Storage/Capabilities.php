@@ -34,10 +34,11 @@ use function trim;
  *     Capabilities::WRITE_THIS_PROPS,
  *     Capabilities::WRITE_PROPS,
  *     Capabilities::READ_GLOBALS,
- *     Capabilities::WRITE_GLOBALS,
+ *     Capabilities::WRITE_OTHER_GLOBALS,
  *     Capabilities::WRITE_REFS,
  *     Capabilities::IO,
- *     Capabilities::TIME
+ *     Capabilities::TIME,
+ *     Capabilities::WRITE_CACHES
  * >
  * @psalm-immutable
  * @api
@@ -62,8 +63,14 @@ final class Capabilities
     /** Reading static properties, superglobals and variables imported with `global`. */
     public const READ_GLOBALS = 1 << 3;
 
+    /**
+     * Writing global state other than caches: what {@see self::WRITE_GLOBALS} adds to
+     * {@see self::WRITE_CACHES}. Only meaningful as part of the former.
+     */
+    public const WRITE_OTHER_GLOBALS = 1 << 4;
+
     /** Writing static properties, superglobals, `global` variables, and using `static` variables. */
-    public const WRITE_GLOBALS = 1 << 4;
+    public const WRITE_GLOBALS = self::WRITE_OTHER_GLOBALS | self::WRITE_CACHES;
 
     /** Writing through by-reference parameters. Writing a variable captured by reference from an outer scope is impure. */
     public const WRITE_REFS = 1 << 5;
@@ -74,8 +81,16 @@ final class Capabilities
     /** Reading the clock: `time()`, `microtime()`, `date()` without a timestamp, … */
     public const TIME = 1 << 7;
 
+    /**
+     * Writing caches, memoized values and telemetry: global state whose writes don't change what
+     * the code computes. Only a function-like declaring it may use it, and its body may then write
+     * global state; for its callers it stands for those writes alone, so that it may be called
+     * where writing other global state isn't allowed.
+     */
+    public const WRITE_CACHES = 1 << 8;
+
     /** Every capability: the default for unannotated code. */
-    public const ALL = (1 << 8) - 1;
+    public const ALL = (1 << 9) - 1;
 
     /** What `@psalm-mutation-free` allows. */
     public const MUTATION_FREE = self::READ_PROPS;
@@ -87,10 +102,14 @@ final class Capabilities
      * What the methods of a class with `@psalm-taint-specialize` may do. Each instance of such a class
      * holds its own taints, which only follow the variables the instance is assigned to: the instance
      * may not change once constructed, as the change would not reach the other variables holding it,
-     * and its methods may not write other objects or global state, from which another call could read
-     * back what this one wrote, as only this call's taints come out of it.
+     * and its methods may not write other objects or global state but caches.
      */
-    public const TAINT_SPECIALIZED = self::READ_PROPS | self::READ_GLOBALS | self::WRITE_REFS | self::IO | self::TIME;
+    public const TAINT_SPECIALIZED = self::READ_PROPS
+        | self::READ_GLOBALS
+        | self::WRITE_REFS
+        | self::IO
+        | self::TIME
+        | self::WRITE_CACHES;
 
     /**
      * The capabilities a method call still requires from its caller when the receiver's own state
@@ -117,11 +136,13 @@ final class Capabilities
         'write-refs' => self::WRITE_REFS,
         'io' => self::IO,
         'time' => self::TIME,
+        'write-caches' => self::WRITE_CACHES,
         'impure' => self::ALL,
     ];
 
     /**
-     * The name of each single capability, in the order they are printed.
+     * The name of each capability, in the order they are printed. A name is printed when the set has all
+     * the bits of the capability, unless an earlier one covers them.
      *
      * @var array<int, non-empty-string>
      */
@@ -134,6 +155,7 @@ final class Capabilities
         self::WRITE_REFS => 'write-refs',
         self::IO => 'io',
         self::TIME => 'time',
+        self::WRITE_CACHES => 'write-caches',
     ];
 
     /**
@@ -166,6 +188,22 @@ final class Capabilities
     public static function allowsAnyOf(int $available, int $required): bool
     {
         return ($required & ~$available) === 0;
+    }
+
+    /**
+     * What the body of a function-like with $capabilities may do: declaring `write-caches` lets it write
+     * global state, which its callers see as `write-caches` only. Without the declaration, e.g. in the
+     * methods of a class whose capabilities include it, it allows calling such function-likes only.
+     *
+     * @param CapabilitySet $capabilities
+     * @return CapabilitySet
+     * @psalm-pure
+     */
+    public static function forBody(int $capabilities, bool $declared): int
+    {
+        return $declared && ($capabilities & self::WRITE_CACHES) !== 0
+            ? $capabilities | self::WRITE_GLOBALS
+            : $capabilities;
     }
 
     /**
@@ -242,9 +280,12 @@ final class Capabilities
 
         $names = [];
 
-        foreach (self::BIT_NAMES as $bit => $name) {
-            if (($capabilities & $bit) !== 0 && ($besides & $bit) === 0) {
+        $printed = self::NONE;
+
+        foreach (self::BIT_NAMES as $bits => $name) {
+            if (($capabilities & $bits) === $bits && ($besides & $bits) !== $bits && ($printed & $bits) !== $bits) {
                 $names[] = $name;
+                $printed |= $bits;
             }
         }
 
