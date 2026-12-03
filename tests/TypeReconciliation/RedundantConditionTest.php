@@ -246,6 +246,12 @@ final class RedundantConditionTest extends TestCase
                     $ten = 10;
                     if ($ten !== 10) {}
                 }
+
+                /** @param 5 $d */
+                function g(int $d): void {
+                    if ($d === 5) {}
+                    if ($d === 6) {}
+                }
                 PHP,
         );
         $this->analyzeFile($file_path, new Context(), false);
@@ -260,6 +266,9 @@ final class RedundantConditionTest extends TestCase
                 'RedundantCondition: Type float(1.5) for $half is always float(1.5)',
                 'RedundantCondition: Type enum(E::A) for $case is always enum(E::A)',
                 'TypeDoesNotContainType: Type 10 for $ten is always 10, so its negation can never be true',
+                'RedundantConditionGivenDocblockType: Docblock-defined type 5 for $d is always 5',
+                'DocblockTypeContradiction: 6 does not contain 5',
+                'DocblockTypeContradiction: Docblock-defined type 5 for $d is never 6',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
