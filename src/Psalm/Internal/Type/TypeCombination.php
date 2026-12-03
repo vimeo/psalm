@@ -110,6 +110,14 @@ final class TypeCombination
     public array $objectlike_missing_keys = [];
 
     /**
+     * Keys of objectlike_entries that a sealed keyed array lacking them would still change: the others are
+     * already possibly undefined and, while objectlike_same_fallback_key holds, missing from a sealed array.
+     *
+     * @var array<string|int, true>
+     */
+    public array $objectlike_unsettled_keys = [];
+
+    /**
      * What iterating over any of the iterables combined may do (arrays do nothing).
      */
     public ?Union $iterable_purity = null;
