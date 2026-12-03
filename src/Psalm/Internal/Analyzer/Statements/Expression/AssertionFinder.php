@@ -21,7 +21,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
-use Psalm\Exception\TypeParseTreeException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
@@ -3310,6 +3309,7 @@ final class AssertionFinder
                     'gettype cannot return this value',
                     new CodeLocation($source, $string_expr),
                 ),
+                $source instanceof StatementsAnalyzer ? $source->getSuppressedIssues() : [],
             );
 
             return [];
@@ -3339,6 +3339,42 @@ final class AssertionFinder
         }
 
         return [[$var_name => [[self::withPolarity(new IsType($atomic), $negated)]]]];
+    }
+
+    /**
+     * Classifies a string get_debug_type() is compared with
+     *
+     * get_debug_type() returns one of a few scalar labels or a class name, never a pseudo-type such as
+     * "object" or "iterable", and never a reserved word in another case.
+     *
+     * @return Atomic|null|false the atomic to assert, null if there is nothing to assert,
+     *                           false if get_debug_type() never returns the value
+     */
+    private static function getGetdebugtypeAtomic(string $type_name): Atomic|null|false
+    {
+        if (in_array($type_name, ['null', 'bool', 'int', 'float', 'string', 'array'], true)) {
+            return Atomic::create($type_name);
+        }
+
+        // an anonymous class is "Foo@anonymous", whatever it extends or implements
+        if (str_ends_with($type_name, '@anonymous')) {
+            return null;
+        }
+
+        $name_part = '[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*';
+
+        if (!preg_match('/^' . $name_part . '(\\\\' . $name_part . ')*$/', $type_name)
+            || ClassLikeAnalyzer::isReservedClassName($type_name)
+            || in_array(
+                strtolower($type_name),
+                ['array', 'callable', 'iterable', 'never', 'self', 'parent', 'static'],
+                true,
+            )
+        ) {
+            return false;
+        }
+
+        return new TNamedObject($type_name);
     }
 
     /**
@@ -3378,11 +3414,6 @@ final class AssertionFinder
             return [];
         }
 
-        // get_debug_type() never returns ""
-        if ($type_name === '') {
-            return [];
-        }
-
         if ($type_name === 'class@anonymous') {
             $assertion = new IsIdentical(new TObject());
         } elseif ($type_name === 'resource (closed)') {
@@ -3390,28 +3421,21 @@ final class AssertionFinder
         } elseif (str_starts_with($type_name, 'resource (')) {
             $assertion = new IsIdentical(new TResource());
         } else {
-            try {
-                $atomic = Atomic::create($type_name);
-            } catch (TypeParseTreeException) {
-                // not a type name, like "1": get_debug_type() never returns it either
-                return [];
-            }
+            $atomic = self::getGetdebugtypeAtomic($type_name);
 
-            // get_debug_type() returns a class name or one of these scalar names, never a pseudo-type
-            // such as "object" or "iterable", or a name in another case
-            $scalar_names = ['null', 'bool', 'int', 'float', 'string', 'array'];
-
-            if ($atomic instanceof TNamedObject
-                ? in_array(strtolower($type_name), $scalar_names, true)
-                : !in_array($type_name, $scalar_names, true)
-            ) {
+            if ($atomic === false) {
                 IssueBuffer::maybeAdd(
                     new UnevaluatedCode(
                         'get_debug_type cannot return this value',
                         new CodeLocation($source, $whichclass_expr),
                     ),
+                    $source instanceof StatementsAnalyzer ? $source->getSuppressedIssues() : [],
                 );
 
+                return [];
+            }
+
+            if ($atomic === null) {
                 return [];
             }
 

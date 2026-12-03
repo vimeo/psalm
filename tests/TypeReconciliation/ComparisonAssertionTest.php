@@ -657,13 +657,34 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'getDebugTypeComparedWithAStringThatIsNotATypeName' => [
+            'getDebugTypeClassNamedLikeAPseudoType' => [
+                'code' => '<?php
+                    class numeric {}
+
+                    function f(int|numeric $x): void {
+                        if (get_debug_type($x) === "numeric") {
+                            /** @psalm-check-type-exact $x = numeric */;
+                        }
+                    }
+
+                    function g(mixed $m): void {
+                        if (get_debug_type($m) === "Foo@anonymous") {}
+                        if (get_debug_type($m) !== "App\\Foo") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeSuppressedUnevaluatedCode' => [
                 'code' => '<?php
                     function f(mixed $m): void {
-                        if (get_debug_type($m) === "1") {}
-                        if (get_debug_type($m) !== "1") {}
-                        if (get_debug_type($m) === "") {}
-                        if (get_debug_type($m) !== "") {}
+                        /** @psalm-suppress UnevaluatedCode */
+                        if (get_debug_type($m) === "object") {}
+                    }
+
+                    function g(mixed $m): void {
+                        /** @psalm-suppress UnevaluatedCode */
+                        if (gettype($m) === "int") {}
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -970,10 +991,10 @@ final class ComparisonAssertionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'getDebugTypeNotIdenticalToAPseudoType' => [
+            'getDebugTypeIdenticalToAReservedNameInAnotherCase' => [
                 'code' => '<?php
                     function f(mixed $m): void {
-                        if (get_debug_type($m) !== "iterable") {}
+                        if (get_debug_type($m) === "OBJECT") {}
                     }',
                 'error_message' => 'UnevaluatedCode',
                 'error_levels' => [],
@@ -988,10 +1009,19 @@ final class ComparisonAssertionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'getDebugTypeIdenticalToTheBareResourceName' => [
+            'getDebugTypeComparedWithAStringThatIsNotATypeName' => [
                 'code' => '<?php
                     function f(mixed $m): void {
-                        if (get_debug_type($m) === "resource") {}
+                        if (get_debug_type($m) !== "1") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToAnEmptyString' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "") {}
                     }',
                 'error_message' => 'UnevaluatedCode',
                 'error_levels' => [],
