@@ -880,6 +880,59 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * After a literal start fixing the scheme of a URL (a path, a query, a network scheme), the value can't make it a
+     * `javascript:` URL, wherever the URL is printed later, and whatever is put before it. A builtin cutting the URL
+     * gives the taint back, and a character reference, which an attribute value decodes, leaves the scheme open.
+     */
+    public function testUrlSchemeFixedByTheStartOfAValue(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function run(string $base): void {
+                $url = (string) ($_GET["url"] ?? "");
+                $path = "/user/" . $url;
+                echo "<a href=\"" . htmlspecialchars($path) . "\">";
+                $query = "?q={$url}";
+                echo "<a href=\"" . htmlspecialchars($query) . "\">";
+                $https = sprintf("https://example.com/%s", $url);
+                echo "<a href=\"" . htmlspecialchars($https) . "\">";
+                $based = $base . $path;
+                echo "<a href=\"" . htmlspecialchars($based) . "\">";
+                $letters = "java" . $url;
+                echo "<a href=\"" . htmlspecialchars($letters) . "\">";
+                $cut = substr($path, 6);
+                echo "<a href=\"" . htmlspecialchars($cut) . "\">";
+                $reference = "&" . $url;
+                echo "<a href=\"" . $reference . "\">";
+                $ampersand = "&/" . $url;
+                echo "<a href=\"" . htmlspecialchars($ampersand) . "\">";
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [
+                [13, 'TaintedUrlScheme'],
+                [15, 'TaintedUrlScheme'],
+                [17, 'TaintedHtml'],
+                [17, 'TaintedTextWithQuotes'],
+                [17, 'TaintedUrlScheme'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
      * What real_escape_string() returns is only safe in SQL quotes: outside of them, or with no quotes, it is
      * reported once, as a value that wasn't escaped at all is
      */

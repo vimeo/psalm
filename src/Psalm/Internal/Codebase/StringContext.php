@@ -61,10 +61,14 @@ final class StringContext
     private const HTML_SINGLE_QUOTED_VALUE = 8;
     private const HTML_DOUBLE_QUOTED_VALUE = 9;
 
-    /** the scheme of a URL value: decided, not started, or started by the letters known so far */
+    /**
+     * the scheme of a URL value: decided, not started, started by the letters known so far, or in a character
+     * reference (`&#106;`), which an attribute value decodes to a character that may be part of a scheme
+     */
     private const SCHEME_DECIDED = 0;
     private const SCHEME_NOT_STARTED = 1;
     private const SCHEME_STARTED = 2;
+    private const SCHEME_IN_REFERENCE = 3;
 
     private const HTML_WHITESPACE = " \t\n\r\x0C";
 
@@ -529,7 +533,9 @@ final class StringContext
 
     /**
      * Browsers drop the whitespace and control characters a URL starts with, and the tabs and line breaks in it: a
-     * scheme is letters, then letters, digits, `+`, `-` or `.`, up to a `:`
+     * scheme is letters, then letters, digits, `+`, `-` or `.`, up to a `:`. In an attribute value, a character
+     * reference (`&#106;`, `&colon;`) is decoded first, to any character: it leaves the scheme open, and the character
+     * ending it is read as if after a letter.
      *
      * @psalm-pure
      */
@@ -537,6 +543,22 @@ final class StringContext
     {
         if ($scheme === self::SCHEME_DECIDED || $char === "\t" || $char === "\n" || $char === "\r") {
             return $scheme;
+        }
+
+        if ($char === '&') {
+            return self::SCHEME_IN_REFERENCE;
+        }
+
+        if ($scheme === self::SCHEME_IN_REFERENCE) {
+            if (ctype_alnum($char) || $char === '#') {
+                return $scheme;
+            }
+
+            if ($char === ';') {
+                return self::SCHEME_STARTED;
+            }
+
+            $scheme = self::SCHEME_STARTED;
         }
 
         if ($scheme === self::SCHEME_NOT_STARTED) {
