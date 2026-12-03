@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\PropertyExistenceProvider;
 use Psalm\Internal\Provider\PropertyTypeProvider;
@@ -23,7 +24,9 @@ use UnexpectedValueException;
 use function explode;
 use function ltrim;
 use function str_starts_with;
+use function strlen;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -404,11 +407,15 @@ final class Properties
 
                 return $declaring_class !== null
                     && strtolower($declaring_class) === strtolower($class_name)
-                    && str_starts_with(strtolower($hook_id), strtolower($hook_property_id . '::'));
+                    // property names are case-sensitive
+                    && str_starts_with(substr($hook_id, strlen($hook_class)), '::$' . $property_name . '::');
             }
 
-            // the file is the root of the sources
-            if ($source instanceof FileAnalyzer) {
+            // a hook contains only closures, not other functions or classes
+            if ($source instanceof ClassLikeAnalyzer
+                || $source instanceof FileAnalyzer
+                || ($source instanceof FunctionLikeAnalyzer && !$source instanceof ClosureAnalyzer)
+            ) {
                 return false;
             }
 

@@ -298,27 +298,33 @@ final class DeprecatedAnnotationTest extends TestCase
                 'code' => '<?php
                     final class A {
                         /** @deprecated */
-                        public string $old = "";
+                        public string $Old = "";
 
-                        public string $other = "" {
-                            get => $this->old;
+                        public string $old = "" {
+                            get => $this->Old;
                         }
                     }',
-                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - A::$old is marked deprecated',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - A::$Old is marked deprecated',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
-            'deprecatedPropertyUsedByAMethodOfItsOwnClass' => [
+            'deprecatedPropertyUsedByAMethodOfAClassDeclaredInItsHook' => [
                 'code' => '<?php
                     final class A {
                         /** @deprecated */
-                        public string $old = "";
+                        public string $old = "" {
+                            get {
+                                $o = new class {
+                                    public function read(A $a): string {
+                                        return $a->old;
+                                    }
+                                };
 
-                        public function read(): string {
-                            return $this->old;
+                                return $o->read($this);
+                            }
                         }
                     }',
-                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - A::$old is marked deprecated',
+                'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:48 - A::$old is marked deprecated',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
