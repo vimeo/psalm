@@ -62,14 +62,14 @@ final class McpServer
     Psalm, the static analyzer of this PHP project. After editing PHP files, call psalm_check with the files you changed
     and fix what it reports; before you finish, call psalm_check without paths, which runs Psalm on the whole project
     like CI does. Its INFO issues are bugs as much as its errors: the errorLevel of psalm.xml only downgrades them. Fix
-    them too, and bring the project to errorLevel 1, one level at a time. To see the type Psalm infers for a variable or
-    an expression, or what a name refers to and where it is declared, call psalm_inspect. psalm_references lists where a
-    class, function, method, property or constant is used, psalm_symbols finds one by a part of its name, psalm_members
-    lists what a type offers, and psalm_implementations lists what extends a class or overrides a method: use them
-    instead of searching the text. psalm_trace shows the path of each taint issue from its source to its sink.
-    psalm_explain prints the documentation of an issue type, with how to fix it. psalm_fix, psalm_rename and psalm_move
-    show the diff of a change and write nothing: psalm_apply writes it. Paths are relative to the project root. Lines
-    and columns start at 1.
+    those of the files you change, and offer the user to bring the project to errorLevel 1. To see the type Psalm infers
+    for a variable or an expression, or what a name refers to and where it is declared, call psalm_inspect.
+    psalm_references lists where a class, function, method, property or constant is used, psalm_symbols finds one by a
+    part of its name, psalm_members lists what a type offers, and psalm_implementations lists what extends a class or
+    overrides a method: use them instead of searching the text. psalm_trace shows the path of each taint issue from its
+    source to its sink. psalm_explain prints the documentation of an issue type, with how to fix it. psalm_fix,
+    psalm_rename and psalm_move show the diff of a change and write nothing: psalm_apply writes it. Paths are relative
+    to the project root. Lines and columns start at 1.
     TXT;
 
     /**
