@@ -1618,7 +1618,10 @@ final class ClassLikeNodeScanner
 
             if ($star_offsets !== []) {
                 $storage->template_extended_star_offsets[$generic_class_lc] = $star_offsets;
+            } else {
+                unset($storage->template_extended_star_offsets[$generic_class_lc]);
             }
+
             $counts[$generic_class_lc] = count($atomic_type->type_params);
         }
 

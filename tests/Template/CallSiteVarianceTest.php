@@ -122,6 +122,84 @@ final class CallSiteVarianceTest extends TestCase
         );
     }
 
+    public function testAStarArgumentStandsForItsBoundWithTheEarlierStarsApplied(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                /**
+                 * @template K of int
+                 * @template V of list<K>
+                 */
+                class Pair {
+                    /** @return V */
+                    public function values() { throw new Exception(); }
+                }
+
+                /** @extends Pair<*, *> */
+                final class StarBoth extends Pair {}
+
+                function f(StarBoth $pair): void {
+                    $values = $pair->values();
+                    /** @psalm-check-type-exact $values = list<int> */;
+                }
+                PHP,
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['InvalidDocblock: The * type argument of Pair<*, *> is not allowed in @template-extends'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAParentWrittenAgainWithoutAStarKeepsItsArguments(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                /** @template T */
+                class Box {
+                    /** @return T */
+                    public function get() { throw new Exception(); }
+                }
+
+                /**
+                 * @template-extends Box<*>
+                 * @extends Box<int>
+                 */
+                final class IntBox extends Box {}
+
+                function f(IntBox $box): void {
+                    $value = $box->get();
+                    /** @psalm-check-type-exact $value = int */;
+                }
+                PHP,
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['InvalidDocblock: The * type argument of Box<*> is not allowed in @template-extends'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testARejectedArgumentOfAParentIsNotAMissingTemplateParam(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

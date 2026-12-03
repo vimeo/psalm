@@ -1608,11 +1608,13 @@ final class Populator
 
         foreach ($star_offsets as $offset) {
             if (isset($template_names[$offset], $type_params[$offset])) {
-                $type_params[$offset] = TemplateInferredTypeReplacer::replace(
-                    reset($template_types[$template_names[$offset]]),
-                    new TemplateResult([], $bindings),
-                    null,
-                )->setProperties(['from_docblock' => true]);
+                // a later `*` whose bound names this template sees what this one stands for
+                $type_params[$offset] = $bindings[$template_names[$offset]][$parent_storage->name]
+                    = TemplateInferredTypeReplacer::replace(
+                        reset($template_types[$template_names[$offset]]),
+                        new TemplateResult([], $bindings),
+                        null,
+                    )->setProperties(['from_docblock' => true]);
             }
         }
 
