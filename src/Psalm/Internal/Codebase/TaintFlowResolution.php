@@ -144,6 +144,15 @@ final class TaintFlowResolution
     private const FORGOTTEN = self::MAX_CALL_OPEN_ASSIGNMENT_DEPTH + 1;
     private const NO_CALL = -1;
 
+    /** How flows leave the calls entering an entry (see leaveCalls()): outside of any call */
+    private const LEAVE_OUTSIDE = 0;
+
+    /** Through the call sites of an exit of the impure function-like the entry is a call of (see reachCallSites()) */
+    private const LEAVE_THROUGH_CALL_SITES = 1;
+
+    /** Into the context of each call entering the entry */
+    private const LEAVE_TO_CALLERS = 2;
+
     /**
      * The open assignments of a flow outside of any context without any, and of the flow starting the body
      * walk of an entry (see internOpenAssignments())
@@ -851,12 +860,19 @@ final class TaintFlowResolution
 
     /**
      * Entry => the states of its walk that left the calls entering it (see leaveCalls()) => the node they left
-     * them at, their open assignments outside of any call, and whether they left through the call sites of an exit
-     * of an impure function-like (see reachCallSites())
+     * them at, their open assignments outside of any call, and how they left them (self::LEAVE_*)
      *
-     * @var array<int, array<int, array{string, int, bool}>>
+     * @var array<int, array<int, array{string, int, self::LEAVE_*}>>
      */
     private array $entry_leaving_states = [];
+
+    /**
+     * Entry => the contexts flows leaving the calls entering it go on in (see getLeavingContext()) => the first of
+     * those calls made in it, which traces go back through, or -1 outside of any call
+     *
+     * @var array<int, array<int, int>>
+     */
+    private array $entry_caller_contexts = [];
 
     /**
      * Entry => the specialization key of a call site entering it => the taints the calls through that site pass to
@@ -865,14 +881,6 @@ final class TaintFlowResolution
      * @var array<int, array<string, int>>
      */
     private array $entry_site_taints = [];
-
-    /**
-     * The function-likes whose calls are despecialized (see TaintFlowGraph::despecializeImpureCalls()): what one call
-     * leaves in a property or a global variable, another call can read
-     *
-     * @var array<string, true>
-     */
-    private array $impure_functions = [];
 
     /**
      * Node id => whether it is the node of a property or of a global variable (see DataFlowNode::isPropertyOrGlobal())
@@ -1031,6 +1039,10 @@ final class TaintFlowResolution
      * @param array<string, array<string, string>> $specializations
      * @param array<string, true> $specialized_calls
      * @param array<string, true> $despecialized_calls
+     * @param array<string, true> $impure_functions the function-likes whose calls are despecialized for not being
+     *                                              pure (see TaintFlowGraph::despecializeImpureCalls()): what one
+     *                                              call leaves in a property or a global variable, another call can
+     *                                              read
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
      * @psalm-capabilities read-props
      */
@@ -1043,6 +1055,7 @@ final class TaintFlowResolution
         private array $specializations,
         private readonly array $specialized_calls,
         private readonly array $despecialized_calls,
+        private readonly array $impure_functions,
         private readonly array $shared_state,
         private readonly NodeTable $table,
         private readonly Config $config,
@@ -1126,6 +1139,7 @@ final class TaintFlowResolution
         $this->entry_class_dependents = [];
         $this->entry_site_taints = [];
         $this->entry_leaving_states = [];
+        $this->entry_caller_contexts = [];
         $this->link_ids = [];
         $this->open_assignments = [];
         $this->convergence_open_assignments = [];
@@ -1227,13 +1241,6 @@ final class TaintFlowResolution
             if (count($specializations) > 1) {
                 ksort($specializations, SORT_STRING);
                 $this->specializations[$id] = $specializations;
-            }
-
-            foreach ($specializations as $specialization_key => $_) {
-                if (isset($this->despecialized_calls[$specialization_key])) {
-                    $this->impure_functions[DataFlowNode::getFunctionLikeOfArgument($id) ?? $id] = true;
-                    break;
-                }
             }
         }
 
@@ -2351,22 +2358,29 @@ final class TaintFlowResolution
     private function walk(int $state): void
     {
         $id = $this->state_nodes[$state];
+        $context = $this->state_contexts[$state];
 
-        if (isset($this->forward_edges[$id])
-            && !$this->isOutsideOfCalls($this->state_contexts[$state])
-            && (isset($this->shared_state[$id])
-                || (($this->properties_and_globals[$id] ??= DataFlowNode::isPropertyOrGlobal($id))
-                    && isset($this->impure_functions[
-                        $this->entry_functions[$this->entry_bases[$this->state_contexts[$state]]]
-                    ])))
-        ) {
-            // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other call
-            // may read, and so for what the call of an impure function-like leaves in a property or a global
-            // variable: the flow leaves the calls there (see leaveCalls()), rather than staying in the call until it
-            // reaches an exit of it, which would then only lead back to the call site.
-            $this->leaveCalls($state, $id);
+        if (isset($this->forward_edges[$id]) && !$this->isOutsideOfCalls($context)) {
+            if (isset($this->shared_state[$id])) {
+                // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other
+                // call may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call
+                // until it reaches an exit of it, which would then only lead back to the call site.
+                $this->leaveCalls($state, $id);
 
-            return;
+                return;
+            }
+
+            if (($this->properties_and_globals[$id] ??= DataFlowNode::isPropertyOrGlobal($id))
+                && isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$context]]])
+            ) {
+                // What the call of an impure function-like leaves in a property or a global variable, the call
+                // making it may read, as the property of an object it made: the flow goes on from it in the context
+                // of each call entering the entry (see leaveCalls()). Other calls read it through the exit of
+                // another function-like.
+                $this->leaveCalls($state, $id, self::LEAVE_TO_CALLERS);
+
+                return;
+            }
         }
 
         if (isset($this->forward_edges[$id])) {
@@ -2434,7 +2448,6 @@ final class TaintFlowResolution
         // A node with first level specializations (an unspecialized one): leave through all of them outside
         // of any specialized call, else through those of the calls the flow's body was entered through (see
         // addEntryExit()). The call sites of despecialized calls are all exited, keeping the context.
-        $context = $this->state_contexts[$state];
         $outside_of_calls = $this->isOutsideOfCalls($context);
 
         if ($outside_of_calls
@@ -2488,7 +2501,7 @@ final class TaintFlowResolution
             if (isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$context]]])) {
                 // what one call gives an impure function-like, another call may return: the flow also leaves
                 // through all its call sites (see reachCallSites())
-                $this->leaveCalls($state, $id, true);
+                $this->leaveCalls($state, $id, self::LEAVE_THROUGH_CALL_SITES);
             }
         }
     }
@@ -2971,12 +2984,14 @@ final class TaintFlowResolution
      * thousands of places, setting a property the getters of its class return, would leave through all of them
      * with each getter's return.
      *
-     * With $through_call_sites, $id is an exit of the impure function-like the entry is a call of: the flows leave
-     * through its call sites (see reachCallSites()).
+     * With self::LEAVE_THROUGH_CALL_SITES, $id is an exit of the impure function-like the entry is a call of: the
+     * flows leave through its call sites (see reachCallSites()). With self::LEAVE_TO_CALLERS, they go on from it in
+     * the context of each call entering the entry, once per context (see getLeavingContext()).
      *
+     * @param self::LEAVE_* $mode
      * @psalm-external-mutation-free
      */
-    private function leaveCalls(int $state, string $id, bool $through_call_sites = false): void
+    private function leaveCalls(int $state, string $id, int $mode = self::LEAVE_OUTSIDE): void
     {
         [$made] = $this->open_assignments[$this->state_open_assignments[$state]];
 
@@ -2990,17 +3005,35 @@ final class TaintFlowResolution
         // the element slot too: the slot of a loop of the entry doesn't hold past shared state or another
         // function-like's exit (see scopeSlot())
         $open_assignments = $this->internOpenAssignments($made, [self::NO_CALL, self::NO_CALL]);
-        $this->entry_leaving_states[$this->state_contexts[$state]][$state] = [
-            $id,
-            $open_assignments,
-            $through_call_sites,
-        ];
+        $context = $this->state_contexts[$state];
+        $this->entry_leaving_states[$context][$state] = [$id, $open_assignments, $mode];
 
-        if ($through_call_sites) {
+        if ($mode === self::LEAVE_THROUGH_CALL_SITES) {
             $this->reachCallSites($state, $id, $open_assignments);
+        } elseif ($mode === self::LEAVE_TO_CALLERS) {
+            $taints = $this->getUnionTaints($state);
+
+            foreach ($this->entry_caller_contexts[$context] ?? [] as $caller_context => $caller) {
+                $this->reach($id, $caller_context, $open_assignments, 0, $taints, $state, 0, -1, $caller);
+            }
         } else {
             $this->reach($id, -1, $open_assignments, 0, $this->getUnionTaints($state), $state, 0, -1);
         }
+    }
+
+    /**
+     * The context flows leaving the calls into context $context go on in (see leaveCalls()): outside of any call
+     * if it is the walk of an impure function-like, which would leave the calls again at the first property or
+     * global variable it reaches
+     *
+     * @psalm-mutation-free
+     */
+    private function getLeavingContext(int $context): int
+    {
+        return $this->isOutsideOfCalls($context)
+            || isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$context]]])
+            ? -1
+            : $context;
     }
 
     /**
@@ -4397,6 +4430,18 @@ final class TaintFlowResolution
         $new_taints = $passed_taints & ~($this->entry_taints[$convergence] ?? 0);
         $specialization_key = $this->specialization_keys[($this->entry_callers[$convergence][$caller] ?? 0) >> 8];
         $new_site_taints = 0;
+        $caller_context = -1;
+        $new_context = false;
+
+        // the flows of the walk of an impure function-like go on in the context of each call (see leaveCalls())
+        if (isset($this->impure_functions[$this->entry_functions[$this->entry_bases[$convergence]] ?? ''])) {
+            $caller_context = $this->getLeavingContext($this->state_contexts[$caller]);
+            $new_context = !isset($this->entry_caller_contexts[$convergence][$caller_context]);
+
+            if ($new_context) {
+                $this->entry_caller_contexts[$convergence][$caller_context] = $caller_context === -1 ? -1 : $caller;
+            }
+        }
 
         if ($specialization_key !== null) {
             $site_taints = $this->entry_site_taints[$convergence][$specialization_key] ?? 0;
@@ -4405,13 +4450,24 @@ final class TaintFlowResolution
         }
 
         if ($new_taints === 0 && isset($this->entry_taints[$convergence])) {
-            // the other call sites get them, if the flows left through the call sites (see reachCallSites())
-            if ($new_site_taints !== 0) {
-                foreach ($this->entry_leaving_states[$convergence] ?? [] as $state => $leaving) {
-                    [$id, $open_assignments, $sites] = $leaving;
-
-                    if ($sites) {
+            // the other call sites get them, if the flows left through the call sites (see reachCallSites()), and
+            // the context of a new call those that went on in each context
+            if ($new_site_taints !== 0 || $new_context) {
+                foreach ($this->entry_leaving_states[$convergence] ?? [] as $state => [$id, $open_assignments, $mode]) {
+                    if ($mode === self::LEAVE_THROUGH_CALL_SITES && $new_site_taints !== 0) {
                         $this->reachCallSites($state, $id, $open_assignments);
+                    } elseif ($mode === self::LEAVE_TO_CALLERS && $new_context) {
+                        $this->reach(
+                            $id,
+                            $caller_context,
+                            $open_assignments,
+                            0,
+                            $this->getUnionTaints($state),
+                            $state,
+                            0,
+                            -1,
+                            $this->entry_caller_contexts[$convergence][$caller_context],
+                        );
                     }
                 }
             }
@@ -4429,9 +4485,15 @@ final class TaintFlowResolution
         }
 
         // the flows of its walk that left the calls entering it get the new taints too (see leaveCalls())
-        foreach ($this->entry_leaving_states[$convergence] ?? [] as $state => [$id, $open_assignments, $sites]) {
-            if ($sites) {
+        foreach ($this->entry_leaving_states[$convergence] ?? [] as $state => [$id, $open_assignments, $mode]) {
+            if ($mode === self::LEAVE_THROUGH_CALL_SITES) {
                 $this->reachCallSites($state, $id, $open_assignments);
+            } elseif ($mode === self::LEAVE_TO_CALLERS) {
+                $taints = $this->getUnionTaints($state);
+
+                foreach ($this->entry_caller_contexts[$convergence] ?? [] as $leaving_context => $leaving_caller) {
+                    $this->reach($id, $leaving_context, $open_assignments, 0, $taints, $state, 0, -1, $leaving_caller);
+                }
             } else {
                 $this->reach($id, -1, $open_assignments, 0, $this->getUnionTaints($state), $state, 0, -1);
             }
