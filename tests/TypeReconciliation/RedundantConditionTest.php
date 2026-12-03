@@ -2468,6 +2468,34 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfANamedArgumentAfterAnUnpackedOneThatAFunctionWrites' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                    }
+
+                    function resetC(int $a, Counter $c): bool {
+                        $c->n = $a;
+                        return true;
+                    }
+
+                    function outer(Counter $c): bool {
+                        return resetC(...[0], c: $c);
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && resetC(...[0], c: $c) && $c->n) {
+                            echo "if";
+                        }
+
+                        if ($c->n && outer($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'propertyOfAnArgumentThatAMethodPassesToItsOwnHelper' => [
                 'code' => '<?php
                     final class Counter {
@@ -3939,6 +3967,30 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - $c->n has already been asserted',
+            ],
+            'propertyOfAnArgumentAFirstClassCallableIsMadeOfAMethodOf' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function resetSelf(): void {
+                            $this->n = 0;
+                        }
+                    }
+
+                    function make(Counter $c): bool {
+                        $reset = $c->resetSelf(...);
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n && make($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:29 - $c->n has already been asserted',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'propertyOfAnArgumentPassedOnAsAnotherArgument' => [
                 'code' => '<?php

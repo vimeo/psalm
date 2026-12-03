@@ -363,8 +363,9 @@ abstract class CallAnalyzer
         }
 
         foreach ($args as $offset => $arg) {
+            // only named arguments can follow an unpacked one
             if ($arg->unpack) {
-                return;
+                continue;
             }
 
             $param = $arg->name === null ? $function_storage->params[$offset] ?? null : null;

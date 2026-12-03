@@ -269,6 +269,11 @@ final class ExpressionScanner
         Aliases $aliases,
         FunctionLikeStorage $storage,
     ): void {
+        // `$param->method(...)` only makes a callable
+        if ($node instanceof PhpParser\Node\Expr\CallLike && $node->isFirstClassCallable()) {
+            return;
+        }
+
         $defining_fqcln = $storage instanceof MethodStorage ? $storage->defining_fqcln : null;
 
         if ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
@@ -331,13 +336,10 @@ final class ExpressionScanner
             return;
         }
 
-        if ($node->isFirstClassCallable()) {
-            return;
-        }
-
         foreach ($node->getArgs() as $offset => $arg) {
+            // only named arguments can follow an unpacked one
             if ($arg->unpack) {
-                return;
+                continue;
             }
 
             if (!$arg->value instanceof PhpParser\Node\Expr\Variable
