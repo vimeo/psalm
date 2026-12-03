@@ -67,9 +67,10 @@ jobs:
           git ls-files | grep \\\.php$ | grep -v ^dictionaries/scripts/* | ./vendor/bin/parallel-lint --stdin
 
   phar:
-    # The phar as released (bin/ci/build-phar.sh, on the PHP of the release), analyzing with several threads on the
-    # oldest and the newest supported PHP: a phar can break on a PHP newer than the one it's built on (on PHP 8.6, the
-    # scoper prefixed PHP's own Io\Poll classes, which revolt/event-loop's IoPollDriver uses).
+    # The phar as released (bin/ci/build-phar.sh, on the PHP of the release), analyzing with several threads and
+    # through its MCP server on the oldest and the newest supported PHP: a phar can break on a PHP newer than the one
+    # it's built on (on PHP 8.6, the scoper prefixed PHP's own Io\Poll classes and StreamPollHandle, which
+    # revolt/event-loop's IoPollDriver uses).
     name: Build and test the phar
     runs-on: ubuntu-latest
     timeout-minutes: 15

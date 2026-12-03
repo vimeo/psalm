@@ -1690,6 +1690,41 @@ final class ConstantTest extends TestCase
                     define(__NAMESPACE__."\\cons", 0);
                     cons;',
             ],
+            'defineInNamespaceDefinesGlobalConstant' => [
+                'code' => '<?php
+                    namespace A;
+                    const FOO = "a";
+                    define("FOO", 1);
+                    $a = \A\FOO;
+                    $b = \FOO;
+                    $c = FOO;',
+                'assertions' => [
+                    '$a===' => "'a'",
+                    '$b===' => '1',
+                    '$c===' => "'a'",
+                ],
+            ],
+            'definedInNamespaceKeepsNamespacedConstantType' => [
+                'code' => '<?php
+                    namespace A;
+                    const FOO = "a";
+                    if (defined("FOO")) {}
+                    $a = \A\FOO;',
+                'assertions' => [
+                    '$a===' => "'a'",
+                ],
+            ],
+            'defineWithOtherCaseOfCurrentNamespace' => [
+                'code' => '<?php
+                    namespace D\E;
+                    define(\'d\e\QUX\', 1);
+                    $a = \D\E\QUX;
+                    $b = QUX;',
+                'assertions' => [
+                    '$a===' => '1',
+                    '$b===' => '1',
+                ],
+            ],
             'staticConstantInsideFinalClass' => [
                 'code' => '<?php
                     final class A {
@@ -4156,6 +4191,16 @@ final class ConstantTest extends TestCase
                     }
                     namespace C {
                         echo A\B;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'defineInNamespaceDoesNotDefineNamespacedConstant' => [
+                'code' => '<?php
+                    namespace A {
+                        define("FOO", 1);
+                    }
+                    namespace B {
+                        echo \A\FOO;
                     }',
                 'error_message' => 'UndefinedConstant',
             ],
