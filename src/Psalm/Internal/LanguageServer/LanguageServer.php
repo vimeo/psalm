@@ -692,7 +692,10 @@ final class LanguageServer extends Dispatcher
 
         // the path of a URI is a real path, with the separators of the system
         $baseline = Path::makeAbsolute($baseline, (string) getcwd());
-        if (Path::canonicalize(realpath($baseline) ?: $baseline) !== Path::canonicalize($file_path)) {
+        $real_baseline = realpath($baseline);
+        if (Path::canonicalize($real_baseline === false ? $baseline : $real_baseline)
+            !== Path::canonicalize($file_path)
+        ) {
             return false;
         }
 
