@@ -231,7 +231,7 @@ final class DecodingCalls
                 $formats,
                 static fn(TLiteralString $format): bool => preg_match('~[hH]~', $format->value) === 1,
             )
-                ? DataFlowGraph::BINARY_DECODING_PATH_TYPE
+                ? DataFlowGraph::HEX_DECODING_PATH_TYPE
                 : 'arg';
         }
 

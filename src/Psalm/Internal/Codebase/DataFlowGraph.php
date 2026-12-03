@@ -51,9 +51,7 @@ abstract class DataFlowGraph
     /** The same for what decodes hexadecimal digits, whose text holds nothing of what it encodes (bin2hex()) */
     public const HEX_DECODING_PATH_TYPE = 'hex-decoding';
 
-    /**
-     * The same for what decodes any byte from digits too: chr(), hex2bin(), pack('C', ...), base64_decode(), ...
-     */
+    /** The same for what decodes any byte from digits too: chr(), pack('C', ...), base64_decode(), ... */
     public const BINARY_DECODING_PATH_TYPE = 'binary-decoding';
 
     /** The same for what only decodes quotes: str_replace('&quot;', '"', ...) */
