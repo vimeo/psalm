@@ -1062,6 +1062,20 @@ final class PurityTemplateTest extends TestCase
                         return apply(fn(): int => 1, fn(): int => 2);
                     }',
             ],
+            'underscoreShapeKeysAreNoPurityWildcard' => [
+                'code' => '<?php
+                    /**
+                     * @return array{_: "a", b: array{_: "b"}}|array{_: "c", _d?: list<array{_: "e"}>}
+                     */
+                    function make(): array {
+                        return ["_" => "a", "b" => ["_" => "b"]];
+                    }
+
+                    $made = make();',
+                'assertions' => [
+                    '$made===' => 'array{_: \'a\', b: array{_: \'b\'}}|array{_: \'c\', _d?: list<array{_: \'e\'}>}',
+                ],
+            ],
             'wildcardPurityNested' => [
                 'code' => '<?php
                     /**

@@ -562,6 +562,28 @@ final class Codebase
     }
 
     /**
+     * Records a reference to a class constant that does not exist (yet), so that the
+     * referencing code is re-analysed if the constant gets added.
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @param string $const_name case-sensitive constant name
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addReferenceToMissingClassConstant(
+        string $fq_class_name_lc,
+        string $const_name,
+        ?CodeLocation $location = null,
+        ?Context $context = null,
+    ): void {
+        $this->code_use_graph->addReference(
+            CodeUseGraph::missingClassConstantNode($fq_class_name_lc, $const_name),
+            $context,
+            $location,
+            CodeUseGraph::EDGE_USE,
+        );
+    }
+
+    /**
      * @param lowercase-string $fq_class_name_lc
      * @param string $const_name case-sensitive constant name
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
