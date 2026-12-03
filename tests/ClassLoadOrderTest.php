@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -14,6 +16,110 @@ final class ClassLoadOrderTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testConstantOfAnotherFileDefinedInAFunctionOfTheFile(): void
+    {
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $this->addFile(
+            'config.php',
+            '<?php
+                const APP_ENV = "prod";',
+        );
+        $this->addFile(
+            'main.php',
+            '<?php
+                echo APP_ENV;
+
+                function fallbackEnv(): void {
+                    define("APP_ENV", "dev");
+                }',
+        );
+
+        $this->analyzeFile('main.php', new Context());
+    }
+
+    public function testConstantUsedBeforeItsDeclarationInAFileWithAnUppercasePath(): void
+    {
+        $this->addFile(
+            'Src' . DIRECTORY_SEPARATOR . 'Main.php',
+            '<?php
+                echo A;
+
+                const A = 5;',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('Const A is used before its declaration');
+
+        $this->analyzeFile('Src' . DIRECTORY_SEPARATOR . 'Main.php', new Context());
+    }
+
+    public function testClassConstantResolvedWithTheAliasesOfItsFile(): void
+    {
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $this->addFile(
+            'other.php',
+            '<?php
+                namespace Other;
+
+                const FOO = 1;',
+        );
+        $this->addFile(
+            'lib.php',
+            '<?php
+                namespace Lib;
+
+                use const Other\FOO;
+
+                final class B {
+                    public const C = FOO;
+                }',
+        );
+        $this->addFile(
+            'main.php',
+            '<?php
+                $c = \Lib\B::C;
+
+                const FOO = 2;
+
+                echo $c;',
+        );
+
+        $this->analyzeFile('main.php', new Context());
+    }
+
+    public function testClassConstantNeedingAnAliasedConstantDeclaredFurtherDown(): void
+    {
+        $this->addFile(
+            'lib.php',
+            '<?php
+                namespace Lib;
+
+                use const Other\FOO;
+
+                final class B {
+                    public const C = FOO;
+                }',
+        );
+        $this->addFile(
+            'main.php',
+            '<?php
+                namespace Main {
+                    echo \Lib\B::C;
+                }
+
+                namespace Other {
+                    const FOO = 2;
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('Const Other\FOO is used before its declaration, by class Lib\B');
+
+        $this->analyzeFile('main.php', new Context());
+    }
 
     /**
      * @psalm-pure
@@ -35,6 +141,14 @@ final class ClassLoadOrderTest extends TestCase
                         protected function barBar(): void {
                             echo "hello";
                         }
+                    }',
+            ],
+            'nativeConstantUsedBeforeItsPolyfill' => [
+                'code' => '<?php
+                    echo PHP_EOL;
+
+                    if (!defined("PHP_EOL")) {
+                        define("PHP_EOL", "\n");
                     }',
             ],
             'constSandwich' => [

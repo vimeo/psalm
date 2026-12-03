@@ -32,6 +32,7 @@ use Psalm\Type;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
+use function array_change_key_case;
 use function array_key_exists;
 use function array_pop;
 use function dirname;
@@ -187,14 +188,15 @@ final class ConstFetchAnalyzer
         Context $context,
         PhpParser\Node\Expr\ConstFetch $fetch,
         PhpParser\Node $location_node,
-        ?string $namespace = null,
+        ?Aliases $aliases = null,
         string $needed_by = '',
     ): void {
         $codebase = $statements_analyzer->getCodebase();
         $declared = self::getDeclaredConstants($statements_analyzer, $context);
         $name = $fetch->name->toString();
-        $fq_name = $namespace === null ? $statements_analyzer->getAliases()->constants[$name] ?? null : null;
-        $namespace ??= (string) $statements_analyzer->getNamespace();
+        $aliases ??= $statements_analyzer->getAliases();
+        $fq_name = $aliases->constants[$name] ?? null;
+        $namespace = (string) $aliases->namespace;
 
         if ($fq_name === null && $namespace !== '' && !$fetch->name->isFullyQualified()) {
             $fq_name = $namespace . '\\' . $name;
@@ -223,6 +225,7 @@ final class ConstFetchAnalyzer
             || isset($analysed[strtolower($short_name)])
             || $context->hasVariable($fq_name)
             || $context->hasVariable($short_name)
+            || self::isDeclaredElsewhere($codebase, $statements_analyzer->getFilePath(), $fq_name)
         ) {
             return;
         }
@@ -303,29 +306,55 @@ final class ConstFetchAnalyzer
             }
         }
 
-        $name_parts = explode('\\', $storage->name);
-        array_pop($name_parts);
-        $namespace = implode('\\', $name_parts);
+        // the names in the initializers are those of the class's file: its namespace and its `use const`
+        $aliases = $storage->aliases ?? new Aliases();
         $fetches = (new NodeFinder())->findInstanceOf($initializers, PhpParser\Node\Expr\ConstFetch::class);
 
         foreach ($fetches as $fetch) {
-            self::checkDeclaredLater($statements_analyzer, $context, $fetch, $stmt, $namespace, "class $storage->name");
+            self::checkDeclaredLater($statements_analyzer, $context, $fetch, $stmt, $aliases, "class $storage->name");
         }
     }
 
     /**
-     * The constants the file declares, when the code is top-level code whose constants are checked
+     * The constants the top-level code of the file declares (a define() in a function declares nothing until the
+     * function is called), when the code is top-level code whose constants are checked
      *
-     * @return array<lowercase-string, positive-int>
+     * @return array<string, Union>
      */
     private static function getDeclaredConstants(StatementsAnalyzer $statements_analyzer, Context $context): array
     {
         $source = $statements_analyzer->getSource();
 
         return $context->check_consts && ($source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer)
-            ? $statements_analyzer->getCodebase()->file_storage_provider->get($statements_analyzer->getFilePath())
-                ->declared_constants
+            ? array_change_key_case(
+                $statements_analyzer->getCodebase()->file_storage_provider->get($statements_analyzer->getFilePath())
+                    ->constants,
+            )
             : [];
+    }
+
+    /**
+     * Whether the constant also exists outside the file: a native one (the file then only polyfills it), or one a
+     * stub or another file declares
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isDeclaredElsewhere(Codebase $codebase, string $file_path, string $const_name): bool
+    {
+        if (array_key_exists($const_name, $codebase->config->getPredefinedConstants())) {
+            return true;
+        }
+
+        // the storages are keyed by the lowercase path
+        $file_path = strtolower($file_path);
+
+        foreach (FileStorageProvider::getAll() as $other_file_path => $file_storage) {
+            if ($other_file_path !== $file_path && isset($file_storage->constants[$const_name])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
