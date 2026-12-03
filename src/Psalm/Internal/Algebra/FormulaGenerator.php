@@ -186,16 +186,38 @@ final class FormulaGenerator
                 $conditional->getAttributes(),
             );
 
-            return self::getFormula(
-                $conditional_object_id,
-                $conditional_object_id,
-                $and_expr,
-                $this_class_name,
-                $source,
-                $codebase,
-                $inside_negation,
-                false,
-            );
+            // a long chain doubles the clauses with each operand: it then asserts nothing, as before
+            try {
+                $xor_clauses = self::getFormula(
+                    $conditional_object_id,
+                    $conditional_object_id,
+                    $and_expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            } catch (ComplicatedExpressionException) {
+                $xor_clauses = null;
+            }
+
+            if ($xor_clauses !== null) {
+                // the halves of the expansion are no conditions of their own: one that is already known doesn't make
+                // the xor redundant
+                return array_map(
+                    static fn(Clause $clause): Clause => new Clause(
+                        $clause->possibilities,
+                        $clause->creating_conditional_id,
+                        $clause->creating_object_id,
+                        $clause->wedge,
+                        $clause->reconcilable,
+                        true,
+                        $clause->redefined_vars,
+                    ),
+                    $xor_clauses,
+                );
+            }
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical

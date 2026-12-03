@@ -6075,6 +6075,57 @@ final class TypeAlgebraTest extends TestCase
                         return $t ?? "b";
                     }',
             ],
+            'xorChainOfSixOperandsIsAnalysed' => [
+                'code' => '<?php
+                    function chain6(bool $a, bool $b, bool $c, bool $d, bool $e, bool $f): int {
+                        if ($a xor $b xor $c xor $d xor $e xor $f) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'xorOfOperandsWhoseDisjunctionIsKnownIsNotRedundant' => [
+                'code' => '<?php
+                    function wp(string $element): string {
+                        $noopen  = !str_contains($element, "[");
+                        $noclose = !str_contains($element, "]");
+                        if ($noopen || $noclose) {
+                            if ($noopen xor $noclose) {
+                                return "stray";
+                            }
+                            return "none";
+                        }
+                        return "both";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'xorOfTwoChecksOfOneVariableNarrowsIt' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f(int|string|bool $x) {
+                        if (is_int($x) xor is_string($x)) {
+                            return $x;
+                        }
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'xorOfOperandsWhoseNegatedDisjunctionIsKnownIsNotRedundant' => [
+                'code' => '<?php
+                    function negatedSide(bool $a, bool $b): string {
+                        if (!$a || !$b) {
+                            if ($a xor $b) {
+                                return "one";
+                            }
+                            return "none";
+                        }
+                        return "both";
+                    }',
+            ],
             'boolVarNarrowingKeptAfterUnrelatedReassignmentInElseifCondition' => [
                 'code' => '<?php
                     final class Bag {
