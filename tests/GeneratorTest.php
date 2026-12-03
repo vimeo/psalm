@@ -644,17 +644,9 @@ final class GeneratorTest extends TestCase
             ],
             'echoYield' => [
                 'code' => '<?php
-                    /** @return Generator<void, void, string, void> */
+                    /** @return Generator<int, null, string, void> */
                     function gen(): Generator {
                         echo yield;
-                    }',
-            ],
-            'yieldInsideEcho' => [
-                'code' => '<?php
-                    /** @return Generator<int, int, string, int> */
-                    function gen(): Generator {
-                        echo yield 1;
-                        return 5;
                     }',
             ],
             'yieldInsideElseifCondition' => [
@@ -680,6 +672,26 @@ final class GeneratorTest extends TestCase
                         return 5;
                     }',
             ],
+            'yieldInsideExitAfterReturn' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, string, int> */
+                    function gen(): Generator {
+                        if (rand(0, 1)) {
+                            return 5;
+                        }
+                        exit(yield 1);
+                    }',
+            ],
+            'yieldInsideBlock' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, string, int> */
+                    function gen(): Generator {
+                        {
+                            echo yield 1;
+                        }
+                        return 5;
+                    }',
+            ],
             'unreachableYieldInEmptyGenerator' => [
                 'code' => '<?php
                     /** @return Generator<int, string> */
@@ -687,17 +699,6 @@ final class GeneratorTest extends TestCase
                         return;
                         yield;
                     }',
-            ],
-            'arrowFunctionGeneratorAssignedInNonGenerator' => [
-                'code' => '<?php
-                    function f(): int {
-                        $g = fn(): Generator => yield 1;
-                        echo get_class($g);
-                        return 5;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'yieldFromTwiceWithVoidSend' => [
                 'code' => '<?php

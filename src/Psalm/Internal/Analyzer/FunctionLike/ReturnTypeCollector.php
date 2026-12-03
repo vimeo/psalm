@@ -211,7 +211,9 @@ final class ReturnTypeCollector
                         $yield_types,
                     ),
                 ];
-            } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_) {
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Do_
+                || $stmt instanceof PhpParser\Node\Stmt\Block
+            ) {
                 $return_types = [
                     ...$return_types,
                     ...self::getReturnTypes(
