@@ -39,6 +39,33 @@ final class ClassLoadOrderTest extends TestCase
         $this->analyzeFile('main.php', new Context());
     }
 
+    public function testHoistedConstantDefinedInAFunctionOfTheFile(): void
+    {
+        $this->project_analyzer->getCodebase()->config->hoist_constants = true;
+
+        $this->addFile(
+            'main.php',
+            '<?php
+                final class B {
+                    public const int C = A;
+                }
+
+                echo A;
+                echo B::C;
+
+                if (rand(0, 1)) {
+                    define("D", 2);
+                }
+
+                function declareA(): void {
+                    echo D;
+                    define("A", 1);
+                }',
+        );
+
+        $this->analyzeFile('main.php', new Context());
+    }
+
     public function testConstantUsedBeforeItsDeclarationInAFileWithAnUppercasePath(): void
     {
         $this->addFile(

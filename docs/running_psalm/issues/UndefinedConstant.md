@@ -26,6 +26,8 @@ echo A; // no issue
 new B; // no issue
 ```
 
+Only the initializers of the class itself are followed, not those of its parents, interfaces or traits. A constant that also exists outside the file (a native one, or one that a stub or another file declares) is not reported, and neither is any constant when [hoistConstants](../configuration.md#hoistconstants) is `true`.
+
 Is also emitted for a constant of an extension Psalm has no stub for, when the PHP running Psalm doesn't load the extension.  
 A native constant newer than the analysed PHP version is also reported, unless a check guards it or the code defines it:
 

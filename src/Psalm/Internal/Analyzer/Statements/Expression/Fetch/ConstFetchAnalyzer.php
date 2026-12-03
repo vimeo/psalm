@@ -193,6 +193,11 @@ final class ConstFetchAnalyzer
     ): void {
         $codebase = $statements_analyzer->getCodebase();
         $declared = self::getDeclaredConstants($statements_analyzer, $context);
+
+        if ($declared === []) {
+            return;
+        }
+
         $name = $fetch->name->toString();
         $aliases ??= $statements_analyzer->getAliases();
         $fq_name = $aliases->constants[$name] ?? null;
@@ -317,18 +322,20 @@ final class ConstFetchAnalyzer
 
     /**
      * The constants the top-level code of the file declares (a define() in a function declares nothing until the
-     * function is called), when the code is top-level code whose constants are checked
+     * function is called), when the code is top-level code whose constants are checked and not hoisted
      *
      * @return array<string, Union>
      */
     private static function getDeclaredConstants(StatementsAnalyzer $statements_analyzer, Context $context): array
     {
         $source = $statements_analyzer->getSource();
+        $codebase = $statements_analyzer->getCodebase();
 
-        return $context->check_consts && ($source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer)
+        return $context->check_consts
+            && !$codebase->config->hoist_constants
+            && ($source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer)
             ? array_change_key_case(
-                $statements_analyzer->getCodebase()->file_storage_provider->get($statements_analyzer->getFilePath())
-                    ->constants,
+                $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->constants,
             )
             : [];
     }
