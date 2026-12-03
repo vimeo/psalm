@@ -26,11 +26,22 @@ of a bamarni-bin tool), use it wherever this skill says `vendor/bin/psalm`, with
    Its first line, `N issues (…) in M files`, picks the path. Before any edit, read and follow the phases of:
    - [references/cleanup.md](references/cleanup.md) when N is over 100 or M over 10, or for a request to
      clean up a codebase;
-   - [references/strictness.md](references/strictness.md) for a request to lower `errorLevel`, turn on a
-     stricter option, or tighten the types of code that already passes.
+   - [references/strictness.md](references/strictness.md) for a request to lower `errorLevel`, reach
+     level `1`, turn on a stricter option or tighten the types of code that already passes, or for the
+     climb to level `1` that the user agreed to (see Gate).
+
+   INFO issues are not minor: they are bugs and possible vulnerabilities that the `errorLevel` of
+   `psalm.xml` only downgrades (`psalm --init` picks a lenient one for a messy project). Fix those of the
+   files you change like errors.
 2. **Fix** by the rules in [Fixing issues](#fixing-issues), rerunning Psalm on the files you changed.
-3. **Gate.** Run the whole project after your last edit. Done when it exits `0`, and every change to
-   `psalm.xml`, the baseline or a `@psalm-suppress` in the diff is one the user agreed to.
+3. **Gate.** Run the whole project after your last edit. Done when it exits `0`, the files you changed
+   have no INFO issue left, and every change to `psalm.xml`, the baseline or a `@psalm-suppress` in the
+   diff, other than a lower `errorLevel` of an agreed climb, is one the user agreed to.
+
+   Then, if `errorLevel` isn't `1` or INFO issues are left elsewhere, say so in your summary, with the level
+   and the count, and offer to bring the project to `errorLevel="1"`
+   ([references/strictness.md](references/strictness.md)). Start that climb yourself only when the request
+   is about Psalm, a cleanup or strictness; a narrow task doesn't grow into it unasked.
 
 ## Running
 
@@ -102,7 +113,7 @@ for the inferred type with `psalm_inspect` or `@psalm-check-type` before editing
   and kept inside an allowed directory, a project's own escaping function), declare it with
   `@psalm-taint-escape` for exactly the taint kinds the check removes. Output of command-line code:
   `@psalm-cli-only`. More sinks and sanitisers: [references/taint.md](references/taint.md).
-- **Suppression is the user's call.** `@psalm-suppress`, `issueHandlers`, `errorLevel`,
+- **Suppression is the user's call.** `@psalm-suppress`, `issueHandlers`, a higher `errorLevel`,
   `runTaintAnalysis="false"` and baseline changes hide issues; propose one with the reason and wait for a yes
   unless the user already asked for it. Scope an agreed suppression to one statement:
   `/** @psalm-suppress IssueType reason */`.

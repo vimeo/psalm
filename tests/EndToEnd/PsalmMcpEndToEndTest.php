@@ -20,6 +20,7 @@ use SplFileInfo;
 use Symfony\Component\Process\Process;
 
 use function Amp\Ipc\connect;
+use function array_unique;
 use function basename;
 use function count;
 use function define;
@@ -29,6 +30,7 @@ use function exec;
 use function extension_loaded;
 use function fclose;
 use function fgets;
+use function file;
 use function file_get_contents;
 use function file_put_contents;
 use function filemtime;
@@ -70,6 +72,7 @@ use function unlink;
 use function usleep;
 
 use const DIRECTORY_SEPARATOR;
+use const FILE_IGNORE_NEW_LINES;
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 use const PHP_OS_FAMILY;
@@ -1418,15 +1421,136 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         return [$process, [$pipes[0], $pipes[1]]];
     }
 
-    public function testTheWholeProjectIsCheckedWithPsalm(): void
+    public function testTheWholeProjectIsCheckedInTheCodebaseOfTheWorker(): void
     {
+        // each process that loads the project writes its id
+        file_put_contents(
+            self::$tmpDir . '/src/Pid.php',
+            '<?php file_put_contents(__DIR__ . "/pids", (string) getmypid() . "\n", FILE_APPEND);',
+        );
         $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm autoloader="src/Pid.php"', $config),
+        );
+        $this->startServer();
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php']]);
+        $this->assertStringContainsString('InvalidReturnType', $output);
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertCount(1, array_unique((array) file(self::$tmpDir . '/src/pids', FILE_IGNORE_NEW_LINES)));
+        $this->assertStringContainsString('InvalidReturnType', $output);
+        $this->assertStringContainsString('2 issues found in 2 files.', $output);
+    }
+
+    public function testTheUnusedCodeAndSuppressionsOfTheWholeProjectAreCheckedAgainAfterAChange(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/Helper.php', <<<'PHP'
+            <?php
+            namespace Acme\SampleProject;
+
+            final class Helper
+            {
+                public static function help(): int
+                {
+                    /** @psalm-suppress MixedAssignment */
+                    $value = $GLOBALS['value'];
+                    return (int) $value;
+                }
+            }
+
+            echo Helper::help();
+            PHP);
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm findUnusedPsalmSuppress="true"', $config),
+        );
         $this->startServer();
 
         $output = $this->callTool('psalm_check', []);
-        $this->assertStringContainsString('InvalidReturnType', $output);
-        $this->assertStringContainsString('2 errors found', $output);
-        $this->assertStringContainsString('Exit code 2: issues found.', $output);
+        $this->assertStringNotContainsString('PossiblyUnusedMethod', $output);
+        $this->assertStringNotContainsString('UnusedPsalmSuppress', $output);
+
+        $file = self::$tmpDir . '/src/Helper.php';
+        $contents = (string) file_get_contents($file);
+        file_put_contents($file, str_replace(
+            ['Helper::help()', "\$GLOBALS['value']"],
+            ['Helper::class', "'1'"],
+            $contents,
+        ));
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringContainsString('PossiblyUnusedMethod - src/Helper.php:6:', $output);
+        $this->assertStringContainsString('UnusedPsalmSuppress - src/Helper.php:8:', $output);
+
+        file_put_contents($file, $contents);
+
+        $output = $this->callTool('psalm_check', []);
+        $this->assertStringNotContainsString('PossiblyUnusedMethod', $output);
+        $this->assertStringNotContainsString('UnusedPsalmSuppress', $output);
+    }
+
+    public function testTheTaintIssuesOfTheWholeProjectAreCheckedAgainAfterAChange(): void
+    {
+        file_put_contents(self::$tmpDir . '/src/Input.php', <<<'PHP'
+            <?php
+            namespace Acme\SampleProject;
+
+            final class Input
+            {
+                public static function name(): string
+                {
+                    return (string) $_GET['name'];
+                }
+            }
+            PHP);
+        file_put_contents(self::$tmpDir . '/src/Page.php', "<?php\nnamespace Acme\\SampleProject;\n\necho Input::name();\n");
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('runTaintAnalysis="false"', 'runTaintAnalysis="true"', $config),
+        );
+        $this->startServer();
+
+        $this->assertStringContainsString('TaintedHtml - src/Page.php:4:1', $this->callTool('psalm_check', []));
+
+        $file = self::$tmpDir . '/src/Input.php';
+        $contents = (string) file_get_contents($file);
+        file_put_contents($file, str_replace("(string) \$_GET['name']", "'name'", $contents));
+
+        $this->assertStringNotContainsString('src/Page.php', $this->callTool('psalm_check', []));
+        $this->assertSame('No taint issue found there.', $this->callTool('psalm_trace', ['file' => 'src/Page.php']));
+
+        file_put_contents($file, $contents);
+
+        $this->assertStringContainsString('TaintedHtml - src/Page.php:4:1', $this->callTool('psalm_check', []));
+        $output = $this->callTool('psalm_trace', ['file' => 'src/Page.php']);
+        $this->assertStringContainsString("  1. \$_GET at src/Input.php:8:", $output);
+        $this->assertStringContainsString('call to echo at src/Page.php:4:', $output);
+    }
+
+    public function testTheInfoIssuesOfALenientLevelAreReportedAsBugsToFix(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('errorLevel="1"', 'errorLevel="7"', $config));
+        $this->startServer();
+
+        foreach ([['paths' => ['src/FileWithErrors.php']], []] as $arguments) {
+            $output = $this->callTool('psalm_check', $arguments);
+            $this->assertStringContainsString('InvalidReturnType', $output);
+            $this->assertStringContainsString('errorLevel is 7 in psalm.xml, not 1', $output);
+            $this->assertStringContainsString('INFO issues are bugs', $output);
+        }
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php'], 'show_info' => false]);
+        $this->assertStringNotContainsString('InvalidReturnType', $output);
+        $this->assertStringContainsString('the stricter levels report more issues', $output);
     }
 
     public function testALongResultIsCutAndWrittenToAReport(): void
@@ -1439,7 +1563,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->initPsalm();
         $this->startServer();
 
-        // in the worker, and in a run on the whole project
+        // of the given paths, and of the whole project
         $reports = [];
         foreach ([['paths' => ['src']], []] as $arguments) {
             $output = $this->callTool('psalm_check', $arguments);
@@ -1460,9 +1584,7 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
             $output = $this->callTool('psalm_check', $arguments + ['types' => ['InvalidReturnType']]);
             $this->assertStringContainsString('1 issue of type InvalidReturnType', $output);
             $this->assertStringNotContainsString('UndefinedFunction', $output);
-            if ($arguments !== []) {
-                $this->assertStringContainsString('Of all types: 302 issues found in 2 files.', $output);
-            }
+            $this->assertStringContainsString('Of all types: 302 issues found in 2 files.', $output);
         }
 
         if (is_resource($this->stdin)) {
@@ -1581,7 +1703,36 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
 
         $response = $this->readResponse();
         $this->assertSame(1, self::at($response, 'id'));
-        $this->assertStringContainsString('Exit code 2: issues found.', self::string($response, 'result', 'content', 0, 'text'));
+        $this->assertStringContainsString('2 issues found in 1 file.', self::string($response, 'result', 'content', 0, 'text'));
+    }
+
+    public function testAFixWaitsForTheCheckOfTheWholeProject(): void
+    {
+        $this->skipOnWindows();
+        // slows the check down: the worker loads it, `psalm --alter` doesn't
+        file_put_contents(
+            self::$tmpDir . '/src/Slow.php',
+            '<?php if (in_array("--worker", (array) ($_SERVER["argv"] ?? []), true)) { sleep(10); }',
+        );
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm autoloader="src/Slow.php"', $config),
+        );
+        $this->startServer();
+
+        $this->send(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_check',
+            'arguments' => (object) [],
+        ]]);
+        $this->send(['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/call', 'params' => [
+            'name' => 'psalm_fix',
+            'arguments' => ['types' => ['MissingReturnType']],
+        ]]);
+
+        $this->assertSame(1, self::at($this->readResponse(), 'id'));
+        $this->assertSame(2, self::at($this->readResponse(), 'id'));
     }
 
     public function testACancelledCheckIsStoppedAndGetsNoResponse(): void

@@ -23,9 +23,35 @@ mark the issues they are about: Psalm also suggests annotations for the unannota
 | `write-refs`       | writing through by-reference parameters and other references into another scope |
 | `io`               | `echo`, `print`, `exit` with a message, and builtins with side effects (`random_int`, `file_put_contents`, …) |
 | `time`             | reading the clock (`time`, `microtime`, `hrtime`, `date` and `getdate` without a timestamp, …) |
+| `write-caches`     | writing caches, memoized values and telemetry, see [Caches](#caches)            |
 
 Builtins touching process-wide state (`mt_rand`, `ini_set`, `spl_autoload_register`, …) need
 `write-globals` instead of `io`.
+
+### Caches
+
+`write-caches` is the part of `write-globals` that only writes global state whose contents don't change what the code
+computes: caches, memoized values, counters and other telemetry. A function-like declaring it may write global state
+like one declaring `write-globals`, but its callers only need `write-caches`, which `write-globals` includes. This lets
+code that may not write global state, such as the methods of a class with
+[`@psalm-taint-specialize`](../security_analysis/index.md), use caches. Psalm takes the declaration at its word: the body
+of a function-like declaring `write-caches` may write any global state and call code needing `write-globals`.
+
+```php
+<?php
+
+final class Names
+{
+    /** @var array<string, string> */
+    private static array $names = [];
+
+    /** @psalm-capabilities read-globals|write-caches */
+    public static function format(string $name): string
+    {
+        return self::$names[$name] ??= ucfirst($name);
+    }
+}
+```
 
 Two names stand for the extremes: `pure` is the empty set, a
 [pure function](https://en.wikipedia.org/wiki/Pure_function) whose result depends only on its
@@ -291,10 +317,23 @@ otherwise Psalm reports [ImmutableDependency](../running_psalm/issues/ImmutableD
 A marker interface, declaring no method or property and inheriting none, is pure without an
 annotation, as it does nothing; unlike an interface marked `@psalm-pure`, it caps none of its
 implementers.
-Abstract methods, and the methods of interfaces, have no body to infer anything from, so each of
-them needs its own annotation, even inside a class with a contract
+Abstract methods, and the methods of interfaces, have no body to infer anything from. If their
+class has a contract, it says what every implementation may do. Otherwise each of them needs its
+own annotation
 ([MissingAbstractPureAnnotation](../running_psalm/issues/MissingAbstractPureAnnotation.md)); use
-`@psalm-impure` for one that may do anything.
+`@psalm-impure` for one that may do anything:
+
+```php
+<?php // suggestPurityAnnotations="true"
+/** @psalm-immutable */
+abstract class Shape {
+    abstract public function area(): float; // no issue: every implementation is capped at read-props
+}
+
+abstract class Job {
+    abstract public function run(): void; // MissingAbstractPureAnnotation
+}
+```
 
 ## How calls are charged
 

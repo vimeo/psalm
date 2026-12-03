@@ -203,9 +203,17 @@ Showing 230 of 4800: 4570 issues NOT shown. Call psalm_check with `types` or nar
 All the issues, with their taint traces: /tmp/psalm-mcp-4f1c9a2e7b3d5806/check-1.json
 ```
 
-Without `paths`, it runs `psalm` on the whole project, which also reports unused code and taint paths between files.
-The server answers other calls while that run lasts, and stops it if the agent cancels the call (except on Windows,
-where it handles one call at a time).
+`psalm_check` also reports the issues that the `errorLevel` of `psalm.xml` downgrades to info, as `INFO` (`show_info:
+false` leaves them out). `psalm --init` picks the level at which a project has few errors, so a messy project starts at
+a lenient one; while the level isn't 1, `psalm_check` tells the agent that its INFO issues are bugs to fix like errors
+in the files it changes, and to offer to bring the project to level 1 when its task is done. It lowers `errorLevel` on
+its own, one level each time the project passes, only when the request is about Psalm, a cleanup or strictness, or the
+user agrees. Raising the level, a suppression and a baseline remain the user's call.
+
+Without `paths`, it analyses every file of the project again in the codebase it keeps in memory, like a `psalm` run on
+the whole project, which also reports unused code, unused suppressions and taint paths between files. Calls that need
+the codebase wait for that analysis; if the agent cancels the call, the server drops the codebase and loads the project
+again at the next call (except on Windows, where it handles one call at a time).
 
 `psalm_inspect` with `file: "src/Greeter.php", line: 8, text: "getName"` shows the type Psalm infers there, and what
 the name refers to:
@@ -257,8 +265,8 @@ a method, or what extends, implements or uses a class:
 Acme\SampleProject\User::getName (class, src/User.php:14)
 ```
 
-`psalm_trace` with `file: "src/index.php", types: ["TaintedHtml"]` runs the taint analysis of the whole project and
-returns each issue with its steps:
+`psalm_trace` with `file: "src/index.php", types: ["TaintedHtml"]` runs the taint analysis of the whole project in that
+codebase and returns each issue with its steps:
 
 ```text
 TaintedHtml - src/index.php:3:1 - Detected tainted HTML
