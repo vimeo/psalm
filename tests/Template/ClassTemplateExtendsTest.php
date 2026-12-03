@@ -128,6 +128,75 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => ['$child===' => 'Child'],
                 'ignored_issues' => ['MissingOverrideAttribute'],
             ],
+            'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
+                'code' => '<?php
+                    /**
+                     * @template TSuccess
+                     * @template TError
+                     */
+                    abstract class Result {
+                        /** @return TSuccess|TError */
+                        abstract public function get(): mixed;
+                    }
+
+                    /**
+                     * @template TSuccess
+                     * @extends Result<TSuccess, never>
+                     */
+                    final class Success extends Result {
+                        /** @param TSuccess $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return TSuccess */
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template TSuccess
+                     * @template TError
+                     * @param Result<TSuccess, TError> $result
+                     * @return TSuccess
+                     */
+                    function expectSuccess(Result $result): mixed {
+                        assert($result instanceof Success);
+
+                        return $result->get();
+                    }
+
+                    /** @var Result<int, string> $r */
+                    $r = new Success(1);
+                    $value = expectSuccess($r);',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofStaticOfAChildForwardingItsTemplateToAGenericParentCanBeTrueOrFalse' => [
+                'code' => '<?php
+                    /** @template T of "a"|"b" */
+                    class Par {
+                        public function w(): int { return 1; }
+                    }
+
+                    /**
+                     * @template U of "a"|"b"
+                     * @extends Par<U>
+                     */
+                    class Kid extends Par {
+                        /** @param list<Par<"b">|Closure> $items */
+                        public function g(array $items): void {
+                            foreach ($items as $item) {
+                                $_r = $item instanceof static ? $item->w() : $item;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'inheritedConstructorPassesItsTemplatedParamToAMethodOfThis' => [
                 'code' => '<?php
                     /** @template TOptions as array<string, mixed> */

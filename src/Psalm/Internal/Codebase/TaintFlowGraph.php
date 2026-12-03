@@ -57,12 +57,15 @@ use function array_unshift;
 use function array_values;
 use function count;
 use function end;
+use function explode;
 use function get_object_vars;
 use function implode;
 use function ksort;
 use function min;
 use function pack;
+use function preg_match;
 use function spl_object_id;
+use function str_contains;
 use function str_starts_with;
 use function strcmp;
 use function strlen;
@@ -95,6 +98,12 @@ final class TaintFlowGraph extends DataFlowGraph
      * unspecialized base id and specialization key (see DataFlowNode::make()).
      */
     public const SPECIALIZATION_SEPARATOR = ' specialized in ';
+
+    /**
+     * The types of paths made of alternatives of steps taken one after another (see TaintFlowAnnotation)
+     */
+    private const STEPS_REGEX = '/^array(?:key|value)-(?:fetch|assignment)'
+        . '(?:[+|]array(?:key|value)-(?:fetch|assignment))+$/D';
 
     /**
      * How many nested calls the search for the generators what is sent can be sent to matches (see
@@ -250,6 +259,14 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $call_specialized_dispatches = [];
 
     /**
+     * The ids of the nodes of the streams that hold what is written to them (see MemoryStreamTaints), by the path of
+     * the file opening them. Only used while analysing, so never serialized nor merged by addGraph().
+     *
+     * @var array<string, list<string>>
+     */
+    private array $memory_streams = [];
+
+    /**
      * Call sites specialized speculatively, before knowing whether the callee is pure:
      * specialization key => (function-like node of the callee => true)
      *
@@ -264,6 +281,13 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $despecialized_calls = [];
+
+    /**
+     * The callees of $despecialized_calls that aren't pure: lowercase function-like id => true
+     *
+     * @var array<string, true>
+     */
+    private array $impure_functions = [];
 
     /**
      * @psalm-capabilities read-props
@@ -476,7 +500,11 @@ final class TaintFlowGraph extends DataFlowGraph
                         & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS)) !== 0
                 ) {
                     $this->despecialized_calls[$specialization_key] = true;
-                    break;
+                    $function_id = CodeUseGraph::getMemberId($function_node_id);
+
+                    if ($function_id !== null) {
+                        $this->impure_functions[$function_id] = true;
+                    }
                 }
             }
         }
@@ -526,6 +554,33 @@ final class TaintFlowGraph extends DataFlowGraph
             || $to->id === DataFlowNode::getForVariableUse()->id
             || $to->id === DataFlowNode::getForClosureUse()->id
         ) {
+            return;
+        }
+
+        // a key or a name in a path type can have a + too
+        if (str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1) {
+            // each step leads to a node of its own, as two nodes have one path
+            foreach (explode('|', $path_type) as $steps) {
+                $step_node = $from;
+
+                foreach (explode('+', $steps) as $step) {
+                    $next_node = DataFlowNode::getForPathVariant($step_node->id, $step_node, $step);
+                    $this->addNode($next_node);
+                    parent::addPath($step_node, $next_node, $step);
+                    $step_node = $next_node;
+                }
+
+                parent::addPath(
+                    $step_node,
+                    $to,
+                    '=',
+                    $added_taints,
+                    $removed_taints,
+                    $position_removed_taints,
+                    $restored_taints,
+                );
+            }
+
             return;
         }
 
@@ -868,6 +923,50 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records the node of a stream that holds what is written to it
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addMemoryStream(DataFlowNode $node): void
+    {
+        $this->memory_streams[$node->code_location->file_path ?? ''][] = $node->id;
+    }
+
+    /**
+     * Whether a node is of such a stream, opened in the same file: what the variables and properties it is assigned
+     * to hold
+     *
+     * @psalm-mutation-free
+     */
+    public function isOfAMemoryStream(DataFlowNode $node): bool
+    {
+        $ids = $this->memory_streams[$node->code_location->file_path ?? ''] ?? [];
+        $seen = [];
+
+        while ($ids !== []) {
+            $id = array_pop($ids);
+
+            if ($id === $node->id) {
+                return true;
+            }
+
+            if (isset($seen[$id])) {
+                continue;
+            }
+
+            $seen[$id] = true;
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
+                if ($path->type === '=' || str_starts_with($path->type, 'property-')) {
+                    $ids[] = $to_id;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Forgets what the analysis recorded of the start of the string assigned to the variable whose node $node is
      *
      * @psalm-external-mutation-free
@@ -970,6 +1069,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['sinks'],
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
+            $data['memory_streams'],
         );
 
         $ids = [];
@@ -1387,6 +1487,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->specializations,
             $this->specialized_calls,
             $this->despecialized_calls,
+            $this->impure_functions,
             $this->shared_state,
             $this->table,
             Config::getInstance(),

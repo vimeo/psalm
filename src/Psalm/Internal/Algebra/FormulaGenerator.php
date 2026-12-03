@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -24,7 +25,10 @@ use Psalm\Node\Expr\BinaryOp\VirtualEqual;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotEqual;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
+use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualBooleanNot;
+use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\Expr\VirtualEmpty;
 use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Storage\Assertion\Falsy;
@@ -359,8 +363,8 @@ final class FormulaGenerator
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
         ) {
-            $false_pos = AssertionFinder::hasFalseVariable($conditional);
-            $true_pos = AssertionFinder::hasTrueVariable($conditional);
+            $false_pos = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $true_pos = AssertionFinder::hasTrueVariable($conditional, self::getNodeData($source));
 
             if ($false_pos === AssertionFinder::ASSIGNMENT_TO_RIGHT
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
@@ -442,8 +446,8 @@ final class FormulaGenerator
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
-            $false_pos = AssertionFinder::hasFalseVariable($conditional);
-            $true_pos = AssertionFinder::hasTrueVariable($conditional);
+            $false_pos = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $true_pos = AssertionFinder::hasTrueVariable($conditional, self::getNodeData($source));
 
             if ($true_pos === AssertionFinder::ASSIGNMENT_TO_RIGHT
                 && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
@@ -637,6 +641,23 @@ final class FormulaGenerator
 
         if ($cache && $source instanceof StatementsAnalyzer) {
             $anded_assertions = $source->node_data->getAssertions($conditional);
+        }
+
+        if ($conditional instanceof PhpParser\Node\Expr\Empty_ && !$conditional instanceof VirtualEmpty) {
+            $nullsafe_expansion = self::expandEmptyOfNullsafeChain($conditional, $this_class_name, $source);
+
+            if ($nullsafe_expansion !== null) {
+                return self::getFormula(
+                    $conditional_object_id,
+                    $creating_object_id,
+                    $nullsafe_expansion,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            }
         }
 
         if ($anded_assertions === null) {
@@ -1666,6 +1687,61 @@ final class FormulaGenerator
             : new VirtualBooleanAnd($receiver_comparison, $property_comparison, $attributes);
     }
 
+    /**
+     * `empty($a?->b['k'])` is `empty($a?->b['k']) || $a === null`: it is true where the chain short-circuits, so a
+     * chain that is not empty has non-null receivers. The copies of the receivers have no types, as in
+     * expandNullsafePropertyNullComparison().
+     */
+    private static function expandEmptyOfNullsafeChain(
+        PhpParser\Node\Expr\Empty_ $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr {
+        $attributes = $conditional->getAttributes();
+        $traverser = new PhpParser\NodeTraverser(new PhpParser\NodeVisitor\CloningVisitor());
+        $expansion = null;
+
+        foreach (AssertionFinder::getReceiversOfNullsafeLinks($conditional->expr) as $receiver) {
+            $receiver_copy = $traverser->traverse([$receiver])[0] ?? null;
+
+            if (!$receiver_copy instanceof PhpParser\Node\Expr) {
+                continue;
+            }
+
+            $receiver_copy = self::withoutNullsafeFetches($receiver_copy);
+
+            if (ExpressionIdentifier::getExtendedVarId($receiver_copy, $this_class_name, $source) === null) {
+                continue;
+            }
+
+            $state = AssertionFinder::getNullsafeReceiverState($receiver, $source);
+
+            // a receiver that cannot be null says nothing, and a variable that may be undefined is checked like
+            // isset() does
+            if ($state === NullsafeReceiverState::NotNull) {
+                continue;
+            }
+
+            $is_null = $state === NullsafeReceiverState::Undefined
+                ? new VirtualBooleanNot(new VirtualIsset([$receiver_copy], $attributes), $attributes)
+                : new VirtualIdentical(
+                    $receiver_copy,
+                    new VirtualConstFetch(new PhpParser\Node\Name('null'), $attributes),
+                    $attributes,
+                );
+
+            $expansion = $expansion === null ? $is_null : new VirtualBooleanOr($expansion, $is_null, $attributes);
+        }
+
+        return $expansion === null
+            ? null
+            : new VirtualBooleanOr(
+                new VirtualEmpty(self::withoutNullsafeFetches($conditional->expr), $attributes),
+                $expansion,
+                $attributes,
+            );
+    }
+
     private static function createComparison(
         PhpParser\Node\Expr\BinaryOp $like,
         PhpParser\Node\Expr $operand,
@@ -1686,10 +1762,18 @@ final class FormulaGenerator
     }
 
     /**
-     * A chain of properties with every `?->` replaced by `->`
+     * A chain of properties and offsets with every `?->` replaced by `->`
      */
-    private static function withoutNullsafeFetches(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    public static function withoutNullsafeFetches(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
     {
+        if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $var = self::withoutNullsafeFetches($expr->var);
+
+            if ($var !== $expr->var) {
+                return new VirtualArrayDimFetch($var, $expr->dim, $expr->getAttributes());
+            }
+        }
+
         if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
             || $expr instanceof PhpParser\Node\Expr\PropertyFetch
         ) {

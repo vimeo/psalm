@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use BackedEnum;
 use InvalidArgumentException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockScanner;
@@ -91,6 +92,13 @@ final class Populator
     private array $stale_class_storages = [];
 
     /**
+     * The class-likes populated by this call of populateCodebase()
+     *
+     * @var array<lowercase-string, ClassLikeStorage>
+     */
+    private array $populated_storages = [];
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -134,6 +142,15 @@ final class Populator
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
             $this->bindIterationPurity($class_storage);
         }
+
+        // the overridden methods are populated now, whatever the order the classes were populated in
+        $signature_inheritor = new MethodSignatureInheritor(ProjectAnalyzer::getInstance()->getCodebase());
+
+        foreach ($this->populated_storages as $class_storage) {
+            $signature_inheritor->inherit($class_storage);
+        }
+
+        $this->populated_storages = [];
 
         $this->progress->debug('ClassLikeStorage is populated' . "\n");
 
@@ -581,6 +598,8 @@ final class Populator
 
         // a storage populated again still holds the `@method`s it inherited the last time
         self::removeInheritedPseudoMethods($storage);
+        MethodSignatureInheritor::reset($storage);
+        $this->populated_storages[$fq_classlike_name_lc] = $storage;
 
         $trait_storages = [];
 
@@ -1583,6 +1602,44 @@ final class Populator
         }
     }
 
+    /**
+     * The arguments of `@extends Parent<*>` with each `*`, which the parser holds as `mixed`, standing for the bound of
+     * its template with the other arguments applied, as anywhere else (see StarProjection)
+     *
+     * @param non-empty-array<int, Union> $type_params
+     * @param list<int> $star_offsets
+     * @return non-empty-array<int, Union>
+     */
+    private static function bindStarArguments(
+        array $type_params,
+        array $star_offsets,
+        ClassLikeStorage $parent_storage,
+    ): array {
+        $template_types = $parent_storage->template_types ?? [];
+        $template_names = array_keys($template_types);
+        $bindings = [];
+
+        foreach ($type_params as $offset => $type_param) {
+            if (isset($template_names[$offset]) && !in_array($offset, $star_offsets, true)) {
+                $bindings[$template_names[$offset]][$parent_storage->name] = $type_param;
+            }
+        }
+
+        foreach ($star_offsets as $offset) {
+            if (isset($template_names[$offset], $type_params[$offset])) {
+                // a later `*` whose bound names this template sees what this one stands for
+                $type_params[$offset] = $bindings[$template_names[$offset]][$parent_storage->name]
+                    = TemplateInferredTypeReplacer::replace(
+                        reset($template_types[$template_names[$offset]]),
+                        new TemplateResult([], $bindings),
+                        null,
+                    )->setProperties(['from_docblock' => true]);
+            }
+        }
+
+        return $type_params;
+    }
+
     private function extendTemplateParams(
         ClassLikeStorage $storage,
         ClassLikeStorage $parent_storage,
@@ -1611,8 +1668,12 @@ final class Populator
 
                 // `@extends Foo<A>` leaving out trailing templates with a default, `@extends Foo[pure]` for a
                 // class with type templates
-                $storage->template_extended_offsets[$parent_name_lc] = PurityArguments::align(
-                    TemplateDefaults::fillTypeArguments($written_params, $parent_storage, null, true),
+                $storage->template_extended_offsets[$parent_name_lc] = self::bindStarArguments(
+                    PurityArguments::align(
+                        TemplateDefaults::fillTypeArguments($written_params, $parent_storage, null, true),
+                        $parent_storage,
+                    ),
+                    $storage->template_extended_star_offsets[$parent_name_lc] ?? [],
                     $parent_storage,
                 );
 
@@ -1804,7 +1865,7 @@ final class Populator
             ];
         }
 
-        foreach ($storage->referenced_classlikes + $storage->builtin_param_classlikes as $fq_class_name) {
+        foreach ($storage->referenced_classlikes as $fq_class_name) {
             try {
                 $classlike_storage = $this->classlike_storage_provider->get($fq_class_name);
             } catch (InvalidArgumentException) {

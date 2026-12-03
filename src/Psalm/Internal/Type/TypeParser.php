@@ -194,14 +194,15 @@ final class TypeParser
             $parsed_type = new Union([$parsed_type], ['from_docblock' => $from_docblock]);
         }
 
-        if (!$allow_purity_wildcard) {
-            foreach ($type_tokens as $type_token) {
-                if ($type_token[0] === PurityWildcard::NAME && PurityWildcard::contains($parsed_type)) {
-                    throw new TypeParseTreeException(
-                        'The purity `_` can only be used in the type of a parameter',
-                    );
-                }
-            }
+        // the type is traversed once, only if a token may be the `_` purity: one per `_` token, such as the `_` keys
+        // of the shapes of a large union, made parsing it quadratic in its size
+        if (!$allow_purity_wildcard
+            && array_any($type_tokens, static fn(array $type_token): bool => $type_token[0] === PurityWildcard::NAME)
+            && PurityWildcard::contains($parsed_type)
+        ) {
+            throw new TypeParseTreeException(
+                'The purity `_` can only be used in the type of a parameter',
+            );
         }
 
         return $parsed_type;
@@ -1432,6 +1433,10 @@ final class TypeParser
             throw new TypeParseTreeException('Cannot create generic object with reserved word');
         }
 
+        if (TypeTokenizer::hasInvalidHyphen($generic_type_value)) {
+            throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
+        }
+
         return (new TGenericObject($generic_type_value, $generic_params, false, false, [], $from_docblock))
             ->setProjections(self::getStarProjections($generic_params, $star_params, $variance_params));
     }
@@ -1553,6 +1558,10 @@ final class TypeParser
                 $generic_type_value . ' takes no purity arguments: only iterable, Closure, callable and'
                 . ' classes with purity templates do',
             );
+        }
+
+        if (TypeTokenizer::hasInvalidHyphen($generic_type_value)) {
+            throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
         }
 
         $generic_type_value_lc = strtolower($generic_type_value);
@@ -2878,6 +2887,14 @@ final class TypeParser
                 if ($i !== count($parse_tree->children) - 1) {
                     throw new TypeParseTreeException(
                         'Unexpected ...',
+                    );
+                }
+
+                // the types of the other keys are given as `...<TKey, TValue>` (`...<TValue>` for a list)
+                if ($property_branch->children !== []) {
+                    throw new TypeParseTreeException(
+                        'Unexpected type after ..., use ...<'
+                            . (strtolower($type) === 'list' ? '' : 'TKey, ') . 'TValue>',
                     );
                 }
 
