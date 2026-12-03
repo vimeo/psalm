@@ -303,6 +303,7 @@ trait CallableTrait
                 }
 
                 $input_param_type = null;
+                $upper_bounds_before = null;
 
                 if (($input_type instanceof TClosure || $input_type instanceof TCallable)
                     && isset($input_type->params[$offset])
@@ -335,7 +336,13 @@ trait CallableTrait
                         }
 
                         if ($all_bound) {
-                            $input_param_type = null;
+                            $upper_bounds_before = [];
+
+                            foreach ($template_types as $template_type) {
+                                $upper_bounds_before[$template_type->param_name][$template_type->defining_class]
+                                    = $template_result->upper_bounds
+                                        [$template_type->param_name][$template_type->defining_class] ?? null;
+                            }
                         }
                     }
                 }
@@ -354,6 +361,18 @@ trait CallableTrait
                     null,
                     $depth,
                 ));
+
+                if ($upper_bounds_before !== null) {
+                    foreach ($upper_bounds_before as $template_name => $bounds_by_class) {
+                        foreach ($bounds_by_class as $defining_class => $upper_bound) {
+                            if ($upper_bound === null) {
+                                unset($template_result->upper_bounds[$template_name][$defining_class]);
+                            } else {
+                                $template_result->upper_bounds[$template_name][$defining_class] = $upper_bound;
+                            }
+                        }
+                    }
+                }
                 $replaced = $replaced || $new_param !== $param;
                 $params[$offset] = $new_param;
             }

@@ -254,6 +254,33 @@ final class TypeVariableTest extends TestCase
             ],
         ];
 
+        yield 'untypedCallbackOfAConstrainedTemplateBoundByAnArgument' => [
+            'code' => '<?php
+                final class Response {}
+
+                /**
+                 * @template T of object
+                 * @param T $v
+                 * @param callable(T): void $f
+                 */
+                function withObject(object $v, callable $f): void {}
+
+                /**
+                 * @template K of array-key
+                 * @template V
+                 * @param array<K, V> $a
+                 * @param callable(V, K): void $f
+                 */
+                function walk(array $a, callable $f): void {}
+
+                /** @param array<string, int> $m */
+                function f(Response $r, array $m): void {
+                    withObject($r, function ($x): void {});
+                    walk($m, function ($v, $k): void {});
+                }',
+            'expected_issues' => [],
+        ];
+
         yield 'callbackNarrowerThanATemplateTheReceiverBinds' => [
             'code' => '<?php
                 /** @template T of object */
