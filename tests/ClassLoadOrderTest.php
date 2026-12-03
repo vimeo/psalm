@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ClassLoadOrderTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -53,6 +55,135 @@ final class ClassLoadOrderTest extends TestCase
                 'assertions' => [
                     '$a' => 'int',
                 ],
+            ],
+            'deferredReferenceNotEvaluatedYet' => [
+                'code' => '<?php
+                    class B {
+                        const C = A;
+                        const D = 1;
+
+                        public static function m(): int {
+                            return A;
+                        }
+                    }
+
+                    function f(): B {
+                        return new B;
+                    }
+
+                    $d = B::D;
+                    $class = B::class;
+                    $f = fn(): int => B::C;
+                    $is_b = $d instanceof B;
+                    $is_five = defined("A") && A === 5;
+
+                    const A = 5;
+
+                    $m = B::m();',
+            ],
+            'deferredReferenceFallsBackToGlobalConstant' => [
+                'code' => '<?php
+                    namespace Ns;
+
+                    class B {
+                        const C = PHP_EOL;
+                    }
+
+                    new B;
+
+                    const PHP_EOL = "x";',
+            ],
+            'deferredReferenceDefinedWithDefine' => [
+                'code' => '<?php
+                    class B {
+                        const C = A;
+                    }
+
+                    function init(): void {
+                        define("A", 1);
+                    }
+
+                    init();
+                    new B;
+                    define("A", 2);',
+            ],
+            'deferredReferenceCheckedWithDefinedKeepsItsType' => [
+                'code' => '<?php
+                    if (defined("A")) {
+                        $y = A;
+                    }
+
+                    const A = 5;',
+                'assertions' => [
+                    '$y===' => '5',
+                ],
+            ],
+            'deferredReferenceCheckedWithLeadingBackslash' => [
+                'code' => '<?php
+                    if (defined("\\\\A")) {
+                        $y = A;
+                    }
+
+                    const A = 5;',
+                'assertions' => [
+                    '$y===' => '5',
+                ],
+            ],
+            'classNeedingDeferredConstantUsedWhereDefined' => [
+                'code' => '<?php
+                    class B {
+                        const C = A;
+                    }
+
+                    if (defined("A")) {
+                        new B;
+                        $y = B::C;
+                    }
+
+                    const A = 5;',
+            ],
+            'deferredReferenceInConstructorDefaultPassed' => [
+                'code' => '<?php
+                    final class B {
+                        public function __construct(int $x = A, int $y = A) {}
+                    }
+
+                    $b = new B(3, 4);
+                    $c = new B(y: 4, x: 3);
+
+                    const A = 5;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'deferredReferenceAfterDefinedOrExit' => [
+                'code' => '<?php
+                    defined("A") || exit;
+
+                    $y = A;
+
+                    const A = 5;',
+                'assertions' => [
+                    '$y===' => '5',
+                ],
+            ],
+            'deferredReferenceToAnotherEnumCase' => [
+                'code' => '<?php
+                    enum E: int {
+                        case X = 1;
+                        case Y = A;
+                    }
+
+                    class B {
+                        const C = E::X;
+                    }
+
+                    $c = B::C;
+
+                    const A = 5;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
             ],
             'moreCyclicalReferences' => [
                 'code' => '<?php
@@ -152,7 +283,7 @@ final class ClassLoadOrderTest extends TestCase
                     class I extends G {}',
                 'error_message' => 'Circular reference',
             ],
-            'SKIPPED-invalidDeferredReference' => [ // #13938
+            'invalidDeferredReference' => [
                 'code' => '<?php
                     class B {
                         const C = A;
@@ -161,7 +292,155 @@ final class ClassLoadOrderTest extends TestCase
                     $b = (new B);
 
                     const A = 5;',
-                'error_message' => 'UndefinedConstant',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27 - Const A is used before its declaration, by class B',
+            ],
+            'invalidDeferredReferenceInConstantFetch' => [
+                'code' => '<?php
+                    class B {
+                        const C = A;
+                    }
+
+                    $c = B::C;
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration, by class B',
+            ],
+            'invalidDeferredReferenceInPropertyDefault' => [
+                'code' => '<?php
+                    class B {
+                        /** @var int */
+                        public $p = A;
+                    }
+
+                    new B;
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration, by class B',
+            ],
+            'invalidDeferredReferenceInConstructorDefault' => [
+                'code' => '<?php
+                    final class B {
+                        public function __construct(int $x = 1, int $y = A) {}
+                    }
+
+                    $b = new B(3);
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration, by class B',
+            ],
+            'invalidDeferredReferenceDefinedInFunctionNotCalled' => [
+                'code' => '<?php
+                    function f(): void {
+                        define("A", 1);
+                    }
+
+                    echo A;
+
+                    const A = 5;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Const A is used before its declaration',
+            ],
+            'invalidDeferredReferenceInStaticPropertyFetch' => [
+                'code' => '<?php
+                    class B {
+                        const C = A;
+
+                        /** @var int */
+                        public static $s = 1;
+                    }
+
+                    $s = B::$s;
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration, by class B',
+            ],
+            'invalidDeferredReferenceToClassDeclaredLater' => [
+                'code' => '<?php
+                    $b = new B;
+
+                    const A = 5;
+
+                    class B {
+                        const C = A;
+                    }',
+                'error_message' => 'Const A is used before its declaration, by class B',
+            ],
+            'invalidDeferredReferenceInBranch' => [
+                'code' => '<?php
+                    class B {
+                        const C = A;
+                    }
+
+                    if (rand(0, 1)) {
+                        new B;
+                    }
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration, by class B',
+            ],
+            'invalidDeferredReferenceInNamespace' => [
+                'code' => '<?php
+                    namespace Ns;
+
+                    class B {
+                        const C = A;
+                    }
+
+                    new B;
+
+                    const A = 5;',
+                'error_message' => 'Const Ns\\A is used before its declaration, by class Ns\\B',
+            ],
+            'invalidUndefinedConstantAfterDefinedGuard' => [
+                'code' => '<?php
+                    if (defined("LIB_LOADED")) {
+                        return;
+                    }
+
+                    const LIB_LOADED = true;
+
+                    echo UNKNOWN_CONST;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - Const UNKNOWN_CONST is not defined',
+            ],
+            'invalidDeferredReferenceInEnumCase' => [
+                'code' => '<?php
+                    enum E: int {
+                        case X = 1;
+                        case Y = A;
+                    }
+
+                    $x = E::X;
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration, by class E',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'invalidDeferredGlobalConstantFetch' => [
+                'code' => '<?php
+                    echo A;
+
+                    const A = 5;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:26 - Const A is used before its declaration',
+            ],
+            'invalidDeferredGlobalConstantFetchFromNamespace' => [
+                'code' => '<?php
+                    namespace Ns {
+                        echo A;
+                    }
+
+                    namespace {
+                        const A = 5;
+                    }',
+                'error_message' => 'Const A is used before its declaration',
+            ],
+            'invalidDeferredNamespacedConstantFetch' => [
+                'code' => '<?php
+                    namespace Ns;
+
+                    echo A;
+
+                    const A = 5;',
+                'error_message' => 'Const Ns\\A is used before its declaration',
             ],
         ];
     }

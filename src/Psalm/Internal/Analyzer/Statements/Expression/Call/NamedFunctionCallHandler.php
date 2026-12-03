@@ -393,6 +393,12 @@ final class NamedFunctionCallHandler
                         if (!$context->inside_negation) {
                             $context->check_consts = false;
                         }
+                    } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
+                            ->declared_constants[strtolower($fq_const_name = ltrim($fq_const_name, '\\'))])
+                        && !$context->hasVariable($fq_const_name)
+                    ) {
+                        // a constant the file declares further down is known with its type once it is checked
+                        ConstFetchAnalyzer::setConstType($statements_analyzer, $fq_const_name, $const_type, $context);
                     }
                 } else {
                     $context->check_consts = false;
