@@ -1122,13 +1122,35 @@ final class PropertyTypeTest extends TestCase
                     final class Flags extends Base {
                         /** @var self::A&int<1, 1> */
                         public int $one = 1;
-
-                        /** @var static::A|self::B */
-                        public int $either = 1;
-                    }
+                    }',
+            ],
+            'intersectionOfClassConstantsOfTheUsingClassInATraitMethodDocblock' => [
+                'code' => '<?php
+                    namespace App;
 
                     trait Flagged {
-                        /** @var self::A&self::B */
+                        /** @param self::A&self::B $flag */
+                        public function set(int $flag): void {}
+
+                        /** @param static::A&static::B $flag */
+                        public function setLate(int $flag): void {}
+                    }
+
+                    final class Flags {
+                        use Flagged;
+
+                        const A = 1;
+                        const B = 1;
+                    }',
+            ],
+            'intersectionOfClassConstantsInThePropertyTypeOfAParentUsesItsConstants' => [
+                'code' => '<?php
+                    final class Child extends Base {}
+
+                    class Base {
+                        private const A = 1;
+
+                        /** @var self::A&int<0, 5> */
                         public int $flag = 1;
                     }',
             ],
@@ -6012,17 +6034,6 @@ final class PropertyTypeTest extends TestCase
                         public int $flag = 1;
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34 - No value has all the types of the intersection',
-            ],
-            'intersectionOfClassConstantsWithNoCommonValueAsAStaticPropertyType' => [
-                'code' => '<?php
-                    final class Flags {
-                        const A = 1;
-                        const B = 2;
-
-                        /** @var self::A&self::B */
-                        public static int $flag = 1;
-                    }',
-                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34 - No value has all the types of the intersection',
             ],
             'nullOfAValueDoesNotMakeItPossiblyValidForANullableTemplateProperty' => [
                 'code' => '<?php

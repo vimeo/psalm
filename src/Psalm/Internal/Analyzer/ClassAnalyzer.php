@@ -1186,13 +1186,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
 
                 if (!$property_storage->inherited_type) {
-                    // expanding the type below replaces the class constants of an intersection
-                    TypeChecker::checkDeferredIntersections(
-                        $property_type,
-                        $statements_source,
-                        $property_type_location,
-                        $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
-                    );
+                    // expanding the type below replaces the class constants of an intersection; a property of a
+                    // parent class is checked there, with its own constants
+                    if ($property_class_storage === $storage || $property_class_storage->is_trait) {
+                        TypeChecker::checkDeferredIntersections(
+                            $property_type,
+                            $statements_source,
+                            $property_type_location,
+                            $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                        );
+                    }
 
                     (new TypeChecker(
                         $statements_source,
