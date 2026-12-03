@@ -339,6 +339,19 @@ final class ClassLoadOrderTest extends TestCase
                     const A = 5;',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Const A is used before its declaration',
             ],
+            'invalidDeferredReferenceCheckedWithDefinedInOtherBranch' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        if (defined("A")) {
+                            echo "defined";
+                        }
+                    }
+
+                    echo A;
+
+                    const A = 5;',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - Const A is used before its declaration',
+            ],
             'invalidDeferredReferenceInStaticPropertyFetch' => [
                 'code' => '<?php
                     class B {
