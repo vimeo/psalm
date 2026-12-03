@@ -187,6 +187,15 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertFileExists(self::$tmpDir . '/psalm.xml');
     }
 
+    public function testInitSaysALenientLevelIsWhereTheProjectStarts(): void
+    {
+        $output = $this->runPsalmInit(3)['STDOUT'];
+
+        $this->assertStringContainsString('Created psalm.xml with errorLevel 3', $output);
+        $this->assertStringContainsString('errorLevel 3 is where the project starts', $output);
+        $this->assertStringContainsString('until it is 1', $output);
+    }
+
     public function testInitReportsMissingAutoloadDirectoriesWithoutCrashing(): void
     {
         $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndMissingAutoload_');
