@@ -196,15 +196,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof NotInArray) {
-            $new_var_type = $assertion->type;
-
-            $intersection = Type::intersectUnionTypes(
-                $new_var_type,
-                $existing_var_type,
-                $codebase,
-            );
-
-            if ($intersection === null) {
+            if (SimpleAssertionReconciler::getTypeInArray($codebase, $existing_var_type, $assertion->type) === null) {
                 if ($key && $code_location) {
                     self::triggerIssueForImpossible(
                         $existing_var_type,

@@ -44,6 +44,42 @@ final class InArrayTest extends TestCase
         $this->assertContains('!$s has already been asserted', $messages);
     }
 
+    public function testStrictInArrayOfNonEmptyArraysOfUnrelatedValuesIsNeverInArray(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class FA {}
+                final class FB {}
+
+                /**
+                 * @param non-empty-array<FA> $fa
+                 * @param list<non-empty-array<FB>> $fbs
+                 */
+                function f(array $fa, array $fbs): void {
+                    if (in_array($fa, $fbs, true)) {
+                        echo "never";
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TypeDoesNotContainType') {
+                $messages[] = $issue->message;
+            }
+        }
+
+        $this->assertContains(
+            'Type non-empty-array<array-key, FA> for $fa is never in-array-non-empty-array<array-key, FB>',
+            $messages,
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -69,6 +105,39 @@ final class InArrayTest extends TestCase
 
                         if (in_array($fa, $fbs, true)) {
                             /** @psalm-check-type-exact $fa = array<never, never> */;
+                        }
+                    }',
+            ],
+            'strictInArrayOfArraysNarrowsTheirValuesAndKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int|string> $l
+                     * @param list<array<array-key, int>> $ints
+                     * @param non-empty-array<int, string> $a
+                     * @param list<list<string>> $lists
+                     */
+                    function f(array $l, array $ints, array $a, array $lists): void {
+                        if (in_array($l, $ints, true)) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (in_array($a, $lists, true)) {
+                            /** @psalm-check-type-exact $a = non-empty-list<string> */;
+                        }
+                    }',
+            ],
+            'strictNotInArrayOfArraysThatCanBeEmptyIsNotRedundant' => [
+                'code' => '<?php
+                    final class FA {}
+                    final class FB {}
+
+                    /**
+                     * @param array<FA> $x
+                     * @param list<array<FB>> $h
+                     */
+                    function f(array $x, array $h): void {
+                        if (!in_array($x, $h, true)) {
+                            return;
                         }
                     }',
             ],

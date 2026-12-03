@@ -2020,24 +2020,7 @@ final class SimpleAssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        $intersection = Type::intersectUnionTypes($new_var_type, $existing_var_type, $codebase);
-
-        if ($intersection === null) {
-            // arrays that can both be empty are identical as the empty array, whatever their values are
-            $any_scalar_type_match_found = false;
-            $filtered_existing_type = $existing_var_type;
-            $identical_type = AssertionReconciler::filterTypeWithAnother(
-                $codebase,
-                $filtered_existing_type,
-                $new_var_type,
-                $any_scalar_type_match_found,
-                true,
-            );
-
-            if ($identical_type !== null && !$identical_type->isNever()) {
-                return $identical_type;
-            }
-        }
+        $intersection = self::getTypeInArray($codebase, $existing_var_type, $new_var_type);
 
         if ($intersection === null) {
             if ($key && $code_location) {
@@ -2059,6 +2042,32 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return $intersection;
+    }
+
+    /**
+     * What a value of the existing type can be when it is strictly in an array of the values of $new_var_type, or
+     * null when it can't be in it
+     */
+    public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
+    {
+        $intersection = Type::intersectUnionTypes($new_var_type, $existing_var_type, $codebase);
+
+        if ($intersection !== null) {
+            return $intersection;
+        }
+
+        // arrays that can both be empty are identical as the empty array, whatever their values are
+        $any_scalar_type_match_found = false;
+        $filtered_existing_type = $existing_var_type;
+        $identical_type = AssertionReconciler::filterTypeWithAnother(
+            $codebase,
+            $filtered_existing_type,
+            $new_var_type,
+            $any_scalar_type_match_found,
+            true,
+        );
+
+        return $identical_type !== null && !$identical_type->isNever() ? $identical_type : null;
     }
 
     /**
