@@ -64,7 +64,12 @@ final class TCallableObject extends TObject
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        if ($this->callable === null || $use_phpdoc_format) {
+        if ($use_phpdoc_format) {
+            // without the signature, as callables are in that format
+            return 'callable-object' . $this->getIntersectionTypesId(false);
+        }
+
+        if ($this->callable === null) {
             return parent::toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
         }
 

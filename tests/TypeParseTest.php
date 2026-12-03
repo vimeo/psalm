@@ -2419,6 +2419,13 @@ final class TypeParseTest extends TestCase
             'object&\Ns\Foo&callable[pure]():string',
             $type->toNamespacedString(null, [], null, false),
         );
+
+        // the PHPDoc format has no signatures, so it parses back to the unsigned callable object
+        foreach (['object&callable(int):string', 'object&pure-callable(int):string'] as $docblock) {
+            $phpdoc = Type::parseString($docblock)->toNamespacedString(null, [], null, true);
+            self::assertSame('callable-object', $phpdoc);
+            self::assertSame('callable-object', Type::parseString($phpdoc)->getId());
+        }
     }
 
     /**

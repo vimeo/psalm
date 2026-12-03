@@ -960,6 +960,7 @@ final class AtomicTypeComparator
         if ($container_type_part instanceof TCallable
             && $input_type_part instanceof TNamedObject
             && $input_type_part->extra_types
+            && CallableTypeComparator::getInvokeMember($codebase, $input_type_part) === null
         ) {
             foreach ($input_type_part->extra_types as $extra_type) {
                 if ($extra_type instanceof TCallableObject) {

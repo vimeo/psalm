@@ -4996,6 +4996,21 @@ final class CallableTest extends TestCase
                         takesCallable($c);
                     }',
             ],
+            'objectFoundCallableIsComparedThroughTheInvokeItsClassDeclares' => [
+                'code' => '<?php
+                    interface Invokable {
+                        public function __invoke(int $i): string;
+                    }
+
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    function fromInvokable(Invokable $o): void {
+                        if (is_callable($o)) {
+                            takesIntToString($o);
+                        }
+                    }',
+            ],
             'callableParamInReturnNamedLikeFunctionParam' => [
                 'code' => '<?php
                     /**
