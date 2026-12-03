@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -125,12 +126,21 @@ final class AtomicPropertyFetchAnalyzer
 
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
+            // an optional property reads as its type or null, the flag must not leak into the read value
+            $shape_property_type = $lhs_type_part->properties[$prop_name];
+            if ($shape_property_type->possibly_undefined) {
+                $shape_property_type = $shape_property_type->getBuilder()
+                    ->addType(new TNull())
+                    ->freeze()
+                    ->setPossiblyUndefined(false);
+            }
+
             $statements_analyzer->node_data->setType(
                 $stmt,
                 Type::combineUnionTypes(
                     TypeExpander::expandUnion(
                         $statements_analyzer->getCodebase(),
-                        $lhs_type_part->properties[$prop_name],
+                        $shape_property_type,
                         null,
                         null,
                         null,
@@ -1020,86 +1030,100 @@ final class AtomicPropertyFetchAnalyzer
             $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
         }
 
-        if ($class_storage->specialize_instance) {
-            $var_id = ExpressionIdentifier::getExtendedVarId(
-                $stmt->var,
-                null,
-                $statements_analyzer,
-            );
-
-            $var_property_id = ExpressionIdentifier::getExtendedVarId(
-                $stmt,
-                null,
-                $statements_analyzer,
-            );
-
-            if ($var_id) {
-                $var_type = $statements_analyzer->node_data->getType($stmt->var);
-
-                $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
-                if (!$graph) {
-                    if ($var_type) {
-                        $statements_analyzer->node_data->setType($stmt->var, $var_type->setParentNodes([]));
-                    }
-                    return;
-                }
-
-                $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
-                $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
-                $var_node = DataFlowNode::getForAssignment(
-                    $var_id,
-                    $var_location,
-                );
-
-                $graph->addNode($var_node);
-
-                $property_node = DataFlowNode::getForAssignment(
-                    $var_property_id ?: $var_id . '->$property',
-                    $property_location,
-                );
-
-                $graph->addNode($property_node);
-
-                $graph->addPath(
-                    $var_node,
-                    $property_node,
-                    'property-fetch'
-                        . ($stmt->name instanceof PhpParser\Node\Identifier ? '-' . $stmt->name : ''),
+        if (!$class_storage->specialize_instance) {
+            if (!$statements_analyzer->taint_flow_graph || !NativeClassTaintAnalyzer::hasProperties($class_storage)) {
+                self::processUnspecialTaints(
+                    $statements_analyzer,
+                    $stmt,
+                    $type,
+                    $property_id,
+                    $in_assignment,
                     $added_taints,
                     $removed_taints,
                 );
-
-                if ($var_type && $var_type->parent_nodes) {
-                    foreach ($var_type->parent_nodes as $parent_node) {
-                        $data_flow_graph->addPath(
-                            $parent_node,
-                            $var_node,
-                            '=',
-                            $added_taints,
-                            $removed_taints,
-                        );
-                    }
-                }
-
-                $type = $type->setParentNodes([$property_node->id => $property_node], true);
-
-                $taints = $added_taints & ~$removed_taints;
-                if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
-                    $taint_source = $var_node->setTaints($taints);
-                    $graph->addSource($taint_source);
-                }
             }
-        } else {
-            self::processUnspecialTaints(
-                $statements_analyzer,
-                $stmt,
-                $type,
-                $property_id,
-                $in_assignment,
-                $added_taints,
-                $removed_taints,
-            );
+
+            if (!$in_assignment) {
+                $type = NativeClassTaintAnalyzer::taintPropertyFetch(
+                    $statements_analyzer,
+                    $stmt,
+                    $class_storage,
+                    $type,
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
+
+            return;
+        }
+
+        // The assignment node is keyed by location, so a temporary receiver needs only a label.
+        $var_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt->var,
+            null,
+            $statements_analyzer,
+        ) ?? 'object';
+
+        $var_property_id = ExpressionIdentifier::getExtendedVarId(
+            $stmt,
+            null,
+            $statements_analyzer,
+        );
+
+        $var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
+        if (!$graph) {
+            if ($var_type) {
+                $statements_analyzer->node_data->setType($stmt->var, $var_type->setParentNodes([]));
+            }
+            return;
+        }
+
+        $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
+        $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
+        $var_node = DataFlowNode::getForAssignment(
+            $var_id,
+            $var_location,
+        );
+
+        $graph->addNode($var_node);
+
+        $property_node = DataFlowNode::getForAssignment(
+            $var_property_id ?: $var_id . '->$property',
+            $property_location,
+        );
+
+        $graph->addNode($property_node);
+
+        $graph->addPath(
+            $var_node,
+            $property_node,
+            'property-fetch'
+                . ($stmt->name instanceof PhpParser\Node\Identifier ? '-' . $stmt->name : ''),
+            $added_taints,
+            $removed_taints,
+        );
+
+        if ($var_type && $var_type->parent_nodes) {
+            foreach ($var_type->parent_nodes as $parent_node) {
+                $data_flow_graph->addPath(
+                    $parent_node,
+                    $var_node,
+                    '=',
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
+        }
+
+        $type = $type->setParentNodes([$property_node->id => $property_node], true);
+
+        $taints = $added_taints & ~$removed_taints;
+        if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
+            $taint_source = $var_node->setTaints($taints);
+            $graph->addSource($taint_source);
         }
     }
 
@@ -1366,7 +1390,11 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
         );
 
-        $stmt_type = Type::getMixed();
+        // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
+        // __get() returns (see propertyFetchCanBeAnalyzed())
+        $stmt_type = Type::getMixed()->setParentNodes(
+            $statements_analyzer->node_data->getType($stmt)?->parent_nodes ?? [],
+        );
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
