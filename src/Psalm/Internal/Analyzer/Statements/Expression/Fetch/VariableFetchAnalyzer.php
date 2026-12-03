@@ -933,6 +933,9 @@ final class VariableFetchAnalyzer
             // only the environment, which may set any name to ''
             return new Union([TKeyedArray::make(
                 [
+                    'HOME'      => new Union([new TString()], ['possibly_undefined' => true]),
+                    'PATH'      => new Union([new TString()], ['possibly_undefined' => true]),
+                    'USER'      => new Union([new TString()], ['possibly_undefined' => true]),
                     // phpunit
                     'APP_DEBUG' => new Union([new TBool(), new TString()], ['possibly_undefined' => true]),
                     'APP_ENV'   => new Union([new TString()], ['possibly_undefined' => true]),
@@ -975,7 +978,7 @@ final class VariableFetchAnalyzer
                 // empty in CLI
                 'DOCUMENT_ROOT'        => $string_helper,
                 // the headers are the client's, and an empty value is allowed: `curl -H 'Referer;'`
-                'HTTP_ACCEPT'        => $string_helper,
+                'HTTP_ACCEPT'          => $string_helper,
                 'HTTP_ACCEPT_CHARSET'  => $string_helper,
                 'HTTP_ACCEPT_ENCODING' => $string_helper,
                 'HTTP_ACCEPT_LANGUAGE' => $string_helper,

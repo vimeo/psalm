@@ -388,5 +388,14 @@ final class SuperGlobalsTest extends TestCase
             ',
             'error_message' => 'REQUEST_TIME?: int<1, max',
         ];
+
+        yield 'ENV HOME is possibly undefined' => [
+            'code' => '<?php
+                function home(): string {
+                    return $_ENV["HOME"];
+                }
+            ',
+            'error_message' => 'PossiblyUndefinedArrayOffset',
+        ];
     }
 }
