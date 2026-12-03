@@ -1652,6 +1652,13 @@ final class MethodComparator
                 ));
 
         if (!$is_contained_by) {
+            $message = $implementer_signature_return_type === null
+                ? 'Method ' . $cased_implementer_method_id . ' has no return type, but inherited method '
+                    . $cased_guide_method_id . ' declares \'' . $guide_signature_return_type . '\''
+                : 'Method ' . $cased_implementer_method_id . ' with return type \''
+                    . (string) $implementer_signature_return_type . '\' is different to return type \''
+                    . $guide_signature_return_type . '\' of inherited method ' . $cased_guide_method_id;
+
             if ($codebase->analysis_php_version_id >= 8_00_00
                       || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
                       || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
@@ -1661,12 +1668,7 @@ final class MethodComparator
             ) {
                 IssueBuffer::maybeAdd(
                     new MethodSignatureMismatch(
-                        'Method ' . $cased_implementer_method_id . ' with return type \''
-                            . ($implementer_signature_return_type === null
-                                ? 'mixed'
-                                : (string) $implementer_signature_return_type)
-                            . '\' is different to return type \'' . $guide_signature_return_type
-                            . '\' of inherited method ' . $cased_guide_method_id,
+                        $message,
                         $code_location,
                     ),
                     $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
@@ -1674,12 +1676,7 @@ final class MethodComparator
             } else {
                 IssueBuffer::maybeAdd(
                     new TraitMethodSignatureMismatch(
-                        'Method ' . $cased_implementer_method_id . ' with return type \''
-                            . ($implementer_signature_return_type === null
-                                ? 'mixed'
-                                : (string) $implementer_signature_return_type)
-                            . '\' is different to return type \'' . $guide_signature_return_type
-                            . '\' of inherited method ' . $cased_guide_method_id,
+                        $message,
                         $code_location,
                     ),
                     $suppressed_issues + $implementer_classlike_storage->suppressed_issues,

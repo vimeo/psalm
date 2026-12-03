@@ -2867,7 +2867,7 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'returnTypeMessageOfAMethodWithoutOneIsMixed' => [
+            'returnTypeMessageOfAMethodWithoutOne' => [
                 'code' => '<?php
                     abstract class A {
                         abstract public function run(): array|false;
@@ -2879,7 +2879,7 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Method B::run"
-                    . " with return type 'mixed' is different to return type",
+                    . " has no return type, but inherited method A::run declares",
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -3623,7 +3623,7 @@ final class MethodSignatureTest extends TestCase
                     }
                 ',
                 'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:8:25 - Method b::test"
-                    . " with return type 'mixed' is different to return type 'mixed' of inherited method a::test",
+                    . " has no return type, but inherited method a::test declares 'mixed",
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
