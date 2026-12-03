@@ -99,6 +99,9 @@ final class FunctionDocblockComment
      */
     public bool $specialize_call = false;
 
+    /** Whether the function-like has `@psalm-return-fresh` */
+    public bool $returns_fresh = false;
+
     /** Whether the function-like has `@psalm-cli-only` */
     public bool $cli_only = false;
 

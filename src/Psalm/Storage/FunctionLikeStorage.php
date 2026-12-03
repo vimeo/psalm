@@ -307,6 +307,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public bool $specialize_call = false;
 
     /**
+     * Whether the function-like returns an object nothing else holds (`@psalm-return-fresh`): its callers may
+     * mutate it as freely as an object they create with `new`. Each return statement is checked.
+     */
+    public bool $returns_fresh = false;
+
+    /**
      * Whether the function-like only runs from the command line (`@psalm-cli-only`): what it prints goes to a
      * terminal, not to an HTML response
      */

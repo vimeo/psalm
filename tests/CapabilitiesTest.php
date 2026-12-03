@@ -2942,6 +2942,76 @@ final class CapabilitiesTest extends TestCase
                         return $s;
                     }',
             ],
+            'foreachOverAnIteratorAFreshReturningCallProducedIsPure' => [
+                'code' => '<?php
+                    /** @implements Iterator<int, int> */
+                    final class It implements Iterator {
+                        private int $i = 0;
+
+                        /** @var list<int> */
+                        private array $values;
+
+                        /** @param list<int> $values */
+                        public function __construct(array $values) {
+                            $this->values = $values;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function current(): int {
+                            return $this->values[$this->i];
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function key(): int {
+                            return $this->i;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function next(): void {
+                            $this->i++;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function rewind(): void {
+                            $this->i = 0;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function valid(): bool {
+                            return isset($this->values[$this->i]);
+                        }
+                    }
+
+                    final class Finder {
+                        /**
+                         * @param list<int> $ids
+                         * @psalm-return-fresh
+                         * @psalm-pure
+                         */
+                        public static function find(array $ids): It {
+                            return new It($ids);
+                        }
+
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-pure
+                         */
+                        public static function findAll(): It {
+                            return self::find([1, 2]);
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function sum(): int {
+                        $s = 0;
+                        foreach (Finder::find([1, 2]) as $v) {
+                            $s += $v;
+                        }
+                        $all = Finder::findAll();
+                        $all->next();
+                        return $s + $all->current();
+                    }',
+            ],
             'paramDefaultsMayUseTheGlobalsOfAWriteGlobalsFunction' => [
                 'code' => '<?php
                     final class Box {
@@ -4542,6 +4612,110 @@ final class CapabilitiesTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'iteratingAnIteratorACallReturnedWithoutReturnFreshNeedsWriteProps' => [
+                'code' => '<?php
+                    /** @implements Iterator<int, int> */
+                    final class It implements Iterator {
+                        private int $i = 0;
+
+                        /** @var list<int> */
+                        private array $values;
+
+                        /** @param list<int> $values */
+                        public function __construct(array $values) {
+                            $this->values = $values;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function current(): int {
+                            return $this->values[$this->i];
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function key(): int {
+                            return $this->i;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function next(): void {
+                            $this->i++;
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function rewind(): void {
+                            $this->i = 0;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function valid(): bool {
+                            return isset($this->values[$this->i]);
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $ids
+                     * @psalm-pure
+                     */
+                    function find(array $ids): It {
+                        return new It($ids);
+                    }
+
+                    /** @psalm-pure */
+                    function sum(): int {
+                        $s = 0;
+                        foreach (find([1, 2]) as $v) {
+                            $s += $v;
+                        }
+                        return $s;
+                    }',
+                'error_message' => 'The context is pure but iterating over It requires write-props',
+            ],
+            'returnFreshCannotReturnAHeldObject' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    final class Holder {
+                        private Box $box;
+
+                        public function __construct(Box $box) {
+                            $this->box = $box;
+                        }
+
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-mutation-free
+                         */
+                        public function get(): Box {
+                            return $this->box;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:36 - Holder::get declares @psalm-return-fresh, but this may return an object that something else holds',
+            ],
+            'overrideOfAReturnFreshMethodMustDeclareIt' => [
+                'code' => '<?php
+                    class Box {}
+
+                    class Factory {
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-pure
+                         */
+                        public function make(): Box {
+                            return new Box();
+                        }
+                    }
+
+                    final class SubFactory extends Factory {
+                        /** @psalm-pure */
+                        #[Override]
+                        public function make(): Box {
+                            return new Box();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25 - Method SubFactory::make must declare @psalm-return-fresh, as Factory::make does',
+            ],
             'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
                 'code' => '<?php
                     final class Memo {
