@@ -147,18 +147,7 @@ final class Workspace
                 /** @var array{uri: string} */
                 $arguments = (array) $arguments;
                 $file = $this->server->uriToPath($arguments['uri']);
-                $this->codebase->reloadFiles(
-                    $this->project_analyzer,
-                    [$file],
-                    true,
-                );
-
-                $this->codebase->analyzer->addFilesToAnalyze(
-                    [$file => $file],
-                );
-                $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
-
-                $this->server->emitVersionedIssues([$file => $arguments['uri']]);
+                $this->server->analyzeAgain($file, $arguments['uri']);
                 break;
         }
     }
