@@ -659,7 +659,7 @@ abstract class Type
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 500,
+        int $literal_limit = 512,
         ?bool $possibly_undefined = null,
     ): Union {
         return self::combineUnions(
@@ -694,7 +694,7 @@ abstract class Type
             $codebase,
             true,
             true,
-            500,
+            512,
             null,
             $overwrite_array_values,
         );
