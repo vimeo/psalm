@@ -1521,6 +1521,18 @@ final class Context
     }
 
     /**
+     * Whether two property-name sets may intersect, with an empty set meaning unknown names
+     *
+     * @param list<string> $names
+     * @param list<string> $written_names
+     * @psalm-pure
+     */
+    private static function propertyNamesMayIntersect(array $names, array $written_names): bool
+    {
+        return $names === [] || $written_names === [] || array_intersect($written_names, $names) !== [];
+    }
+
+    /**
      * Whether the dynamic member access may name one of the properties being forgotten
      *
      * @param list<string> $written_names
@@ -1534,10 +1546,6 @@ final class Context
 
         $selector = substr($member, 1, -1);
 
-        if (isset($this->references_in_scope[$selector]) || isset($this->referenced_counts[$selector])) {
-            return true;
-        }
-
         $name_type = $this->vars_in_scope[$selector] ?? null;
 
         if ($name_type === null) {
@@ -1546,7 +1554,103 @@ final class Context
 
         $names = ExpressionIdentifier::getLiteralPropertyNames($name_type);
 
-        return $names === [] || array_intersect($written_names, $names) !== [];
+        if (self::propertyNamesMayIntersect($names, $written_names)) {
+            return true;
+        }
+
+        return (isset($this->references_in_scope[$selector])
+            || ($this->referenced_counts[$selector] ?? 0) > 0
+            || isset($this->references_possibly_bound_to[$selector]))
+            && $this->referenceMayWriteOneOf($selector, $written_names);
+    }
+
+    /**
+     * Whether a write to one of the properties may change the variable through a reference chain
+     *
+     * @param list<string> $written_names
+     * @psalm-capabilities read-props
+     */
+    private function referenceMayWriteOneOf(string $selector, array $written_names): bool
+    {
+        $reference_graph = [];
+
+        foreach ($this->references_in_scope as $reference_id => $referenced_id) {
+            $reference_graph[$reference_id][$referenced_id] = true;
+            $reference_graph[$referenced_id][$reference_id] = true;
+        }
+
+        foreach ($this->references_possibly_bound_to as $var_id => $target_ids) {
+            foreach ($target_ids as $target_id => $_) {
+                $reference_graph[$var_id][$target_id] = true;
+                $reference_graph[$target_id][$var_id] = true;
+            }
+        }
+
+        $seen = [$selector => true];
+        $queue = [$selector];
+        $found_reference = false;
+
+        for ($position = 0; $position < count($queue); ++$position) {
+            $var_id = $queue[$position];
+
+            foreach ($reference_graph[$var_id] ?? [] as $reference_id => $_) {
+                if (isset($seen[$reference_id])) {
+                    continue;
+                }
+
+                $seen[$reference_id] = true;
+                $found_reference = true;
+
+                if ($this->propertyReferenceMayBeOneOf($reference_id, $written_names)) {
+                    return true;
+                }
+
+                $queue[] = $reference_id;
+            }
+        }
+
+        // The caller only asks this when the selector is bound; a missing edge is an unknown binding
+        return !$found_reference;
+    }
+
+    /**
+     * Whether the reference is a property access that may name one of the properties being forgotten
+     *
+     * @param list<string> $written_names
+     * @psalm-capabilities read-props
+     */
+    private function propertyReferenceMayBeOneOf(string $reference_id, array $written_names): bool
+    {
+        $divider = strpos($reference_id, '->');
+
+        if ($divider === false) {
+            return false;
+        }
+
+        $rest = substr($reference_id, $divider + 2);
+        $member = substr($rest, 0, strcspn($rest, '-['));
+
+        if ($member === '' || str_ends_with($member, '()')) {
+            return false;
+        }
+
+        if (!str_starts_with($member, '{')) {
+            return in_array($member, $written_names, true);
+        }
+
+        if (!str_ends_with($member, '}')) {
+            return true;
+        }
+
+        $name_type = $this->vars_in_scope[substr($member, 1, -1)] ?? null;
+
+        if ($name_type === null) {
+            return true;
+        }
+
+        $names = ExpressionIdentifier::getLiteralPropertyNames($name_type);
+
+        return self::propertyNamesMayIntersect($names, $written_names);
     }
 
     /**
