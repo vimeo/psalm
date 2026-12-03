@@ -85,3 +85,33 @@ test file.
   `--branch`, which can be stale.
 - CircleCI `test-with-real-projects`: read the failing action's `output_url` from the
   v1.1 API (`/project/gh/<owner>/psalm/<build>`).
+
+## Before saying "can't reproduce"
+
+- Take the snippets byte for byte (`curl -s https://psalm.dev/r/<id>/raw`), including later ones in
+  the thread, not a retyped variant.
+- psalm.dev is stricter than a bare scratch project. Also run with
+  `ensureArrayStringOffsetsExist="true" ensureArrayIntOffsetsExist="true"`, `--show-info=true`, the
+  report's `phpVersion` and, for the issue in question, its flag (`findUnusedCode`,
+  `--taint-analysis`, …).
+- A crash needs `php -d zend.assertions=1 -d assert.exception=1`.
+- Behaviour that depends on the *running* PHP (reflection of native classes) needs that runtime;
+  `phpVersion` doesn't change it.
+- Compare issue **names** with the reported ones: a renamed issue is not gone.
+- Say what was run (commit, PHP runtime, `phpVersion`, config) and what the run can't show.
+
+## Language server and diff-mode bugs
+
+- **Change the length of the edited text.** Stale or shifted diagnostics (diff mode keeps issues by
+  file offset) only show when offsets move: delete and add lines, don't only replace one with another
+  of the same size.
+- **Drive a persistent server** with
+  `php references/lsp-client.php <psalm-language-server> <root> <scenario>`, run on a scratch project
+  with the issue's file as `src/A.php`. Scenarios: `replace`, `delete`, `save`; the edits they make
+  are at the top of the script. It prints the last `publishDiagnostics` of each step as
+  `code@Lstart-end`.
+- **Method diffing is language-server only:** the CLI hard-codes `$is_diff = false`, and
+  `ProjectAnalyzer::serverMode()` turns `diff_methods` on.
+- To find where stale data comes from, log `Analyzer::shiftFileOffsets()`,
+  `removeExistingDataForFile()` and `getExistingIssuesForFile()`.
+- A `FileDiffTest` case pins the diff ranges; the client script is the end-to-end check.
