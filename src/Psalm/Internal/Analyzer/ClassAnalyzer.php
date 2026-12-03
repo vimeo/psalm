@@ -1521,7 +1521,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && $class->extends
         ) {
             $constructor_declaring_fqcln = $storage->declaring_method_ids['__construct']->fq_class_name;
-            // A trait is not an ancestor of the analysed class, so the synthetic call names the class where the constructor appears.
             $constructor_appearing_fqcln = $storage->appearing_method_ids['__construct']->fq_class_name;
 
             $constructor_class_storage = $classlike_storage_provider->get($constructor_declaring_fqcln);
