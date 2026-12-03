@@ -858,8 +858,9 @@ final class DiagnosticTest extends AsyncTestCase
     {
         $published = $this->publishedDiagnostics([
             $this->didOpen('a.php', 1, "\nundefined_function();"),
+        ], 2, null, $times, issue_types: $issue_types, after_published: [
             $this->didChangeConfiguration(['provideDiagnostics' => false]),
-        ], 2, null, $times, issue_types: $issue_types);
+        ], published_before: 1);
 
         $this->assertSame([['a.php', 1], ['a.php', null]], $published);
         $this->assertSame([], $issue_types['a.php'] ?? null);
@@ -869,8 +870,9 @@ final class DiagnosticTest extends AsyncTestCase
     {
         $published = $this->publishedDiagnostics([
             $this->didOpen('a.php', 1, "\nfunction f(): void { \$unused = 1; }"),
+        ], 2, null, $times, issue_types: $issue_types, after_published: [
             $this->didChangeConfiguration(['findUnusedVariables' => true]),
-        ], 2, null, $times, issue_types: $issue_types);
+        ], published_before: 1);
 
         $this->assertSame([['a.php', 1], ['a.php', null]], $published);
         $this->assertSame(['UnusedVariable'], $issue_types['a.php'] ?? null);
@@ -893,8 +895,9 @@ final class DiagnosticTest extends AsyncTestCase
         try {
             $published = $this->publishedDiagnostics([
                 $this->didOpen('a.php', 1, "\nundefined_function();"),
+            ], 2, null, $times, issue_types: $issue_types, after_published: [
                 $this->didChangeConfiguration(['baseline' => $baseline, 'hideWarnings' => true]),
-            ], 2, null, $times, issue_types: $issue_types);
+            ], published_before: 1);
         } finally {
             unlink($baseline);
         }
