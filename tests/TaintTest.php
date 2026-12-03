@@ -11243,6 +11243,37 @@ final class TaintTest extends TestCase
                     $t = f($_GET["a"]);
                     echo f("safe");',
             ],
+            'specializedInstanceMayWriteSharedState' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public static function remember(string $key, string $value): string {
+                            return self::$values[$key] ??= $value;
+                        }
+                    }
+
+                    final class Counter {
+                        public int $calls = 0;
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Query {
+                        private static int $built = 0;
+
+                        public function __construct(private string $city, private Counter $counter) {}
+
+                        public function getCityName(): string {
+                            self::$built++;
+                            $this->counter->calls++;
+                            return Memo::remember($this->city, ucfirst($this->city));
+                        }
+                    }
+
+                    echo (new Query("msk", new Counter()))->getCityName();',
+            ],
             'specializedCallsStayApartThroughAnImpureHelper' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -30172,7 +30203,24 @@ final class TaintTest extends TestCase
                     echo $b->getX();',
                 'error_message' => 'InaccessibleProperty',
             ],
-            'specializedInstanceCannotChangeAnotherObject' => [
+            'specializedInstanceCannotBeChangedThroughACallee' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        public string $s = "";
+
+                        public function reset(): void {
+                            clear($this);
+                        }
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function clear(Child $child): void {
+                        $child->s = "";
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'specializedInstanceWritesAnotherObjectReadBackThroughAnotherInstance' => [
                 'code' => '<?php
                     final class Registry {
                         public string $v = "";
@@ -30185,20 +30233,111 @@ final class TaintTest extends TestCase
                         public function remember(string $s): void {
                             $this->r->v = $s;
                         }
-                    }',
-                'error_message' => 'ImpurePropertyAssignment',
+
+                        public function recall(): string {
+                            return $this->r->v;
+                        }
+                    }
+
+                    $registry = new Registry();
+                    (new Child($registry))->remember((string) $_GET["x"]);
+                    echo (new Child($registry))->recall();',
+                'error_message' => 'TaintedHtml',
             ],
-            'specializedInstanceCannotChangeGlobalState' => [
+            'specializedInstanceWritesAStaticPropertyReadBackByAnotherInstance' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
                     final class Child {
                         private static string $last = "";
 
-                        public function remember(string $s): void {
-                            self::$last = $s;
+                        public function __construct(private string $s) {}
+
+                        public function remember(): void {
+                            self::$last = $this->s;
                         }
-                    }',
-                'error_message' => 'ImpureStaticProperty',
+
+                        public function recall(): string {
+                            return self::$last;
+                        }
+                    }
+
+                    (new Child((string) $_GET["x"]))->remember();
+                    echo (new Child("safe"))->recall();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'specializedInstanceWritesAGlobalVariable' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        public function __construct(private string $s) {}
+
+                        public function remember(): void {
+                            global $last;
+                            $last = $this->s;
+                        }
+                    }
+
+                    function recall(): void {
+                        global $last;
+                        echo (string) $last;
+                    }
+
+                    (new Child((string) $_GET["x"]))->remember();
+                    recall();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'specializedInstanceWritesAStaticVariableReadBackByAnotherInstance' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        public function __construct(private string $s) {}
+
+                        public function swap(): string {
+                            /** @var string */
+                            static $last = "";
+                            $previous = $last;
+                            $last = $this->s;
+                            return $previous;
+                        }
+                    }
+
+                    (new Child((string) $_GET["x"]))->swap();
+                    echo (new Child("safe"))->swap();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'specializedInstanceWritesThroughAMemoizingHelperReadBackByAnotherInstance' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public static function put(string $key, string $value): void {
+                            self::$values[$key] = $value;
+                        }
+
+                        /** @psalm-capabilities read-globals */
+                        public static function get(string $key): string {
+                            return self::$values[$key];
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        public function __construct(private string $s) {}
+
+                        public function remember(): void {
+                            Memo::put("k", $this->s);
+                        }
+
+                        public function recall(): string {
+                            return Memo::get("k");
+                        }
+                    }
+
+                    (new Child((string) $_GET["x"]))->remember();
+                    echo (new Child("safe"))->recall();',
+                'error_message' => 'TaintedHtml',
             ],
             'childOfSpecializedClassMustBeSpecialized' => [
                 'code' => '<?php
@@ -30215,17 +30354,13 @@ final class TaintTest extends TestCase
 
                     /** @psalm-suppress ImmutableDependency */
                     final class Child extends Base {
-                        private static string $last = "";
+                        private string $last = "";
 
                         public function remember(string $s): void {
-                            self::$last = $s;
-                        }
-
-                        public function recall(): string {
-                            return self::$last;
+                            $this->last = $s;
                         }
                     }',
-                'error_message' => 'ImpureStaticProperty',
+                'error_message' => 'InaccessibleProperty',
             ],
             'dontSpecializeImpureFunction' => [
                 'code' => '<?php

@@ -279,8 +279,7 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     /**
      * Whether the class, or a class it extends, has `@psalm-taint-specialize`: its instances are
-     * specialized, so they may not change once constructed and its methods may not change other
-     * objects or global state (see {@see Capabilities::TAINT_SPECIALIZED})
+     * specialized, so they may not change once constructed (see {@see Capabilities::TAINT_SPECIALIZED})
      */
     public bool $taint_specialize = false;
 

@@ -86,11 +86,11 @@ final class Capabilities
     /**
      * What the methods of a class with `@psalm-taint-specialize` may do. Each instance of such a class
      * holds its own taints, which only follow the variables the instance is assigned to: the instance
-     * may not change once constructed, as the change would not reach the other variables holding it,
-     * and its methods may not write other objects or global state, from which another call could read
-     * back what this one wrote, as only this call's taints come out of it.
+     * may not change once constructed, as the change would not reach the other variables holding it.
+     * Other objects and global state are shared by all calls, and a specialized call reaching them
+     * leaves through all call sites, so its methods may write them.
      */
-    public const TAINT_SPECIALIZED = self::READ_PROPS | self::READ_GLOBALS | self::WRITE_REFS | self::IO | self::TIME;
+    public const TAINT_SPECIALIZED = self::ALL & ~self::WRITE_THIS_PROPS;
 
     /**
      * The capabilities a method call still requires from its caller when the receiver's own state

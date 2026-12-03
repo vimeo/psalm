@@ -569,9 +569,10 @@ Each object's taints follow the variables that hold it. If code changed the obje
 variables wouldn't see the new taints, so Psalm forbids changing the object after construction:
 
 - its properties are treated as readonly and cannot be reassigned outside the constructor (except on a fresh `clone`);
-- its methods cannot mutate `$this`;
-- its methods cannot write other objects, static properties, or global variables either, since another instance could
-  read that data back.
+- its methods cannot mutate `$this`.
+
+Its methods may still write other objects, static properties and global variables: those are shared by every instance,
+so whatever one call writes there reaches all the code that reads it back.
 
 To update a specialized object, return a modified copy as `withName()` does above. Subclasses inherit specialization and
 must also carry the annotation, or Psalm reports
