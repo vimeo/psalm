@@ -48,6 +48,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_reduce;
@@ -669,7 +670,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 // a receiver without the method (null, false, a missing method) never returns
                 $found_method = $result->existent_method_ids || $result->has_mixed_method_call;
 
-                if ($found_method) {
+                // nor does one whose method never returns
+                $returns = $found_method
+                    && ($call_count < 2
+                        || $result->has_mixed_method_call
+                        || !UnionReceiverAssertions::neverReturn(
+                            $codebase,
+                            array_keys($result->existent_method_ids),
+                        ));
+
+                if ($returns) {
                     $union_receiver_assertions?->endReceiver();
                 }
 
@@ -698,7 +708,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $result->addBackFoundMethods($aside, $correlated_call);
 
                 if ($call_count > 1) {
-                    if ($found_method) {
+                    if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
                         $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)

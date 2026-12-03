@@ -10,6 +10,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
@@ -2093,6 +2094,39 @@ final class TaintTest extends TestCase
         );
     }
 
+    public function testPluginAddsTaintsToAPropertyOfADomNode(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function show(DOMElement $node): void {
+                $text = $node->textContent;
+                echo $text;
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AddTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                return $event->getExpr() instanceof PropertyFetch ? TaintKind::INPUT_HTML : 0;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/\bTaintedHtml\b/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testASinkOfAVariadicParameterReportsAnArgumentAfterItsFirstOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -3620,6 +3654,27 @@ final class TaintTest extends TestCase
                     $document = new DOMDocument();
                     $document->loadXML("<a/>");
                     echo (string) $document->saveXML();',
+            ],
+            'domPropertyWrittenOnAnotherNode' => [
+                'code' => '<?php
+                    $document = new DOMDocument();
+                    $tainted = $document->createElement("p");
+                    $safe = $document->createElement("p");
+                    if ($tainted !== false && $safe !== false) {
+                        $value = (string) $_GET["x"];
+                        $tainted->nodeValue = $value;
+                        echo $safe->nodeValue ?? "";
+                    }',
+            ],
+            'domPropertyWrittenOnANodeOfAnotherFunction' => [
+                'code' => '<?php
+                    function write(DOMElement $node): void {
+                        $node->textContent = (string) $_GET["x"];
+                    }
+
+                    function read(DOMNode $node): void {
+                        echo $node->textContent;
+                    }',
             ],
             'overrideOptingOutOfASourceIsNoSource' => [
                 'code' => '<?php
@@ -11714,12 +11769,40 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedDomTextWrittenInAnotherFunction' => [
+                'code' => '<?php
+                    function write(DOMElement $node): DOMElement {
+                        $node->textContent = (string) $_GET["x"];
+                        return $node;
+                    }
+
+                    $node = (new DOMDocument())->createElement("p");
+                    if ($node !== false) {
+                        echo write($node)->textContent;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedXmlWritten' => [
                 'code' => '<?php
                     $writer = new XMLWriter();
                     $writer->openMemory();
                     $writer->writeRaw((string) $_GET["x"]);
                     echo $writer->outputMemory();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedStaticPropertyOfADomElementSubclass' => [
+                'code' => '<?php
+                    final class Paragraph extends DOMElement {
+                        public static string $data = "";
+                    }
+
+                    function write(): void {
+                        Paragraph::$data = (string) $_GET["x"];
+                    }
+
+                    function read(): void {
+                        echo Paragraph::$data;
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedItemPushedToAnArrayPassedByReferenceOfTheSameTemplate' => [
