@@ -74,6 +74,27 @@ final class ClassConstantMoveTest extends DeferredAnalyzerTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'renameInterfaceConstant' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        const C = 5;
+                    }
+
+                    echo I::C;',
+                'output' => '<?php
+                    namespace Ns;
+
+                    interface I {
+                        const D = 5;
+                    }
+
+                    echo I::D;',
+                'migrations' => [
+                    'Ns\I::C' => 'Ns\I::D',
+                ],
+            ],
             'moveSimpleClassConstant' => [
                 'input' => '<?php
                     namespace Ns;

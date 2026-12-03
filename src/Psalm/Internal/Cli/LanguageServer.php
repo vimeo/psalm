@@ -67,6 +67,7 @@ final class LanguageServer
             'find-dead-code',
             'help',
             'root:',
+            'scan-threads:',
             'map-folder::',
             'use-ini-defaults',
             'version',
@@ -79,6 +80,7 @@ final class LanguageServer
             'enable-provide-diagnostics::',
             'enable-provide-hover::',
             'enable-provide-signature-help::',
+            'enable-provide-document-symbols::',
             'enable-provide-definition::',
             'show-diagnostic-warnings::',
             'in-memory::',
@@ -133,6 +135,10 @@ final class LanguageServer
                 -r, --root
                     If running Psalm globally you'll need to specify a project root. Defaults to cwd
 
+                --scan-threads=INT|auto
+                    The number of threads to scan the project with. `auto` (the default) uses the scanThreads setting of
+                    the config, or else one thread per CPU core.
+
                 --map-folder[=SERVER_FOLDER:CLIENT_FOLDER]
                     Specify folder to map between the client and the server. Use this when the client
                     and server have different views of the filesystem (e.g. in a docker container).
@@ -174,6 +180,9 @@ final class LanguageServer
 
                 --enable-provide-signature-help[=BOOL]
                     Enables or disables providing signature help. Default is true.
+
+                --enable-provide-document-symbols[=BOOL]
+                    Enables or disables providing document symbols. Default is true.
 
                 --enable-provide-definition[=BOOL]
                     Enables or disables providing definition. Default is true.
@@ -298,6 +307,10 @@ final class LanguageServer
             || !is_string($options['enable-provide-signature-help'])
             || strtolower($options['enable-provide-signature-help']) !== 'false';
 
+        $clientConfiguration->provideDocumentSymbols = !isset($options['enable-provide-document-symbols'])
+            || !is_string($options['enable-provide-document-symbols'])
+            || strtolower($options['enable-provide-document-symbols']) !== 'false';
+
         $clientConfiguration->provideHover = !isset($options['enable-provide-hover'])
             || !is_string($options['enable-provide-hover'])
             || strtolower($options['enable-provide-hover']) !== 'false';
@@ -343,7 +356,16 @@ final class LanguageServer
         $clientConfiguration->TCPServerAddress = $options['tcp'] ?? null;
         $clientConfiguration->TCPServerMode = isset($options['tcp-server']);
 
-        LanguageServerLanguageServer::run($config, $clientConfiguration, $current_dir, $path_mapper, $inMemory);
+        require_once __DIR__ . '/Psalm.php';
+
+        LanguageServerLanguageServer::run(
+            $config,
+            $clientConfiguration,
+            $current_dir,
+            $path_mapper,
+            $inMemory,
+            Psalm::getThreads($options, $config, true),
+        );
     }
 
     /** @param array<string,string|false|list<string|false>> $options */

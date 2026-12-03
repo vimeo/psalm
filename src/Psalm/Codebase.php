@@ -36,6 +36,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\Methods;
@@ -45,6 +46,7 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\Scanner;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\TaintedCall;
@@ -133,13 +135,13 @@ use const PHP_VERSION_ID;
 final class Codebase
 {
     /**
-     * A map of fully-qualified use declarations to the files
-     * that reference them (keyed by filename).
+     * A map of fully-qualified use declarations to the locations
+     * that reference them (keyed by their hash).
      *
      * Separated from the CodeUseGraph because a use import does not
      * automatically mean a class is actually used.
      *
-     * @var array<lowercase-string, array<int, CodeLocation>>
+     * @var array<lowercase-string, array<string, CodeLocation>>
      */
     public array $use_referencing_locations = [];
 
@@ -560,6 +562,28 @@ final class Codebase
     }
 
     /**
+     * Records a reference to a class constant that does not exist (yet), so that the
+     * referencing code is re-analysed if the constant gets added.
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @param string $const_name case-sensitive constant name
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addReferenceToMissingClassConstant(
+        string $fq_class_name_lc,
+        string $const_name,
+        ?CodeLocation $location = null,
+        ?Context $context = null,
+    ): void {
+        $this->code_use_graph->addReference(
+            CodeUseGraph::missingClassConstantNode($fq_class_name_lc, $const_name),
+            $context,
+            $location,
+            CodeUseGraph::EDGE_USE,
+        );
+    }
+
+    /**
      * @param lowercase-string $fq_class_name_lc
      * @param string $const_name case-sensitive constant name
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -619,7 +643,7 @@ final class Codebase
             return $this->getTaintComplement($taint_type, $location);
         }
 
-        // `@psalm-taint-sink none $param`: a parameter without sinks
+        // `@psalm-taint-sink none $param`: a parameter without sinks, `@psalm-taint-source none`: not a source
         if ($taint_type === 'none') {
             return $this->reportTaintRegistrationError('"none" is not a taint: it means no taint', $location);
         }
@@ -745,7 +769,8 @@ final class Codebase
             $excluded_taints |= $taint;
         }
 
-        return TaintKind::ALL & ~$excluded_taints;
+        // a kind left out isn't given back by its shadow either, and the shadow of one that isn't stays with it
+        return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints));
     }
 
     private function reportTaintRegistrationError(string $err, ?CodeLocation $location): ?int
@@ -811,13 +836,18 @@ final class Codebase
     /**
      * Register an alias taint name based on one or more pre-existing taints.
      *
-     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints.
+     * @throws AssertionError if the passed taint is already registered or if the alias uses some unregistered taints,
+     *  or taints internal to Psalm (see TaintShadows).
      * @psalm-external-mutation-free
      */
     public function registerTaintAlias(string $taint_type, int $alias): int
     {
         if (isset($this->taint_map[$taint_type])) {
             throw new AssertionError("A taint called $taint_type is already registered!");
+        }
+
+        if ($alias & TaintShadows::INTERNAL) {
+            throw new AssertionError("The passed alias $alias uses some taint slots Psalm keeps for itself!");
         }
 
         if ($this->taint_count+1 !== (PHP_INT_SIZE * 8)) {
@@ -1251,11 +1281,7 @@ final class Codebase
             CodeUseGraph::classNode($fq_class_name_lc),
         );
 
-        foreach ($this->use_referencing_locations[$fq_class_name_lc] ?? [] as $location) {
-            $refs[$location->getHash()] = $location;
-        }
-
-        return $refs;
+        return $refs + ($this->use_referencing_locations[$fq_class_name_lc] ?? []);
     }
 
     /**
@@ -1703,6 +1729,14 @@ final class Codebase
     public function invalidateInformationForFile(string $file_path): void
     {
         $this->scanner->removeFile($file_path);
+
+        foreach ($this->use_referencing_locations as $fq_class_name_lc => $locations) {
+            foreach ($locations as $hash => $location) {
+                if ($location->file_path === $file_path) {
+                    unset($this->use_referencing_locations[$fq_class_name_lc][$hash]);
+                }
+            }
+        }
 
         try {
             $file_storage = $this->file_storage_provider->get($file_path);
@@ -3539,6 +3573,50 @@ final class Codebase
 
         $graph->addNode($read_node);
         TaintStore::addRead($graph, $store, $names, $read_node, $path_type);
+    }
+
+    /**
+     * Adds a path from $write_node into the column of the table, in the database the queries Psalm reads store in and
+     * read from (see DatabaseTaints): what flows into $write_node is then what the queries selecting that column read,
+     * wherever they are. The table is named without its schema; a null table or column is any, as for a query whose
+     * table or column the analysis doesn't know. See addTaintStoreWrite() for the graph the path goes into.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public function addTaintDatabaseWrite(
+        StatementsSource $source,
+        DataFlowNode $write_node,
+        ?string $table,
+        ?string $column,
+    ): void {
+        $graph = $this->getTaintFlowGraphOf($source);
+        if ($graph === null) {
+            return;
+        }
+
+        $graph->addNode($write_node);
+        DatabaseTaints::addWrite($graph, $table === null ? null : strtolower($table), $column, $write_node);
+    }
+
+    /**
+     * Adds a path to $read_node from the column of the table, as a query selecting it reads it: what the queries and
+     * the other writes store in that column flows into $read_node (see addTaintDatabaseWrite())
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public function addTaintDatabaseRead(
+        StatementsSource $source,
+        ?string $table,
+        ?string $column,
+        DataFlowNode $read_node,
+    ): void {
+        $graph = $this->getTaintFlowGraphOf($source);
+        if ($graph === null) {
+            return;
+        }
+
+        $graph->addNode($read_node);
+        DatabaseTaints::addRead($graph, $table === null ? null : strtolower($table), $column, $read_node);
     }
 
     /**

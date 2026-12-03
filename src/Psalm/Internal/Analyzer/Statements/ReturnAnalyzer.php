@@ -351,7 +351,9 @@ final class ReturnAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
 
-                    $stmt_type = Type::getNever();
+                    $stmt_type = $stmt_type->isFromTypeVariable()
+                        ? Type::getNever()->setParentNodes($stmt_type->parent_nodes)->setFromTypeVariable(true)
+                        : Type::getNever();
                 }
 
                 if ($stmt_type->isVoid()) {

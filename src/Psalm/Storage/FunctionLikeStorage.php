@@ -221,6 +221,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     public bool $has_yield = false;
 
+    /** Whether the body hands objects to other code, with Fiber::suspend() or through a generator or a fiber */
+    public bool $hands_over_objects = false;
+
+    /** Whether what it hands over may be `$this`, or held by it */
+    public bool $hands_over_this = false;
+
     public ?string $return_type_description = null;
 
     /**
@@ -315,6 +321,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public int $taint_source_types = 0;
 
     /**
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it implements or overrides are
+     * sources of, and neither are the methods overriding it that have no `@psalm-taint-source` of their own
+     */
+    public bool $no_taint_source = false;
+
+    /**
      * The taints of the sources under keys of what the function-like returns, the keys outermost first:
      * `@psalm-taint-source input return['key']`
      *
@@ -367,6 +379,23 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $callable_param_argument_sources = [];
 
     /**
+     * The path types of the flows from what the callables given to a parameter return to the arguments the callables
+     * given to a parameter are called with, by the offset of that parameter, then of the parameter given the callables
+     * returning them: `@psalm-flow ($callback()) -> $callback()`
+     *
+     * @var array<int, array<int, string>>
+     */
+    public array $callable_param_argument_callable_sources = [];
+
+    /**
+     * The path types of the flows from the object a method is called on to the arguments the callables given to a
+     * parameter are called with, by the offset of that parameter: `@psalm-flow ($this) -> $callback()`
+     *
+     * @var array<int, string>
+     */
+    public array $callable_param_argument_this_sources = [];
+
+    /**
      * The flows of arguments into keyed stores: `@psalm-flow ($value) -> Store::$data[$key]`. `key` is the offset of
      * the parameter giving the key (a list of keys with `is_list`), null for any key; `params` are those whose
      * arguments are stored, `callable_params` those whose callables' results are (`($compute()) -> ...`).
@@ -387,7 +416,14 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     /**
      * The flows out of keyed stores into what the function-like returns: `@psalm-flow Store::$data[$key] -> return`
      *
-     * @var list<array{store: string, key: ?int, is_list: bool, path_type: string, is_late_bound: bool}>
+     * @var list<array{
+     *     store: string,
+     *     key: ?int,
+     *     is_list: bool,
+     *     path_type: string,
+     *     is_late_bound: bool,
+     *     callable_param: ?int,
+     * }>
      */
     public array $taint_store_reads = [];
 
@@ -522,6 +558,9 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             $overload_param = clone $overload_param;
             $overload_param->sinks |= $real_param->sinks;
             $overload_param->value_sinks |= $real_param->value_sinks;
+            foreach ($real_param->key_sinks as $key => $taints) {
+                $overload_param->key_sinks[$key] = ($overload_param->key_sinks[$key] ?? 0) | $taints;
+            }
             $overload_param->assert_untainted = $overload_param->assert_untainted || $real_param->assert_untainted;
             $overload_param->by_ref = $real_param->by_ref;
             $overload_param->out_type ??= $real_param->by_ref ? $real_param->out_type : null;

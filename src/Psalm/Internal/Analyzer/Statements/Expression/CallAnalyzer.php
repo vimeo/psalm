@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
@@ -395,7 +396,12 @@ abstract class CallAnalyzer
                 $declaring_class_storage = $class_storage;
             }
 
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+            // the copy of a trait method that takes parameter types in the class (see MethodSignatureInheritor)
+            $method_storage = $codebase->methods->getTraitMethodInClass($method_id)
+                ?? $codebase->methods->getStorage($declaring_method_id);
+
+            $template_result->self_class = ($class_storage->appearing_method_ids[$method_name]
+                ?? $declaring_method_id)->fq_class_name;
 
             // the class using a trait holds the docblock its method inherits
             $documenting_class_storage = $declaring_class_storage->is_trait ? $class_storage : $declaring_class_storage;
@@ -417,43 +423,6 @@ abstract class CallAnalyzer
                     $method_storage = clone $method_storage;
                     $method_storage->template_types = $documenting_method_storage->template_types;
                     $method_storage->template_defaults = $documenting_method_storage->template_defaults;
-                }
-            }
-
-            // the parameter types an override inherits from the methods it overrides refer to their templates
-            if ($declaring_class_storage->user_defined) {
-                $inherited_template_types = [];
-
-                foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
-                    $overridden_method_storage = $codebase->methods->hasStorage($overridden_method_id)
-                        ? $codebase->methods->getStorage($overridden_method_id)
-                        : null;
-
-                    if ($overridden_method_storage === null || !$overridden_method_storage->has_docblock_param_types) {
-                        continue;
-                    }
-
-                    foreach ($method_storage->params as $i => $param) {
-                        if (!$param->has_docblock_type
-                            && ($overridden_method_storage->params[$i]->has_docblock_type ?? false)
-                        ) {
-                            foreach ($overridden_method_storage->template_types ?? [] as $name => $by_class) {
-                                $inherited_template_types[$name] = ($inherited_template_types[$name] ?? []) + $by_class;
-                            }
-
-                            break;
-                        }
-                    }
-                }
-
-                if ($inherited_template_types !== []) {
-                    // the templates of the called method stay bound too
-                    foreach ([$method_storage->template_types ?? [], $inherited_template_types] as $template_types) {
-                        foreach ($template_types as $name => $by_class) {
-                            $template_result->template_types[$name] = ($template_result->template_types[$name] ?? [])
-                                + $by_class;
-                        }
-                    }
                 }
             }
 
@@ -1466,30 +1435,51 @@ abstract class CallAnalyzer
         $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
 
         if ($assertions) {
-            self::applyAssertionsToContext(
+            $var_assertions = self::resolveStaticPropertyAssertionClasses(
+                self::getAssertionsOnArgs(
+                    $assertions,
+                    $method_storage,
+                    $args,
+                    $statements_analyzer->node_data,
+                    $context->strict_types,
+                ),
+                $codebase,
+                $context,
+                $trait_self_class,
+                $static_class,
+                $fq_class_name,
+            );
+
+            $apply_assertions = static function (Context $context) use (
                 $stmt_name,
                 $context_this_var_id,
-                self::resolveStaticPropertyAssertionClasses(
-                    self::getAssertionsOnArgs(
-                        $assertions,
-                        $method_storage,
-                        $args,
-                        $statements_analyzer->node_data,
-                        $context->strict_types,
-                    ),
-                    $codebase,
-                    $context,
-                    $trait_self_class,
-                    $static_class,
-                    $fq_class_name,
-                ),
+                $var_assertions,
                 $args,
                 $template_result,
-                $context,
                 $statements_analyzer,
                 $context_static_type,
                 $trait_self_class,
-            );
+            ): void {
+                self::applyAssertionsToContext(
+                    $stmt_name,
+                    $context_this_var_id,
+                    $var_assertions,
+                    $args,
+                    $template_result,
+                    $context,
+                    $statements_analyzer,
+                    $context_static_type,
+                    $trait_self_class,
+                );
+            };
+
+            $union_receiver_assertions = UnionReceiverAssertions::forCall($stmt, $context);
+
+            if ($union_receiver_assertions !== null) {
+                $union_receiver_assertions->apply($context, $apply_assertions);
+            } else {
+                $apply_assertions($context);
+            }
         }
 
         self::setConditionalAssertions(

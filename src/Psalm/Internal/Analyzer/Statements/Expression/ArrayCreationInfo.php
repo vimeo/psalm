@@ -71,6 +71,11 @@ final class ArrayCreationInfo
     public bool $can_be_empty = true;
 
     /**
+     * Whether a key may be another one than its type says (see Atomic::$from_type_variable)
+     */
+    public bool $has_key_from_type_variable = false;
+
+    /**
      * Appends in place: re-creating the list for every item makes analysing an array literal quadratic in its size
      *
      * @psalm-capabilities read-props|write-this-props|write-refs

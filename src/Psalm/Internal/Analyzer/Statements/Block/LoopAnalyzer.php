@@ -22,6 +22,7 @@ use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
@@ -57,6 +58,8 @@ use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strrpos;
+use function substr;
 
 use const PHP_INT_MAX;
 
@@ -189,6 +192,8 @@ final class LoopAnalyzer
             $loop_scope->vars_at_continues = null;
 
             $statements_analyzer->analyze($stmts, $continue_context);
+            // the conditions and the next pass don't run right after what the body assigned
+            $loop_scope->pass_assigned_types = [];
             self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $loop_parent_context);
 
             // a body that always breaks never gets to the condition
@@ -273,6 +278,8 @@ final class LoopAnalyzer
             $loop_scope->vars_at_continues = null;
 
             $statements_analyzer->analyze($stmts, $continue_context);
+            // the conditions and the next pass don't run right after what the body assigned
+            $loop_scope->pass_assigned_types = [];
 
             self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
 
@@ -560,6 +567,8 @@ final class LoopAnalyzer
                 $loop_scope->vars_at_continues = null;
 
                 $statements_analyzer->analyze($stmts, $continue_context);
+                // the conditions and the next pass don't run right after what the body assigned
+                $loop_scope->pass_assigned_types = [];
 
                 self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
 
@@ -1194,6 +1203,16 @@ final class LoopAnalyzer
                 $vars_possibly_in_scope_before_loop,
                 $while_true,
             );
+
+            // a variable defined on every way out of the loop (`while (true)` left by breaks) is assigned by it, as
+            // by a statement of the code around it (a try counts on that)
+            foreach ($context->vars_in_scope as $var_id => $type) {
+                if (!$type->possibly_undefined
+                    && (!isset($entry_vars_in_scope[$var_id]) || $entry_vars_in_scope[$var_id]->possibly_undefined)
+                ) {
+                    $context->assigned_var_ids[$var_id] ??= (int) $stmt->getAttribute('startFilePos');
+                }
+            }
         } elseif ($pre_context) {
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
         }
@@ -2406,7 +2425,8 @@ final class LoopAnalyzer
             $max = $max === null || $bounds === null ? null : self::getBoundBeyond($bounds, $max, true);
         }
 
-        $types[] = $min === null && $max === null ? new TInt() : new TIntRange($min, $max);
+        $types[] = ($min === null && $max === null ? new TInt() : new TIntRange($min, $max))
+            ->setFromTypeVariable($end_type->isFromTypeVariable());
 
         return $end_type->setTypes($types);
     }
@@ -2577,12 +2597,18 @@ final class LoopAnalyzer
                 continue;
             }
 
-            if (!isset($vars_at_start[$var_id])
-                || self::differ(
-                    Type::combineUnionTypes($vars_at_start[$var_id], $vars_at_end[$var_id]),
-                    $vars_at_start[$var_id],
-                )
-            ) {
+            if (!isset($vars_at_start[$var_id])) {
+                if (!self::isReadWithItsDeclaredType($var_id, $vars_at_start, $vars_at_end)) {
+                    $changed_var_ids[$var_id] = true;
+                }
+
+                continue;
+            }
+
+            if (self::differ(
+                Type::combineUnionTypes($vars_at_start[$var_id], $vars_at_end[$var_id]),
+                $vars_at_start[$var_id],
+            )) {
                 $changed_var_ids[$var_id] = true;
             }
         }
@@ -2591,8 +2617,39 @@ final class LoopAnalyzer
     }
 
     /**
-     * Types that read the same may still differ: closures made from different functions or methods do, and so does
-     * an empty array an unanalyzed include may have filled
+     * Whether a property not in scope is read with its declared type, which covers what the loop assigns to it. The
+     * type of a property of an object with type variables (`new Box(0)`) is their bounds, which an assignment widens.
+     *
+     * @param array<string, Union> $vars_at_start
+     * @param array<string, Union> $vars_at_end
+     * @psalm-pure
+     */
+    private static function isReadWithItsDeclaredType(string $var_id, array $vars_at_start, array $vars_at_end): bool
+    {
+        if (!str_contains($var_id, '->') && !str_contains($var_id, '::')) {
+            return false;
+        }
+
+        while (($arrow = strrpos($var_id, '->')) !== false) {
+            $var_id = substr($var_id, 0, $arrow);
+            $object_type = $vars_at_end[$var_id] ?? $vars_at_start[$var_id] ?? null;
+
+            if ($object_type !== null) {
+                $visitor = new ContainsTypeVariableVisitor();
+                $visitor->traverse($object_type);
+
+                if ($visitor->matches()) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Types that read the same may still differ: closures made from different functions or methods do, and so do
+     * an empty array an unanalyzed include may have filled and what comes from a type variable
      *
      * @psalm-pure
      */
@@ -2601,6 +2658,9 @@ final class LoopAnalyzer
         return $type->getId() !== $other_type->getId()
             || $type->possibly_undefined !== $other_type->possibly_undefined
             || $type->possibly_filled_by_include !== $other_type->possibly_filled_by_include
+            || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
+            || $type->reference_free !== $other_type->reference_free
+            || $type->closure_state !== $other_type->closure_state
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== [];
     }
