@@ -2551,6 +2551,85 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'inferConstCallableDeclaredInTheSameNamespace' => [
+                'code' => '<?php
+                    namespace Functions;
+
+                    const id = "Functions\id";
+
+                    /**
+                     * @template A
+                     * @param A $value
+                     * @return A
+                     */
+                    function id(mixed $value): mixed
+                    {
+                        return $value;
+                    }
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param callable(A): B $ab
+                     * @return B
+                     */
+                    function pipe1(mixed $a, callable $ab): mixed
+                    {
+                        return $ab($a);
+                    }
+
+                    $const_id = pipe1([42], id);
+                    $fully_qualified_const_id = pipe1([42], \Functions\id);
+                ',
+                'assertions' => [
+                    '$const_id===' => 'list{42}',
+                    '$fully_qualified_const_id===' => 'list{42}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferImportedConstCallable' => [
+                'code' => '<?php
+                    namespace Fns {
+                        const ID = "Fns\id";
+
+                        /**
+                         * @template A
+                         * @param A $value
+                         * @return A
+                         */
+                        function id(mixed $value): mixed
+                        {
+                            return $value;
+                        }
+
+                        /**
+                         * @template A
+                         * @template B
+                         * @param A $a
+                         * @param callable(A): B $ab
+                         * @return B
+                         */
+                        function pipe1(mixed $a, callable $ab): mixed
+                        {
+                            return $ab($a);
+                        }
+                    }
+
+                    namespace UseIt {
+                        use const Fns\ID;
+                        use function Fns\pipe1;
+
+                        $x = pipe1([42], ID);
+                    }
+                ',
+                'assertions' => [
+                    '$x===' => 'list{42}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inferConstCallableLikeFirstClassCallable' => [
                 'code' => '<?php
                     namespace Functions {

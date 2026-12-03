@@ -525,16 +525,7 @@ final class AtomicStaticCallAnalyzer
                             $declaring_method_storage->capabilities,
                             callable_id: strtolower((string) $declaring_method_id),
                         );
-                        [$inherited_template_types] = $codebase->methods->getInheritedTemplates(
-                            $codebase,
-                            $class_storage,
-                            $method_name_lc,
-                            $declaring_method_storage,
-                        );
-                        $method_template_types = MethodCallReturnTypeFetcher::mergeTemplateTypes(
-                            $inherited_template_types,
-                            $declaring_method_storage->template_types ?? [],
-                        );
+                        $method_template_types = $declaring_method_storage->template_types ?? [];
                     } else {
                         // Confirmed only by an existence provider: there is no storage to fall back
                         // to when no params provider answers, and a call dispatches through __callStatic.
