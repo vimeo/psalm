@@ -13,6 +13,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -848,7 +849,8 @@ final class SwitchCaseAnalyzer
      * @return null|false
      */
     /**
-     * The comparison of a case with the switch condition: `===` when both have the same scalar type, `==` otherwise.
+     * The comparison of a case with the switch condition: `===` where `==` compares the same way (two ints, two floats,
+     * two strings one of which is a non-numeric literal), `==` otherwise.
      */
     private static function getCaseEqualityExpr(
         StatementsAnalyzer $statements_analyzer,
@@ -858,9 +860,13 @@ final class SwitchCaseAnalyzer
         $switch_condition_type = $statements_analyzer->node_data->getType($switch_condition);
         $case_cond_type = $statements_analyzer->node_data->getType($case_cond);
 
+        // two strings are compared as numbers when both are numeric (`"01" == "1"`)
         $is_identical = $switch_condition_type
             && $case_cond_type
-            && (($switch_condition_type->isString() && $case_cond_type->isString())
+            && (($switch_condition_type->isString()
+                    && $case_cond_type->isString()
+                    && (AssertionFinder::isNonNumericStringLiteral($switch_condition_type)
+                        || AssertionFinder::isNonNumericStringLiteral($case_cond_type)))
                 || ($switch_condition_type->isInt() && $case_cond_type->isInt())
                 || ($switch_condition_type->isFloat() && $case_cond_type->isFloat())
             );

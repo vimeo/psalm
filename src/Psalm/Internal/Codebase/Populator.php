@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use BackedEnum;
 use InvalidArgumentException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockScanner;
@@ -46,6 +47,7 @@ use Psalm\Type\Union;
 use UnitEnum;
 
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
@@ -82,6 +84,21 @@ final class Populator
     private array $invalid_class_storages = [];
 
     /**
+     * The class-likes populated without an interface or a trait, or without what a class-like they inherit from
+     * lacks, by the lowercase name of what they lack: populated again once it is (see repopulateStaleClassLikes())
+     *
+     * @var array<lowercase-string, array<lowercase-string, ClassLikeStorage>>
+     */
+    private array $stale_class_storages = [];
+
+    /**
+     * The class-likes populated by this call of populateCodebase()
+     *
+     * @var array<lowercase-string, ClassLikeStorage>
+     */
+    private array $populated_storages = [];
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -105,6 +122,8 @@ final class Populator
             $this->populateClassLikeStorage($class_storage);
         }
 
+        $this->repopulateStaleClassLikes();
+
         $this->registerMixinDependencies();
 
         // a class populated before its parents were scanned is populated again, and bound again
@@ -124,6 +143,15 @@ final class Populator
             $this->bindIterationPurity($class_storage);
         }
 
+        // the overridden methods are populated now, whatever the order the classes were populated in
+        $signature_inheritor = new MethodSignatureInheritor(ProjectAnalyzer::getInstance()->getCodebase());
+
+        foreach ($this->populated_storages as $class_storage) {
+            $signature_inheritor->inherit($class_storage);
+        }
+
+        $this->populated_storages = [];
+
         $this->progress->debug('ClassLikeStorage is populated' . "\n");
 
         $this->progress->debug('FileStorage is populating' . "\n");
@@ -139,17 +167,24 @@ final class Populator
         Perf\Collector::step('populate.dependents');
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
-            // `+=` on the typed property would copy the whole array on every merge
             $dependents = $class_storage->dependent_classlikes;
+            $level = $dependents;
 
-            foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
-                try {
-                    $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
-                } catch (InvalidArgumentException) {
-                    continue;
+            while ($level !== []) {
+                $next_level = [];
+
+                foreach ($level as $dependent_classlike_lc => $_) {
+                    try {
+                        $dependee_storage = $this->classlike_storage_provider->get($dependent_classlike_lc);
+                    } catch (InvalidArgumentException) {
+                        continue;
+                    }
+
+                    $next_level += $dependee_storage->dependent_classlikes;
                 }
 
-                $dependents += $dependee_storage->dependent_classlikes;
+                $level = array_diff_key($next_level, $dependents);
+                $dependents += $level;
             }
 
             $class_storage->dependent_classlikes = $dependents;
@@ -563,6 +598,8 @@ final class Populator
 
         // a storage populated again still holds the `@method`s it inherited the last time
         self::removeInheritedPseudoMethods($storage);
+        MethodSignatureInheritor::reset($storage);
+        $this->populated_storages[$fq_classlike_name_lc] = $storage;
 
         $trait_storages = [];
 
@@ -751,6 +788,10 @@ final class Populator
 
         $storage->populated = true;
 
+        foreach ($storage->invalid_dependencies as $invalid_dependency => $_) {
+            $this->stale_class_storages[strtolower($invalid_dependency)][$fq_classlike_name_lc] = $storage;
+        }
+
         if (isset($this->invalid_class_storages[$fq_classlike_name_lc])) {
             foreach ($this->invalid_class_storages[$fq_classlike_name_lc] as $dependency) {
                 // Dependencies may not be fully set yet, so we have to loop through dependencies of dependencies
@@ -852,6 +893,48 @@ final class Populator
         }
 
         return $type->getId();
+    }
+
+    /**
+     * Populates again the class-likes populated before what they lack was scanned, as the class-likes implementing an
+     * interface or using a trait of a stub (the stubs are scanned after the project): those populated again can make
+     * others whole in turn
+     */
+    private function repopulateStaleClassLikes(): void
+    {
+        do {
+            $repopulated = false;
+
+            foreach ($this->stale_class_storages as $dependency => $storages) {
+                if (!$this->classlike_storage_provider->has($dependency)) {
+                    continue;
+                }
+
+                unset($this->stale_class_storages[$dependency]);
+
+                foreach ($storages as $storage) {
+                    unset($storage->invalid_dependencies[$dependency]);
+                    $storage->populated = false;
+                    $this->populateClassLikeStorage($storage);
+                    $repopulated = true;
+                }
+            }
+        } while ($repopulated);
+    }
+
+    /**
+     * Makes $storage, populated from the class or trait $from_lc, populated again with it once what it lacks is
+     * scanned (see repopulateStaleClassLikes())
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function inheritStaleness(ClassLikeStorage $storage, string $from_lc): void
+    {
+        foreach ($this->stale_class_storages as $dependency => $storages) {
+            if (isset($storages[$from_lc])) {
+                $this->stale_class_storages[$dependency][strtolower($storage->name)] = $storage;
+            }
+        }
     }
 
     private function populateOverriddenMethods(
@@ -1097,10 +1180,15 @@ final class Populator
             );
             $trait_storage = $storage_provider->get($used_trait_lc);
         } catch (InvalidArgumentException) {
+            $this->progress->debug('Populator could not find dependency (' . __LINE__ . ")\n");
+
+            $this->stale_class_storages[strtolower($used_trait_lc)][strtolower($storage->name)] = $storage;
+
             return null;
         }
 
         $this->populateClassLikeStorage($trait_storage, $dependent_classlikes);
+        $this->inheritStaleness($storage, $used_trait_lc);
 
         // a constructor of a trait wins over the one of the parent, which the empty one would hide
         if (isset($trait_storage->methods['__construct'])) {
@@ -1242,6 +1330,7 @@ final class Populator
         }
 
         $this->populateClassLikeStorage($parent_storage, $dependent_classlikes);
+        $this->inheritStaleness($storage, $parent_storage_class);
 
         // The parent was named by a class_alias() that is only scanned after this class
         if ($storage->parent_class !== null && strtolower($storage->parent_class) !== $parent_storage_class) {
