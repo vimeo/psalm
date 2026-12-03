@@ -252,14 +252,15 @@ final class UnionTypeComparator
                     && $input_type_part instanceof TCallable
                 ) {
                     $container_all_param_count = count($container_type_part->params);
+                    $container_fixed_param_count = $container_all_param_count;
                     $container_required_param_count = 0;
                     foreach ($container_type_part->params as $index => $container_param) {
-                        if (!$container_param->is_optional) {
-                            $container_required_param_count = $index + 1;
-                        }
-
                         if ($container_param->is_variadic === true) {
+                            // a variadic parameter and the optional ones before it may get no argument at all
                             $container_all_param_count = PHP_INT_MAX;
+                            $container_fixed_param_count = $container_required_param_count;
+                        } elseif (!$container_param->is_optional) {
+                            $container_required_param_count = $index + 1;
                         }
                     }
 
@@ -270,19 +271,16 @@ final class UnionTypeComparator
                     } else {
                         $input_all_param_count = count($input_type_part->params);
                         foreach ($input_type_part->params as $index => $input_param) {
-                            // can be false or not set at all
-                            if (!$input_param->is_optional) {
-                                $input_required_param_count = $index + 1;
-                            }
-
                             if ($input_param->is_variadic === true) {
                                 $input_all_param_count = PHP_INT_MAX;
+                            } elseif (!$input_param->is_optional) {
+                                $input_required_param_count = $index + 1;
                             }
                         }
                     }
 
                     // too few or too many non-optional params provided in callback
-                    if ($container_all_param_count > $input_all_param_count
+                    if ($container_fixed_param_count > $input_all_param_count
                         || $container_required_param_count > $input_all_param_count
                         || $input_required_param_count > $container_all_param_count
                         || $input_required_param_count > $container_required_param_count

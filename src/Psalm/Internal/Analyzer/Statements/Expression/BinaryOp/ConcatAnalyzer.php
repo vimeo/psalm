@@ -63,6 +63,7 @@ use function reset;
 use function strlen;
 use function strpbrk;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -81,19 +82,27 @@ final class ConcatAnalyzer
      * a `..` segment of the path either (`url_path` taint).
      *
      * A path from the root (`/` followed by anything but another `/` or a backslash) is resolved against the server of
-     * the base URL it is sent with, or is a local file: what follows it can't choose a server either.
+     * the base URL it is sent with, or is a local file: what follows it can't choose a server either. After a `/` put
+     * before that path, its first segment is a host: a value continuing that segment chooses where a client is
+     * redirected to again, so it keeps the shadow of that (see TaintShadows), which one after the host of a URL or the
+     * first segment doesn't.
      *
      * @psalm-pure
      */
     public static function getTaintsRemovedAfterUrlOrigin(string $prefix): int
     {
         if (preg_match('~^/[^/\\\\]~', $prefix) === 1) {
-            $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT;
+            $removed_taints = strpbrk(substr($prefix, 1), '/?#') === false
+                ? TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT
+                : TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
             $after_origin = $prefix;
         } elseif (preg_match('~^(?:(https?|ftps?):)?//[^/?#]+([/?#].*)~is', $prefix, $matches) === 1) {
-            $removed_taints = ($matches[1] ?? '') === ''
-                ? TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT
-                : TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::INPUT_FILE;
+            $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
+
+            if (($matches[1] ?? '') !== '') {
+                $removed_taints |= TaintKind::INPUT_FILE;
+            }
+
             // from the `/`, `?` or `#` ending the host
             $after_origin = $matches[2] ?? '';
         } else {
@@ -134,7 +143,12 @@ final class ConcatAnalyzer
         $opening_type = $statements_analyzer->node_data->getType($left->left);
         $value_type = $statements_analyzer->node_data->getType($left->right);
 
-        if (!$opening_type || !$opening_type->allStringLiterals() || !$value_type || $value_type->allStringLiterals()) {
+        if (!$opening_type
+            || !$opening_type->allStringLiterals()
+            || $opening_type->isFromTypeVariable()
+            || !$value_type
+            || $value_type->allStringLiterals()
+        ) {
             return false;
         }
 
@@ -296,7 +310,7 @@ final class ConcatAnalyzer
         $type = $statements_analyzer->node_data->getType($expr);
 
         if ($type && $type->allStringLiterals()) {
-            return self::getLiteralValues($type);
+            return $type->isFromTypeVariable() ? [] : self::getLiteralValues($type);
         }
 
         // the start of a concatenation or of an interpolated string, recorded when it was analyzed
@@ -316,7 +330,7 @@ final class ConcatAnalyzer
     ): array {
         $left_type = $statements_analyzer->node_data->getType($left);
 
-        if (!$left_type || !$left_type->allStringLiterals()) {
+        if (!$left_type || !$left_type->allStringLiterals() || $left_type->isFromTypeVariable()) {
             return self::getLiteralPrefixes($statements_analyzer, $left);
         }
 
@@ -577,6 +591,10 @@ final class ConcatAnalyzer
             $known_operand = $right_type ?? $left_type;
 
             $result_type = self::getResultTypeFromKnownOperand($known_operand) ?? $result_type;
+        }
+
+        if ($left_type?->isFromTypeVariable() === true || $right_type?->isFromTypeVariable() === true) {
+            $result_type = $result_type?->setFromTypeVariable(true);
         }
     }
 

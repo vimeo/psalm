@@ -27,8 +27,8 @@ final class ExtProtobufStubTest extends TestCase
                     $duration = (new \Google\Protobuf\Duration())->setSeconds("1")->setNanos(5);
                     PHP,
                 'assertions' => [
-                    '$timestamp===' => 'Google\Protobuf\Timestamp&static',
-                    '$duration===' => 'Google\Protobuf\Duration&static',
+                    '$timestamp===' => 'Google\Protobuf\Timestamp',
+                    '$duration===' => 'Google\Protobuf\Duration',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',

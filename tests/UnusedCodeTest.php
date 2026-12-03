@@ -3701,6 +3701,19 @@ final class UnusedCodeTest extends TestCase
                 'error_message' => 'Cannot find any references to property ChildRow::$note',
                 'php_version' => '8.0',
             ],
+            'propertyOnlyWrittenAtAStringOffset' => [
+                'code' => '<?php
+                    final class A {
+                        public string $s = "abc";
+                    }
+
+                    function f(A $a): void {
+                        $a->s[0] = "x";
+                    }
+
+                    f(new A());',
+                'error_message' => 'PossiblyUnusedProperty',
+            ],
             'propertyNotReadAsAColumnByArrayColumnIsUnused' => [
                 'code' => '<?php
                     final class Row {
