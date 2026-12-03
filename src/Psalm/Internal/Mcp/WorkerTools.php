@@ -131,7 +131,7 @@ final class WorkerTools implements Tools
         }
 
         if ($name === 'psalm_check' && Arguments::getPaths($arguments) === []) {
-            $show_info = Arguments::getBool($arguments, 'show_info') ?? false;
+            $show_info = Arguments::getBool($arguments, 'show_info') ?? true;
             $types = Arguments::getStrings($arguments, 'types');
 
             return self::exclusive(
@@ -418,7 +418,12 @@ final class WorkerTools implements Tools
             throw self::getFailure($exit_code, $output);
         }
 
-        $summary = "\n\n" . 'Exit code ' . $exit_code . ($exit_code === 0 ? ': no issues.' : ': issues found.');
+        $json = is_file($report_path) ? (string) file_get_contents($report_path) : '[]';
+        $summary = "\n\n" . 'Exit code ' . $exit_code . ($exit_code === 0 ? ': no issues.' : ': issues found.')
+            . ErrorLevelNote::create(
+                ErrorLevelNote::readLevel($this->getConfigPath()),
+                $show_info ? CheckReport::countInfo($json) : 0,
+            );
 
         if (strlen($output) <= CheckReport::MAX_LENGTH && $types === []) {
             @unlink($report_path);
@@ -426,9 +431,21 @@ final class WorkerTools implements Tools
             return ($output === '' ? 'No issues found.' : $output) . $summary;
         }
 
-        $json = is_file($report_path) ? (string) file_get_contents($report_path) : '[]';
-
         return CheckReport::create($output, $json, $types, $report_path) . $summary;
+    }
+
+    /**
+     * The psalm.xml of the whole-project run: the one the server was given, else the one Psalm finds from the root
+     */
+    private function getConfigPath(): ?string
+    {
+        foreach ($this->psalm_command as $argument) {
+            if (str_starts_with($argument, '--config=')) {
+                return substr($argument, strlen('--config='));
+            }
+        }
+
+        return Config::locateConfigFile($this->base_dir);
     }
 
     /**

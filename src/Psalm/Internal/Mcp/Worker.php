@@ -137,7 +137,7 @@ final class Worker
         return match ($name) {
             'psalm_check' => $this->session->check(
                 Arguments::getPaths($arguments),
-                Arguments::getBool($arguments, 'show_info') ?? false,
+                Arguments::getBool($arguments, 'show_info') ?? true,
                 Arguments::getStrings($arguments, 'types'),
                 $report_path,
             ),

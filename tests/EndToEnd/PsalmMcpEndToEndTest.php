@@ -1429,6 +1429,25 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Exit code 2: issues found.', $output);
     }
 
+    public function testTheInfoIssuesOfALenientLevelAreReportedAsBugsToFix(): void
+    {
+        $this->initPsalm();
+        $config = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(self::$tmpDir . '/psalm.xml', str_replace('errorLevel="1"', 'errorLevel="7"', $config));
+        $this->startServer();
+
+        foreach ([['paths' => ['src/FileWithErrors.php']], []] as $arguments) {
+            $output = $this->callTool('psalm_check', $arguments);
+            $this->assertStringContainsString('InvalidReturnType', $output);
+            $this->assertStringContainsString('errorLevel is 7 in psalm.xml, not 1', $output);
+            $this->assertStringContainsString('INFO issues are bugs', $output);
+        }
+
+        $output = $this->callTool('psalm_check', ['paths' => ['src/FileWithErrors.php'], 'show_info' => false]);
+        $this->assertStringNotContainsString('InvalidReturnType', $output);
+        $this->assertStringContainsString('the stricter levels report more issues', $output);
+    }
+
     public function testALongResultIsCutAndWrittenToAReport(): void
     {
         $code = "<?php\nnamespace Acme\\SampleProject;\n";

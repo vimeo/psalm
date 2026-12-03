@@ -354,11 +354,17 @@ final class Session
         $report = (new ConsoleReport($issues, [], $report_options))->create();
 
         $count = 0;
+        $info_count = 0;
         foreach ($issues as $issue_data) {
+            if ($issue_data->severity === IssueData::SEVERITY_INFO) {
+                $info_count++;
+            }
             if ($show_info || $issue_data->severity !== IssueData::SEVERITY_INFO) {
                 $count++;
             }
         }
+
+        $level_note = ErrorLevelNote::create($this->config->level, $show_info ? $info_count : 0);
 
         $summary = $count === 0
             ? 'No issues found in ' . self::countFiles(count($files)) . '.'
@@ -367,7 +373,7 @@ final class Session
         $output = rtrim($report) . ($report === '' ? '' : "\n\n") . $summary . self::PATHS_NOTE;
 
         if (strlen($output) <= CheckReport::MAX_LENGTH && $types === []) {
-            return $output;
+            return $output . $level_note;
         }
 
         $json = (new JsonReport($issues, [], $report_options))->create();
@@ -375,7 +381,7 @@ final class Session
         file_put_contents($report_path, $json);
 
         return CheckReport::create($output, $json, $types, $report_path) . "\n\n"
-            . ($types === [] ? '' : 'Of all types: ') . $summary . self::PATHS_NOTE;
+            . ($types === [] ? '' : 'Of all types: ') . $summary . self::PATHS_NOTE . $level_note;
     }
 
     /**

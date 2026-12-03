@@ -39,6 +39,18 @@ final class CheckReportTest extends TestCase
         $this->assertFalse(CheckReport::isReportPath('/etc/psalm-mcp-0123456789abcdef/check-1.json'));
     }
 
+    public function testTheInfoIssuesAreCounted(): void
+    {
+        $json = json_encode([
+            ['severity' => 'info', 'type' => 'A'],
+            ['severity' => 'error', 'type' => 'B'],
+            ['severity' => 'info', 'type' => 'C'],
+        ], JSON_THROW_ON_ERROR);
+
+        $this->assertSame(2, CheckReport::countInfo($json));
+        $this->assertSame(0, CheckReport::countInfo('not json'));
+    }
+
     public function testAShortOutputIsReturnedAsItIs(): void
     {
         $output = str_repeat('x', CheckReport::MAX_LENGTH);
