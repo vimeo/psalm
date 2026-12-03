@@ -313,16 +313,25 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         $codebase = $statements_analyzer->getCodebase();
+        $types_at_call = $context->vars_in_scope;
 
         foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
             if (!$closure instanceof TClosure) {
                 continue;
             }
 
+            $holds_creation_types = self::holdsCreationTypes($types_at_call, $closure);
+
             foreach ($closure->byref_use_types as $use_name => $written_type) {
                 $var_id = '$' . $use_name;
 
                 if (isset($var_ids[$var_id], $context->vars_in_scope[$var_id])) {
+                    // from these very types, with their literals, the closure leaves what it left where it was created
+                    if ($holds_creation_types) {
+                        $written_type = $closure->byref_use_creation_types[$use_name]
+                            ->setParentNodes($written_type->parent_nodes);
+                    }
+
                     $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
                         $context->vars_in_scope[$var_id],
                         $written_type,
@@ -331,6 +340,23 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether every variable the closure captured by reference still has the type it had once the closure was created
+     *
+     * @param array<string, Union> $types
+     * @psalm-pure
+     */
+    private static function holdsCreationTypes(array $types, TClosure $closure): bool
+    {
+        foreach ($closure->byref_use_creation_types as $use_name => $creation_type) {
+            if (!isset($types['$' . $use_name]) || $types['$' . $use_name]->getId() !== $creation_type->getId()) {
+                return false;
+            }
+        }
+
+        return $closure->byref_use_creation_types !== [];
     }
 
     /**
@@ -373,7 +399,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      *
      * @psalm-pure
      */
-    private static function widenLiteralsOfByRefCapture(Union $type, bool $in_array = false): Union
+    private static function widenLiteralsOfByRefCapture(Union $type): Union
     {
         $widened = [];
         $changed = false;
@@ -383,9 +409,6 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             if ($atomic instanceof TLiteralClassString) {
                 // a class-string stays one
-            } elseif ($in_array && ($atomic instanceof TTrue || $atomic instanceof TFalse) && $atomic->from_docblock) {
-                // a `false` or `true` that an array is declared to hold: a closure that writes another element of it
-                // leaves these alone, so widening them would leave `bool` in the array after the call
             } elseif ($atomic instanceof TLiteralInt) {
                 $atomic = new TInt($atomic->from_docblock);
             } elseif ($atomic instanceof TLiteralFloat) {
@@ -401,14 +424,14 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $properties_changed = false;
 
                 foreach ($atomic->properties as $key => $property) {
-                    $properties[$key] = self::widenLiteralsOfByRefCapture($property, true);
+                    $properties[$key] = self::widenLiteralsOfByRefCapture($property);
                     $properties_changed = $properties_changed || $properties[$key] !== $property;
                 }
 
                 $fallback_params = $atomic->fallback_params;
 
                 if ($fallback_params !== null) {
-                    $fallback_value = self::widenLiteralsOfByRefCapture($fallback_params[1], true);
+                    $fallback_value = self::widenLiteralsOfByRefCapture($fallback_params[1]);
 
                     if ($fallback_value !== $fallback_params[1]) {
                         $fallback_params = [$fallback_params[0], $fallback_value];
@@ -428,7 +451,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             } elseif ($atomic instanceof TArray) {
                 $atomic = $atomic->setTypeParams([
                     $atomic->type_params[0],
-                    self::widenLiteralsOfByRefCapture($atomic->type_params[1], true),
+                    self::widenLiteralsOfByRefCapture($atomic->type_params[1]),
                 ]);
             }
 
