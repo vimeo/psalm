@@ -1734,6 +1734,36 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'coalesceOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int}
+                     * @param T $p
+                     */
+                    function tplCoalesce($p): int {
+                        return $p["a"] ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetThenReadOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int, b?: int}
+                     * @param T $p
+                     */
+                    function tplIsset($p): ?int {
+                        if (isset($p["a"])) {
+                            return $p["a"];
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetOfAnOffsetOfATemplateBoundedByLiteralsThatPartlyMatchTheKeys' => [
                 'code' => '<?php
                     /**
@@ -4601,6 +4631,23 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'InvalidArrayAccess',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'otherOffsetOfATemplateBoundedByAnObjectAndAShapeIsStillReportedAfterIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<string, int>|array{a?: int, b?: int}
+                     * @param T $p
+                     */
+                    function tplOther($p): ?int {
+                        if (isset($p["a"])) {
+                            return $p["b"];
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'offsetOfATemplateBoundedByLiteralsOutsideIssetIsStillReported' => [
                 'code' => '<?php
