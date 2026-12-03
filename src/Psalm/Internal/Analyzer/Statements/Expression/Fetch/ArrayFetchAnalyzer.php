@@ -1098,9 +1098,8 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
-            // the item read from a template is the one each type of its bound gives
+            // the item read from or written to a template is the one each type of its bound gives
             if ($type instanceof TTemplateParam
-                && !$in_assignment
                 && !$type->as->isMixed()
                 && (!$type->as->isSingleAtomic() || $type->as->hasIterable())
             ) {
@@ -1114,9 +1113,12 @@ final class ArrayFetchAnalyzer
                         $stmt,
                         $bound_type,
                         $bound_offset_type,
-                        false,
+                        $in_assignment,
                         $extended_var_id,
                         $context,
+                        $assign_value,
+                        $replacement_type,
+                        $by_reference,
                     ),
                 );
 
@@ -1128,7 +1130,7 @@ final class ArrayFetchAnalyzer
             if ($type instanceof TMixed
                 || $type instanceof TTemplateParam
             ) {
-                if (!$type instanceof TTemplateParam || $type->as->isMixed() || !$type->as->isSingleAtomic()) {
+                if (!$type instanceof TTemplateParam || $type->as->isMixed()) {
                     $array_access_type = self::handleMixedArrayAccess(
                         $context,
                         $statements_analyzer,
