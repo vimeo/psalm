@@ -76,7 +76,7 @@ final class Refactor
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'root:', 'monochrome',
         'scan-threads:', 'threads:', 'memory-limit:', 'use-ini-defaults', 'move:', 'into:', 'rename:', 'to:',
-        'no-progress', 'no-cache',
+        'no-progress', 'no-cache', 'dry-run',
     ];
 
     /** @param array<int,string> $argv */
@@ -171,6 +171,9 @@ final class Refactor
 
                 --no-cache
                     Runs Psalm without using cache
+
+                --dry-run
+                    Prints the diff of the changes and doesn't write them. Exits with code 2 if there are any.
 
                 --rename "[Identifier]" --to "[NewIdentifier]"
                     Renames a specified item (e.g. method) and updates all references to it that Psalm can
@@ -407,6 +410,11 @@ final class Refactor
         }
 
         $project_analyzer->refactorCodeAfterCompletion($to_refactor);
+
+        if (array_key_exists('dry-run', $options)) {
+            $project_analyzer->dry_run = true;
+            $project_analyzer->show_diff = true;
+        }
 
         $start_time = microtime(true);
 

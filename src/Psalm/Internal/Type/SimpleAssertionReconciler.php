@@ -99,6 +99,8 @@ use function in_array;
 use function is_int;
 use function is_numeric;
 use function ksort;
+use function max;
+use function min;
 use function strlen;
 use function strpos;
 use function strtolower;
@@ -321,6 +323,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($assertion instanceof NonEmptyCountable) {
             return self::reconcileNonEmptyCountable(
                 $assertion,
+                $codebase,
                 $existing_var_type,
                 $key,
                 $negated,
@@ -333,6 +336,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($assertion instanceof HasAtLeastCount) {
             return self::reconcileNonEmptyCountable(
                 $assertion,
+                $codebase,
                 $existing_var_type,
                 $key,
                 $negated,
@@ -346,6 +350,7 @@ final class SimpleAssertionReconciler extends Reconciler
             return self::reconcileExactlyCountable(
                 $existing_var_type,
                 $assertion,
+                $codebase,
                 $key,
                 $negated,
                 $code_location,
@@ -712,6 +717,7 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     private static function reconcileNonEmptyCountable(
         Assertion $assertion,
+        Codebase $codebase,
         Union $existing_var_type,
         ?string $key,
         bool $negated,
@@ -810,6 +816,8 @@ final class SimpleAssertionReconciler extends Reconciler
                     } else {
                         $redundant = false;
                         $properties = $array_atomic_type->properties;
+                        // past the shape size limit, the items after it stay in the fallback
+                        $count = min($count, max($prop_max_count, $codebase->config->max_shaped_array_size));
                         for ($i = $prop_min_count; $i < $count; $i++) {
                             $properties[$i] = isset($properties[$i])
                                 ? $properties[$i]->setPossiblyUndefined(false)
@@ -852,6 +860,7 @@ final class SimpleAssertionReconciler extends Reconciler
     private static function reconcileExactlyCountable(
         Union $existing_var_type,
         HasExactCount $assertion,
+        Codebase $codebase,
         ?string $key,
         bool $negated,
         ?CodeLocation $code_location,
@@ -927,7 +936,12 @@ final class SimpleAssertionReconciler extends Reconciler
                     if ($array_atomic_type->is_list) {
                         $redundant = false;
                         $properties = $array_atomic_type->properties;
-                        for ($x = $prop_min_count; $x < $assertion->count; $x++) {
+                        // past the shape size limit, the list stays unsealed with its first items defined
+                        $shape_count = min(
+                            $assertion->count,
+                            max($prop_max_count, $codebase->config->max_shaped_array_size),
+                        );
+                        for ($x = $prop_min_count; $x < $shape_count; $x++) {
                             $properties[$x] = isset($properties[$x])
                                 ? $properties[$x]->setPossiblyUndefined(false)
                                 : $array_atomic_type->fallback_params[1];
@@ -935,7 +949,7 @@ final class SimpleAssertionReconciler extends Reconciler
                         $array_atomic_type = TKeyedArray::make(
                             $properties,
                             null,
-                            null,
+                            $shape_count < $assertion->count ? $array_atomic_type->fallback_params : null,
                             true,
                         );
                         $existing_var_type->removeType('array');
@@ -1494,10 +1508,14 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach ($existing_var_atomic_types as $type) {
             if ($type instanceof Scalar) {
                 $scalar_types[] = $type;
+            } elseif ($type instanceof TCallable) {
+                // only a callable-string is a scalar
+                $scalar_types[] = new TCallableString();
+                $redundant = false;
             } elseif ($type instanceof TTemplateParam) {
                 $bound = self::getTemplateBound($type);
 
-                if (self::hasScalarAtomic($bound) || $bound->hasMixed()) {
+                if (self::hasScalarAtomic($bound) || self::hasCallableAtomic($bound) || $bound->hasMixed()) {
                     $type = $type->replaceAs(self::reconcileScalar(
                         $assertion,
                         $type->as,
@@ -1790,6 +1808,23 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach ($existing_var_atomic_types as $type) {
             if ($type instanceof TResource) {
                 $resource_types[] = $type;
+            } elseif ($type instanceof TTemplateParam) {
+                $bound = self::getTemplateBound($type);
+
+                if ($bound->hasType('resource') || $bound->hasMixed()) {
+                    $resource_types[] = $type->replaceAs(self::reconcileResource(
+                        $assertion,
+                        $type->as,
+                        null,
+                        false,
+                        null,
+                        $suppressed_issues,
+                        $failed_reconciliation,
+                        $is_equality,
+                    ));
+                }
+
+                $redundant = false;
             } else {
                 $redundant = false;
             }
@@ -3188,6 +3223,22 @@ final class SimpleAssertionReconciler extends Reconciler
         $class_storage = $codebase->classlike_storage_provider->get($type->value);
 
         return !$class_storage->final;
+    }
+
+    /**
+     * Whether a type holds a callable, a part of which is a scalar (`callable-string`)
+     *
+     * @psalm-pure
+     */
+    private static function hasCallableAtomic(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TCallable) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
