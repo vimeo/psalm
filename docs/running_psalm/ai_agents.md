@@ -205,9 +205,10 @@ All the issues, with their taint traces: /tmp/psalm-mcp-4f1c9a2e7b3d5806/check-1
 
 `psalm_check` also reports the issues that the `errorLevel` of `psalm.xml` downgrades to info, as `INFO` (`show_info:
 false` leaves them out). `psalm --init` picks the level at which a project has few errors, so a messy project starts at
-a lenient one; while the level isn't 1, `psalm_check` tells the agent that its INFO issues are bugs to fix like errors,
-and to lower `errorLevel` by one each time the project passes, until it is 1. Raising the level, a suppression and a
-baseline remain the user's call.
+a lenient one; while the level isn't 1, `psalm_check` tells the agent that its INFO issues are bugs to fix like errors
+in the files it changes, and to offer to bring the project to level 1 when its task is done. It lowers `errorLevel` on
+its own, one level each time the project passes, only when the request is about Psalm, a cleanup or strictness, or the
+user agrees. Raising the level, a suppression and a baseline remain the user's call.
 
 Without `paths`, it runs `psalm` on the whole project, which also reports unused code and taint paths between files.
 The server answers other calls while that run lasts, and stops it if the agent cancels the call (except on Windows,
