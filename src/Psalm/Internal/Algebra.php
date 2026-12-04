@@ -6,6 +6,10 @@ namespace Psalm\Internal;
 
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsGreaterThan;
+use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
+use Psalm\Storage\Assertion\IsLessThan;
+use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
@@ -788,6 +792,10 @@ final class Algebra
                             continue 2;
                         }
                     }
+
+                    if (count($var_possibilities) > 1 && self::boundsCoverEveryNumber($var_possibilities)) {
+                        continue 2;
+                    }
                 }
 
                 $creating_conditional_id =
@@ -820,6 +828,62 @@ final class Algebra
         }
 
         return $clauses;
+    }
+
+    /**
+     * Whether a lower and an upper bound among the disjuncts on one variable leave out no number, nor null, false or
+     * true, which compare as bools: such a clause (`$x >= 10 || $x <= 40`) is true for every value but NaN and some
+     * non-numeric strings (`"5x" >= 9` and `"5x" <= 10` are both false). An || of && of ranges
+     * (`$x >= 10 && $x <= 20 || $x >= 30 && $x <= 40 || ...`) would otherwise give 2^n clauses, all but n + 1 of them
+     * of this kind.
+     *
+     * @param array<string, Assertion> $var_possibilities
+     * @psalm-pure
+     */
+    private static function boundsCoverEveryNumber(array $var_possibilities): bool
+    {
+        $lowest_lower = null;
+        $lower_inclusive = false;
+        $highest_upper = null;
+        $upper_inclusive = false;
+        // null > -1 and null < 0 are both false, as are true > 19 and true < 21
+        $covers_null = false;
+        $covers_true = false;
+
+        foreach ($var_possibilities as $assertion) {
+            if ($assertion instanceof IsGreaterThan || $assertion instanceof IsGreaterThanOrEqualTo) {
+                $inclusive = $assertion instanceof IsGreaterThanOrEqualTo;
+                $covers_null = $covers_null || !$assertion->doesFilterNullOrFalse();
+                $covers_true = $covers_true || $inclusive || $assertion->value === 0;
+
+                if ($lowest_lower === null
+                    || $assertion->value < $lowest_lower
+                    || ($assertion->value === $lowest_lower && $inclusive)
+                ) {
+                    $lowest_lower = $assertion->value;
+                    $lower_inclusive = $inclusive;
+                }
+            } elseif ($assertion instanceof IsLessThan || $assertion instanceof IsLessThanOrEqualTo) {
+                $inclusive = $assertion instanceof IsLessThanOrEqualTo;
+                $covers_null = $covers_null || !$assertion->doesFilterNullOrFalse();
+                $covers_true = $covers_true || ($inclusive && $assertion->value !== 0);
+
+                if ($highest_upper === null
+                    || $assertion->value > $highest_upper
+                    || ($assertion->value === $highest_upper && $inclusive)
+                ) {
+                    $highest_upper = $assertion->value;
+                    $upper_inclusive = $inclusive;
+                }
+            }
+        }
+
+        return $covers_null
+            && $covers_true
+            && $lowest_lower !== null
+            && $highest_upper !== null
+            && ($lowest_lower < $highest_upper
+                || ($lowest_lower === $highest_upper && ($lower_inclusive || $upper_inclusive)));
     }
 
     /**
