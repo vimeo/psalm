@@ -2384,6 +2384,10 @@ final class TaintFlowResolution
                     || count($this->call_entries_reaching[$id] ?? []) > 1
                     || !$this->hasLocation($id))
             ) {
+                if (!$this->hasLocation($id) && $this->revealHiddenTaints($state)) {
+                    return;
+                }
+
                 $this->enterConvergence($state, $id);
             } else {
                 $this->walkEdges($state, $id);
@@ -2772,6 +2776,37 @@ final class TaintFlowResolution
     }
 
     /**
+     * Where many flows converge at a node without a location (a property, a store, ...; see enterConvergence()), one
+     * that a place in a string removed taints of, keeping their shadows (see getHiddenShadows()), gets them back
+     * first: what such a node holds is read from anywhere, and a convergence for each set of hidden taints would walk
+     * all of that again for each. The state is reached again with them. Returns whether it was.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function revealHiddenTaints(int $state): bool
+    {
+        if ($this->getHiddenShadows($state, false) === 0) {
+            return false;
+        }
+
+        $kept = $this->state_kept[$state];
+        $added = $this->state_added[$state];
+
+        $this->reach(
+            $this->state_nodes[$state],
+            ($this->state_keys[$state] >> 32) - 1,
+            $this->state_keys[$state] & 0xFFFFFFFF,
+            $kept | TaintShadows::restore($kept),
+            $added | TaintShadows::restore($added),
+            $state,
+            0,
+            $this->getPathTypeId('='),
+        );
+
+        return true;
+    }
+
+    /**
      * What a call having taints $taints passes to the walk of entry $entry. A taint the entry hides is one the call
      * doesn't have, and gets back there if it has its shadow: the walk starts without it (see getEntry()) and keeps it
      * once it is given back, as the taint of a call having the shadow. So a call having neither, as an escape removed
@@ -2850,8 +2885,9 @@ final class TaintFlowResolution
      * walked once, relative to them, as a convergence entered by the flows of state $caller and the others.
      * As with a specialized call (see enterSpecializedCall()), the flows hiding different taints behind their
      * shadows (see getHiddenShadows()) enter their own: a convergence they shared would walk them with those taints,
-     * and what a place in a string removed would reach the sinks past it. There are at most a few of them, one
-     * for each set of shadowed taints.
+     * and what a place in a string removed (`'?q=' . urlencode($v)` in a function building URLs called from many
+     * places) would reach the sinks past it. At a node without a location, they get them back instead (see
+     * revealHiddenTaints()).
      *
      * The taints of a convergence's flows are the union of those of the flows entering it: whether a taint
      * reaches a sink doesn't depend on the others (see addConvergenceSink()). The flows of a convergence can
