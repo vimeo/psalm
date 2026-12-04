@@ -301,6 +301,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $context->insideUse(),
         );
 
+        if ($naive_method_exists && !$context->collect_initializations) {
+            $codebase->methods->addUseOfRecursiveCallResult(
+                $codebase,
+                $method_id,
+                $context,
+                $codebase->collect_locations ? new CodeLocation($source, $stmt->name) : null,
+                $statements_analyzer->getFilePath(),
+            );
+        }
+
         $fake_method_exists = false;
         // the class whose @mixin the method is found through, as the call goes through its __call()
         $mixin_user_class = null;
