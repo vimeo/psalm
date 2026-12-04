@@ -12,8 +12,11 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Union;
 
+use function array_intersect_key;
+use function array_keys;
 use function array_slice;
 use function count;
+use function sort;
 
 /**
  * @internal
@@ -53,6 +56,8 @@ final class ArrayDiffKeyReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         $properties = $array->properties;
+        /** @var array<array-key, true> $touched_keys the keys that are left out or possibly left out */
+        $touched_keys = [];
 
         foreach (array_slice($call_args, 1) as $call_arg) {
             if ($call_arg->unpack
@@ -70,6 +75,8 @@ final class ArrayDiffKeyReturnTypeProvider implements FunctionReturnTypeProvider
                     continue;
                 }
 
+                $touched_keys[$key] = true;
+
                 if ($other_property->possibly_undefined) {
                     $properties[$key] = $properties[$key]->setPossiblyUndefined(true);
                 } else {
@@ -84,10 +91,47 @@ final class ArrayDiffKeyReturnTypeProvider implements FunctionReturnTypeProvider
                 : new Union([new TArray($array->fallback_params)]);
         }
 
-        // a list stays one where only its last keys may be left out, which make() checks; with values after the known
-        // keys, leaving one out makes a gap
-        $is_list = $array->is_list && ($array->fallback_params === null || $properties === $array->properties);
+        $class_strings = $array->class_strings === null ? [] : array_intersect_key($array->class_strings, $properties);
 
-        return new Union([TKeyedArray::make($properties, null, $array->fallback_params, $is_list)]);
+        return new Union([TKeyedArray::make(
+            $properties,
+            $class_strings ?: null,
+            $array->fallback_params,
+            self::staysAList($array, $properties, $touched_keys),
+        )]);
+    }
+
+    /**
+     * A list stays one when every key after the first one that is (possibly) left out is surely left out, and no
+     * values follow its known keys: leaving out a key before them makes a gap
+     *
+     * @param array<array-key, Union> $properties
+     * @param array<array-key, true> $touched_keys
+     * @psalm-pure
+     */
+    private static function staysAList(TKeyedArray $array, array $properties, array $touched_keys): bool
+    {
+        if (!$array->is_list || $touched_keys === []) {
+            return $array->is_list;
+        }
+
+        if ($array->fallback_params !== null) {
+            return false;
+        }
+
+        $keys = array_keys($array->properties);
+        sort($keys);
+
+        $after_touched_key = false;
+
+        foreach ($keys as $key) {
+            if ($after_touched_key && isset($properties[$key])) {
+                return false;
+            }
+
+            $after_touched_key = $after_touched_key || isset($touched_keys[$key]);
+        }
+
+        return true;
     }
 }
