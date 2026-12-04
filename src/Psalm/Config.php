@@ -184,6 +184,17 @@ final class Config
      */
     public const INIT_PROJECT_FILES_NOW = false;
 
+    /**
+     * TestConfig overrides INIT_PROJECT_FILES_NOW through dg/bypass-finals, so Psalm must not fold it to `false`
+     *
+     * @internal
+     * @psalm-pure
+     */
+    public function initProjectFilesNow(): bool
+    {
+        return static::INIT_PROJECT_FILES_NOW;
+    }
+
     final public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
     private const ZSTD_MINIMUM_VERSION = '0.15.0';
 
@@ -2925,6 +2936,18 @@ final class Config
             }
         }
         return $suppressions;
+    }
+
+    /**
+     * Forgets how many issues each `issueHandlers` suppression suppressed, before a run that analyses the code again
+     */
+    public function clearIssueHandlerSuppressions(): void
+    {
+        foreach ($this->issue_handlers as $handler) {
+            foreach ($handler->getFilters() as $filter) {
+                $filter->suppressions = 0;
+            }
+        }
     }
 
     /** @param array{type: string, index: int, count: int}[] $filters */
