@@ -11243,6 +11243,38 @@ final class TaintTest extends TestCase
                     $t = f($_GET["a"]);
                     echo f("safe");',
             ],
+            'specializedInstanceMayWriteCaches' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function remember(string $key, string $value): string {
+                            return self::$values[$key] ??= $value;
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Query {
+                        /** @var array<string, string> */
+                        private static array $names = [];
+
+                        public function __construct(private string $city) {}
+
+                        public function getCityName(): string {
+                            return Memo::remember($this->city, ucfirst($this->city));
+                        }
+
+                        /** @psalm-capabilities read-props|read-globals|write-caches */
+                        public function getUpperCityName(): string {
+                            return self::$names[$this->city] ??= strtoupper($this->city);
+                        }
+                    }
+
+                    $query = new Query("msk");
+                    echo $query->getCityName() . $query->getUpperCityName();',
+            ],
             'specializedCallsStayApartThroughAnImpureHelper' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -30209,6 +30241,81 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'specializedInstanceCannotCallAGlobalStateWriter' => [
+                'code' => '<?php
+                    final class Registry {
+                        public static string $state = "";
+
+                        /** @psalm-capabilities write-globals */
+                        public static function set(string $state): void {
+                            self::$state = $state;
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        public function __construct(private string $s) {}
+
+                        public function remember(): void {
+                            Registry::set($this->s);
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'specializedInstanceWritesACacheReadBackByAnotherInstance' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function put(string $key, string $value): void {
+                            self::$values[$key] = $value;
+                        }
+
+                        /** @psalm-capabilities read-globals */
+                        public static function get(string $key): string {
+                            return self::$values[$key];
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        public function __construct(private string $s) {}
+
+                        public function remember(): void {
+                            Memo::put("k", $this->s);
+                        }
+
+                        public function recall(): string {
+                            return Memo::get("k");
+                        }
+                    }
+
+                    (new Child((string) $_GET["x"]))->remember();
+                    echo (new Child("safe"))->recall();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'specializedInstanceWritesItsOwnCacheReadBackByAnotherInstance' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        private static string $last = "";
+
+                        public function __construct(private string $s) {}
+
+                        /** @psalm-capabilities read-props|read-globals|write-caches */
+                        public function swap(): string {
+                            $previous = self::$last;
+                            self::$last = $this->s;
+                            return $previous;
+                        }
+                    }
+
+                    (new Child((string) $_GET["x"]))->swap();
+                    echo (new Child("safe"))->swap();',
+                'error_message' => 'TaintedHtml',
             ],
             'specializedInstanceCannotChangeGlobalState' => [
                 'code' => '<?php

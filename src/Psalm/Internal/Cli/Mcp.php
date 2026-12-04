@@ -172,7 +172,6 @@ final class Mcp
 
             (new McpServer(new WorkerTools(
                 self::getWorkerCommand($argv),
-                self::getPsalmCommand($options, $path_to_config, $current_dir),
                 self::getChangeCommand('--alter', ['php-version', 'threads'], $options, $path_to_config, $current_dir),
                 self::getChangeCommand('--refactor', ['threads'], $options, $path_to_config, $current_dir),
                 $current_dir,
@@ -295,45 +294,8 @@ final class Mcp
     }
 
     /**
-     * The `psalm` run that checks the whole project, with the options of this server that apply to it. They are the
-     * operator's options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
-     *
-     * @param array<string,string|false|list<string|false>> $options
-     * @return list<string>
-     * @psalm-taint-escape shell
-     */
-    private static function getPsalmCommand(array $options, ?string $path_to_config, string $current_dir): array
-    {
-        $phar = self::getPhar();
-
-        $command = [
-            PHP_BINARY,
-            $phar !== '' ? $phar : dirname(__DIR__, 4) . '/psalm',
-            '--no-progress',
-            '--monochrome',
-            '--output-format=console',
-            '--root=' . $current_dir,
-        ];
-
-        if ($path_to_config !== null) {
-            $command[] = '--config=' . $path_to_config;
-        }
-
-        foreach (['use-baseline', 'php-version', 'threads'] as $option) {
-            if (isset($options[$option]) && is_string($options[$option])) {
-                $command[] = '--' . $option . '=' . $options[$option];
-            }
-        }
-
-        if (isset($options['ignore-baseline'])) {
-            $command[] = '--ignore-baseline';
-        }
-
-        return $command;
-    }
-
-    /**
-     * The `psalm` run that changes files, with the options of this server that apply to it, see getPsalmCommand()
+     * The `psalm` run that changes files, with the options of this server that apply to it. They are the operator's
+     * options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
      *
      * @param list<string> $supported_options
      * @param array<string,string|false|list<string|false>> $options
