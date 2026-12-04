@@ -17,6 +17,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
+use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
@@ -267,6 +269,35 @@ final class DynamicPropertyTaints
 
         $context->vars_in_scope[$object_var_id] = $context->vars_in_scope[$object_var_id]->setParentNodes(
             [$object_node->id => $object_node],
+        );
+    }
+
+    /**
+     * Calls `__set` with a value that no expression gives as it is: that of `$object->name[] = $item`,
+     * `[$object->name] = $values`, ...
+     */
+    public static function taintMagicAssignment(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        TNamedObject $object_type,
+        string $prop_name,
+        Union $value_type,
+        Context $context,
+    ): void {
+        if ($statements_analyzer->getTaintFlowGraphWithSuppressed() === null || $context->collect_initializations) {
+            return;
+        }
+
+        self::callMagicMethod(
+            $statements_analyzer,
+            $stmt,
+            $object_type,
+            '__set',
+            [
+                new VirtualArg(new VirtualString($prop_name, $stmt->name->getAttributes())),
+                new VirtualArg(new VirtualPipeValue($value_type, $stmt->getAttributes())),
+            ],
+            $context,
         );
     }
 
