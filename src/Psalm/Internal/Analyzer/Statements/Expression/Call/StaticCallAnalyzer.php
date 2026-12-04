@@ -285,28 +285,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            // `parent::__construct()`, or the constructor of an ancestor called by its name
-            if ($context->collect_initializations
-                && $context->self !== null
-                && !$stmt->isFirstClassCallable()
-                && isset($stmt->name->name)
-                && $stmt->name->name === '__construct'
-                && $codebase->classlike_storage_provider->has($fq_class_name)
-                && $codebase->classExtends($context->self, $fq_class_name)
-            ) {
-                $called_class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
-
-                if (isset($called_class_storage->declaring_method_ids['__construct'])) {
-                    self::markInitializedByAncestorConstructor(
-                        $codebase,
-                        $context,
-                        $codebase->classlike_storage_provider->get(
-                            $called_class_storage->declaring_method_ids['__construct']->fq_class_name,
-                        ),
-                    );
-                }
-            }
-
             if ($codebase->store_node_types
                 && $fq_class_name
                 && !$context->collect_initializations
@@ -526,8 +504,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
     /**
      * Marks the properties of the class of a constructor that `parent::__construct()` or `Ancestor::__construct()`
      * runs as initialized, where the analysis of its body doesn't
+     *
+     * @internal
      */
-    private static function markInitializedByAncestorConstructor(
+    public static function markInitializedByAncestorConstructor(
         Codebase $codebase,
         Context $context,
         ClassLikeStorage $construct_class_storage,
