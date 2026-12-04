@@ -197,6 +197,8 @@ final class BinaryOpAnalyzer
             return true;
         }
 
+        TimingComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
+
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
 
