@@ -450,6 +450,19 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(ExactI $o)
+                     */
+                    interface ExactI {}
+
+                    function f(ExactI $i): void {
+                        $p = $i->pick($i);
+                        /** @psalm-check-type-exact $p = string */;
+                    }',
+            ],
             'staticReturnOfAStaticMethodTagForwardedBySelfStaysLate' => [
                 'code' => '<?php
                     /**
