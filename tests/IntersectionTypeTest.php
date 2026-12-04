@@ -30,39 +30,34 @@ final class IntersectionTypeTest extends TestCase
                     /** @template T */
                     interface G {}
 
-                    /**
-                     * @param A&B $ab
-                     * @param list<A> $a
-                     * @param list<C> $c
-                     * @param array<A&B> $y
-                     * @param list<array<A>> $arrays
-                     * @param G<int>&B $gi
-                     * @param list<G<int>> $listGi
-                     */
-                    function f($ab, array $a, array $c, array $y, array $arrays, $gi, array $listGi): array {
-                        $sameMain = in_array($ab, $a, true) ? $ab : null;
-                        $other = in_array($ab, $c, true) ? $ab : null;
-                        $shape = in_array($y, $arrays, true) ? $y : null;
-                        $generic = in_array($gi, $listGi, true) ? $gi : null;
-
-                        return [$sameMain, $other, $shape, $generic];
-                    }
-
                     /** @var A&B $ab */
                     $ab = null;
                     /** @var list<A> $a */
                     $a = [];
+                    /** @var list<C> $c */
+                    $c = [];
+                    /** @var list<A&C> $ac */
+                    $ac = [];
                     /** @var array<A&B> $y */
                     $y = [];
                     /** @var list<array<A>> $arrays */
                     $arrays = [];
+                    /** @var G<int>&B $gi */
+                    $gi = null;
+                    /** @var list<G<int>> $listGi */
+                    $listGi = [];
                     $sameMain = in_array($ab, $a, true) ? $ab : null;
-                    $shape = in_array($y, $arrays, true) ? $y : null;',
+                    $other = in_array($ab, $c, true) ? $ab : null;
+                    $sameMainWithAnother = in_array($ab, $ac, true) ? $ab : null;
+                    $shape = in_array($y, $arrays, true) ? $y : null;
+                    $generic = in_array($gi, $listGi, true) ? $gi : null;',
                 'assertions' => [
                     '$sameMain===' => 'A&B|null',
+                    '$other===' => 'C&A&B|null',
+                    '$sameMainWithAnother===' => 'A&C&B|null',
                     '$shape===' => 'array<array-key, A&B>|null',
+                    '$generic===' => 'G<int>&B|null',
                 ],
-                'ignored_issues' => ['MixedAssignment', 'InvalidArgument', 'RedundantCondition', 'RedundantConditionGivenDocblockType', 'DocblockTypeContradiction'],
             ],
             'objectShapesOfAnIntersectionAreMerged' => [
                 'code' => '<?php

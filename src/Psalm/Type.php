@@ -1624,8 +1624,7 @@ abstract class Type
         // the class is already the intersection's own type
         if ($intersection_atomic instanceof TNamedObject
             && $wider_type instanceof TNamedObject
-            && (self::areSameClassWithObjectShapes($intersection_atomic, $wider_type)
-                || self::isSameNamedObject($intersection_atomic, $wider_type))
+            && self::isSameNamedObject($intersection_atomic, $wider_type)
         ) {
             unset($final_intersection[$wider_type_clone->getKey()]);
         }
@@ -1640,6 +1639,7 @@ abstract class Type
      */
     private static function isSameNamedObject(TNamedObject $type_1, TNamedObject $type_2): bool
     {
+        // class names are case-insensitive, type arguments are not
         return $type_1::class === $type_2::class
             && strtolower($type_1->value) === strtolower($type_2->value)
             && substr($type_1->getKey(false), strlen($type_1->value))
@@ -1651,11 +1651,7 @@ abstract class Type
      */
     private static function areSameClassWithObjectShapes(TNamedObject $type_1, TNamedObject $type_2): bool
     {
-        // class names are case-insensitive, type arguments are not
-        return $type_1::class === $type_2::class
-            && strtolower($type_1->value) === strtolower($type_2->value)
-            && substr($type_1->getKey(false), strlen($type_1->value))
-                === substr($type_2->getKey(false), strlen($type_2->value))
+        return self::isSameNamedObject($type_1, $type_2)
             && ($type_1->extra_types['object'] ?? null) instanceof TObjectWithProperties
             && ($type_2->extra_types['object'] ?? null) instanceof TObjectWithProperties;
     }
