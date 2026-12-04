@@ -2592,6 +2592,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
 
         $original_fq_classlike_name = $fq_classlike_name;
+        $localized_return_type = null;
 
         $return_type = $codebase->methods->getMethodReturnType(
             $codebase,
@@ -2685,6 +2686,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $return_type_location,
             $overridden_method_ids,
             $did_explicitly_return,
+            localized_return_type: $localized_return_type,
         );
     }
 

@@ -1366,6 +1366,42 @@ final class TraitTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnType',
             ],
+            'traitMethodReturningNullForItsTemplateIsReportedInAClassGivingTheTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Tr {
+                        /** @return T */
+                        public function nullDirect() { return null; }
+                    }
+
+                    final class C {
+                        /** @use Tr<stdClass> */
+                        use Tr;
+                    }',
+                'error_message' => 'InvalidNullableReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - The declared return type \'stdClass\' for Tr::nullDirect is not nullable, but \'null\' contains null',
+            ],
+            'traitMethodReturningANullableResultForItsTemplateIsReportedInAClassGivingTheTemplate' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    trait Tr {
+                        /** @return T */
+                        public function sole() { return $this->firstOrNull(); }
+
+                        /** @return T|null */
+                        abstract public function firstOrNull();
+                    }
+
+                    final class C {
+                        /** @use Tr<stdClass> */
+                        use Tr;
+
+                        #[\Override]
+                        public function firstOrNull(): ?stdClass { return null; }
+                    }',
+                'error_message' => 'InvalidNullableReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - The declared return type \'stdClass\' for Tr::sole is not nullable, but \'null|stdClass\' contains null',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'traitMethodParamIsNotAcceptedWhereTheUseTypeDoesNotFit' => [
                 'code' => '<?php
                     /** @template T of object */
