@@ -371,6 +371,27 @@ final class TypeParseTest extends TestCase
         $this->assertSame('list{int, ...<string>}', Type::parseString('list{int, ...<string>}')->getId());
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerTypeAfterTheEllipsisOfAShape(): iterable
+    {
+        yield 'generic array' => ['array{a: int, ...array<string, string>}'];
+        yield 'scalar' => ['array{a: int, ...int}'];
+        yield 'list in an array shape' => ['array{a: int, ...list<int>}'];
+        yield 'list in a list shape' => ['list{int, ...list<string>}'];
+    }
+
+    #[DataProvider('providerTypeAfterTheEllipsisOfAShape')]
+    public function testTypeAfterTheEllipsisOfAShapeIsRejected(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unexpected type after ...');
+
+        Type::parseString($type);
+    }
+
     public function testUnsealedListComplex(): void
     {
         $this->assertSame('list{array{a: 123}, ...<123>}', Type::parseString('list{0: array{a: 123}, ...<123>}')->getId());
