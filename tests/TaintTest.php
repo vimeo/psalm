@@ -12449,6 +12449,34 @@ final class TaintTest extends TestCase
                     $x = B::id((string) $_GET["a"]);
                     echo A::id("safe");',
             ],
+            'databaseSelectBuiltFromLiteralsInABranchStoresNothing' => [
+                'code' => '<?php
+                    function search(PDO $pdo, bool $withB): void {
+                        $sql = "SELECT 1 FROM t WHERE a = :a";
+                        if ($withB) {
+                            $sql .= " AND b = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT b FROM other")->fetchColumn();
+                    }',
+            ],
+            'databaseWriteBuiltFromLiteralsInABranchStoresOnlyInItsColumn' => [
+                'code' => '<?php
+                    function write(PDO $pdo, bool $onlyOne): void {
+                        $sql = "UPDATE t SET a = :a";
+                        if ($onlyOne) {
+                            $sql .= " WHERE c = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT b FROM other")->fetchColumn();
+                    }',
+            ],
         ];
     }
 
@@ -33470,6 +33498,21 @@ final class TaintTest extends TestCase
                     final class B extends A {}
 
                     echo B::src();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'databaseWriteBuiltFromLiteralsInABranchIsReadFromItsColumn' => [
+                'code' => '<?php
+                    function write(PDO $pdo, bool $onlyOne): void {
+                        $sql = "UPDATE t SET a = :a";
+                        if ($onlyOne) {
+                            $sql .= " WHERE c = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT a FROM t")->fetchColumn();
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
         ];
