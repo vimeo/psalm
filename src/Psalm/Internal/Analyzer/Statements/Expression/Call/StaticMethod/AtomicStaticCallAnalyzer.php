@@ -367,6 +367,16 @@ final class AtomicStaticCallAnalyzer
             $context->insideUse(),
         );
 
+        if ($naive_method_exists && !$context->collect_initializations) {
+            $codebase->methods->addUseOfRecursiveCallResult(
+                $codebase,
+                $method_id,
+                $context,
+                $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt_name) : null,
+                $statements_analyzer->getFilePath(),
+            );
+        }
+
         $fake_method_exists = false;
 
         if (!$naive_method_exists
