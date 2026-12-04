@@ -3405,10 +3405,25 @@ final class AssertionFinder
             && $whichclass_expr->name instanceof PhpParser\Node\Identifier
             && strtolower($whichclass_expr->name->name) === 'class'
         ) {
-            $type_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                $whichclass_expr->class,
-                $source->getAliases(),
-            );
+            $class_keyword = strtolower($whichclass_expr->class->toString());
+
+            if ($class_keyword === 'static') {
+                // the late static binding class is not known here, so there is nothing to assert
+                return [];
+            }
+
+            if ($class_keyword === 'self' || $class_keyword === 'parent') {
+                $type_name = $class_keyword === 'self' ? $source->getFQCLN() : $source->getParentFQCLN();
+
+                if ($type_name === null) {
+                    return [];
+                }
+            } else {
+                $type_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                    $whichclass_expr->class,
+                    $source->getAliases(),
+                );
+            }
         } else {
             // a constant other than ::class says nothing about the class
             return [];

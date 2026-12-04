@@ -675,6 +675,27 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'getDebugTypeComparedWithSelfParentStaticClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    abstract class Child extends Base {
+                        public function isExactlyStatic(): bool {
+                            return get_debug_type($this) === static::class;
+                        }
+
+                        public function isExactlySelf(object $o): bool {
+                            return get_debug_type($o) === self::class;
+                        }
+
+                        public function isExactlyParent(object $o): bool {
+                            return get_debug_type($o) !== parent::class;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getDebugTypeSuppressedUnevaluatedCode' => [
                 'code' => '<?php
                     function f(mixed $m): void {
