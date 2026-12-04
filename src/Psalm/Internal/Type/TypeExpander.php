@@ -1219,6 +1219,17 @@ final class TypeExpander
                 array_merge($return_type->extra_types, $static_class_type->extra_types),
             )->setIsStatic(!$final, true);
             $is_receiver = true;
+        } elseif ($return_type->is_static
+            && !$return_type->is_static_resolved
+            && $return_type::class === TNamedObject::class
+            && $static_class_type instanceof TTemplateParam
+            && self::templateExtends($codebase, $static_class_type, $return_type->value)
+        ) {
+            // the template is the called class, which already includes the declaring class's constraints
+            $return_type = $static_class_type->setIntersectionTypes(
+                array_merge($return_type->extra_types, $static_class_type->extra_types),
+            );
+            $is_receiver = true;
         } elseif ($return_type->is_static && !$return_type->is_static_resolved
             && ($static_class_type instanceof TNamedObject
                 || $static_class_type instanceof TTemplateParam)
@@ -1290,6 +1301,25 @@ final class TypeExpander
         }
 
         return $return_type;
+    }
+
+    /**
+     * Whether every class the template may be is $class_name or extends or implements it
+     */
+    private static function templateExtends(Codebase $codebase, TTemplateParam $template, string $class_name): bool
+    {
+        foreach ($template->as->getAtomicTypes() as $bound) {
+            if (!$bound instanceof TNamedObject
+                || ($bound::class !== TNamedObject::class && !$bound instanceof TGenericObject)
+                || (strtolower($bound->value) !== strtolower($class_name)
+                    && (!$codebase->classOrInterfaceExists($bound->value)
+                        || !$codebase->classExtendsOrImplements($bound->value, $class_name)))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
