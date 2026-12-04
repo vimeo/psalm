@@ -2148,7 +2148,9 @@ final class AssertionReconciler extends Reconciler
             $codebase,
             $type_2_atomic,
             $type_1_atomic,
-            !($type_1_atomic instanceof TNamedObject && $type_2_atomic instanceof TNamedObject),
+            !($type_1_atomic instanceof TNamedObject && $type_2_atomic instanceof TNamedObject)
+                && !(($type_1_atomic instanceof TArray || $type_1_atomic instanceof TKeyedArray)
+                    && ($type_2_atomic instanceof TArray || $type_2_atomic instanceof TKeyedArray)),
             false,
             $atomic_comparison_results,
         );
