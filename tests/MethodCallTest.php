@@ -254,15 +254,14 @@ final class MethodCallTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
+        // what A has from the missing interface is unknown: as outside a loop, each call stops at MissingDependency
         self::assertSame(
             [
                 'UndefinedClass:2',
                 'MissingDependency:5',
                 'MissingDependency:7',
                 'MissingDependency:14',
-                'UndefinedMethod:14',
                 'MissingDependency:16',
-                'UndefinedMethod:16',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
