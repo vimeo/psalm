@@ -460,6 +460,30 @@ final class ForeachTest extends TestCase
                     '$after_outer===' => "'s'|1",
                 ],
             ],
+            'mongodbCursorInterfaceWithoutTypeArgumentsYieldsDocuments' => [
+                'code' => '<?php
+                    function rows(MongoDB\Driver\CursorInterface $cursor): void {
+                        foreach ($cursor as $document) {
+                            /** @psalm-check-type-exact $document = array<array-key, mixed>|object */;
+                        }
+                        $current = $cursor->current();
+                        /** @psalm-check-type-exact $current = array<array-key, mixed>|object */;
+                    }',
+            ],
+            'mongodbCursorInterfaceWithTypeArgumentsYieldsItsKeysAndDocuments' => [
+                'code' => '<?php
+                    /** @param MongoDB\Driver\CursorInterface<int, array<array-key, mixed>> $cursor */
+                    function rows(MongoDB\Driver\CursorInterface $cursor): void {
+                        foreach ($cursor as $key => $document) {
+                            /** @psalm-check-type-exact $key = int */;
+                            /** @psalm-check-type-exact $document = array<array-key, mixed> */;
+                        }
+                        $current = $cursor->current();
+                        /** @psalm-check-type-exact $current = array<array-key, mixed> */;
+                        $currentKey = $cursor->key();
+                        /** @psalm-check-type-exact $currentKey = int */;
+                    }',
+            ],
             'variableAssignedBeforeABreakTwoLevelsOutInsideALoopIsDefinedAfterTheLoopItLeaves' => [
                 'code' => '<?php
                     /** @param non-empty-list<non-empty-list<string>> $rows */
@@ -3173,8 +3197,8 @@ final class ForeachTest extends TestCase
 
                     unset($v);',
                 'assertions' => [
-                    // what the closure leaves: its body saw the literals of the capture widened
-                    '$a===' => "non-empty-array<int, 'x'|int>",
+                    // what the loop writes, and what the closure leaves from the types it was created with
+                    '$a===' => "non-empty-array<int, 'x'|1|2|5>",
                 ],
             ],
             'foreachByReferenceReplacesTheItemTypesWhenAClosureCapturedTheArrayByValue' => [
@@ -4177,6 +4201,34 @@ final class ForeachTest extends TestCase
                         return 0;
                     }
                 PHP,
+            ],
+            'arithmeticOnAVariableAssignedInTheSamePassIsExact' => [
+                'code' => '<?php
+                    /** @param 2 $n */
+                    function takesTwo(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        $names = ["a", "b", "c"];
+
+                        foreach ($list as $_) {
+                            $i = 0;
+                            echo $names[$i++];
+                            echo $names[$i++];
+                            takesTwo($i);
+
+                            $j = 5;
+                            $j -= 2;
+                            $j--;
+                            takesTwo($j);
+
+                            $k = 1;
+                            $k = $k + 1;
+                            takesTwo($k);
+                        }
+                    }',
             ],
         ];
     }
@@ -5381,6 +5433,51 @@ final class ForeachTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'arithmeticOnAVariableThatMayHoldAnEarlierIterationsValueIsARange' => [
+                'code' => '<?php
+                    /** @param 1 $n */
+                    function takesOne(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list, bool $carry): void {
+                        $previous = 0;
+
+                        foreach ($list as $_) {
+                            $i = 0;
+
+                            if ($carry) {
+                                $i = $previous;
+                            }
+
+                            $i++;
+                            $previous = $i;
+                            takesOne($i);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:38',
+            ],
+            'arithmeticInAnInnerLoopOnAVariableAssignedInTheOuterPassIsARange' => [
+                'code' => '<?php
+                    /** @param 1 $n */
+                    function takesOne(int $n): void {
+                        echo $n;
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_) {
+                            $i = 0;
+
+                            while (rand(0, 1)) {
+                                $i++;
+                                takesOne($i);
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:42',
             ],
         ];
     }
