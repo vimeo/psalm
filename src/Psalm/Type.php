@@ -820,7 +820,11 @@ abstract class Type
                 $combined_type->had_template = true;
             }
 
-            if ($type_1->reference_free && $type_2->reference_free) {
+            // a value holding no object, like the `null` of `$c ? new A() : null`, leaves the other one fresh
+            if ($type_1->reference_free
+                ? $type_2->reference_free || $type_2->holdsNoObject()
+                : $type_2->reference_free && $type_1->holdsNoObject()
+            ) {
                 $combined_type->reference_free = true;
             }
 

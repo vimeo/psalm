@@ -179,6 +179,30 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * The comparisons of the files are merged with their graphs, also those with an operand nothing flows into
+     */
+    public function testTimingComparisonsAreMerged(): void
+    {
+        $files = [
+            'hashes.php' => '<?php
+                final class Hashes {
+                    public static function sign(string $data): string { return hash_hmac("sha256", $data, "key"); }
+                    public static function checksum(string $data): string { return md5($data); }
+                }',
+            'compared.php' => '<?php
+                if (Hashes::sign("a") === phpversion()) {}
+                if (md5((string) $_GET["a"]) === phpversion()) {}
+                if (phpversion() === md5("a")) {}
+                if (Hashes::checksum("a") === (string) $_GET["a"]) {}',
+        ];
+
+        $forward = $this->analyzeWithMergeOrder($files, false);
+
+        $this->assertCount(3, $forward);
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+    }
+
+    /**
      * A forked worker's graph reaches the main process serialized (see TaintFlowGraph::__serialize()). The graph
      * merged from it must be the same as the one merged from the worker's own object, and its nodes must not share
      * objects in the serialized string: PHP's unserialize() is slow to resolve a reference to one.
@@ -689,13 +713,13 @@ final class TaintFlowGraphTest extends TestCase
         }
 
         $code = "<?php\n"
-            . "/** @psalm-taint-unescape input */\n"
-            . "function unescape(string \$s): string { return \$s; }\n"
+            . "/** @psalm-taint-source input */\n"
+            . "function source(string \$s): string { return \$s; }\n"
             . "/** @psalm-taint-sink input \$s */\n"
             . "function sink(string \$s): void {}\n"
             . "/** @psalm-taint-specialize */\n"
             . "function f(string \$p): void {\n"
-            . "    \$x0 = unescape(\$p);\n"
+            . "    \$x0 = source(\$p);\n"
             . $body
             . "    sink(\$x$steps);\n"
             . "}\n"
@@ -739,7 +763,7 @@ final class TaintFlowGraphTest extends TestCase
             }
         }
 
-        // the flows of the unescaped taints and of those the calls keep, whatever the number of calls
+        // the flows of the source's taints and of those the calls keep, whatever the number of calls
         $this->assertSame([$sink_line, $sink_line], $html_lines);
         $this->assertSame(2 * 21, $taint_issues);
         $this->assertLessThan(2_000_000_000, $nanoseconds);
