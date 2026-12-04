@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -12,8 +13,10 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use ReflectionClass;
 
 use function array_map;
+use function method_exists;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -111,6 +114,42 @@ final class MethodCallTest extends TestCase
 
         self::assertNotNull($callables);
         self::assertSame('null|string', $callables[0]->return_type?->getId());
+    }
+
+    /**
+     * `stubs/Php84.phpstub` returns the template, the callmap of 8.4 `object`: before 8.4 the stub isn't loaded, and
+     * the callmap's type must not stand in for it
+     */
+    public function testNativeMethodOfALaterPhpVersionDeclaredByItsStubKeepsMixedInAGuardedBranch(): void
+    {
+        if (!method_exists(ReflectionClass::class, 'newLazyGhost')) {
+            // Psalm reflects ReflectionClass from the running PHP, which has no such method before 8.4
+            $this->markTestSkipped('ReflectionClass::newLazyGhost() exists from PHP 8.4');
+        }
+
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->getConfig()->setCustomErrorLevel('MixedReturnStatement', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of object
+                 * @param class-string<T> $class
+                 * @return T
+                 */
+                function lazyOf(string $class): object {
+                    $r = new ReflectionClass($class);
+
+                    if (PHP_VERSION_ID >= 80400) {
+                        return $r->newLazyGhost(function (object $o): void {});
+                    }
+
+                    return $r->newInstance();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testNewOfAnObjectOrAClassStringOfTheSameClassIsReportedOnce(): void
@@ -586,26 +625,6 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'nativeMethodOfALaterPhpVersionDeclaredByItsStubKeepsMixedInAGuardedBranch' => [
-                'code' => '<?php
-                    /**
-                     * @template T of object
-                     * @param class-string<T> $class
-                     * @return T
-                     */
-                    function lazyOf(string $class): object {
-                        $r = new ReflectionClass($class);
-
-                        if (PHP_VERSION_ID >= 80400) {
-                            return $r->newLazyGhost(function (object $o): void {});
-                        }
-
-                        return $r->newInstance();
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedReturnStatement'],
-                'php_version' => '8.2',
-            ],
             'nativeMethodOfALaterPhpVersionKeepsItsReturnTypeInAGuardedBranch' => [
                 'code' => '<?php
                     function f(ReflectionClass $r): bool {
