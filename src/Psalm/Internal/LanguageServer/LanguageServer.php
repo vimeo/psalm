@@ -62,6 +62,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Revolt\EventLoop;
 use Revolt\EventLoop\Driver\StreamSelectDriver;
+use Symfony\Component\Filesystem\Path;
 use Throwable;
 
 use function array_column;
@@ -78,8 +79,10 @@ use function cli_set_process_title;
 use function explode;
 use function fwrite;
 use function get_object_vars;
+use function getcwd;
 use function hrtime;
 use function implode;
+use function is_array;
 use function is_object;
 use function is_string;
 use function json_encode;
@@ -96,6 +99,7 @@ use function stream_socket_accept;
 use function stream_socket_client;
 use function stream_socket_server;
 use function substr;
+use function substr_count;
 use function trim;
 use function uniqid;
 use function urldecode;
@@ -142,6 +146,17 @@ final class LanguageServer extends Dispatcher
      * @var array<string, array{uri: string, version: ?int, deadline: float}>
      */
     private array $pendingAnalysis = [];
+
+    /**
+     * The latest text of the files whose last change is over the on-change line limit. It replaces the analyzed text
+     * only when an analysis follows, so that requests keep reading the text the file maps are made from.
+     *
+     * @var array<string, array{uri: string, text: string, version: ?int}>
+     */
+    private array $skippedChanges = [];
+
+    /** The findUnusedVariables setting that the cached results of the methods are for, null before one is applied */
+    private ?bool $appliedFindUnusedVariables = null;
 
     /** @var array<string,array<string,array{o:int, s: list<string>}>> */
     private array $issue_baseline = [];
@@ -348,12 +363,7 @@ final class LanguageServer extends Dispatcher
 
         CliUtils::initPhpVersion([], $config, $project_analyzer);
 
-        if ($clientConfiguration->onchangeLineLimit) {
-            $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
-        }
-
-        //Setup Project Analyzer
-        $project_analyzer->provide_completion = (bool) $clientConfiguration->provideCompletion;
+        $project_analyzer->onchange_line_limit = $clientConfiguration->onchangeLineLimit;
 
         @cli_set_process_title('Psalm ' . PSALM_VERSION . ' - PHP Language Server');
 
@@ -425,6 +435,7 @@ final class LanguageServer extends Dispatcher
      * @param ClientInfo|null $clientInfo Information about the client
      * @param string|null $trace The initial trace setting. If omitted trace is disabled ('off').
      * @param string|null $workDoneToken The token to be used to report progress during init.
+     * @param mixed $initializationOptions settings, as the psalm section of the client configuration takes them
      * @psalm-return InitializeResult
      */
     public function initialize(
@@ -433,10 +444,19 @@ final class LanguageServer extends Dispatcher
         ?string $rootUri = null,
         ?string $trace = null,
         ?string $workDoneToken = null,
+        mixed $initializationOptions = null,
     ): InitializeResult {
         $this->clientInfo = $clientInfo;
         $this->clientCapabilities = $capabilities;
         $this->trace = $trace;
+
+        $this->client->applySettings(match (true) {
+            is_object($initializationOptions) && isset($initializationOptions->psalm)
+                => $initializationOptions->psalm,
+            is_array($initializationOptions) && isset($initializationOptions['psalm'])
+                => $initializationOptions['psalm'],
+            default => null,
+        });
 
         if ($rootUri !== null) {
             $this->path_mapper->configureClientRoot($this->getPathPart($rootUri));
@@ -476,7 +496,6 @@ final class LanguageServer extends Dispatcher
             $this->textDocument = new ServerTextDocument(
                 $this,
                 $this->codebase,
-                $this->project_analyzer,
             );
         }
 
@@ -506,18 +525,11 @@ final class LanguageServer extends Dispatcher
          * TextDocumentSyncKind.Incremental. If omitted it defaults to
          * TextDocumentSyncKind.None.
          */
-        if ($this->project_analyzer->onchange_line_limit === 0) {
-            /**
-             * Documents should not be synced at all.
-             */
-            $textDocumentSyncOptions->change = TextDocumentSyncKind::NONE;
-        } else {
-            /**
-             * Documents are synced by always sending the full content
-             * of the document.
-             */
-            $textDocumentSyncOptions->change = TextDocumentSyncKind::FULL;
-        }
+        /**
+         * Documents are synced by always sending the full content of the document, also while onchangeLineLimit is 0,
+         * so that the setting can turn on-change analysis on again.
+         */
+        $textDocumentSyncOptions->change = TextDocumentSyncKind::FULL;
 
         /**
          * Defines how text documents are synced. Is either a detailed structure
@@ -556,28 +568,29 @@ final class LanguageServer extends Dispatcher
         /**
          * The server provides completion support.
          * Support "Completion"
+         *
+         * Always, so that the provideCompletion setting can turn it on after the start; completion() answers nothing
+         * while it is off.
          */
-        if ($this->project_analyzer->provide_completion) {
-            $serverCapabilities->completionProvider = new CompletionOptions();
-            /**
-             * The server provides support to resolve additional
-             * information for a completion item.
-             */
-            $serverCapabilities->completionProvider->resolveProvider = false;
-            /**
-             * Most tools trigger completion request automatically without explicitly
-             * requesting it using a keyboard shortcut (e.g. Ctrl+Space). Typically they
-             * do so when the user starts to type an identifier. For example if the user
-             * types `c` in a JavaScript file code complete will automatically pop up
-             * present `console` besides others as a completion item. Characters that
-             * make up identifiers don't need to be listed here.
-             *
-             * If code complete should automatically be trigger on characters not being
-             * valid inside an identifier (for example `.` in JavaScript) list them in
-             * `triggerCharacters`.
-             */
-            $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':',"[", "(", ",", " "];
-        }
+        $serverCapabilities->completionProvider = new CompletionOptions();
+        /**
+         * The server provides support to resolve additional
+         * information for a completion item.
+         */
+        $serverCapabilities->completionProvider->resolveProvider = false;
+        /**
+         * Most tools trigger completion request automatically without explicitly
+         * requesting it using a keyboard shortcut (e.g. Ctrl+Space). Typically they
+         * do so when the user starts to type an identifier. For example if the user
+         * types `c` in a JavaScript file code complete will automatically pop up
+         * present `console` besides others as a completion item. Characters that
+         * make up identifiers don't need to be listed here.
+         *
+         * If code complete should automatically be trigger on characters not being
+         * valid inside an identifier (for example `.` in JavaScript) list them in
+         * `triggerCharacters`.
+         */
+        $serverCapabilities->completionProvider->triggerCharacters = ['$', '>', ':',"[", "(", ",", " "];
         /**
          * The server does not support documentHighlight-ing
          * Ref: https://github.com/vimeo/psalm/issues/10397
@@ -602,13 +615,7 @@ final class LanguageServer extends Dispatcher
          */
         $serverCapabilities->signatureHelpProvider = new SignatureHelpOptions(['(', ',']);
 
-        if ($this->client->clientConfiguration->baseline !== null) {
-            $this->logInfo('Utilizing Baseline: '.$this->client->clientConfiguration->baseline);
-            $this->issue_baseline= ErrorBaseline::read(
-                new FileProvider,
-                $this->client->clientConfiguration->baseline,
-            );
-        }
+        $this->loadBaseline();
 
         $this->logInfo("Initializing: Complete.");
         $progress->end('initialized');
@@ -637,6 +644,129 @@ final class LanguageServer extends Dispatcher
             $this->logError((string) $e);
         }
         $this->clientStatus('running');
+    }
+
+    /**
+     * Applies the client configuration after its settings changed from $previous. The open files are analyzed again
+     * when their diagnostics change.
+     */
+    public function clientConfigurationChanged(ClientConfiguration $previous): void
+    {
+        $configuration = $this->client->clientConfiguration;
+
+        if ($configuration->onchangeLineLimit !== $previous->onchangeLineLimit) {
+            $this->project_analyzer->onchange_line_limit = $configuration->onchangeLineLimit;
+        }
+
+        if ($configuration->baseline !== $previous->baseline) {
+            $this->loadBaseline();
+        }
+
+        if ($previous->provideDiagnostics && !$configuration->provideDiagnostics) {
+            $this->client->textDocument->clearAllDiagnostics();
+        } elseif ($this->codebase->file_provider->getOpenFilesPath() !== []
+            && $configuration->provideDiagnostics
+            && (!$previous->provideDiagnostics
+                || $configuration->hideWarnings !== $previous->hideWarnings
+                || $configuration->findUnusedVariables !== $previous->findUnusedVariables
+                || $configuration->baseline !== $previous->baseline)
+        ) {
+            // with the changes skipped before
+            $this->queueFileAnalysisWithOpenedFiles();
+            return;
+        }
+
+        if ($configuration->onchangeLineLimit !== $previous->onchangeLineLimit) {
+            foreach ($this->skippedChanges as $file_path => $change) {
+                $this->changeDocument($file_path, $change['uri'], $change['text'], $change['version']);
+            }
+        }
+    }
+
+    /**
+     * Takes the new text of an open document, and queues its analysis unless it is over the on-change line limit
+     */
+    public function changeDocument(string $file_path, string $uri, string $text, ?int $version): void
+    {
+        $line_limit = $this->project_analyzer->onchange_line_limit;
+
+        if ($line_limit === 0 || ($line_limit !== null && substr_count($text, "\n") > $line_limit)) {
+            $this->skippedChanges[$file_path] = ['uri' => $uri, 'text' => $text, 'version' => $version];
+            return;
+        }
+
+        unset($this->skippedChanges[$file_path]);
+        $this->codebase->addTemporaryFileChanges($file_path, $text, $version);
+        $this->queueChangeFileAnalysis($file_path, $uri, $version);
+    }
+
+    /**
+     * Makes the skipped text of a file the one to analyze, also for an analysis of an older version that is pending
+     *
+     * @return ?int the version of that text
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function applySkippedChange(string $file_path): ?int
+    {
+        if (!isset($this->skippedChanges[$file_path])) {
+            return null;
+        }
+
+        ['text' => $text, 'version' => $version] = $this->skippedChanges[$file_path];
+        unset($this->skippedChanges[$file_path]);
+        $this->codebase->addTemporaryFileChanges($file_path, $text, $version);
+
+        if (isset($this->pendingAnalysis[$file_path])) {
+            $this->pendingAnalysis[$file_path]['version'] = $version;
+        }
+
+        return $version;
+    }
+
+    /**
+     * Reads the baseline of the settings again if the file is that baseline
+     *
+     * @return bool whether it was
+     */
+    public function reloadBaselineIfItIs(string $file_path): bool
+    {
+        $baseline = $this->client->clientConfiguration->baseline;
+        if ($baseline === null) {
+            return false;
+        }
+
+        // the path of a URI is a real path, with the separators of the system
+        $baseline = Path::makeAbsolute($baseline, (string) getcwd());
+        $real_baseline = realpath($baseline);
+        if (Path::canonicalize($real_baseline === false ? $baseline : $real_baseline)
+            !== Path::canonicalize($file_path)
+        ) {
+            return false;
+        }
+
+        $this->loadBaseline();
+
+        return true;
+    }
+
+    private function loadBaseline(): void
+    {
+        $baseline = $this->client->clientConfiguration->baseline;
+        if ($baseline === null) {
+            $this->issue_baseline = [];
+            return;
+        }
+
+        $this->logInfo('Utilizing Baseline: ' . $baseline);
+        $file_provider = new FileProvider;
+        // the contents read before are those the file had then
+        $file_provider->forgetContents($baseline);
+        try {
+            $this->issue_baseline = ErrorBaseline::read($file_provider, $baseline);
+        } catch (Throwable $e) {
+            $this->issue_baseline = [];
+            $this->logError('Could not read the baseline ' . $baseline . ': ' . $e->getMessage());
+        }
     }
 
     /**
@@ -707,18 +837,26 @@ final class LanguageServer extends Dispatcher
             $files,
         );
 
+        foreach ($this->skippedChanges as $file_path => ['uri' => $uri]) {
+            $this->addPendingAnalysis([$file_path => $uri], $this->applySkippedChange($file_path));
+        }
+
         $this->doVersionedAnalysis($opened);
     }
 
     /**
      * Drops a file from the pending analysis and from the one that runs, so that a file closed before its analysis
-     * ends gets no diagnostics after the client cleared them.
+     * ends gets no diagnostics after the client cleared them. A change of it that was skipped is outdated too.
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function cancelPendingAnalysis(string $file_path): void
     {
-        unset($this->pendingAnalysis[$file_path], $this->analyzedFiles[$file_path]);
+        unset(
+            $this->pendingAnalysis[$file_path],
+            $this->analyzedFiles[$file_path],
+            $this->skippedChanges[$file_path],
+        );
     }
 
     /**
@@ -840,7 +978,7 @@ final class LanguageServer extends Dispatcher
         $lock = $this->analysis_mutex->acquire();
 
         try {
-            $this->analyze([$file_path => $uri], [], true);
+            $this->analyze([$file_path => $uri], [$file_path => $this->applySkippedChange($file_path)], true);
         } finally {
             $lock->release();
         }
@@ -856,6 +994,7 @@ final class LanguageServer extends Dispatcher
 
         try {
             $this->logDebug('Doing Analysis', ['versions' => $versions]);
+            $this->applyFindUnusedVariables();
             $this->codebase->reloadFiles(
                 $this->project_analyzer,
                 array_keys($files),
@@ -881,6 +1020,30 @@ final class LanguageServer extends Dispatcher
         } finally {
             $this->analyzedFiles = [];
         }
+    }
+
+    /**
+     * Applies the findUnusedVariables setting, between two analyses: one that runs while the setting changes records
+     * the methods it analyzed under the previous value when it ends. The first value drops the cached results even
+     * when the codebase has it already, as the run that wrote the reference cache may have had another.
+     */
+    private function applyFindUnusedVariables(): void
+    {
+        $find_unused_variables = $this->client->clientConfiguration->findUnusedVariables;
+        if ($find_unused_variables === null || $find_unused_variables === $this->appliedFindUnusedVariables) {
+            return;
+        }
+
+        $this->appliedFindUnusedVariables = $find_unused_variables;
+
+        if ($find_unused_variables) {
+            $this->codebase->reportUnusedVariables();
+        } else {
+            $this->codebase->find_unused_variables = false;
+        }
+
+        // the issues of the methods that are not analyzed again are replayed from before the change
+        $this->codebase->file_reference_provider->setAnalyzedMethods([]);
     }
 
     /**
@@ -962,6 +1125,8 @@ final class LanguageServer extends Dispatcher
                             $issue_data->type,
                             $issue_data->selected_text,
                         )) {
+                            // the issues of the methods that are not analyzed again are those the cache holds
+                            $issue_data = clone $issue_data;
                             $issue_data->severity = IssueData::SEVERITY_INFO;
                         }
 

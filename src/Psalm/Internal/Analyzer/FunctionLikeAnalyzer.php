@@ -1175,8 +1175,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 // what a call of the closure leaves in the variables it writes through the references: what they hold
                 // where it returns
                 $byref_use_types = [];
+                $byref_use_creation_types = [];
 
                 if ($this instanceof ClosureAnalyzer) {
+                    // what is known of an offset or property of a capture can change while the capture keeps its type
+                    if (!array_diff_key($this->captured_by_ref_enclosing_types, $byref_vars)) {
+                        foreach ($byref_vars as $var_id => $creation_type) {
+                            $byref_use_creation_types[substr($var_id, 1)] = $creation_type;
+                        }
+                    }
+
                     foreach ($this->captured_by_ref_writes as $var_id => $_) {
                         if (isset($byref_vars[$var_id])) {
                             $byref_use_types[substr($var_id, 1)] = self::combineByRefPathTypes(
@@ -1202,6 +1210,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->callable_id,
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
+                            $byref_use_creation_types,
                         ),
                     ], ['reference_free' => true]),
                 );
