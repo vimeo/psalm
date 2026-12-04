@@ -788,7 +788,11 @@ final class CallableTypeComparator
 
                     $must_use = false;
 
-                    $matching_callable = $matching_callable->setPurity(
+                    $function_id = strtolower(ltrim($input_type_part->value, '\\'));
+
+                    return new TCallable(
+                        $matching_callable->params,
+                        $matching_callable->return_type,
                         $codebase->functions->getCallMapFunctionCapabilities(
                             $statements_analyzer,
                             $context,
@@ -797,9 +801,8 @@ final class CallableTypeComparator
                             null,
                             $must_use,
                         ),
+                        callable_id: $function_id === '' ? null : $function_id,
                     );
-
-                    return $matching_callable;
                 }
             }
         } elseif ($input_type_part instanceof TKeyedArray) {

@@ -31,8 +31,10 @@ use function array_key_exists;
 use function array_slice;
 use function assert;
 use function count;
+use function ctype_digit;
 use function define;
 use function dirname;
+use function explode;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
@@ -917,22 +919,25 @@ final class CliUtils
         }
     }
 
+    /**
+     * Sets the PHP version that the cache hash is computed with: call it before the cache providers are built
+     */
+    public static function initCachePhpVersion(array $options, Config $config): void
+    {
+        $version = self::getPhpVersion($options, $config)[0] ?? null;
+
+        if ($version !== null) {
+            $parts = explode('.', $version);
+
+            if (isset($parts[1]) && ctype_digit($parts[0]) && ctype_digit($parts[1])) {
+                $config->analysis_php_version = (int) $parts[0] . '.' . (int) $parts[1];
+            }
+        }
+    }
+
     public static function initPhpVersion(array $options, Config $config, ProjectAnalyzer $project_analyzer): void
     {
-        $source = null;
-
-        if (isset($options['php-version'])) {
-            if (!is_string($options['php-version'])) {
-                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
-                exit(1);
-            }
-            $version = $options['php-version'];
-            $source = 'cli';
-        } elseif ($version = $config->getPhpVersionFromConfig()) {
-            $source = 'config';
-        } elseif ($version = $config->getPHPVersionFromComposerJson()) {
-            $source = 'composer';
-        }
+        [$version, $source] = self::getPhpVersion($options, $config) ?? [null, null];
 
         if ($version !== null && $source !== null) {
             try {
@@ -945,6 +950,33 @@ final class CliUtils
                 exit(1);
             }
         }
+    }
+
+    /**
+     * The PHP version of the `--php-version` option, else of the config file, else of composer.json
+     *
+     * @return array{string, 'cli'|'config'|'composer'}|null
+     */
+    private static function getPhpVersion(array $options, Config $config): ?array
+    {
+        if (isset($options['php-version'])) {
+            if (!is_string($options['php-version'])) {
+                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
+                exit(1);
+            }
+
+            return [$options['php-version'], 'cli'];
+        }
+
+        if ($version = $config->getPhpVersionFromConfig()) {
+            return [$version, 'config'];
+        }
+
+        if ($version = $config->getPHPVersionFromComposerJson()) {
+            return [$version, 'composer'];
+        }
+
+        return null;
     }
 
     /**

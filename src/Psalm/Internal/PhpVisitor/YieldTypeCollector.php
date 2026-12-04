@@ -44,9 +44,10 @@ final class YieldTypeCollector extends NodeVisitorAbstract
                 $key_type = $node_key_type;
             }
 
-            if ($node->value
-                && $value_type = $this->nodes->getType($node->value)
-            ) {
+            // a yield without a value yields null
+            $value_type = $node->value ? $this->nodes->getType($node->value) : Type::getNull();
+
+            if ($value_type) {
                 $generator_type = new TGenericObject(
                     'Generator',
                     [

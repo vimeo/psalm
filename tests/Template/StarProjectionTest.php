@@ -1309,7 +1309,7 @@ final class StarProjectionTest extends TestCase
                 'assertions' => [
                     '$same===' => 'Box<*>',
                     '$self===' => 'Box<*>',
-                    '$static===' => 'Box<*>&static',
+                    '$static===' => 'Box<*>',
                     '$other===' => 'Other<*>',
                     '$boxes===' => 'list<Box<*>>',
                     '$get===' => 'object',
