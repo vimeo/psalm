@@ -120,7 +120,9 @@ final class ClassConstAnalyzer
             }
 
             $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
-            $types[] = $type;
+            $types[] = $binds_late
+                ? self::expandDeclaredType($codebase, $type, $user_storage, $constant_name)
+                : $type;
         }
 
         if ($types === []) {
@@ -136,7 +138,7 @@ final class ClassConstAnalyzer
      * The declared type $type of the constant of $class_storage, which may name other constants (`self::ROLE_*`), with
      * its `self` and `parent` resolved in the class that declares the constant
      */
-    private static function expandDeclaredType(
+    public static function expandDeclaredType(
         Codebase $codebase,
         Union $type,
         ClassLikeStorage $class_storage,
@@ -148,7 +150,7 @@ final class ClassConstAnalyzer
             $codebase,
             $type,
             $declaring_storage->name,
-            $declaring_storage->name,
+            $class_storage->name,
             $declaring_storage->parent_class,
         );
     }
@@ -888,6 +890,7 @@ final class ClassConstAnalyzer
 
         $is_declared = $class_constant_type->from_docblock || self::hasDeclaredType($const_storage);
         $may_be_overridden = $late_static_binding;
+        $using_classes_type = null;
 
         // a trait is analysed for each class using it, and each class gives the constant its own value: what the
         // code of the trait can rely on is the values they give it together
@@ -912,6 +915,15 @@ final class ClassConstAnalyzer
 
         if ($may_be_overridden && !$is_declared) {
             return true;
+        }
+
+        if ($may_be_overridden && $using_classes_type === null) {
+            $class_constant_type = self::expandDeclaredType(
+                $codebase,
+                $class_constant_type,
+                $const_class_storage,
+                $const_name,
+            );
         }
 
         $stmt_type = $class_constant_type;

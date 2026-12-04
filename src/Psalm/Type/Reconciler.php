@@ -1661,7 +1661,7 @@ class Reconciler
             && ($constant_storage?->type?->from_docblock === true
                 || ClassConstAnalyzer::hasDeclaredType($constant_storage));
 
-        return $codebase->classlikes->getClassConstantType(
+        $constant_type = $codebase->classlikes->getClassConstantType(
             $fq_class_name,
             $const_name,
             ReflectionProperty::IS_PRIVATE,
@@ -1669,6 +1669,10 @@ class Reconciler
             [],
             $late_static_binding,
         );
+
+        return $late_static_binding && $constant_type !== null
+            ? ClassConstAnalyzer::expandDeclaredType($codebase, $constant_type, $class_storage, $const_name)
+            : $constant_type;
     }
 
     /**

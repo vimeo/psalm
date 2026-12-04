@@ -309,6 +309,131 @@ final class ConstantTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'lateStaticBoundConstantDeclaredTypeNamingConstantsOfSelfIsExpandedInTheClassDeclaringIt' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var string */
+                        public const string KIND_A = "base";
+
+                        public const string KIND_C = "third";
+
+                        /** @var self::KIND_* */
+                        public const string KIND = self::KIND_A;
+                    }
+
+                    interface HasMode {
+                        public const string MODE_A = "interface";
+
+                        /** @var self::MODE_* */
+                        public const string MODE = self::MODE_A;
+                    }
+
+                    class Child extends Base implements HasMode {
+                        /** @var string */
+                        public const string KIND_A = "child";
+
+                        public const string KIND_B = "other";
+
+                        public const string MODE_B = "class";
+
+                        public function read(): void {
+                            $kind = static::KIND;
+                            /** @psalm-check-type-exact $kind = "base"|"third" */;
+
+                            $mode = static::MODE;
+                            /** @psalm-check-type-exact $mode = "interface" */;
+                        }
+
+                        public function readInACondition(): void {
+                            if (static::KIND !== "third") {
+                                $kind = static::KIND;
+                                /** @psalm-check-type-exact $kind = "base" */;
+                            }
+                        }
+                    }
+
+                    class Grandchild extends Child {
+                        public function readInherited(): void {
+                            $kind = static::KIND;
+                            /** @psalm-check-type-exact $kind = "base"|"third" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'lateStaticBoundConstantDeclaredTypeInATraitIsExpandedInTheClassesUsingIt' => [
+                'code' => '<?php
+                    trait Reads {
+                        public function read(): void {
+                            $kind = static::KIND;
+                            /** @psalm-check-type-exact $kind = "a"|"b" */;
+                        }
+                    }
+
+                    class A {
+                        use Reads;
+
+                        public const string KIND_A = "a";
+
+                        /** @var self::KIND_* */
+                        public const string KIND = self::KIND_A;
+                    }
+
+                    class B {
+                        use Reads;
+
+                        public const string KIND_B = "b";
+
+                        /** @var self::KIND_* */
+                        public const string KIND = self::KIND_B;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'lateStaticBoundConstantDeclaredTypeNamingOtherConstantsIsExpanded' => [
+                'code' => '<?php
+                    final class VoiceText {
+                        public const string ROLE_FROM = "from";
+                        public const string ROLE_TO = "to";
+                    }
+
+                    abstract class Provider {
+                        /** @var array<int, VoiceText::ROLE_*> */
+                        protected const array ROLES = [
+                            0 => VoiceText::ROLE_TO,
+                            1 => VoiceText::ROLE_FROM,
+                        ];
+
+                        /** @return array<string, int> */
+                        public function parse(int $channel): array {
+                            $role = static::ROLES[$channel];
+                            /** @psalm-check-type-exact $role = "from"|"to" */;
+
+                            return [$role => $channel];
+                        }
+
+                        public function afterConditions(): void {
+                            if (static::ROLES === []) {
+                                return;
+                            }
+
+                            $roles = static::ROLES;
+                            /** @psalm-check-type-exact $roles = non-empty-array<int, "from"|"to"> */;
+
+                            if (static::ROLES[0] === VoiceText::ROLE_TO) {
+                                return;
+                            }
+
+                            $role = static::ROLES[0];
+                            /** @psalm-check-type-exact $role = "from" */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'overrideOfAConstantWithATypeNamingTheConstantsOfItsClass' => [
                 'code' => '<?php
                     class P {
