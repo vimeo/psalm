@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use PhpParser;
+use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -34,8 +39,10 @@ use function dirname;
 use function explode;
 use function fclose;
 use function fgets;
+use function file_get_contents;
 use function fopen;
 use function function_exists;
+use function glob;
 use function intdiv;
 use function interface_exists;
 use function is_int;
@@ -132,6 +139,18 @@ final class InternalCallMapHandler
      * @var array<int, non-empty-array<string, array<int|string, string>>>
      */
     private static array $introducing_call_maps = [];
+
+    /**
+     * @var array<string, non-empty-list<TCallable>>
+     */
+    private static array $introducing_call_map_callables = [];
+
+    /**
+     * The methods the stubs of a PHP version declare, which are loaded from that version on
+     *
+     * @var array<lowercase-string, true>|null
+     */
+    private static ?array $versioned_stub_methods = null;
 
     /**
      * @param  list<PhpParser\Node\Arg>   $args
@@ -342,6 +361,15 @@ final class InternalCallMapHandler
             return null;
         }
 
+        if (isset(self::$introducing_call_map_callables[$call_map_key])) {
+            return self::$introducing_call_map_callables[$call_map_key];
+        }
+
+        // the stub of the version refines the callmap (a template in the return type), but is not loaded before
+        if (self::isRefinedByAVersionedStub($call_map_key)) {
+            return null;
+        }
+
         /** @var array<lowercase-string, int> $introductions */
         $introductions = self::$callmap_introductions;
         $version = $introductions[$call_map_key];
@@ -349,8 +377,50 @@ final class InternalCallMapHandler
         $introducing_call_map = self::$introducing_call_maps[$version] ??= self::getCallMap($version);
 
         return isset($introducing_call_map[$call_map_key])
-            ? self::createCallables($introducing_call_map, $call_map_key)
+            ? self::$introducing_call_map_callables[$call_map_key]
+                = self::createCallables($introducing_call_map, $call_map_key)
             : null;
+    }
+
+    /**
+     * Whether the stubs of a PHP version (`stubs/Php84.phpstub`) give the method a docblock type, such as a template,
+     * where the callmap has a native one
+     */
+    private static function isRefinedByAVersionedStub(string $method_id_lc): bool
+    {
+        if (self::$versioned_stub_methods === null) {
+            self::$versioned_stub_methods = [];
+            $finder = new NodeFinder();
+            $parser = (new ParserFactory())->createForHostVersion();
+
+            $stub_paths = glob(dirname(__DIR__, 4) . '/stubs/Php[0-9][0-9].phpstub');
+
+            foreach ($stub_paths === false ? [] : $stub_paths as $stub_path) {
+                $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+                    $parser->parse((string) file_get_contents($stub_path)) ?? [],
+                );
+
+                foreach ($finder->findInstanceOf($stmts, ClassLike::class) as $class_like) {
+                    if ($class_like->namespacedName === null) {
+                        continue;
+                    }
+
+                    foreach ($class_like->getMethods() as $method) {
+                        $doc_comment = $method->getDocComment()?->getText() ?? '';
+
+                        if (!str_contains($doc_comment, '@param') && !str_contains($doc_comment, '@return')) {
+                            continue;
+                        }
+
+                        self::$versioned_stub_methods[
+                            strtolower($class_like->namespacedName->toString() . '::' . $method->name->name)
+                        ] = true;
+                    }
+                }
+            }
+        }
+
+        return isset(self::$versioned_stub_methods[$method_id_lc]);
     }
 
     /**

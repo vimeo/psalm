@@ -587,6 +587,26 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nativeMethodOfALaterPhpVersionDeclaredByItsStubKeepsMixedInAGuardedBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function lazyOf(string $class): object {
+                        $r = new ReflectionClass($class);
+
+                        if (PHP_VERSION_ID >= 80400) {
+                            return $r->newLazyGhost(function (object $o): void {});
+                        }
+
+                        return $r->newInstance();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.2',
+            ],
             'nativeMethodOfALaterPhpVersionKeepsItsReturnTypeInAGuardedBranch' => [
                 'code' => '<?php
                     function f(ReflectionClass $r): bool {
