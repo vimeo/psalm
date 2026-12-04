@@ -7169,6 +7169,34 @@ final class TaintTest extends TestCase
                     $row = new Row(["title" => (string) $_GET["x"], "text" => "safe"]);
                     echo $row->text;',
             ],
+            'placeInAStringStillRemovesTaintsPastAConvergence' => [
+                // The flows of differently keyed arrays converge at $row: past it, the value still can't choose the
+                // server of the URL it follows the query of.
+                'code' => '<?php
+                    function relay(array $row): void {
+                        foreach ($row as $url) {
+                            header("Location: " . (string) $url);
+                        }
+                    }
+
+                    relay(["a" => "https://example.com/?q=" . urlencode((string) ($_GET["a"] ?? ""))]);
+                    relay(["b" => "https://example.com/?q=" . urlencode((string) ($_GET["b"] ?? ""))]);
+                    relay(["c" => "https://example.com/?q=" . urlencode((string) ($_GET["c"] ?? ""))]);
+                    relay(["d" => "https://example.com/?q=" . urlencode((string) ($_GET["d"] ?? ""))]);
+                    relay(["e" => "https://example.com/?q=" . urlencode((string) ($_GET["e"] ?? ""))]);
+                    relay(["f" => "https://example.com/?q=" . urlencode((string) ($_GET["f"] ?? ""))]);
+                    relay(["g" => "https://example.com/?q=" . urlencode((string) ($_GET["g"] ?? ""))]);
+                    relay(["h" => "https://example.com/?q=" . urlencode((string) ($_GET["h"] ?? ""))]);
+                    relay(["i" => "https://example.com/?q=" . urlencode((string) ($_GET["i"] ?? ""))]);
+                    relay(["j" => "https://example.com/?q=" . urlencode((string) ($_GET["j"] ?? ""))]);
+                    relay(["k" => "https://example.com/?q=" . urlencode((string) ($_GET["k"] ?? ""))]);
+                    relay(["l" => "https://example.com/?q=" . urlencode((string) ($_GET["l"] ?? ""))]);
+                    relay(["m" => "https://example.com/?q=" . urlencode((string) ($_GET["m"] ?? ""))]);
+                    relay(["n" => "https://example.com/?q=" . urlencode((string) ($_GET["n"] ?? ""))]);
+                    relay(["o" => "https://example.com/?q=" . urlencode((string) ($_GET["o"] ?? ""))]);
+                    relay(["p" => "https://example.com/?q=" . urlencode((string) ($_GET["p"] ?? ""))]);
+                ',
+            ],
             'fetchOfOneKeyWhereConvergingKeyedArraysConvergeAgain' => [
                 // Differently keyed arrays converge at $row, and its flows converge again at $r with others: the
                 // fetch still ignores those of other keys.
@@ -13575,6 +13603,35 @@ final class TaintTest extends TestCase
                     $c->setName($_GET["x"]);
                     echo $c->name;',
                 'error_message' => 'TaintedHtml',
+            ],
+            'cutPastAConvergenceGivesBackWhatAPlaceInAStringRemoved' => [
+                // Past the convergence of the flows of differently keyed arrays, substr() cutting the start fixing the
+                // server off gives the value the redirect back.
+                'code' => '<?php
+                    function relay(array $row): void {
+                        foreach ($row as $url) {
+                            header("Location: " . substr((string) $url, 23));
+                        }
+                    }
+
+                    relay(["a" => "https://example.com/?q=" . urlencode((string) ($_GET["a"] ?? ""))]);
+                    relay(["b" => "https://example.com/?q=" . urlencode((string) ($_GET["b"] ?? ""))]);
+                    relay(["c" => "https://example.com/?q=" . urlencode((string) ($_GET["c"] ?? ""))]);
+                    relay(["d" => "https://example.com/?q=" . urlencode((string) ($_GET["d"] ?? ""))]);
+                    relay(["e" => "https://example.com/?q=" . urlencode((string) ($_GET["e"] ?? ""))]);
+                    relay(["f" => "https://example.com/?q=" . urlencode((string) ($_GET["f"] ?? ""))]);
+                    relay(["g" => "https://example.com/?q=" . urlencode((string) ($_GET["g"] ?? ""))]);
+                    relay(["h" => "https://example.com/?q=" . urlencode((string) ($_GET["h"] ?? ""))]);
+                    relay(["i" => "https://example.com/?q=" . urlencode((string) ($_GET["i"] ?? ""))]);
+                    relay(["j" => "https://example.com/?q=" . urlencode((string) ($_GET["j"] ?? ""))]);
+                    relay(["k" => "https://example.com/?q=" . urlencode((string) ($_GET["k"] ?? ""))]);
+                    relay(["l" => "https://example.com/?q=" . urlencode((string) ($_GET["l"] ?? ""))]);
+                    relay(["m" => "https://example.com/?q=" . urlencode((string) ($_GET["m"] ?? ""))]);
+                    relay(["n" => "https://example.com/?q=" . urlencode((string) ($_GET["n"] ?? ""))]);
+                    relay(["o" => "https://example.com/?q=" . urlencode((string) ($_GET["o"] ?? ""))]);
+                    relay(["p" => "https://example.com/?q=" . urlencode((string) ($_GET["p"] ?? ""))]);
+                ',
+                'error_message' => 'TaintedRedirect',
             ],
             'keysOfAnArrayWithKeysAssignedInTheCaller' => [
                 'code' => '<?php
