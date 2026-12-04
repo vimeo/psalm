@@ -2384,9 +2384,7 @@ final class TaintFlowResolution
                     || count($this->call_entries_reaching[$id] ?? []) > 1
                     || !$this->hasLocation($id))
             ) {
-                if (!$this->revealHiddenTaints($state)) {
-                    $this->enterConvergence($state, $id);
-                }
+                $this->enterConvergence($state, $id);
             } else {
                 $this->walkEdges($state, $id);
             }
@@ -2450,9 +2448,7 @@ final class TaintFlowResolution
         ) {
             // like any node many flows reach (see enterConvergence()): else each would leave through all its call
             // sites, a function-like's return reached from many convergences through a property its class sets
-            if (!$this->revealHiddenTaints($state)) {
-                $this->enterConvergence($state, $id);
-            }
+            $this->enterConvergence($state, $id);
 
             return;
         }
@@ -2776,36 +2772,6 @@ final class TaintFlowResolution
     }
 
     /**
-     * Where many flows converge (see enterConvergence()), one that a place in a string removed taints of, keeping
-     * their shadows (see getHiddenShadows()), gets them back first: a convergence for each set of hidden taints would
-     * walk what is reachable from there again for each. The state is reached again with them. Returns whether it was.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private function revealHiddenTaints(int $state): bool
-    {
-        if ($this->getHiddenShadows($state, false) === 0) {
-            return false;
-        }
-
-        $kept = $this->state_kept[$state];
-        $added = $this->state_added[$state];
-
-        $this->reach(
-            $this->state_nodes[$state],
-            ($this->state_keys[$state] >> 32) - 1,
-            $this->state_keys[$state] & 0xFFFFFFFF,
-            $kept | TaintShadows::restore($kept),
-            $added | TaintShadows::restore($added),
-            $state,
-            0,
-            $this->getPathTypeId('='),
-        );
-
-        return true;
-    }
-
-    /**
      * What a call having taints $taints passes to the walk of entry $entry. A taint the entry hides is one the call
      * doesn't have, and gets back there if it has its shadow: the walk starts without it (see getEntry()) and keeps it
      * once it is given back, as the taint of a call having the shadow. So a call having neither, as an escape removed
@@ -2882,6 +2848,10 @@ final class TaintFlowResolution
      * from there depends on their open assignments only through the fetches observing them (see
      * getFilter()), and the sinks they reach report their taints: like the body of a specialized call, it is
      * walked once, relative to them, as a convergence entered by the flows of state $caller and the others.
+     * As with a specialized call (see enterSpecializedCall()), the flows hiding different taints behind their
+     * shadows (see getHiddenShadows()) enter their own: a convergence they shared would walk them with those taints,
+     * and what a place in a string removed would reach the sinks past it. There are at most a few of them, one
+     * for each set of shadowed taints.
      *
      * The taints of a convergence's flows are the union of those of the flows entering it: whether a taint
      * reaches a sink doesn't depend on the others (see addConvergenceSink()). The flows of a convergence can
@@ -2900,18 +2870,19 @@ final class TaintFlowResolution
      */
     private function enterConvergence(int $caller, string $id): void
     {
-        $this->addEntryCaller(
-            $this->getEntry(
-                $id,
-                self::ENTRY_CONVERGENCE,
+        $open_assignments = $this->getConvergenceOpenAssignments($caller, $id);
+        $hidden = $this->getHiddenShadows($caller, true);
+        $partly_hidden = $this->getHiddenShadows($caller, false);
+
+        // a taint hidden for some of the flows only: they enter the walk hiding it, and the others the one that doesn't
+        foreach ($hidden === $partly_hidden ? [$hidden] : [$hidden, $partly_hidden] as $hidden_shadows) {
+            $this->addEntryCaller(
+                $this->getEntry($id, self::ENTRY_CONVERGENCE, $caller, $open_assignments, $hidden_shadows),
                 $caller,
-                $this->getConvergenceOpenAssignments($caller, $id),
-                0,
-            ),
-            $caller,
-            null,
-            isset($this->copy_positions[$caller]),
-        );
+                null,
+                isset($this->copy_positions[$caller]),
+            );
+        }
     }
 
     /**
