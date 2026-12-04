@@ -189,6 +189,52 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testMethodCallsInALoopOnAClassWithAnUndefinedInterfaceReportMissingDependency(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A implements MissingInterface {}
+
+                final class B {
+                    public A $a;
+
+                    public function __construct(A $a) {
+                        $this->a = $a;
+                    }
+
+                    /** @param list<bool> $items */
+                    public function f(array $items): void {
+                        foreach ($items as $strict) {
+                            $this->a->foo();
+                            $method = $strict ? "bar" : "baz";
+                            $this->a->{$method}();
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'UndefinedClass:2',
+                'MissingDependency:5',
+                'MissingDependency:7',
+                'MissingDependency:14',
+                'UndefinedMethod:14',
+                'MissingDependency:16',
+                'UndefinedMethod:16',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallMemoize(): void
     {
         $this->project_analyzer->getConfig()->memoize_method_calls = true;
@@ -505,6 +551,88 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticOfTheCallerGivenToATemplateIsNotTheCalledClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    class Foo
+                    {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>|static
+                         */
+                        public static function wrap(mixed $value): Box|static { return new Box(); }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>
+                         */
+                        public static function box(mixed $value): Box { return new Box(); }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>|static
+                         */
+                        public function iwrap(mixed $value): Box|static { return new Box(); }
+
+                        public function test(Child $c): void
+                        {
+                            $a = FinalChild::wrap($this);
+                            /** @psalm-check-type-exact $a = Box<Foo&static>|FinalChild */
+                            $b = Child::wrap($this);
+                            /** @psalm-check-type-exact $b = Box<Foo&static>|Child */
+                            $f = $c->iwrap($this);
+                            /** @psalm-check-type-exact $f = Box<Foo&static>|Child&static */
+                        }
+                    }
+
+                    class Child extends Foo {}
+
+                    final class FinalChild extends Foo {}',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
+            'thisGivenToAnUnboundTemplateOfAFinalReceiverIsNotCoerced' => [
+                'code' => '<?php
+                    class CBase
+                    {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public function plain($value)
+                        {
+                            return $value;
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (T is static ? "s" : "o")
+                         */
+                        public function cond($value): string
+                        {
+                            return "o";
+                        }
+
+                        public function run(CFinal $final): void
+                        {
+                            $r = $final->plain($this);
+                            /** @psalm-check-type-exact $r = CBase&static */
+                            $final->cond($this);
+                        }
+                    }
+
+                    final class CFinal extends CBase {}',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+            ],
             'argumentAssigningNullToTheReceiverLeavesItNull' => [
                 'code' => '<?php
                     final class Box {
@@ -3694,14 +3822,158 @@ final class MethodCallTest extends TestCase
                     $finalNative = (new D())->returnThis();
                     $finalDocblock = (new D())->docReturnThis();',
                 'assertions' => [
-                    '$z===' => 'C&static',
-                    '$y===' => 'C&static',
-                    '$chained===' => 'C&static',
+                    '$z===' => 'C',
+                    '$y===' => 'C',
+                    '$chained===' => 'C',
                     '$finalNative===' => 'D',
                     '$finalDocblock===' => 'D',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'staticOfCallOnIntersectionIsTheReceiver' => [
+                'code' => '<?php
+                    interface Revisionable {}
+                    interface Translatable {
+                        /** @return static */
+                        public function getTranslation(string $l);
+                    }
+
+                    function f(Revisionable&Translatable $e): Revisionable&Translatable {
+                        return $e->getTranslation("fr");
+                    }
+
+                    /** @var Revisionable&Translatable */
+                    $e = null;
+                    $t = $e->getTranslation("fr");',
+                'assertions' => [
+                    '$t===' => 'Revisionable&Translatable',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOfCallOnObjectIsTheReceiverClass' => [
+                'code' => '<?php
+                    interface Translatable {
+                        /** @return static */
+                        public function getTranslation(string $l);
+                    }
+
+                    /** @var Translatable */
+                    $e = null;
+                    $t = $e->getTranslation("fr");',
+                'assertions' => [
+                    '$t===' => 'Translatable',
+                ],
+            ],
+            'staticOfCallOnObjectIsTheReceiverClassInCovariantPositions' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    final class Box {}
+
+                    class Base {
+                        /** @return Box<static> */
+                        public function box() {
+                            throw new Exception();
+                        }
+
+                        /** @return list<static> */
+                        public function many() {
+                            throw new Exception();
+                        }
+
+                        public function fluent(): static {
+                            return $this;
+                        }
+                    }
+
+                    /** @var Base */
+                    $b = null;
+                    /** @var ?Base */
+                    $n = null;
+                    $box = $b->box();
+                    $many = $b->many();
+                    $closure = $b->fluent(...);
+                    $nullsafe = $n?->fluent();',
+                'assertions' => [
+                    '$box===' => 'Box<Base>',
+                    '$many===' => 'list<Base>',
+                    '$closure===' => 'Closure[impure]():Base',
+                    '$nullsafe===' => 'Base|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticOfTheCallerPassedToATemplateOfAnotherObjectStaysTheCallers' => [
+                'code' => '<?php
+                    final class Container {
+                        public static function getInstance(): self {
+                            return new self();
+                        }
+
+                        /**
+                         * @template T
+                         * @param class-string<T> $class
+                         * @return T
+                         */
+                        public function make(string $class) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template T */
+                    final class Coll {
+                        /**
+                         * @template U
+                         * @param callable(T): U $f
+                         * @return Coll<U>
+                         */
+                        public function map(callable $f): Coll {
+                            throw new Exception();
+                        }
+                    }
+
+                    class Component {
+                        final public function __construct() {}
+
+                        public static function resolve(): static {
+                            $made = Container::getInstance()->make(static::class);
+                            /** @psalm-check-type-exact $made = Component&static */;
+                            return $made;
+                        }
+
+                        /**
+                         * @param Coll<int> $c
+                         * @return Coll<static>
+                         */
+                        public function wrapAll(Coll $c): Coll {
+                            $mapped = $c->map(fn(int $_i): static => new static());
+                            /** @psalm-check-type-exact $mapped = Coll<Component&static> */;
+                            return $mapped;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfCallOnObjectIsTheReceiverClassInAnInvariantTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    class Base {
+                        /** @return Box<static> */
+                        public function box() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @var Base */
+                    $b = null;
+                    $box = $b->box();',
+                'assertions' => [
+                    '$box===' => 'Box<Base>',
+                ],
             ],
             'staticIntersectionOnFinalReceiver' => [
                 'code' => '<?php
@@ -3751,7 +4023,7 @@ final class MethodCallTest extends TestCase
                     '$d===' => 'J&I&D',
                 ],
             ],
-            'staticKeptWhenSubstitutedIntoIntersection' => [
+            'staticOfANewObjectSubstitutedIntoIntersection' => [
                 'code' => '<?php
                     /** @template T */
                     final class B {
@@ -3772,7 +4044,7 @@ final class MethodCallTest extends TestCase
 
                     $t = (new C())->b()->some();',
                 'assertions' => [
-                    '$t===' => 'C&static&B<C&static>',
+                    '$t===' => 'C&B<C>',
                 ],
             ],
             'resolveFinalInParentCall' => [
@@ -4613,23 +4885,6 @@ final class MethodCallTest extends TestCase
                 'assertions' => ['$r===' => 'null|string'],
                 'ignored_issues' => ['PossiblyUndefinedMethod'],
             ],
-            'offsetGetAmongLiteralNamesInIssetOnANullableReceiver' => [
-                'code' => <<<'PHP'
-                    <?php
-                    final class Foo {
-                        /** @return array<string, int> */
-                        public function offsetGet(string $k): array { return [$k => 1]; }
-
-                        /** @return array<string, int> */
-                        public function other(string $k): array { return [$k => 1]; }
-                    }
-
-                    function f(?Foo $o): bool {
-                        $m = random_int(0, 1) ? 'offsetGet' : 'other';
-                        return isset($o->$m('k')['x']);
-                    }
-                PHP,
-            ],
             'callOfAMethodMissingOnAReceiverThatASubclassMayDefineIsMixed' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4683,6 +4938,24 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'offsetGetAmongLiteralNamesInIssetOnANullableReceiverIsACallOnNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        /** @return array<string, int> */
+                        public function offsetGet(string $k): array { return [$k => 1]; }
+
+                        /** @return array<string, int> */
+                        public function other(string $k): array { return [$k => 1]; }
+                    }
+
+                    function f(?Foo $o): bool {
+                        $m = random_int(0, 1) ? 'offsetGet' : 'other';
+                        return isset($o->$m('k')['x']);
+                    }
+                PHP,
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:26',
+            ],
             'argumentAssigningANullableValueToTheReceiverLeavesItNullable' => [
                 'code' => '<?php
                     final class Box {
@@ -4728,6 +5001,21 @@ final class MethodCallTest extends TestCase
                         $h->get();
                     }',
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfCallOnAnotherObjectIsNotTheCallerStatic' => [
+                'code' => '<?php
+                    class Bag {
+                        public function fluent(): static {
+                            return $this;
+                        }
+
+                        public function copyOf(self $other): static {
+                            return $other->fluent();
+                        }
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -5549,6 +5837,16 @@ final class MethodCallTest extends TestCase
 
                     $b = new B();',
                 'error_message' => 'MissingDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:7',
+            ],
+            'undefinedMethodOnAbstractClassWithUndefinedInterfaceAndSuppressedMissingDependency' => [
+                'code' => '<?php
+                    abstract class A implements MissingInterface {}
+
+                    function f(A $a): void {
+                        $a->foo();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
             ],
             'variableMethodCallOnArray' => [
                 'code' => '<?php

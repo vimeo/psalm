@@ -23,6 +23,18 @@ final class MissingClassConstTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'has a docblock type; >= PHP 8.3' => [ // #10962
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        /** @var int */
+                        public const B = 0;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'has type; >= PHP 8.3' => [
                 'code' => <<<'PHP'
                     <?php
@@ -147,6 +159,34 @@ final class MissingClassConstTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'a docblock without a type; >= PHP 8.3' => [ // #10962
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        /** The answer */
+                        public const B = 0;
+                    }
+                    PHP,
+                'error_message' => 'MissingClassConstType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'override of a constant with a docblock type; >= PHP 8.3' => [ // #10962
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        /** @var int */
+                        public const B = 0;
+                    }
+
+                    final class C extends A {
+                        public const B = "not an int";
+                    }
+                    PHP,
+                'error_message' => 'InvalidClassConstantType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'no type; >= PHP 8.3' => [
                 'code' => <<<'PHP'
                     <?php

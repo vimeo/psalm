@@ -562,6 +562,74 @@ final class TypeVariableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nullAndFalseAssignedToAPropertyRecordABoundOnATypeVariable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class A {
+                        /** @var T */
+                        public $prop;
+
+                        /**
+                         * @param T $value
+                         */
+                        public function __construct($value) {
+                            $this->prop = $value;
+                        }
+
+                        /**
+                         * @return T
+                         */
+                        public function get() {
+                            return $this->prop;
+                        }
+                    }
+
+                    $obj = new A(1);
+                    $obj->prop = null;
+                    $obj->prop = false;
+                    $r = $obj->get();',
+                'assertions' => [
+                    '$r===' => '1|false|null',
+                ],
+            ],
+            'nullAndFalseArgumentsRecordABoundOnATypeVariable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class A {
+                        /**
+                         * @param T $value
+                         */
+                        public function __construct(public $value) {}
+
+                        /**
+                         * @param T $value
+                         */
+                        public function set($value): void {
+                            $this->value = $value;
+                        }
+
+                        /**
+                         * @return T
+                         */
+                        public function get() {
+                            return $this->value;
+                        }
+                    }
+
+                    $obj = new A(1);
+                    $obj->set(null);
+                    $obj->set(false);
+                    $r = $obj->get();',
+                'assertions' => [
+                    '$r===' => '1|false|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'constructorClassStringOrTemplateParamIsBoundToTheTemplateOfAClassString' => [
                 'code' => '<?php
                     /** @template TModel */
@@ -3489,6 +3557,54 @@ final class TypeVariableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nullAssignedToAPropertyOfATypeVariableBoundedByObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T as object
+                     */
+                    final class A {
+                        /** @var T */
+                        public $prop;
+
+                        /**
+                         * @param T $value
+                         */
+                        public function __construct($value) {
+                            $this->prop = $value;
+                        }
+                    }
+
+                    $obj = new A(new stdClass());
+                    $obj->prop = null;',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:34 - Type'
+                    . ' null should be a subtype of object',
+            ],
+            'nullArgumentForATypeVariableBoundedByObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T as object
+                     */
+                    final class A {
+                        /**
+                         * @param T $value
+                         */
+                        public function __construct(public $value) {}
+
+                        /**
+                         * @param T $value
+                         */
+                        public function set($value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    $obj = new A(new stdClass());
+                    $obj->set(null);',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:31 - Type'
+                    . ' null should be a subtype of object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'constructionOfATemplateOnlyATemplateOfAnInheritedMethodNamesLikeIt' => [
                 'code' => '<?php
                     class Collection {
