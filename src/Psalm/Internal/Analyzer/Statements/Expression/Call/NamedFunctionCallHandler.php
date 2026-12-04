@@ -495,7 +495,10 @@ final class NamedFunctionCallHandler
             );
         }
 
-        if (isset($codebase->config->forbidden_functions[$function_id])) {
+        // the calls a switch case is compared with aren't in the code
+        if (isset($codebase->config->forbidden_functions[$function_id])
+            && !$stmt->getAttribute('switchCaseCondition')
+        ) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
                     'You have forbidden the use of ' . $function_id,

@@ -1332,6 +1332,39 @@ final class RedundantConditionTest extends TestCase
                         if ($s === true ) {} elseif ($s === false) {}
                     }',
             ],
+            'longElseIfChainNarrowsToTheValuesLeft' => [
+                'code' => '<?php
+                    function foo(int $i) : string {
+                        $s = ["a", "b", "c", "d", "e", "f"][abs($i) % 6];
+                        if ($s === "a") {
+                            return "1";
+                        } elseif ($s === "b") {
+                            return "2";
+                        } elseif ($s === "c") {
+                            return "3";
+                        } elseif ($s === "d") {
+                            return "4";
+                        }
+                        /** @psalm-check-type-exact $s = "e"|"f" */
+                        return $s;
+                    }
+
+                    function bar(string $s) : string {
+                        if ($s === "a") {
+                            return "1";
+                        } elseif ($s === "b") {
+                            return "2";
+                        } elseif ($s === "c") {
+                            return "3";
+                        } elseif ($s === "d") {
+                            return "4";
+                        } elseif ($s !== "e") {
+                            return $s;
+                        }
+                        /** @psalm-check-type-exact $s = "e" */
+                        return $s;
+                    }',
+            ],
             'noRedundantConditionAfterCheckingMixedTwice' => [
                 'code' => '<?php
                     function foo($a) : void {
@@ -3446,6 +3479,60 @@ final class RedundantConditionTest extends TestCase
                         } elseif (is_int($x)) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6',
+            ],
+            'paradoxicalElseIfRepeatingAValueOfALongChain' => [
+                'code' => '<?php
+                    function foo(string $s) : int {
+                        if ($s === "a") {
+                            return 1;
+                        } elseif ($s === "b") {
+                            return 2;
+                        } elseif ($s === "c") {
+                            return 3;
+                        } elseif ($s === "d") {
+                            return 4;
+                        } elseif ($s === "b") {
+                            return 5;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:11',
+            ],
+            'redundantLastElseIfOfALongChain' => [
+                'code' => '<?php
+                    function foo(int $i) : int {
+                        $s = ["a", "b", "c", "d", "e"][abs($i) % 5];
+                        if ($s === "a") {
+                            return 1;
+                        } elseif ($s === "b") {
+                            return 2;
+                        } elseif ($s === "c") {
+                            return 3;
+                        } elseif ($s === "d") {
+                            return 4;
+                        } elseif ($s === "e") {
+                            return 5;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:12',
+            ],
+            'impossibleElseIfAfterAllValuesOfALongChain' => [
+                'code' => '<?php
+                    function foo(int $i) : int {
+                        $s = ["a", "b", "c", "d"][abs($i) % 4];
+                        if ($s === "a") {
+                            return 1;
+                        } elseif ($s === "b") {
+                            return 2;
+                        } elseif ($s === "c") {
+                            return 3;
+                        } elseif ($s === "e") {
+                            return 5;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
             ],
             'redundantEmptyArray' => [
                 'code' => '<?php

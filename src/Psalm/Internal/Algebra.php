@@ -6,13 +6,19 @@ namespace Psalm\Internal;
 
 use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsGreaterThan;
+use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
+use Psalm\Storage\Assertion\IsLessThan;
+use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_intersect_key;
+use function array_key_first;
 use function array_keys;
 use function array_pop;
 use function array_values;
@@ -120,6 +126,17 @@ final class Algebra
             $cloned_clauses[$clause->hash] = $clause;
         }
 
+        // the loop below only removes possibilities: one that no clause has now is never found
+        $present_possibilities = [];
+
+        foreach ($cloned_clauses as $clause) {
+            foreach ($clause->possibilities as $var_id => $var_possibilities) {
+                foreach ($var_possibilities as $possibility_key => $_) {
+                    $present_possibilities[$var_id][$possibility_key] = true;
+                }
+            }
+        }
+
         // remove impossible types
         foreach ($cloned_clauses as $clause_a_hash => $clause_a) {
             if (!$clause_a->reconcilable || $clause_a->wedge) {
@@ -179,6 +196,10 @@ final class Algebra
             $negated_clause_type = $only_type->getNegation();
             $negated_clause_type_string = (string)$negated_clause_type;
 
+            if (!isset($present_possibilities[$clause_var][$negated_clause_type_string])) {
+                continue;
+            }
+
             foreach ($cloned_clauses as $clause_b_hash => $clause_b) {
                 if ($clause_a === $clause_b || !$clause_b->reconcilable || $clause_b->wedge) {
                     continue;
@@ -217,29 +238,47 @@ final class Algebra
             }
         }
 
+        // a clause contains another only if it has the other's first possibility
+        $containable_clauses = [];
+        $clauses_without_possibilities = [];
+
+        foreach ($cloned_clauses as $clause_b) {
+            if (!$clause_b->reconcilable || $clause_b->wedge) {
+                continue;
+            }
+
+            $first_var_id = array_key_first($clause_b->possibilities);
+
+            if ($first_var_id === null) {
+                $clauses_without_possibilities[] = $clause_b;
+            } else {
+                $first_possibility_key = array_key_first($clause_b->possibilities[$first_var_id]);
+                $containable_clauses[$first_var_id][$first_possibility_key][] = $clause_b;
+            }
+        }
+
         $simplified_clauses = [];
 
         foreach ($cloned_clauses as $clause_a) {
-            $is_redundant = false;
-
-            foreach ($cloned_clauses as $clause_b) {
-                if ($clause_a === $clause_b
-                    || !$clause_b->reconcilable
-                    || $clause_b->wedge
-                    || $clause_a->wedge
-                ) {
-                    continue;
+            if (!$clause_a->wedge) {
+                foreach ($clauses_without_possibilities as $clause_b) {
+                    if ($clause_a !== $clause_b && $clause_a->contains($clause_b)) {
+                        continue 2;
+                    }
                 }
 
-                if ($clause_a->contains($clause_b)) {
-                    $is_redundant = true;
-                    break;
+                foreach ($clause_a->possibilities as $var_id => $var_possibilities) {
+                    foreach ($var_possibilities as $possibility_key => $_) {
+                        foreach ($containable_clauses[$var_id][$possibility_key] ?? [] as $clause_b) {
+                            if ($clause_a !== $clause_b && $clause_a->contains($clause_b)) {
+                                continue 4;
+                            }
+                        }
+                    }
                 }
             }
 
-            if (!$is_redundant) {
-                $simplified_clauses[$clause_a->hash] = $clause_a;
-            }
+            $simplified_clauses[$clause_a->hash] = $clause_a;
         }
 
         $clause_count = count($simplified_clauses);
@@ -250,6 +289,15 @@ final class Algebra
         // where X and Y are sets of orred terms
         if ($clause_count > 2 && $clause_count < 256) {
             $clauses = array_values($simplified_clauses);
+
+            // two clauses on one variable resolve to a clause without possibilities, which would have made both
+            // redundant above: only a pair with a clause on several variables can remove a resolvent
+            $all_indexes = array_keys($clauses);
+            $several_variables_indexes = array_keys(array_filter(
+                $clauses,
+                static fn(Clause $clause): bool => count($clause->possibilities) > 1,
+            ));
+
             for ($i = 0; $i < $clause_count; $i++) {
                 $clause_a = $clauses[$i];
 
@@ -257,7 +305,13 @@ final class Algebra
                     continue;
                 }
 
-                for ($k = $i + 1; $k < $clause_count; $k++) {
+                $other_indexes = count($clause_a->possibilities) > 1 ? $all_indexes : $several_variables_indexes;
+
+                foreach ($other_indexes as $k) {
+                    if ($k <= $i) {
+                        continue;
+                    }
+
                     $clause_b = $clauses[$k];
 
                     // a clause that was removed as a resolvent is no parent of another resolvent
@@ -738,6 +792,10 @@ final class Algebra
                             continue 2;
                         }
                     }
+
+                    if (count($var_possibilities) > 1 && self::boundsCoverEveryNumber($var_possibilities)) {
+                        continue 2;
+                    }
                 }
 
                 $creating_conditional_id =
@@ -770,6 +828,62 @@ final class Algebra
         }
 
         return $clauses;
+    }
+
+    /**
+     * Whether a lower and an upper bound among the disjuncts on one variable leave out no number, nor null, false or
+     * true, which compare as bools: such a clause (`$x >= 10 || $x <= 40`) is true for every value but NaN and some
+     * non-numeric strings (`"5x" >= 9` and `"5x" <= 10` are both false). An || of && of ranges
+     * (`$x >= 10 && $x <= 20 || $x >= 30 && $x <= 40 || ...`) would otherwise give 2^n clauses, all but n + 1 of them
+     * of this kind.
+     *
+     * @param array<string, Assertion> $var_possibilities
+     * @psalm-pure
+     */
+    private static function boundsCoverEveryNumber(array $var_possibilities): bool
+    {
+        $lowest_lower = null;
+        $lower_inclusive = false;
+        $highest_upper = null;
+        $upper_inclusive = false;
+        // null > -1 and null < 0 are both false, as are true > 19 and true < 21
+        $covers_null = false;
+        $covers_true = false;
+
+        foreach ($var_possibilities as $assertion) {
+            if ($assertion instanceof IsGreaterThan || $assertion instanceof IsGreaterThanOrEqualTo) {
+                $inclusive = $assertion instanceof IsGreaterThanOrEqualTo;
+                $covers_null = $covers_null || !$assertion->doesFilterNullOrFalse();
+                $covers_true = $covers_true || $inclusive || $assertion->value === 0;
+
+                if ($lowest_lower === null
+                    || $assertion->value < $lowest_lower
+                    || ($assertion->value === $lowest_lower && $inclusive)
+                ) {
+                    $lowest_lower = $assertion->value;
+                    $lower_inclusive = $inclusive;
+                }
+            } elseif ($assertion instanceof IsLessThan || $assertion instanceof IsLessThanOrEqualTo) {
+                $inclusive = $assertion instanceof IsLessThanOrEqualTo;
+                $covers_null = $covers_null || !$assertion->doesFilterNullOrFalse();
+                $covers_true = $covers_true || ($inclusive && $assertion->value !== 0);
+
+                if ($highest_upper === null
+                    || $assertion->value > $highest_upper
+                    || ($assertion->value === $highest_upper && $inclusive)
+                ) {
+                    $highest_upper = $assertion->value;
+                    $upper_inclusive = $inclusive;
+                }
+            }
+        }
+
+        return $covers_null
+            && $covers_true
+            && $lowest_lower !== null
+            && $highest_upper !== null
+            && ($lowest_lower < $highest_upper
+                || ($lowest_lower === $highest_upper && ($lower_inclusive || $upper_inclusive)));
     }
 
     /**
