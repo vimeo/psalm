@@ -513,6 +513,30 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * A method implementing or overriding a source is one too, unless it says what it returns itself or opts out with
+     * `@psalm-taint-source none`. Its own `@psalm-taint-add` and `@psalm-taint-escape` apply to the source.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getSourceTaintsOfOverride(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+    ): int {
+        if ($method_storage->taint_source_types !== 0
+            || $method_storage->conditional_taint_sources !== []
+            || $method_storage->no_taint_source
+        ) {
+            return 0;
+        }
+
+        $inherited_taints = self::getInheritedTaintSources($codebase, $method_id);
+
+        return ($inherited_taints === 0 ? 0 : $inherited_taints | $method_storage->added_taints)
+            & ~$method_storage->removed_taints;
+    }
+
+    /**
      * The taints the methods $method_id implements or overrides are sources of (`@psalm-taint-source`), through the
      * ones that don't say it themselves. A method with `@psalm-taint-source none` hides the sources of the methods it
      * overrides.
@@ -1039,21 +1063,12 @@ final class MethodCallReturnTypeFetcher
             $codebase->getInputTaints(),
         );
 
-        // a method implementing or overriding a source is one too, unless it says what it returns itself or opts out
-        // with @psalm-taint-source none: a source replaces the one of the node taintUsingStorage() added, so it adds
-        // the taints of the method too
-        if ($method_storage->taint_source_types === 0
-            && $method_storage->conditional_taint_sources === []
-            && !$method_storage->no_taint_source
-        ) {
-            $inherited_taints = self::getInheritedTaintSources($codebase, $method_id, []);
-            $taints = ($inherited_taints === 0 ? 0 : $inherited_taints | $method_storage->added_taints)
-                & ~$method_storage->removed_taints
-                & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
+        // a source replaces the one of the node taintUsingStorage() added
+        $taints = self::getSourceTaintsOfOverride($codebase, $method_id, $method_storage)
+            & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
 
-            if ($taints !== 0) {
-                $taint_flow_graph->addSource($method_call_node->setTaints($taints));
-            }
+        if ($taints !== 0) {
+            $taint_flow_graph->addSource($method_call_node->setTaints($taints));
         }
 
         $return_type_candidate = TaintStore::taintCall(

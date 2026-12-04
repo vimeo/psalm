@@ -860,12 +860,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
         // as for the methods of objects (see MethodCallReturnTypeFetcher)
         $taint_source_types = 0;
         if ($method_storage && $get_return_node) {
-            $taint_source_types = $method_storage->taint_source_types;
-
-            if ($taint_source_types === 0 && $method_storage->conditional_taint_sources === []) {
-                $taint_source_types = MethodCallReturnTypeFetcher::getInheritedTaintSources($codebase, $method_id)
-                    & ~$method_storage->removed_taints;
-            }
+            $taint_source_types = $method_storage->taint_source_types
+                ?: MethodCallReturnTypeFetcher::getSourceTaintsOfOverride($codebase, $method_id, $method_storage);
         }
 
         if ($method_storage && $get_return_node && $taint_source_types !== 0) {

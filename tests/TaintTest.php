@@ -3681,7 +3681,12 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-source html */
                     public static function get(): string { return ""; }
                 }
+                final class NoSource extends Source {
+                    /** @psalm-taint-source none */
+                    public static function get(): string { return ""; }
+                }
                 echo ChildSource::get(); // TaintedSystemSecret
+                echo NoSource::get();
                 if (OwnSource::get() === stored()) {}',
             'constantSources' => '
                 class Bearer {
