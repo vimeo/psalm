@@ -38,11 +38,14 @@ use Throwable;
 use function Amp\Future\await;
 use function Amp\Future\awaitAll;
 use function Amp\async;
+use function array_filter;
 use function array_map;
+use function array_values;
 use function count;
 use function extension_loaded;
 use function file_get_contents;
 use function gc_collect_cycles;
+use function in_array;
 use function is_file;
 use function ksort;
 use function strlen;
@@ -64,6 +67,15 @@ use const PHP_EOL;
 final class Pool
 {
     private readonly WorkerPool $pool;
+
+    /**
+     * The callbacks that were enabled before this pool, such as the ones that read the input of the language server. A
+     * forked worker inherits the event loop and would run them too, so they are disabled as long as the pool lives.
+     *
+     * @var list<string>
+     */
+    private array $paused_callbacks = [];
+
     /**
      * @psalm-pure
      */
@@ -91,6 +103,14 @@ final class Pool
             }
 
             EventLoop::setDriver(new StreamSelectDriver());
+        }
+
+        if ($driver->isRunning()) {
+            $this->paused_callbacks = array_values(array_filter(
+                EventLoop::getIdentifiers(),
+                EventLoop::isEnabled(...),
+            ));
+            array_map(EventLoop::disable(...), $this->paused_callbacks);
         }
 
         $this->pool = new ContextWorkerPool(
@@ -278,6 +298,24 @@ final class Pool
         return array_map(fn(Worker $w): Future => $w->submit($task)->getFuture(), $workers);
     }
 
+    public function __destruct()
+    {
+        // a crashed worker ended the analysis
+        $this->resumeCallbacks();
+    }
+
+    private function resumeCallbacks(): void
+    {
+        foreach ($this->paused_callbacks as $callback) {
+            // cancelled meanwhile
+            if (in_array($callback, EventLoop::getIdentifiers(), true)) {
+                EventLoop::enable($callback);
+            }
+        }
+
+        $this->paused_callbacks = [];
+    }
+
     /**
      * The serializer both ends of a worker channel use.
      *
@@ -305,6 +343,7 @@ final class Pool
     {
         [$errors, $paths] = awaitAll($this->runAll(new FileResultTask($task)));
         $this->pool->kill();
+        $this->resumeCallbacks();
         ksort($paths);
 
         try {

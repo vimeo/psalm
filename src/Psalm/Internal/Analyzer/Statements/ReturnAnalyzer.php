@@ -351,7 +351,9 @@ final class ReturnAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
 
-                    $stmt_type = Type::getNever();
+                    $stmt_type = $stmt_type->isFromTypeVariable()
+                        ? Type::getNever()->setParentNodes($stmt_type->parent_nodes)->setFromTypeVariable(true)
+                        : Type::getNever();
                 }
 
                 if ($stmt_type->isVoid()) {
@@ -449,6 +451,8 @@ final class ReturnAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
+
+                self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
 
                 if ($storage instanceof MethodStorage && $context->self) {
                     $self_class = $context->self;
@@ -727,6 +731,42 @@ final class ReturnAnalyzer
     }
 
     /**
+     * The callers of a function-like declaring `@psalm-return-fresh` may mutate what it returns: it must be a new
+     * object nothing else holds, or a value holding no object
+     */
+    private static function checkReturnsFresh(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): void {
+        if (!$storage->returns_fresh
+            // a generator function returns the generator, which is always new, not what its `return` gives
+            || $storage->has_yield
+            || $context->collect_initializations
+        ) {
+            return;
+        }
+
+        // the type of the expression, not that of a `@var` above the statement
+        $type = $statements_analyzer->node_data->getType($expr);
+
+        if ($type === null || $type->reference_free || $type->holdsNoObject()) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InvalidReturnStatement(
+                $cased_method_id . ' declares @psalm-return-fresh, but this may return an object that something else '
+                    . 'holds',
+                new CodeLocation($statements_analyzer->getSource(), $expr),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * The body of a method of a trait is analyzed as one of each class using it: what it returns is returned by
      * the calls of the method on that class (see FunctionLikeAnalyzer::getBodyMethodId()). Its value is not
      * checked against the return type, except for a value returned by a generator through a declared type
@@ -750,6 +790,10 @@ final class ReturnAnalyzer
 
         $storage = $source->getFunctionLikeStorage($statements_analyzer);
         $cased_method_id = $source->getCorrectlyCasedMethodId($context->self);
+
+        if ($stmt->expr) {
+            self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
+        }
 
         if ($stmt->expr && $storage->location) {
             self::handleTaints(
