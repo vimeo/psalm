@@ -2466,6 +2466,7 @@ final class Context
             // a thrown value of `A&Throwable` is caught or declared as the Throwable it is, not as `A`
             if ($codebase
                 && isset($function_storage->throw_intersections[$possibly_thrown_exception])
+                && !isset($function_storage->throws_alone[$possibly_thrown_exception])
                 && !self::isThrowable($codebase, $possibly_thrown_exception)
                 && array_any(
                     $function_storage->throw_intersections[$possibly_thrown_exception],
