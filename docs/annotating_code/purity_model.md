@@ -372,7 +372,8 @@ caller's. The call is charged according to the receiver:
   back (see [Fluent calls](#fluent-calls)): `write-this-props`;
 - an object the caller created with `new`, from a class whose contract needs at most
   `read-props|write-this-props|write-refs`, or whose constructor can't keep a reference to it:
-  nothing, as nobody else can see it change;
+  nothing, as nobody else can see it change. The same holds for an object returned by a call of a
+  function-like declaring [`@psalm-return-fresh`](#fresh-return-values);
 - any other object, including a parameter, a property of `$this`, or an object returned by
   another call: `write-props`.
 
@@ -613,6 +614,64 @@ The `write-this-props` that a class purity template of the receiver is bound to
 (`Doer[write-this-props]`, see [Purity templates](#purity-templates)) is charged the same way,
 except that it is never waived for a new object. A receiver reached from
 [global state](#global-state) also costs `write-globals`.
+
+### Fresh return values
+
+`@psalm-return-fresh` on a function-like says that it returns an object nothing else holds, such
+as one it creates with `new`. Its callers may then mutate the returned object, iterate over it for
+example, as freely as an object they create themselves.
+
+Psalm checks each `return` statement: it must return an object created there, a generator, the
+result of another call declaring `@psalm-return-fresh`, or a value holding no object (scalars, `null`
+and arrays of them), like the `null` of `$found ? new Ids($ids) : null`. Anything else is an `InvalidReturnStatement`. An override of a method declaring it must
+declare it too (`MethodSignatureMismatch`), as the callers of the overridden method rely on it.
+
+```php
+<?php
+/** @implements Iterator<int, int> */
+final class Ids implements Iterator {
+    private int $i = 0;
+
+    /** @param list<int> $ids */
+    public function __construct(private readonly array $ids) {}
+
+    /** @psalm-mutation-free */
+    public function current(): int { return $this->ids[$this->i]; }
+
+    /** @psalm-mutation-free */
+    public function key(): int { return $this->i; }
+
+    /** @psalm-capabilities read-props|write-this-props */
+    public function next(): void { $this->i++; }
+
+    /** @psalm-capabilities read-props|write-this-props */
+    public function rewind(): void { $this->i = 0; }
+
+    /** @psalm-mutation-free */
+    public function valid(): bool { return isset($this->ids[$this->i]); }
+}
+
+/**
+ * @param list<int> $ids
+ * @psalm-return-fresh
+ * @psalm-pure
+ */
+function load(array $ids): Ids {
+    return new Ids($ids);
+}
+
+/** @psalm-pure */
+function sum(): int {
+    $sum = 0;
+    foreach (load([1, 2]) as $id) { // fine: moving the new iterator along changes nothing else
+        $sum += $id;
+    }
+    return $sum;
+}
+```
+
+Without `@psalm-return-fresh`, iterating over `load()`'s result would need `write-props`, as the
+iterator could be one that other code holds.
 
 ### Fluent calls
 

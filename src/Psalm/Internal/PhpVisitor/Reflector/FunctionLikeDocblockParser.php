@@ -643,6 +643,10 @@ final class FunctionLikeDocblockParser
         if (isset($parsed_docblock->tags['psalm-taint-specialize'])) {
             $info->specialize_call = true;
         }
+
+        if (isset($parsed_docblock->tags['psalm-return-fresh'])) {
+            $info->returns_fresh = true;
+        }
     }
 
     /**
