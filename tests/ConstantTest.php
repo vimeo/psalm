@@ -309,6 +309,49 @@ final class ConstantTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'constantFetchedOnANonVariableExpressionHasTheTypeOfTheConstant' => [
+                'code' => '<?php
+                    final class Foo {
+                        public const C = 1;
+
+                        public function me(): Foo {
+                            return $this;
+                        }
+                    }
+
+                    $foo = new Foo();
+                    $list = [new Foo()];
+
+                    $a = $foo->me()::C;
+                    $b = $list[0]::C;
+                    $c = (new Foo())::C;',
+                'assertions' => [
+                    '$a===' => '1',
+                    '$b===' => '1',
+                    '$c===' => '1',
+                ],
+            ],
+            'constantFetchedOnAnExpressionOfAnUnionOfClassesIsTheUnionOfTheConstants' => [
+                'code' => '<?php
+                    final class A {
+                        public const C = 1;
+                    }
+
+                    final class B {
+                        public const C = "b";
+                    }
+
+                    function pick(bool $flag): A|B {
+                        return $flag ? new A() : new B();
+                    }
+
+                    $c = pick(true)::C;',
+                'assertions' => [
+                    '$c===' => "'b'|1",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'overrideOfAConstantWithATypeNamingTheConstantsOfItsClass' => [
                 'code' => '<?php
                     class P {
@@ -1550,6 +1593,81 @@ final class ConstantTest extends TestCase
                         $size = \\Lib\\PHP_INT_SIZE;
                     }',
             ],
+            'namespacedConstantDoesNotShadowTheGlobalConstantInAnotherNamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const PHP_INT_SIZE = 2;
+                    }
+
+                    namespace Other {
+                        /** @psalm-check-type-exact $size = int<1, max> */
+                        $size = PHP_INT_SIZE;
+                    }',
+            ],
+            'namespacedConstantDoesNotShadowTheFullyQualifiedGlobalConstant' => [
+                'code' => '<?php
+                    namespace Lib;
+
+                    const PHP_INT_SIZE = 2;
+
+                    /** @psalm-check-type-exact $own = 2 */
+                    $own = PHP_INT_SIZE;
+                    /** @psalm-check-type-exact $global = int<1, max> */
+                    $global = \PHP_INT_SIZE;',
+            ],
+            'namespacedConstantDoesNotShadowTheGlobalConstantInFunctionsOfAnotherNamespace' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const PHP_INT_SIZE = 2;
+                    }
+
+                    namespace Other {
+                        function f(): void {
+                            /** @psalm-check-type-exact $size = int<1, max> */
+                            $size = PHP_INT_SIZE;
+                        }
+
+                        /** @psalm-check-type-exact $size = int<1, max> */
+                        $size = (fn() => PHP_INT_SIZE)();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'namespacedConstantReadFromTheNamespaceInAnotherCase' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const CASED = 1;
+                    }
+
+                    namespace lib {
+                        function f(): void {
+                            /** @psalm-check-type-exact $a = 1 */
+                            $a = CASED;
+                        }
+
+                        /** @psalm-check-type-exact $b = 1 */
+                        $b = CASED;
+                    }',
+            ],
+            'constantsOfTheSameNameInTwoNamespacesOfAFile' => [
+                'code' => '<?php
+                    namespace A {
+                        const VALUE = 1;
+                    }
+
+                    namespace B {
+                        const VALUE = "b";
+
+                        /** @psalm-check-type-exact $b = "b" */
+                        $b = VALUE;
+                    }
+
+                    namespace A {
+                        /** @psalm-check-type-exact $a = 1 */
+                        $a = VALUE;
+                    }',
+            ],
             'fullyQualifiedNativeConstantIgnoresUseConstImport' => [
                 'code' => '<?php
                     namespace Other;
@@ -1614,6 +1732,41 @@ final class ConstantTest extends TestCase
                     function func(): void {}
                     define(__NAMESPACE__."\\cons", 0);
                     cons;',
+            ],
+            'defineInNamespaceDefinesGlobalConstant' => [
+                'code' => '<?php
+                    namespace A;
+                    const FOO = "a";
+                    define("FOO", 1);
+                    $a = \A\FOO;
+                    $b = \FOO;
+                    $c = FOO;',
+                'assertions' => [
+                    '$a===' => "'a'",
+                    '$b===' => '1',
+                    '$c===' => "'a'",
+                ],
+            ],
+            'definedInNamespaceKeepsNamespacedConstantType' => [
+                'code' => '<?php
+                    namespace A;
+                    const FOO = "a";
+                    if (defined("FOO")) {}
+                    $a = \A\FOO;',
+                'assertions' => [
+                    '$a===' => "'a'",
+                ],
+            ],
+            'defineWithOtherCaseOfCurrentNamespace' => [
+                'code' => '<?php
+                    namespace D\E;
+                    define(\'d\e\QUX\', 1);
+                    $a = \D\E\QUX;
+                    $b = QUX;',
+                'assertions' => [
+                    '$a===' => '1',
+                    '$b===' => '1',
+                ],
             ],
             'staticConstantInsideFinalClass' => [
                 'code' => '<?php
@@ -3825,6 +3978,21 @@ final class ConstantTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'constantOfAPossiblyNullExpressionIsAnUndefinedClass' => [
+                'code' => '<?php
+                    final class A {
+                        public const NAME = "a";
+                    }
+
+                    function find(): ?A {
+                        return null;
+                    }
+
+                    function name(): string {
+                        return find()::NAME;
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - Type null cannot be used as a class',
+            ],
             'constantOfAPossiblyNullObjectIsAnUndefinedClass' => [
                 'code' => '<?php
                     final class A {
@@ -4081,6 +4249,16 @@ final class ConstantTest extends TestCase
                     }
                     namespace C {
                         echo A\B;
+                    }',
+                'error_message' => 'UndefinedConstant',
+            ],
+            'defineInNamespaceDoesNotDefineNamespacedConstant' => [
+                'code' => '<?php
+                    namespace A {
+                        define("FOO", 1);
+                    }
+                    namespace B {
+                        echo \A\FOO;
                     }',
                 'error_message' => 'UndefinedConstant',
             ],
@@ -4835,6 +5013,17 @@ final class ConstantTest extends TestCase
                 'error_message' => 'MixedArgument',
                 'error_levels' => ['MissingClassConstType'],
                 'php_version' => '8.1',
+            ],
+            'constantOfAnotherNamespaceOfTheFileIsUndefined' => [
+                'code' => '<?php
+                    namespace Lib {
+                        const ONLY_LIB = 1;
+                    }
+
+                    namespace Other {
+                        echo ONLY_LIB;
+                    }',
+                'error_message' => 'UndefinedConstant',
             ],
             'undefinedFullyQualifiedNamespacedConstantDoesNotFallBackToGlobal' => [
                 'code' => '<?php

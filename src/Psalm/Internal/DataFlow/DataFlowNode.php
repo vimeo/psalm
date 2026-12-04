@@ -16,6 +16,8 @@ use Stringable;
 use function count;
 use function ltrim;
 use function max;
+use function preg_match;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -206,6 +208,23 @@ final class DataFlowNode implements Stringable
             : ($any_following ? ' (...)' : '');
 
         return self::make(strtolower($label) . $arguments, $label . $arguments, null);
+    }
+
+    /**
+     * Whether $id is the id of the node of a property (see getForPropertyFetch() and getForInheritedProperty()), which
+     * the objects of its class share, or of a global variable (see getForGlobalVariable() and getForGlobals())
+     *
+     * @psalm-pure
+     */
+    public static function isPropertyOrGlobal(string $id): bool
+    {
+        if (str_contains($id, ' from ') || str_contains($id, ' specialized in ')) {
+            return false;
+        }
+
+        return $id === '$GLOBALS'
+            || str_starts_with($id, '$GLOBALS[')
+            || preg_match('/^[^ ]+::\$[^ ]+(?: inherited)?$/D', $id) === 1;
     }
 
     /**
@@ -816,6 +835,45 @@ final class DataFlowNode implements Stringable
             self::getReturnLocation($storage),
             $specialization_key,
             $taints,
+        );
+    }
+
+    /**
+     * What the callables given to the parameter at $param_offset of a function-like are called with from a store
+     * (`@psalm-flow Store::$data[*] -> $callback()`): of the call specialized to its location, else shared by its calls
+     *
+     * @psalm-pure
+     */
+    public static function getForCallableParamStoreRead(
+        string $cased_method_id,
+        int $param_offset,
+        ?CodeLocation $specialization_location,
+    ): self {
+        $label = 'store read for the callables of ' . $cased_method_id . '#' . ($param_offset + 1);
+
+        return self::make(
+            strtolower($label),
+            $label,
+            null,
+            $specialization_location ? self::getSpecializationKey($specialization_location) : null,
+        );
+    }
+
+    /**
+     * The object a method is called on, as the callables given to its parameters get it
+     * (`@psalm-flow ($this) -> $callback()`): that of the call specialized to its location, else shared by its calls
+     *
+     * @psalm-pure
+     */
+    public static function getForCallReceiver(string $cased_method_id, ?CodeLocation $specialization_location): self
+    {
+        $label = '$this of ' . $cased_method_id;
+
+        return self::make(
+            strtolower($label),
+            $label,
+            null,
+            $specialization_location ? self::getSpecializationKey($specialization_location) : null,
         );
     }
 

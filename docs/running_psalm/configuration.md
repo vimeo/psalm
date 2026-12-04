@@ -236,7 +236,7 @@ When `true`, the results of method calls without arguments passed are [memoized]
   hoistConstants="[bool]"
 >
 ```
-When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called)
+When `true`, constants defined in a function in a file are assumed to be available when requiring that file, and not just when calling that function, and constants declared with `const` are assumed to be available from the start of their file, so code that uses one before its declaration isn't reported. Defaults to `false` (i.e. constants defined in functions will *only* be available for use when that function is called, and a `const` only from its declaration on)
 
 #### addParamDefaultToDocblockType
 
@@ -723,6 +723,18 @@ Please note that changing this setting might introduce unwanted side effects and
 ```
 This setting controls the maximum size of shaped arrays that will be transformed into a shaped `array{key1: "value", key2: T}` type during Psalm analysis.
 Arrays bigger than this value (100 by default) will be transformed in a generic `non-empty-array` type, instead.
+
+A `count()` check on a list adds at most this many keys to its shape:
+```php
+/** @return list<int> */
+function getList(): array {
+    return [];
+}
+$c = getList();
+assert(count($c) < 3);   // $c: list{0?: int, 1?: int}
+$d = getList();
+assert(count($d) < 500); // $d: list<int>
+```
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 

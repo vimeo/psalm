@@ -248,6 +248,32 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testComparisonWithABoolConstantIsNoRedundantIdentityWithTrue(): void
+    {
+        $config = Config::getInstance();
+        $config->allow_bool_to_literal_bool_comparison = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                const YES = true;
+                const NO = false;
+
+                final class Flags {
+                    public const ON = true;
+                }
+
+                function f(bool $b, int $i): void {
+                    if ($b === YES) {}
+                    if ($b !== NO) {}
+                    if (Flags::ON === $b) {}
+                    if (($i > 0) === YES) {}
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDifferingNumericLiteralTypesAdditionInStrictMode(): void
     {
         $config = Config::getInstance();
@@ -2075,6 +2101,130 @@ final class BinaryOperationTest extends TestCase
 
                         return $combined;
                     }',
+            ],
+            'bitwiseOrOfAFlagPerIterationReachesEveryCombination' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Types {
+                        private const STRING = 1;
+                        private const INT = 2;
+                        private const NULL = 64;
+                        private const ANY = self::STRING | self::INT | self::NULL;
+
+                        /** @param array<string> $subs */
+                        public function has(array $subs): bool {
+                            $types = 0;
+
+                            foreach ($subs as $item) {
+                                if ($item === "null") {
+                                    $types |= self::NULL;
+                                } else {
+                                    $types |= match ($item) {
+                                        "string" => self::STRING,
+                                        "integer" => self::INT,
+                                    };
+                                }
+                            }
+
+                            /** @psalm-check-type-exact $types = 0|1|2|3|64|65|66|67 */;
+                            return ($types & self::ANY) === self::ANY;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'bitwiseOrWithoutACompoundAssignmentReachesEveryCombination' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $flags = 0;
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                $flags = $flags | 1;
+                            } elseif (rand(0, 1)) {
+                                $flags = $flags | 2;
+                            } elseif (rand(0, 1)) {
+                                $flags = $flags | 4;
+                            } else {
+                                $flags = $flags | 8;
+                            }
+                        }
+                        /** @psalm-check-type-exact $flags = 0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15 */;
+                    }
+                    PHP,
+            ],
+            'bitwiseXorOfAFlagPerIterationReachesEveryCombination' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $flags = 0;
+                        do {
+                            if (rand(0, 1)) {
+                                $flags ^= 1;
+                            } elseif (rand(0, 1)) {
+                                $flags ^= 2;
+                            } else {
+                                $flags ^= 4;
+                            }
+                        } while (rand(0, 1));
+                        /** @psalm-check-type-exact $flags = 0|1|2|3|4|5|6|7 */;
+                    }
+                    PHP,
+            ],
+            'bitwiseOrIntoAPropertyAndAnOffsetReachesEveryCombination' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Holder {
+                        public int $flags = 0;
+
+                        public function f(): void {
+                            $this->flags = 0;
+                            $shape = ["flags" => 0];
+                            for (; rand(0, 1);) {
+                                if (rand(0, 1)) {
+                                    $this->flags |= 1;
+                                    $shape["flags"] |= 1;
+                                } elseif (rand(0, 1)) {
+                                    $this->flags |= 2;
+                                    $shape["flags"] |= 2;
+                                } else {
+                                    $this->flags |= 4;
+                                    $shape["flags"] |= 4;
+                                }
+                            }
+                            /** @psalm-check-type-exact $this->flags = 0|1|2|3|4|5|6|7 */;
+                            /** @psalm-check-type-exact $shape = array{flags: 0|1|2|3|4|5|6|7} */;
+                        }
+                    }
+                    PHP,
+            ],
+            'bitwiseOrOfMoreFlagsThanTheLiteralsKeptGivesAnInt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $flags = 0;
+                        while (rand(0, 1)) {
+                            $flags |= match (rand(0, 9)) {
+                                0 => 1,
+                                1 => 2,
+                                2 => 4,
+                                3 => 8,
+                                4 => 16,
+                                5 => 32,
+                                6 => 64,
+                                7 => 128,
+                                8 => 256,
+                                default => 512,
+                            };
+                        }
+                        /** @psalm-check-type-exact $flags = int */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'booleanXor' => [
                 'code' => '<?php
@@ -3955,6 +4105,23 @@ final class BinaryOperationTest extends TestCase
                     $x = 7;
                     $x %= 1.5;',
                 'error_message' => 'ImplicitFloatToIntCast',
+            ],
+            'bitwiseOrInALoopNeverSetsAFlagItDoesNotOr' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $flags = 0;
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                $flags |= 1;
+                            } else {
+                                $flags |= 2;
+                            }
+                        }
+                        if (($flags & 4) === 4) {}
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'invalidBitwiseOr' => [
                 'code' => '<?php

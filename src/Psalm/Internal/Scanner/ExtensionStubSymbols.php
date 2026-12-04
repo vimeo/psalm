@@ -22,7 +22,6 @@ use function basename;
 use function dirname;
 use function file_get_contents;
 use function glob;
-use function in_array;
 use function ksort;
 use function ltrim;
 use function sort;
@@ -76,12 +75,7 @@ final class ExtensionStubSymbols
 
         $end = strpos($value, '::');
 
-        $extensions = self::getExtensions(
-            strtolower(ltrim($end === false ? $value : substr($value, 0, $end), '\\')),
-        );
-
-        // `'redis'` is the name of the extension or of a driver rather than of the class
-        return in_array($value, $extensions, true) ? [] : $extensions;
+        return self::getExtensions(strtolower(ltrim($end === false ? $value : substr($value, 0, $end), '\\')));
     }
 
     /**

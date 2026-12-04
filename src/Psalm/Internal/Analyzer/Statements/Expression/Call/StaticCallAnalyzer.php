@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -40,6 +41,8 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
@@ -466,15 +469,30 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $found_method = $has_existing_method;
                 $has_existing_method = $had_existing_method || $found_method;
 
+                $fq_class_name = match (true) {
+                    $lhs_type_part instanceof TNamedObject => $lhs_type_part->value,
+                    $lhs_type_part instanceof TLiteralClassString => $lhs_type_part->value,
+                    $lhs_type_part instanceof TClassString => $lhs_type_part->as_type?->value,
+                    default => null,
+                };
+
+                // a method that never returns leaves what the other classes assert
+                $never_returns = $found_method
+                    && $fq_class_name !== null
+                    && $method_name instanceof PhpParser\Node\Identifier
+                    && UnionReceiverAssertions::neverReturn(
+                        $statements_analyzer->getCodebase(),
+                        [$fq_class_name . '::' . $method_name->toLowerString()],
+                    );
+
                 // __callStatic() asserts nothing, and null has no method to call
-                if ($found_method || !$lhs_type_part instanceof TNull) {
+                if (!$never_returns && ($found_method || !$lhs_type_part instanceof TNull)) {
                     $union_receiver_assertions?->endReceiver();
                 }
 
-
                 if (count($lhs_type_parts) * count($method_names) > 1) {
-                    // a class without the method never returns
-                    if ($found_method) {
+                    // nor does a call of a class without the method return
+                    if ($found_method && !$never_returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
                         $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
@@ -839,13 +857,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($method_storage
-            && $get_return_node
-            && $method_storage->taint_source_types
-        ) {
+        // as for the methods of objects (see MethodCallReturnTypeFetcher)
+        $taint_source_types = 0;
+        if ($method_storage && $get_return_node) {
+            $taint_source_types = $method_storage->taint_source_types
+                ?: MethodCallReturnTypeFetcher::getSourceTaintsOfOverride($codebase, $method_id, $method_storage);
+        }
+
+        if ($method_storage && $get_return_node && $taint_source_types !== 0) {
             $method_node = $get_return_node(
                 null,
-                $method_storage->taint_source_types
+                $taint_source_types
                     & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
             );
 
@@ -916,6 +938,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 $cased_method_id,
                 $node_location,
+            );
+
+            $return_type_candidate = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $cased_method_id,
+                $node_location,
+                $return_type_candidate,
+                $method_id,
             );
 
             // a method of `$this` called through its class or a parent class (`parent::set()`): the receiver is

@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -41,6 +42,7 @@ use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidScalarArgument;
 use Psalm\Issue\MixedArgumentTypeCoercion;
+use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
@@ -78,6 +80,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
@@ -340,6 +343,119 @@ abstract class CallAnalyzer
     }
 
     /**
+     * Forgets what is known of the properties of the arguments that the callee writes, itself or through the calls it
+     * passes them to (see ParamPropertyMutationResolver)
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    public static function forgetArgumentPropertiesWrittenByCallee(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $function_storage,
+        array $args,
+    ): void {
+        $param_property_mutations = ParamPropertyMutationResolver::getParamPropertyMutations(
+            $statements_analyzer,
+            $function_storage,
+        );
+
+        if (!$param_property_mutations) {
+            return;
+        }
+
+        foreach ($args as $offset => $arg) {
+            // only named arguments can follow an unpacked one
+            if ($arg->unpack) {
+                continue;
+            }
+
+            $param = $arg->name === null ? $function_storage->params[$offset] ?? null : null;
+
+            if ($arg->name !== null) {
+                foreach ($function_storage->params as $named_param) {
+                    if ($named_param->name === $arg->name->name) {
+                        $param = $named_param;
+                        break;
+                    }
+                }
+            }
+
+            $mutations = $param === null ? null : $param_property_mutations[$param->name] ?? null;
+
+            if ($mutations === null) {
+                continue;
+            }
+
+            $arg_var_id = ExpressionIdentifier::getExtendedVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($arg_var_id === null) {
+                continue;
+            }
+
+            foreach ($mutations as $name => $writes_property) {
+                $property_id = $arg_var_id . '->' . $name;
+
+                if ($writes_property) {
+                    $context->forgetAssignedProperty($property_id);
+                } else {
+                    $context->forgetPropertyOfHeldObject($property_id);
+                }
+
+                if (isset($context->vars_in_scope[$arg_var_id])) {
+                    $context->vars_in_scope[$arg_var_id] = self::forgetPropertyInCreationShape(
+                        $statements_analyzer->getCodebase(),
+                        $context->vars_in_scope[$arg_var_id],
+                        $name,
+                    );
+                }
+
+                $context->forgetMethodResultsDependingOn($property_id);
+
+                if ($context->inside_conditional) {
+                    $context->assigned_var_ids[$property_id] ??= 0;
+                }
+            }
+        }
+    }
+
+    /**
+     * The type with what the property holds forgotten in the shapes of objects of a class that takes any property, as
+     * `(object) [...]` gives: such a shape records what the object held when it was created, which a write changes
+     *
+     * @psalm-mutation-free
+     */
+    public static function forgetPropertyInCreationShape(Codebase $codebase, Union $object_type, string $name): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TObjectWithProperties && isset($atomic->properties[$name])) {
+                foreach ($atomic->getIntersectionTypes() as $intersection_type) {
+                    if ($intersection_type instanceof TNamedObject
+                        && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name)
+                    ) {
+                        $properties = $atomic->properties;
+                        $properties[$name] = Type::getMixed();
+                        $atomic = $atomic->setProperties($properties);
+                        $changed = true;
+
+                        break;
+                    }
+                }
+            }
+
+            $atomic_types[] = $atomic;
+        }
+
+        return $changed ? $object_type->getBuilder()->setTypes($atomic_types)->freeze() : $object_type;
+    }
+
+    /**
      * @param  list<PhpParser\Node\Arg>   $args
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
@@ -396,7 +512,9 @@ abstract class CallAnalyzer
                 $declaring_class_storage = $class_storage;
             }
 
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+            // the copy of a trait method that takes parameter types in the class (see MethodSignatureInheritor)
+            $method_storage = $codebase->methods->getTraitMethodInClass($method_id)
+                ?? $codebase->methods->getStorage($declaring_method_id);
 
             $template_result->self_class = ($class_storage->appearing_method_ids[$method_name]
                 ?? $declaring_method_id)->fq_class_name;
@@ -421,47 +539,6 @@ abstract class CallAnalyzer
                     $method_storage = clone $method_storage;
                     $method_storage->template_types = $documenting_method_storage->template_types;
                     $method_storage->template_defaults = $documenting_method_storage->template_defaults;
-                }
-            }
-
-            // the parameter types an override inherits from the methods it overrides refer to their templates, bound by
-            // the call as its own are
-            if ($declaring_class_storage->user_defined) {
-                [$inherited_template_types, $inherited_template_defaults] = $codebase->methods->getInheritedTemplates(
-                    $codebase,
-                    $class_storage,
-                    $method_name,
-                    $method_storage,
-                );
-
-                if ($inherited_template_types !== []) {
-                    // their bounds name the templates of the class, which take the receiver's bindings
-                    $receiver_template_result = new TemplateResult([], []);
-                    $receiver_template_result->lower_bounds = $template_result->lower_bounds;
-
-                    foreach ($inherited_template_types as $template_name => $bounds) {
-                        foreach ($bounds as $defining_class => $bound) {
-                            $inherited_template_types[$template_name][$defining_class]
-                                = TemplateInferredTypeReplacer::replace($bound, $receiver_template_result, $codebase);
-                        }
-                    }
-
-                    // the templates of the called method stay bound too
-                    $method_template_types = $method_storage->template_types ?? [];
-
-                    foreach ($inherited_template_types as $template_name => $bounds) {
-                        $method_template_types[$template_name] = ($method_template_types[$template_name] ?? [])
-                            + $bounds;
-                    }
-
-                    foreach ($method_template_types as $template_name => $bounds) {
-                        $template_result->template_types[$template_name]
-                            = ($template_result->template_types[$template_name] ?? []) + $bounds;
-                    }
-
-                    $method_storage = clone $method_storage;
-                    $method_storage->template_types = $method_template_types;
-                    $method_storage->template_defaults += $inherited_template_defaults;
                 }
             }
 
@@ -2078,13 +2155,21 @@ abstract class CallAnalyzer
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
                             } else {
+                                // some of the values may be of the type the callback takes
+                                $message = 'Type ' . $lower_bound_type->getId() . ' should be a subtype of '
+                                    . $upper_bound_type->getId();
+
                                 IssueBuffer::maybeAdd(
-                                    new InvalidArgument(
-                                        'Type ' . $lower_bound_type->getId() . ' should be a subtype of '
-                                                . $upper_bound_type->getId(),
-                                        $code_location,
-                                        $function_id,
-                                    ),
+                                    UnionTypeComparator::canBeContainedBy(
+                                        $statements_analyzer->getCodebase(),
+                                        $lower_bound_type,
+                                        $upper_bound_type,
+                                        true,
+                                        true,
+                                        coerced_parts_match: true,
+                                    )
+                                        ? new PossiblyInvalidArgument($message, $code_location, $function_id)
+                                        : new InvalidArgument($message, $code_location, $function_id),
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
                             }

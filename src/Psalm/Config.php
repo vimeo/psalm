@@ -184,6 +184,17 @@ final class Config
      */
     public const INIT_PROJECT_FILES_NOW = false;
 
+    /**
+     * TestConfig overrides INIT_PROJECT_FILES_NOW through dg/bypass-finals, so Psalm must not fold it to `false`
+     *
+     * @internal
+     * @psalm-pure
+     */
+    public function initProjectFilesNow(): bool
+    {
+        return static::INIT_PROJECT_FILES_NOW;
+    }
+
     final public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
     private const ZSTD_MINIMUM_VERSION = '0.15.0';
 
@@ -2927,6 +2938,18 @@ final class Config
         return $suppressions;
     }
 
+    /**
+     * Forgets how many issues each `issueHandlers` suppression suppressed, before a run that analyses the code again
+     */
+    public function clearIssueHandlerSuppressions(): void
+    {
+        foreach ($this->issue_handlers as $handler) {
+            foreach ($handler->getFilters() as $filter) {
+                $filter->suppressions = 0;
+            }
+        }
+    }
+
     /** @param array{type: string, index: int, count: int}[] $filters */
     public function combineIssueHandlerSuppressions(array $filters): void
     {
@@ -3298,7 +3321,7 @@ final class Config
             if ($enabled === null && $codebase->language_server) {
                 $enabled = true;
             } elseif ($enabled === null) {
-                $referenced_extensions ??= self::getReferencedExtensions($codebase);
+                $referenced_extensions ??= self::getReferencedExtensions();
                 $enabled = isset($referenced_extensions[$ext]);
             }
             if ($enabled) {
@@ -3392,26 +3415,15 @@ final class Config
 
     /**
      * The extensions whose stubs declare a class-like, function or constant the scanned files reference: also the
-     * parents, interfaces and traits of their class-likes. What the bodies of a dependency reference only matters in
-     * its traits, whose methods are analysed in the classes using them.
+     * parents, interfaces and traits of their class-likes
      *
      * @return array<string, true>
      */
-    private static function getReferencedExtensions(Codebase $codebase): array
+    private static function getReferencedExtensions(): array
     {
         $extensions = [];
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if ($file_storage->referenced_extensions !== []
-                && ($codebase->analyzer->isOwnCodeFile($file_storage->file_path)
-                    || array_any(
-                        $file_storage->classlikes_in_file,
-                        static fn(string $fq_classlike_name): bool =>
-                            $codebase->classlike_storage_provider->has($fq_classlike_name)
-                            && $codebase->classlike_storage_provider->get($fq_classlike_name)->is_trait,
-                    ))
-            ) {
-                $extensions += $file_storage->referenced_extensions;
-            }
+            $extensions += $file_storage->referenced_extensions;
 
             foreach ([
                 $file_storage->referenced_classlikes,
@@ -3739,9 +3751,30 @@ final class Config
         return $project_packages;
     }
 
+    /**
+     * The directory with the composer.json of the project: the one of the config file, or the nearest above it that
+     * has one (a config kept in `build/` or `ci/`)
+     */
+    private function getProjectRoot(): string
+    {
+        $dir = $this->base_dir;
+
+        while (!is_file(Composer::getJsonFilePath($dir))) {
+            $parent = dirname($dir);
+
+            if ($parent === $dir) {
+                return $this->base_dir;
+            }
+
+            $dir = $parent;
+        }
+
+        return $dir;
+    }
+
     private function readProjectComposerJson(): ?array
     {
-        $composer_json_path = Composer::getJsonFilePath($this->base_dir);
+        $composer_json_path = Composer::getJsonFilePath($this->getProjectRoot());
         $composer_json = is_file($composer_json_path)
             ? json_decode((string) file_get_contents($composer_json_path), true)
             : null;
@@ -3761,8 +3794,8 @@ final class Config
         $vendor_dir = CliUtils::chosenByOperator(getenv('COMPOSER_VENDOR_DIR'));
 
         return is_string($vendor_dir) && $vendor_dir !== ''
-            ? Path::makeAbsolute($vendor_dir, $this->base_dir)
-            : self::getVendorDir($this->readProjectComposerJson(), $this->base_dir);
+            ? Path::makeAbsolute($vendor_dir, $this->getProjectRoot())
+            : self::getVendorDir($this->readProjectComposerJson(), $this->getProjectRoot());
     }
 
     /**

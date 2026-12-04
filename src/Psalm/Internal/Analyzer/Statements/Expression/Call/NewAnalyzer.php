@@ -18,7 +18,9 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -26,6 +28,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
+use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -308,6 +312,16 @@ final class NewAnalyzer extends CallAnalyzer
                     $stmt->class,
                     $fq_class_name,
                     $context,
+                );
+            }
+
+            if ($stmt->class instanceof PhpParser\Node\Name) {
+                ConstFetchAnalyzer::checkClassDeclaredLater(
+                    $statements_analyzer,
+                    $context,
+                    $stmt,
+                    $fq_class_name,
+                    null,
                 );
             }
 
@@ -674,7 +688,8 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * What the constructor leaves in the context: the globals it writes, then what it asserts
+     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, then
+     * what it asserts
      */
     private static function applyConstructorEffects(
         StatementsAnalyzer $statements_analyzer,
@@ -688,6 +703,15 @@ final class NewAnalyzer extends CallAnalyzer
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
         GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+
+        if (!$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
+        }
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
             return;
@@ -1124,6 +1148,40 @@ final class NewAnalyzer extends CallAnalyzer
             $context,
         );
 
+        // what the constructor's `@psalm-flow` annotations say the callables given to it return into the new object,
+        // and what it stores and reads in keyed stores, as for the calls of other methods
+        if ($method_storage && !$stmt->isFirstClassCallable()) {
+            $specialization_location = TaintFlowGraph::isCallSpecialized(
+                $statements_analyzer->taint_flow_graph,
+                $codebase,
+                $method_storage,
+                $code_location,
+            ) ? $code_location : null;
+
+            FunctionCallReturnTypeFetcher::taintUsingCallableFlows(
+                $codebase,
+                $method_storage,
+                $statements_analyzer->taint_flow_graph,
+                $cased_constructor_id,
+                $method_id,
+                $specialization_location,
+                $method_source,
+                $method_storage->removed_taints,
+            );
+
+            $stmt_type = TaintStore::taintCall(
+                $statements_analyzer,
+                $statements_analyzer->taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $code_location,
+                $stmt_type,
+                $cased_constructor_id,
+                $method_id,
+                $specialization_location,
+            );
+        }
+
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
         if ($method_storage && !$stmt->isFirstClassCallable()) {
             $stmt_type = ReceiverPropertyTaints::taintConstruction(
@@ -1270,6 +1328,13 @@ final class NewAnalyzer extends CallAnalyzer
         $resolved_capabilities = $template_capabilities
             | ($own_capabilities & ~(Capabilities::READ_PROPS | Capabilities::WRITE_THIS_PROPS));
 
+        // what it writes to the new object after handing it over
+        $hands_over_this = ObjectHandOffAnalyzer::handsOverThis($statements_analyzer, $method_storage);
+
+        if ($hands_over_this && ($own_capabilities & Capabilities::WRITE_THIS_PROPS) !== 0) {
+            $resolved_capabilities |= Capabilities::WRITE_PROPS;
+        }
+
         $args = $stmt->getArgs();
 
         $constructor_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
@@ -1315,7 +1380,9 @@ final class NewAnalyzer extends CallAnalyzer
             $cased_method_id,
         );
 
-        return ($resolved_capabilities
+        ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args);
+
+        return !$hands_over_this && ($resolved_capabilities
             & (Capabilities::WRITE_PROPS | Capabilities::WRITE_GLOBALS | Capabilities::WRITE_REFS)) === 0;
     }
 
