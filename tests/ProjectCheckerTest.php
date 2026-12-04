@@ -41,6 +41,7 @@ use function ob_end_clean;
 use function ob_get_clean;
 use function ob_start;
 use function realpath;
+use function sort;
 use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
@@ -254,6 +255,93 @@ final class Bat
 
         $this->assertTrue($this->project_analyzer->getCodebase()->diff_run);
         $this->assertTrue(self::isSeenByScanHook($this->project_analyzer, 'Vimeo\Test\DummyProject\Bat'));
+    }
+
+    #[DataProvider('provideTaintAnalysisEntryPoints')]
+    public function testTaintKeepsPublicMethodsReportableAcrossCliCalls(bool $explicit_paths): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $entry = $root . DIRECTORY_SEPARATOR . 'CliEntry.php';
+        $reporter = $root . DIRECTORY_SEPARATOR . 'CliReporter.php';
+        $this->file_provider->registerFile($entry, <<<'PHP'
+            <?php
+            namespace App;
+
+            final class Command {
+                /** @psalm-cli-only */
+                public static function run(): void {
+                    Reporter::summary();
+                    Reporter::shared();
+                    Reporter::deferred();
+                    Reporter::polymorphic();
+                    Reporter::exported();
+                }
+            }
+
+            /** @psalm-cli-only */
+            function command(): void {
+                (new Reporter())->inline();
+                Reporter::create()->factory();
+            }
+
+            Reporter::shared();
+            Reporter::dispatch();
+            $callback = Reporter::deferred(...);
+            $callback();
+            PHP);
+        $this->file_provider->registerFile($reporter, <<<'PHP'
+            <?php
+            namespace App;
+
+            abstract class BaseReporter {
+                public static function dispatch(): void { static::polymorphic(); }
+                abstract public static function polymorphic(): void;
+            }
+
+            final class Reporter extends BaseReporter {
+                /** @psalm-cli-only */
+                public static function summary(): void { self::printSummary(); }
+                private static function printSummary(): void { echo (string) $_GET['cli']; }
+                public function inline(): void { echo (string) $_GET['inline']; }
+                public static function create(): static { return new static(); }
+                public function factory(): void { echo (string) $_GET['factory']; }
+                public static function shared(): void { self::printShared(); }
+                private static function printShared(): void { echo (string) $_GET['shared']; }
+                public static function deferred(): void { echo (string) $_GET['deferred']; }
+                public static function polymorphic(): void { echo (string) $_GET['override']; }
+                /** @psalm-api */
+                public static function exported(): void { echo (string) $_GET['external']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        if ($explicit_paths) {
+            $project_analyzer->checkPaths([$entry, $reporter]);
+        } else {
+            $project_analyzer->check($root);
+        }
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($reporter) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        sort($tainted_lines);
+        self::assertSame([13, 15, 17, 18, 19, 21], $tainted_lines);
+    }
+
+    /** @return iterable<string, list{bool}> */
+    public static function provideTaintAnalysisEntryPoints(): iterable
+    {
+        yield 'project' => [false];
+        yield 'explicit paths' => [true];
     }
 
     public function testCheckFileReportsIssueWithoutInitialisedProjectFiles(): void

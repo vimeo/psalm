@@ -183,6 +183,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     /** @var array<string, true>|null */
     private ?array $properties_only_read_under_isset = null;
 
+    /** @var array<lowercase-string, true> */
+    private array $inferred_cli_methods = [];
+
+    /**
+     * @param lowercase-string $method_name
+     * @psalm-capabilities read-props
+     */
+    public function isInferredCliMethod(string $method_name): bool
+    {
+        return isset($this->inferred_cli_methods[$method_name]);
+    }
+
     /**
      * @param PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class
      */
@@ -285,35 +297,21 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return true;
     }
 
-    private function analyzeClass(
-        ?Context $class_context,
-        ?Context $global_context,
+    private function inferCliOutputMethods(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class,
     ): void {
-        $class = $this->class;
-
-        if (!$class instanceof PhpParser\Node\Stmt\Class_ && !$class instanceof PhpParser\Node\Stmt\Enum_) {
-            throw new LogicException('Something went badly wrong');
+        if ($codebase->taint_flow_graph && $class instanceof PhpParser\Node\Stmt\Class_) {
+            $this->inferred_cli_methods = CliOutput::inferPrivateMethods($codebase, $storage, $class);
         }
+    }
 
-        $fq_class_name = $class_context && $class_context->self ? $class_context->self : $this->fq_class_name;
-
-        $storage = $this->storage;
-
-        if ($storage->has_visitor_issues
-            || ($class->name && !self::isStorageDeclaration($storage, $class, $this->getFilePath()))
-        ) {
-            return;
-        }
-
-        if ($class->name && !$this->checkClassName($class, $class->name, $fq_class_name)) {
-            return;
-        }
-
-        $project_analyzer = $this->file_analyzer->project_analyzer;
-        $codebase = $this->getCodebase();
-
-        self::registerDocblockSuppressions($storage, $this->getFilePath(), $codebase);
-
+    private function prepareClassMigration(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class,
+    ): void {
         if ($codebase->alter_code && $class->name && $codebase->classes_to_move) {
             if (isset($codebase->classes_to_move[strtolower($this->fq_class_name)])) {
                 $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)];
@@ -375,6 +373,40 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 null,
             );
         }
+    }
+
+    private function analyzeClass(
+        ?Context $class_context,
+        ?Context $global_context,
+    ): void {
+        $class = $this->class;
+
+        if (!$class instanceof PhpParser\Node\Stmt\Class_ && !$class instanceof PhpParser\Node\Stmt\Enum_) {
+            throw new LogicException('Something went badly wrong');
+        }
+
+        $fq_class_name = $class_context && $class_context->self ? $class_context->self : $this->fq_class_name;
+
+        $storage = $this->storage;
+
+        if ($storage->has_visitor_issues
+            || ($class->name && !self::isStorageDeclaration($storage, $class, $this->getFilePath()))
+        ) {
+            return;
+        }
+
+        if ($class->name && !$this->checkClassName($class, $class->name, $fq_class_name)) {
+            return;
+        }
+
+        $project_analyzer = $this->file_analyzer->project_analyzer;
+        $codebase = $this->getCodebase();
+
+        self::registerDocblockSuppressions($storage, $this->getFilePath(), $codebase);
+
+        $this->inferCliOutputMethods($codebase, $storage, $class);
+
+        $this->prepareClassMigration($codebase, $storage, $class);
 
         self::reportDocblockIssues($this, $storage, $storage->suppressed_issues + $this->getSuppressedIssues());
 
