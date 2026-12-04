@@ -235,6 +235,7 @@ final class GlobalAnalyzer
 
             if ($global_context !== null && $global_context->hasVariable($var_id)) {
                 $global_context->referenced_globals[$var_id] = true;
+                $statements_analyzer->registerGlobalBinding($var_id, new CodeLocation($statements_analyzer, $var));
             }
         }
     }

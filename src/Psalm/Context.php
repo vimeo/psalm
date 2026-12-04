@@ -184,6 +184,15 @@ final class Context
     public array $referenced_globals = [];
 
     /**
+     * The referenced globals that a function-like binding them with `global` may read: what the scope assigns to
+     * them is used.
+     *
+     * @internal
+     * @var array<string, true>
+     */
+    public array $used_globals = [];
+
+    /**
      * The variables the closure being analysed captured by reference (`use (&$x)`): state it
      * shares with the enclosing scope, read like a property of its own and written like one.
      * The value is what the enclosing scope itself needs to write the variable (nothing for a

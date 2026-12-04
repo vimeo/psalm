@@ -150,6 +150,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private array $unused_var_locations = [];
 
     /**
+     * @var list<array{0: string, 1: CodeLocation}>
+     */
+    private array $global_binding_locations = [];
+
+    /**
      * The issues suppressed where a variable is assigned, as it's only reported once the whole function is analysed
      *
      * @var array<string, array<array-key, string>>
@@ -331,6 +336,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $context->check_variables
             ) {
                 $this->checkUnreferencedVars($stmts, $context);
+            }
+
+            if ($this->root_scope && $this->depth === 1 && $global_context && $this->global_binding_locations) {
+                $this->markUsedGlobals($context, $global_context);
             }
 
             if ($codebase->alter_code
@@ -1191,7 +1200,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $assignment_node = DataFlowNode::getForAssignment($var_id, $original_location);
 
             if (!isset($this->byref_uses[$var_id])
-                && !isset($context->referenced_globals[$var_id])
+                && !isset($context->used_globals[$var_id])
                 && !VariableFetchAnalyzer::isSuperGlobal($var_id)
                 && $this->variable_use_graph
                 && !$this->variable_use_graph->isVariableUsed($assignment_node)
@@ -1252,6 +1261,28 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * A global is used when the statements that bind it with `global` read it. They may read it too when their
+     * variables are not checked.
+     */
+    private function markUsedGlobals(Context $context, Context $global_context): void
+    {
+        $variable_use_graph = !$context->collect_initializations
+            && $this->codebase->find_unused_variables
+            && $context->check_variables
+            ? $this->variable_use_graph
+            : null;
+
+        foreach ($this->global_binding_locations as [$var_id, $location]) {
+            if (!$variable_use_graph
+                || isset($this->byref_uses[$var_id])
+                || $variable_use_graph->isVariableUsed(DataFlowNode::getForAssignment($var_id, $location))
+            ) {
+                $global_context->used_globals[$var_id] = true;
+            }
+        }
+    }
+
+    /**
      * Whether the value a write gives the variable is read afterwards, as for an assignment checked above
      */
     private function isUsedWrite(PhpParser\Node\Expr\Variable $var, Context $context): bool
@@ -1263,7 +1294,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $var_id = '$' . $var->name;
 
         return isset($this->byref_uses[$var_id])
-            || isset($context->referenced_globals[$var_id])
+            || isset($context->used_globals[$var_id])
             || VariableFetchAnalyzer::isSuperGlobal($var_id)
             || $this->variable_use_graph->isVariableUsed(
                 DataFlowNode::getForAssignment($var_id, new CodeLocation($this->getSource(), $var)),
@@ -1330,6 +1361,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function registerEnclosingVariable(string $var_id, CodeLocation $location): void
     {
         $this->all_vars[$var_id] = $location;
+    }
+
+    /**
+     * A `global` statement that binds a variable the enclosing scope assigned
+     *
+     * @psalm-external-mutation-free
+     */
+    public function registerGlobalBinding(string $var_id, CodeLocation $location): void
+    {
+        $this->global_binding_locations[] = [$var_id, $location];
     }
 
     /**
