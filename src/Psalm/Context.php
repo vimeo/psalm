@@ -37,6 +37,7 @@ use RuntimeException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -1520,8 +1521,54 @@ final class Context
     }
 
     /**
-     * `$o->{$p}` is one of the properties `$p` names: a change of a property of `$o` changes it, and a change of it
-     * changes the properties `$p` names (any property of `$o` when those are unknown)
+     * Whether two property-name sets may intersect, with an empty set meaning unknown names
+     *
+     * @param list<string> $names
+     * @param list<string> $written_names
+     * @psalm-pure
+     */
+    private static function propertyNamesMayIntersect(array $names, array $written_names): bool
+    {
+        return $names === [] || $written_names === [] || array_intersect($written_names, $names) !== [];
+    }
+
+    /**
+     * Whether the dynamic member access may name one of the properties being forgotten
+     *
+     * @param list<string> $written_names
+     * @psalm-capabilities read-props
+     */
+    private function dynamicPropertyMayBeOneOf(string $member, array $written_names): bool
+    {
+        if (!str_ends_with($member, '}') || $written_names === []) {
+            return true;
+        }
+
+        $selector = substr($member, 1, -1);
+
+        if (isset($this->references_in_scope[$selector])
+            || ($this->referenced_counts[$selector] ?? 0) > 0
+            || isset($this->references_possibly_bound_to[$selector])
+        ) {
+            return true;
+        }
+
+        $name_type = $this->vars_in_scope[$selector] ?? null;
+
+        if ($name_type === null) {
+            return true;
+        }
+
+        return self::propertyNamesMayIntersect(
+            ExpressionIdentifier::getLiteralPropertyNames($name_type),
+            $written_names,
+        );
+    }
+
+    /**
+     * `$o->{$p}` is one of the properties `$p` names: a change of one of those properties of `$o` changes it (of any
+     * property when the names are unknown), and a change of it changes the properties `$p` names (any property of
+     * `$o` when those are unknown)
      *
      * @param Union|null $assigned_type what `$o->{$p}` was set to, null when it was unset: each property `$p` names
      *     may now hold it
@@ -1582,7 +1629,9 @@ final class Context
             if ($member !== ''
                 && $member !== $property_name
                 && !str_ends_with($member, '()')
-                && (($is_dynamic && $named === []) || str_starts_with($member, '{'))
+                && (($is_dynamic && $named === [])
+                    || (str_starts_with($member, '{')
+                        && $this->dynamicPropertyMayBeOneOf($member, $is_dynamic ? $named : [$property_name])))
             ) {
                 $aliased_ids[$prefix . $member] = true;
             }
