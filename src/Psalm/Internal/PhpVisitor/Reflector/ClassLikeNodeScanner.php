@@ -93,6 +93,7 @@ use function array_values;
 use function assert;
 use function count;
 use function end;
+use function explode;
 use function implode;
 use function in_array;
 use function is_array;
@@ -1705,6 +1706,79 @@ final class ClassLikeNodeScanner
         return null;
     }
 
+    /**
+     * The taints of `@psalm-taint-source` of a constant or an enum case
+     */
+    private function getTaintSources(
+        ParsedDocblock $docblock,
+        ClassLikeStorage $storage,
+        CodeLocation $location,
+    ): int {
+        $taints = 0;
+
+        foreach ($docblock->tags['psalm-taint-source'] ?? [] as $source) {
+            $taint_type = explode(' ', trim($source))[0];
+
+            if ($taint_type === '' || $taint_type[0] === '(') {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source of a constant expects a taint',
+                    $location,
+                );
+
+                continue;
+            }
+
+            $taints |= FunctionLikeDocblockParser::registerTaint(
+                $this->codebase,
+                $taint_type,
+                $location,
+                $this->file_storage->scan_issues,
+            ) ?? 0;
+        }
+
+        return $taints;
+    }
+
+    /**
+     * The class constants the value of a constant is made of, as classes and names
+     *
+     * @return list<array{string, string}>
+     */
+    private function getValueConstants(
+        PhpParser\Node\Expr $value,
+        string $fq_classlike_name,
+        ?string $parent_class,
+    ): array {
+        if ($value instanceof PhpParser\Node\Scalar) {
+            return [];
+        }
+
+        $constants = [];
+
+        $fetches = (new PhpParser\NodeFinder())->findInstanceOf([$value], PhpParser\Node\Expr\ClassConstFetch::class);
+
+        foreach ($fetches as $fetch) {
+            if (!$fetch->class instanceof Name
+                || !$fetch->name instanceof Identifier
+                || $fetch->name->toLowerString() === 'class'
+            ) {
+                continue;
+            }
+
+            $class = match ($fetch->class->toLowerString()) {
+                'self', 'static' => $fq_classlike_name,
+                'parent' => $parent_class,
+                default => ClassLikeAnalyzer::getFQCLNFromNameObject($fetch->class, $this->aliases),
+            };
+
+            if ($class !== null) {
+                $constants[] = [$class, $fetch->name->name];
+            }
+        }
+
+        return $constants;
+    }
+
     private function visitClassConstDeclaration(
         PhpParser\Node\Stmt\ClassConst $stmt,
         ClassLikeStorage $storage,
@@ -1725,6 +1799,7 @@ final class ClassLikeNodeScanner
         $deprecated = false;
         $description = null;
         $since_php_version_id = null;
+        $taint_source_types = 0;
         $config = $this->config;
 
         if ($comment && $comment->getText() && ($config->use_docblock_types || $config->use_docblock_property_types)) {
@@ -1738,6 +1813,12 @@ final class ClassLikeNodeScanner
             $since_php_version_id = $this->parseSincePhpVersionId($comments);
 
             $description = $comments->description;
+
+            $taint_source_types = $this->getTaintSources(
+                $comments,
+                $storage,
+                new CodeLocation($this->file_scanner, $stmt, null, true),
+            );
 
             try {
                 $var_comments = CommentAnalyzer::getTypeFromComment(
@@ -1884,6 +1965,8 @@ final class ClassLikeNodeScanner
                     $this->aliases,
                     $this->codebase->analysis_php_version_id,
                 ),
+                $taint_source_types,
+                $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
             );
 
             // a docblock type is declared too: an override is checked against it
@@ -1987,6 +2070,7 @@ final class ClassLikeNodeScanner
 
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
+            $taint_source_types = 0;
 
             $attrs = $this->getAttributeStorageFromStatement(
                 $this->codebase,
@@ -2015,6 +2099,8 @@ final class ClassLikeNodeScanner
                     if (isset($comments->tags['deprecated'])) {
                         $deprecated = true;
                     }
+
+                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location);
                 } catch (DocblockParseException $e) {
                     $storage->docblock_issues[] = new InvalidDocblock(
                         $e->getMessage(),
@@ -2027,6 +2113,7 @@ final class ClassLikeNodeScanner
                 $case_location,
                 $deprecated,
                 $attrs,
+                $taint_source_types,
             );
         } else {
             $this->file_storage->scan_issues[] = new DuplicateEnumCase(

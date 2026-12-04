@@ -1369,12 +1369,12 @@ final class Populator
             $storage->specialize_instance = true;
         }
 
-        $storage->constants = [...array_filter(
+        self::inheritConstants($storage, array_filter(
             $parent_storage->constants,
             static fn(ClassConstantStorage $constant): bool
                 => $constant->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
                     || $constant->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED,
-        ), ...$storage->constants];
+        ));
 
         if ($parent_storage->preserve_constructor_signature) {
             $storage->preserve_constructor_signature = true;
@@ -1571,11 +1571,11 @@ final class Populator
         $this->populateClassLikeStorage($interface_storage, $dependent_classlikes);
 
         // copy over any constants
-        $storage->constants = [...array_filter(
+        self::inheritConstants($storage, array_filter(
             $interface_storage->constants,
             static fn(ClassConstantStorage $constant): bool
                 => $constant->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC,
-        ), ...$storage->constants];
+        ));
 
         $storage->invalid_dependencies = [
             ...$storage->invalid_dependencies,
@@ -1948,6 +1948,24 @@ final class Populator
         $storage->populated = true;
     }
 
+    /**
+     * @param array<string, ClassConstantStorage> $constants
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function inheritConstants(ClassLikeStorage $storage, array $constants): void
+    {
+        // a constant overriding a source is one too, unless it has a source of its own
+        foreach ($constants as $name => $constant) {
+            $own_constant = $storage->constants[$name] ?? null;
+
+            if ($constant->taint_source_types !== 0 && $own_constant?->taint_source_types === 0) {
+                $storage->constants[$name] = $own_constant->withTaintSources($constant->taint_source_types);
+            }
+        }
+
+        $storage->constants = [...$constants, ...$storage->constants];
+    }
+
     private function inheritConstantsFromTrait(
         ClassLikeStorage $storage,
         ClassLikeStorage $trait_storage,
@@ -2011,6 +2029,8 @@ final class Populator
                 $class_constant_storage->description,
                 $class_constant_storage->since_php_version_id,
                 $class_constant_storage->signature_type,
+                $class_constant_storage->taint_source_types,
+                $class_constant_storage->value_constants,
             );
         }
     }

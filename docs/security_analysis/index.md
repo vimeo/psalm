@@ -862,11 +862,12 @@ issue:
 | `sleep` | [TaintedSleep](../running_psalm/issues/TaintedSleep.md) | Controlling wait durations (`sleep()`, cURL timeouts, ...; carried by numbers too) |
 | `llm_prompt` | [TaintedLlmPrompt](../running_psalm/issues/TaintedLlmPrompt.md) | Prompt injection into an LLM |
 | `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret |
-| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret |
+| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
+| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()` |
 
-Every kind except `user_secret` and `system_secret` is user input, and built-in sources carry all of them. In
-annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep` matches all of them
-except `sleep`.
+`user_secret`, `system_secret` and `secret_key` aren't user input. All other kinds are, and built-in sources carry all
+of them. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
+matches all of them except `sleep`.
 
 Custom taint kinds are just names. A source and a sink naming the same new kind connect without any setup, and the
 sink reports [TaintedCustom](../running_psalm/issues/TaintedCustom.md):

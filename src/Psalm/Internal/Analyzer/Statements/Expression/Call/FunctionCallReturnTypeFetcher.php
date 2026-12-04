@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -681,6 +682,15 @@ final class FunctionCallReturnTypeFetcher
         );
 
         ConditionalTaintSinks::taintCall($statements_analyzer, $graph, $storage, $args, $target_id, $node_location);
+        $stmt_type = ConditionalTaintSources::taintCall(
+            $statements_analyzer,
+            $graph,
+            $storage,
+            $args,
+            $target_id,
+            $node_location,
+            $stmt_type,
+        );
 
         self::taintCallableByRefParams(
             $statements_analyzer,
@@ -1699,7 +1709,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * The builtins that read from outside the program (sockets, network streams, http clients)
-     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints.
+     * return user-controlled data: see dictionaries/InternalTaintSourceMap.php and FilterInputTaints. What those
+     * computing hashes return must be compared with hash_equals(): see HashTaints.
      */
     private static function taintInternalSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1708,6 +1719,8 @@ final class FunctionCallReturnTypeFetcher
         Union &$stmt_type,
         Context $context,
     ): void {
+        $stmt_type = HashTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type);
+
         $stmt_type = FilterInputTaints::taintCall($statements_analyzer, $stmt, $function_id, $stmt_type, $context);
         $stmt_type = FuncGetArgsTaints::taintResult(
             $statements_analyzer,
@@ -2090,7 +2103,7 @@ final class FunctionCallReturnTypeFetcher
                 foreach ($expanded_type->getLiteralStrings() as $literal_string) {
                     $taint = $codebase->getOrRegisterTaint($literal_string->value, $storage->location);
                     if ($taint !== null) {
-                        $conditionally_removed_taints |= $taint;
+                        $conditionally_removed_taints |= TaintFlowGraph::withSecretKeys($taint);
                     }
                 }
             }
@@ -2377,6 +2390,16 @@ final class FunctionCallReturnTypeFetcher
                 $stmt->getArgs(),
                 $cased_function_id,
                 $node_location,
+            );
+
+            $stmt_type = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $function_storage,
+                $stmt->getArgs(),
+                $cased_function_id,
+                $node_location,
+                $stmt_type,
             );
         }
 

@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
@@ -910,7 +911,16 @@ final class ClassConstAnalyzer
             }
         }
 
+        $taint_source = self::addTaintSource($statements_analyzer, $stmt, $const_id, $const_storage);
+
         if ($may_be_overridden && !$is_declared) {
+            if ($taint_source !== null) {
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    Type::getMixed()->addParentNodes([$taint_source->id => $taint_source]),
+                );
+            }
+
             return true;
         }
 
@@ -931,9 +941,69 @@ final class ClassConstAnalyzer
             $context->vars_in_scope[$const_id] = $stmt_type;
         }
 
+        if ($taint_source !== null) {
+            $stmt_type = $stmt_type->addParentNodes([$taint_source->id => $taint_source]);
+        }
+
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         return true;
+    }
+
+    private static function addTaintSource(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ClassConstFetch $stmt,
+        string $const_id,
+        ?ClassConstantStorage $const_storage,
+    ): ?DataFlowNode {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($const_storage === null || $graph === null) {
+            return null;
+        }
+
+        $taints = self::getTaints($statements_analyzer->getCodebase(), $const_storage, []);
+
+        if ($taints === 0) {
+            return null;
+        }
+
+        $source = DataFlowNode::getForTaint(
+            $const_id,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            $taints,
+        );
+        $graph->addSource($source);
+
+        return $source;
+    }
+
+    /**
+     * The taints of the value of the constant, and of those of the constants it is made of
+     *
+     * @param array<string, true> $visited
+     * @psalm-capabilities read-props
+     */
+    private static function getTaints(Codebase $codebase, ClassConstantStorage $const_storage, array $visited): int
+    {
+        $taints = $const_storage->taint_source_types;
+
+        foreach ($const_storage->value_constants as [$class, $name]) {
+            $id = $class . '::' . $name;
+
+            if (isset($visited[$id])) {
+                continue;
+            }
+
+            $visited[$id] = true;
+            $value_storage = $codebase->classlikes->getStorageFor($class)?->constants[$name] ?? null;
+
+            if ($value_storage !== null) {
+                $taints |= self::getTaints($codebase, $value_storage, $visited);
+            }
+        }
+
+        return $taints;
     }
 
     public static function analyzeAssignment(
