@@ -5671,6 +5671,72 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
             ],
+            'arrayWalkGivesUntypedClosureParametersTheValueAndTheKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $array
+                     * @param array{x: int, y: list<string>} $shape
+                     */
+                    function f(array $array, array $shape): int {
+                        $total = 0;
+
+                        array_walk($array, function ($value, $key) use (&$total): void {
+                            $total += $value + strlen($key);
+                        });
+
+                        array_walk($array, fn($value, $key) => print($key . ":" . $value));
+
+                        array_walk_recursive($shape, function ($value, $key) use (&$total): void {
+                            $total += is_int($value) ? $value : strlen($value);
+                            $total += is_int($key) ? $key : strlen($key);
+                        });
+
+                        return $total;
+                    }',
+            ],
+            'arrayWalkWithAClosureTakingNoParameter' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): int {
+                        $calls = 0;
+
+                        array_walk($array, function () use (&$calls): void {
+                            $calls++;
+                        });
+                        array_walk($array, static fn(): string => "x");
+
+                        return $calls;
+                    }',
+            ],
+            'arrayWalkLeavesAnUntypedParameterTakenByReferenceMixed' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $array
+                     * @return array<string, mixed>
+                     */
+                    function f(array $array): array {
+                        array_walk($array, function (&$value, $key): void {
+                            $value = $key . ":" . (string) $value;
+                        });
+
+                        return $array;
+                    }',
+            ],
+            'arrayWalkGivesNoTypeToAVariadicClosureParameter' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): void {
+                        array_walk($array, function (...$args): void {
+                            echo count($args);
+                        });
+
+                        array_walk($array, function ($value, ...$rest): void {
+                            echo $value, count($rest);
+                        }, 42);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType'],
+            ],
         ];
     }
 
@@ -5681,6 +5747,28 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'usortCallbackOfASubtypeOfAMemberOfTheValueUnionIsPossiblyInvalid' => [
+                'code' => '<?php
+                    class Base {}
+                    final class Child extends Base {}
+
+                    /** @param list<Base|int> $l */
+                    function f(array $l): void {
+                        usort($l, fn(Child $a, Child $b): int => 0);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Type Base|int should be a subtype of Child',
+            ],
+            'usortCallbackOfAnUnrelatedTypeIsInvalid' => [
+                'code' => '<?php
+                    final class Child {}
+                    final class Other {}
+
+                    /** @param list<Other|int> $l */
+                    function f(array $l): void {
+                        usort($l, fn(Child $a, Child $b): int => 0);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Type Other|int should be a subtype of Child',
+            ],
             'arrayKeyExistsOfAKeyTheArrayCantHaveIsNeverTrue' => [
                 'code' => '<?php
                     /** @param array<"a"|"b", int> $data */
@@ -6920,6 +7008,16 @@ final class ArrayFunctionCallTest extends TestCase
                     function test($source): void { array_keys($source); }
                     PHP,
                 'error_message' => 'MixedArgument',
+            ],
+            'arrayWalkUntypedClosureParameterIsTheKeyType' => [
+                'code' => '<?php
+                    /** @param array<string, int> $array */
+                    function f(array $array): void {
+                        array_walk($array, function ($value, $key): void {
+                            echo $key + $value;
+                        });
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
             ],
         ];
     }

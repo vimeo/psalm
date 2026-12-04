@@ -223,8 +223,17 @@ final class ExistingAtomicStaticCallAnalyzer
         );
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
-        $static_property_mutations = self::getMethodStorage($codebase, $declaring_method_id)
-            ?->static_property_mutations;
+        $declaring_method_storage = self::getMethodStorage($codebase, $declaring_method_id);
+        $static_property_mutations = $declaring_method_storage?->static_property_mutations;
+
+        if ($declaring_method_storage !== null) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $declaring_method_storage,
+                $args,
+            );
+        }
 
         if ($static_property_mutations !== null
             && !$context->collect_initializations
@@ -605,8 +614,9 @@ final class ExistingAtomicStaticCallAnalyzer
             GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
         }
 
-        if ($method_storage?->has_yield && !$stmt->isFirstClassCallable()) {
-            // a generator method always returns a new generator: nothing else holds it
+        if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$stmt->isFirstClassCallable()) {
+            // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
+            // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 

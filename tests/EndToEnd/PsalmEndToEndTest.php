@@ -13,6 +13,7 @@ use Symfony\Component\Process\Process;
 use function array_column;
 use function assert;
 use function basename;
+use function dirname;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
@@ -358,6 +359,72 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
      * @psalm-pure
      * @return iterable<string, array{string, string}>
      */
+    public static function providerConfigDirectoryOfARequiredPackageProject(): iterable
+    {
+        return [
+            'config next to composer.json' => ['psalm.xml', '.'],
+            'config in a subdirectory' => ['build/psalm.xml', '..'],
+            'config two levels below' => ['ci/psalm/psalm.xml', '../..'],
+        ];
+    }
+
+    #[DataProvider('providerConfigDirectoryOfARequiredPackageProject')]
+    public function testFunctionsOfARequiredPackageAreKnownWhereverTheConfigIs(
+        string $config_path,
+        string $root_from_config,
+    ): void {
+        $work_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndRequiredPackage_');
+        assert($work_dir !== false);
+        unlink($work_dir);
+        mkdir($work_dir);
+
+        try {
+            $package_dir = $work_dir . '/pkg';
+            $project_dir = $work_dir . '/proj';
+            mkdir($package_dir . '/src', 0777, true);
+            mkdir(dirname($project_dir . '/' . $config_path), 0777, true);
+            mkdir($project_dir . '/src');
+
+            file_put_contents(
+                $package_dir . '/composer.json',
+                '{"name":"acme/helpers","autoload":{"files":["src/helpers.php"]}}',
+            );
+            file_put_contents(
+                $package_dir . '/src/helpers.php',
+                "<?php\nfunction acme_helper(): int { return 1; }\n",
+            );
+            file_put_contents(
+                $project_dir . '/composer.json',
+                '{"name":"acme/app","require":{"acme/helpers":"*"},"repositories":[{"type":"path","url":"../pkg",'
+                    . '"options":{"symlink":false}}],"minimum-stability":"dev"}',
+            );
+            file_put_contents(
+                $project_dir . '/src/a.php',
+                "<?php\nfunction f(): int { return acme_helper(); }\n",
+            );
+            file_put_contents(
+                $project_dir . '/' . $config_path,
+                '<?xml version="1.0"?><psalm errorLevel="1" autoloader="' . $root_from_config . '/vendor/autoload.php">'
+                    . '<projectFiles><directory name="' . $root_from_config . '/src"/></projectFiles></psalm>',
+            );
+
+            $install = self::newProcess(['composer', 'install', '--no-interaction', '--no-plugins'], $project_dir);
+            $install->mustRun();
+
+            $analysis = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress', '--config=' . $config_path],
+                $project_dir,
+                self::agentEnvVarsToUnset(),
+            );
+            $analysis->run();
+        } finally {
+            self::recursiveRemoveDirectory($work_dir);
+        }
+
+        $this->assertStringNotContainsString('UndefinedFunction', $analysis->getOutput());
+        $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
+    }
+
     public static function providerUnusedIssueHandlerSuppressionMessage(): iterable
     {
         return [

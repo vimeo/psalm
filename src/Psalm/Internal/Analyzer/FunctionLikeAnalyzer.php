@@ -830,7 +830,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 ? $this->function
                 : null;
 
-        if ($cli_instance_guard !== null) {
+        $cli_overrides = $this->function instanceof ClassMethod && $storage instanceof MethodStorage
+            ? CliOutput::getOverridesOutsideCli($codebase, $storage, $context)
+            : [];
+
+        if ($cli_instance_guard !== null || $cli_overrides !== []) {
             $statements_analyzer->cli_instance_guard = $function_stmts[0] ?? null;
         }
 
@@ -838,6 +842,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($cli_instance_guard !== null) {
             CliOutput::checkInstanceGuard($statements_analyzer, $cli_instance_guard);
+        }
+
+        if ($cli_overrides !== [] && $this->function instanceof ClassMethod) {
+            CliOutput::checkGuardedOverride(
+                $statements_analyzer,
+                $this->function,
+                $this->getCorrectlyCasedMethodId($context->self),
+                $cli_overrides,
+            );
         }
 
         // the objects created here that are still held when the function-like ends die with it
@@ -937,6 +950,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 if ($project_analyzer->suggestsPurityAnnotations()
                     && !$storage->has_mutations_annotation
                     && $storage->location
+                    // the contract of its class already says what every implementation may do
+                    && !($storage instanceof MethodStorage
+                        && $storage->defining_fqcln !== null
+                        && $codebase->classlike_storage_provider->get($storage->defining_fqcln)
+                            ->has_mutations_annotation)
                 ) {
                     IssueBuffer::maybeAdd(
                         new MissingAbstractPureAnnotation(
@@ -1170,8 +1188,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 // what a call of the closure leaves in the variables it writes through the references: what they hold
                 // where it returns
                 $byref_use_types = [];
+                $byref_use_creation_types = [];
 
                 if ($this instanceof ClosureAnalyzer) {
+                    // what is known of an offset or property of a capture can change while the capture keeps its type
+                    if (!array_diff_key($this->captured_by_ref_enclosing_types, $byref_vars)) {
+                        foreach ($byref_vars as $var_id => $creation_type) {
+                            $byref_use_creation_types[substr($var_id, 1)] = $creation_type;
+                        }
+                    }
+
                     foreach ($this->captured_by_ref_writes as $var_id => $_) {
                         if (isset($byref_vars[$var_id])) {
                             $byref_use_types[substr($var_id, 1)] = self::combineByRefPathTypes(
@@ -1197,6 +1223,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->callable_id,
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
+                            $byref_use_creation_types,
                         ),
                     ], ['reference_free' => true]),
                 );
@@ -1259,7 +1286,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         ]);
                     }
 
-                    if (isset($storage->throw_intersections[$expected_exception])) {
+                    if (isset($storage->throw_intersections[$expected_exception])
+                        && !isset($storage->throws_alone[$expected_exception])
+                    ) {
                         unset($thrown_types[$expected_exception]);
                     }
 
@@ -1818,6 +1847,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $default,
         Context $context,
+        FunctionLikeParameter $param,
     ): void {
         $capabilities = $context->capabilities;
         $track_mutations = $this->track_mutations;
@@ -1835,6 +1865,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $this->track_mutations = $track_mutations;
         $context->inside_param_default = false;
         $context->capabilities = $capabilities;
+
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph !== null && $param->location !== null) {
+            $param_node = DataFlowNode::getForAssignment('$' . $param->name, $param->location);
+
+            foreach ($statements_analyzer->node_data->getType($default)->parent_nodes ?? [] as $parent_node) {
+                $graph->addPath($parent_node, $param_node, '=');
+            }
+        }
     }
 
     /**
@@ -2597,7 +2637,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
             if (!$function_param->type_location || !$function_param->location) {
                 if ($parser_param && $parser_param->default) {
-                    $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context);
+                    $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context, $function_param);
                 }
 
                 continue;
@@ -2648,7 +2688,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if ($parser_param && $parser_param->default) {
-                $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context);
+                $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context, $function_param);
 
                 $default_type = $statements_analyzer->node_data->getType($parser_param->default);
 

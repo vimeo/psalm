@@ -1065,26 +1065,13 @@ final class AssignmentAnalyzer
                 $var_id,
             );
         } elseif ($assign_var instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
-            // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
-            // property that is not defined
-            $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
-            $capabilities = $context->capabilities;
-            $context->capabilities |= Capabilities::READ_GLOBALS;
-            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $assign_var, $context);
-            $context->capabilities = $capabilities;
-            $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, false);
-
-            if ($analyzed === false) {
-                return false;
-            }
-
-            if (StaticPropertyAssignmentAnalyzer::analyze(
+            if (!self::analyzeStaticPropertyTarget(
                 $statements_analyzer,
                 $assign_var,
                 $assign_value,
                 $assign_value_type,
                 $context,
-            ) === false) {
+            )) {
                 return false;
             }
 
@@ -1504,6 +1491,60 @@ final class AssignmentAnalyzer
         return true;
     }
 
+    /**
+     * Analyzes a static property that is written, by a regular assignment or by binding a reference to it.
+     */
+    private static function analyzeStaticPropertyTarget(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $assign_var,
+        ?PhpParser\Node\Expr $assign_value,
+        Union $assign_value_type,
+        Context $context,
+    ): bool {
+        // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
+        // property that is not defined
+        $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
+        $capabilities = $context->capabilities;
+        $context->capabilities |= Capabilities::READ_GLOBALS;
+        $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $assign_var, $context);
+        $context->capabilities = $capabilities;
+        $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, false);
+
+        return $analyzed !== false && StaticPropertyAssignmentAnalyzer::analyze(
+            $statements_analyzer,
+            $assign_var,
+            $assign_value,
+            $assign_value_type,
+            $context,
+        ) !== false;
+    }
+
+    /**
+     * Checks a static property that a reference is bound to like one that is written. What the reference holds
+     * is not checked against the declared type.
+     */
+    private static function analyzeStaticPropertyReferenceTarget(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $assign_var,
+        Context $context,
+    ): bool {
+        $var_id = ExpressionIdentifier::getExtendedVarId($assign_var, $context->self, $statements_analyzer);
+
+        // a property bound by reference, or referenced, shares its type with another variable, which rebinding
+        // leaves as it is: released first, so that the check does not write through to it
+        if ($var_id !== null) {
+            $context->removePossibleReference($var_id);
+        }
+
+        return self::analyzeStaticPropertyTarget(
+            $statements_analyzer,
+            $assign_var,
+            null,
+            Type::getMixed(),
+            $context,
+        );
+    }
+
     public static function analyzeAssignmentRef(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\AssignRef $stmt,
@@ -1542,6 +1583,12 @@ final class AssignmentAnalyzer
 
         if ($stmt->expr instanceof ArrayDimFetch) {
             self::makeReferencedArrayNonNull($statements_analyzer, $stmt->expr, $context);
+        }
+
+        if ($stmt->var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            && !self::analyzeStaticPropertyReferenceTarget($statements_analyzer, $stmt->var, $context)
+        ) {
+            return false;
         }
 
         $lhs_var_id = ExpressionIdentifier::getExtendedVarId(
@@ -3194,6 +3241,13 @@ final class AssignmentAnalyzer
                             $value_type,
                         );
 
+                        // like below: null in the item's array too, not only in the item's id
+                        if ($assign_value_type->isNullable()
+                            || ($context->error_suppressing && ($offset || $can_be_empty))
+                        ) {
+                            $value_type = $value_type->getBuilder()->addType(new TNull)->freeze();
+                        }
+
                         self::analyze(
                             $statements_analyzer,
                             $var,
@@ -3334,6 +3388,14 @@ final class AssignmentAnalyzer
                             $statements_analyzer->getSuppressedIssues(),
                         );
                     }
+                }
+
+                // PHP assigns null to every target of a destructured null; adding it before the assignment also
+                // updates the array holding an offset target
+                if ($new_assign_type !== null
+                    && ($has_null || ($context->error_suppressing && ($offset || $can_be_empty)))
+                ) {
+                    $new_assign_type = $new_assign_type->getBuilder()->addType(new TNull)->freeze();
                 }
 
                 self::assignDestructuredItem(

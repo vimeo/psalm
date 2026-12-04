@@ -962,6 +962,37 @@ final class ArrayAssignmentTest extends TestCase
                         return $roots;
                     }',
             ],
+            'offsetAssignedToAPossiblyUndefinedShapeMakesItsOtherOffsetsOptional' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (rand(0, 1)) {
+                            $a = ["y" => 1];
+                        }
+
+                        $a["x"] = 2;
+
+                        /** @psalm-check-type-exact $a = array{x: 2, y?: 1} */;
+                    }
+
+                    function g(): void {
+                        if (rand(0, 1)) {
+                            $a = ["y" => 1];
+                        }
+
+                        $a["y"] = 2;
+
+                        /** @psalm-check-type-exact $a = array{y: 2} */;
+                    }
+
+                    function h(): void {
+                        $c = ["y" => 1];
+                        $c["x"] = 2;
+
+                        /** @psalm-check-type-exact $c = array{x: 2, y: 1} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'offsetAssignedToANullableShapeMakesItsOtherOffsetsOptional' => [
                 'code' => '<?php
                     $a = rand(0, 1) ? ["y" => 1] : null;
@@ -4513,6 +4544,16 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'typeAfterTheEllipsisOfAShapeIsAnInvalidDocblock' => [
+                'code' => '<?php
+                    final class LocalizedStrings {
+                        /** @param array{"en-US": string, ...array<string, string>} $localized */
+                        public function __construct(public array $localized) {}
+                    }',
+                'error_message' => 'InvalidDocblock',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'coalesceAssignmentToAKeyMissingFromASealedShapeIsAlwaysTaken' => [
                 'code' => '<?php
                     $e = ["a" => 1];

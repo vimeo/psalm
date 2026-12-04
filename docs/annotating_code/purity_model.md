@@ -30,12 +30,16 @@ Builtins touching process-wide state (`mt_rand`, `ini_set`, `spl_autoload_regist
 
 ### Caches
 
-`write-caches` is the part of `write-globals` that only writes global state whose contents don't change what the code
-computes: caches, memoized values, counters and other telemetry. A function-like declaring it may write global state
-like one declaring `write-globals`, but its callers only need `write-caches`, which `write-globals` includes. This lets
-code that may not write global state, such as the methods of a class with
+`write-caches` stands for writes whose contents don't change what the code computes: caches, memoized values,
+lazily created helpers, counters and other telemetry, kept in global state or in the properties of objects. A
+function-like declaring it may write global state and the properties of `$this` and of other objects, like one declaring
+`write-globals|write-this-props|write-props`, but its callers only need `write-caches`, which `write-globals` includes.
+This lets code that may not write global state or other objects, such as the methods of a class with
 [`@psalm-taint-specialize`](../security_analysis/index.md), use caches. Psalm takes the declaration at its word: the body
-of a function-like declaring `write-caches` may write any global state and call code needing `write-globals`.
+of a function-like declaring `write-caches` may write any global state and any object, and call code needing them. After
+a call needing `write-caches`, Psalm forgets what it knew about static and instance properties, as the call may have
+written either. A function-like declaring `write-globals` may write global state only: it needs `write-props` or
+`write-this-props` to write properties, and calls to it leave what Psalm knows about instance properties in place.
 
 ```php
 <?php
@@ -49,6 +53,25 @@ final class Names
     public static function format(string $name): string
     {
         return self::$names[$name] ??= ucfirst($name);
+    }
+}
+
+final class Connection {}
+
+final class Mapper
+{
+    private ?Connection $connection = null;
+
+    /** @psalm-capabilities read-props|write-caches */
+    public function connection(): Connection
+    {
+        return $this->connection ??= new Connection(); // no issue
+    }
+
+    /** @psalm-capabilities read-props|write-globals */
+    public function reset(): void
+    {
+        $this->connection = null; // ImpurePropertyAssignment
     }
 }
 ```
@@ -317,10 +340,23 @@ otherwise Psalm reports [ImmutableDependency](../running_psalm/issues/ImmutableD
 A marker interface, declaring no method or property and inheriting none, is pure without an
 annotation, as it does nothing; unlike an interface marked `@psalm-pure`, it caps none of its
 implementers.
-Abstract methods, and the methods of interfaces, have no body to infer anything from, so each of
-them needs its own annotation, even inside a class with a contract
+Abstract methods, and the methods of interfaces, have no body to infer anything from. If their
+class has a contract, it says what every implementation may do. Otherwise each of them needs its
+own annotation
 ([MissingAbstractPureAnnotation](../running_psalm/issues/MissingAbstractPureAnnotation.md)); use
-`@psalm-impure` for one that may do anything.
+`@psalm-impure` for one that may do anything:
+
+```php
+<?php // suggestPurityAnnotations="true"
+/** @psalm-immutable */
+abstract class Shape {
+    abstract public function area(): float; // no issue: every implementation is capped at read-props
+}
+
+abstract class Job {
+    abstract public function run(): void; // MissingAbstractPureAnnotation
+}
+```
 
 ## How calls are charged
 
@@ -336,7 +372,8 @@ caller's. The call is charged according to the receiver:
   back (see [Fluent calls](#fluent-calls)): `write-this-props`;
 - an object the caller created with `new`, from a class whose contract needs at most
   `read-props|write-this-props|write-refs`, or whose constructor can't keep a reference to it:
-  nothing, as nobody else can see it change;
+  nothing, as nobody else can see it change. The same holds for an object returned by a call of a
+  function-like declaring [`@psalm-return-fresh`](#fresh-return-values);
 - any other object, including a parameter, a property of `$this`, or an object returned by
   another call: `write-props`.
 
@@ -577,6 +614,64 @@ The `write-this-props` that a class purity template of the receiver is bound to
 (`Doer[write-this-props]`, see [Purity templates](#purity-templates)) is charged the same way,
 except that it is never waived for a new object. A receiver reached from
 [global state](#global-state) also costs `write-globals`.
+
+### Fresh return values
+
+`@psalm-return-fresh` on a function-like says that it returns an object nothing else holds, such
+as one it creates with `new`. Its callers may then mutate the returned object, iterate over it for
+example, as freely as an object they create themselves.
+
+Psalm checks each `return` statement: it must return an object created there, a generator, the
+result of another call declaring `@psalm-return-fresh`, or a value holding no object (scalars, `null`
+and arrays of them), like the `null` of `$found ? new Ids($ids) : null`. Anything else is an `InvalidReturnStatement`. An override of a method declaring it must
+declare it too (`MethodSignatureMismatch`), as the callers of the overridden method rely on it.
+
+```php
+<?php
+/** @implements Iterator<int, int> */
+final class Ids implements Iterator {
+    private int $i = 0;
+
+    /** @param list<int> $ids */
+    public function __construct(private readonly array $ids) {}
+
+    /** @psalm-mutation-free */
+    public function current(): int { return $this->ids[$this->i]; }
+
+    /** @psalm-mutation-free */
+    public function key(): int { return $this->i; }
+
+    /** @psalm-capabilities read-props|write-this-props */
+    public function next(): void { $this->i++; }
+
+    /** @psalm-capabilities read-props|write-this-props */
+    public function rewind(): void { $this->i = 0; }
+
+    /** @psalm-mutation-free */
+    public function valid(): bool { return isset($this->ids[$this->i]); }
+}
+
+/**
+ * @param list<int> $ids
+ * @psalm-return-fresh
+ * @psalm-pure
+ */
+function load(array $ids): Ids {
+    return new Ids($ids);
+}
+
+/** @psalm-pure */
+function sum(): int {
+    $sum = 0;
+    foreach (load([1, 2]) as $id) { // fine: moving the new iterator along changes nothing else
+        $sum += $id;
+    }
+    return $sum;
+}
+```
+
+Without `@psalm-return-fresh`, iterating over `load()`'s result would need `write-props`, as the
+iterator could be one that other code holds.
 
 ### Fluent calls
 
