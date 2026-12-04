@@ -692,6 +692,7 @@ final class TemplateInferredTypeReplacer
             : null;
 
         $subject_type = $atomic_type->subject_type;
+        $from_type_variable = $template_type?->containsFromTypeVariable() === true;
 
         if ($template_type && $subject_type !== null) {
             $template_type = TypeExpander::expandUnion(
@@ -751,7 +752,9 @@ final class TemplateInferredTypeReplacer
             $is_decidable = true;
 
             $l = $template_type->getAtomicTypes();
-            foreach (isset($l['mixed']) ? [$l['mixed']] : $l as $candidate_atomic_type) {
+            $candidates = array_values(isset($l['mixed']) ? [$l['mixed']] : $l);
+
+            while (($candidate_atomic_type = array_shift($candidates)) !== null) {
                 $candidate = new Union([$candidate_atomic_type]);
                 $comparison_result = new TypeComparisonResult();
                 if (UnionTypeComparator::isOfConditionalType(
@@ -761,6 +764,16 @@ final class TemplateInferredTypeReplacer
                     $comparison_result,
                 )) {
                     $matching_if_types[] = $candidate_atomic_type;
+
+                    continue;
+                }
+
+                // an iterable not of the condition as a whole is an array or a Traversable, each of which may be
+                if ($candidate_atomic_type instanceof TIterable
+                    && !$candidate_atomic_type->extra_types
+                    && !$conditional_type->isNever()
+                ) {
+                    $candidates = [...$candidates, ...AtomicParts::splitIterable($candidate_atomic_type, $codebase)];
 
                     continue;
                 }
@@ -905,7 +918,8 @@ final class TemplateInferredTypeReplacer
             $else_type,
         );
 
-        return $class_template_type;
+        // the value may be of the other branch
+        return $from_type_variable ? $class_template_type->setFromTypeVariable(true) : $class_template_type;
     }
 
     /**
