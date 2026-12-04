@@ -829,14 +829,27 @@ final class FormulaGenerator
         foreach ([[$conditional->left, $conditional->right], [$conditional->right, $conditional->left]] as $operands) {
             [$nullsafe_operand, $other_operand] = $operands;
 
-            if (!$nullsafe_operand instanceof PhpParser\Node\Expr\NullsafePropertyFetch) {
+            if (!$nullsafe_operand instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                && !$nullsafe_operand instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
                 continue;
             }
 
             $other_operand_type = $source->node_data->getType($other_operand);
 
             if ($other_operand_type && !self::canBeNull($other_operand_type)) {
-                return ExpressionIdentifier::getExtendedVarId($nullsafe_operand->var, $this_class_name, $source);
+                $receiver_id = ExpressionIdentifier::getExtendedVarId(
+                    $nullsafe_operand->var,
+                    $this_class_name,
+                    $source,
+                );
+
+                // the call may have changed the receiver, so what it was when called says nothing about it afterwards
+                return $receiver_id !== null
+                    && $nullsafe_operand instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                    && self::argumentsMayReassign($nullsafe_operand, $receiver_id, $this_class_name, $source)
+                    ? null
+                    : $receiver_id;
             }
         }
 

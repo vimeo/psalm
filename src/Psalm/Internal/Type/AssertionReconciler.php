@@ -40,6 +40,7 @@ use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NonEmptyCountable;
+use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -327,6 +328,25 @@ final class AssertionReconciler extends Reconciler
         ?int &$failed_reconciliation = Reconciler::RECONCILIATION_OK,
         bool $negated = false,
     ): Union {
+        if ($assertion instanceof PassesCtype) {
+            if ($existing_var_type !== null && !$existing_var_type->hasMixed()) {
+                return self::reconcileCtype(
+                    $assertion,
+                    $existing_var_type,
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    $code_location,
+                    $suppressed_issues,
+                    $failed_reconciliation,
+                    $negated,
+                );
+            }
+
+            $assertion = new IsType($assertion->string_type);
+        }
+
         if ($existing_var_type?->hasDisjointShapes()) {
             return self::reconcileDisjointShapes(
                 $assertion,
@@ -627,6 +647,118 @@ final class AssertionReconciler extends Reconciler
             false,
             true,
         );
+    }
+
+    /**
+     * An int that passes the check stays an int, what else passes it is a string
+     *
+     * @param string[] $suppressed_issues
+     * @param array<string, array<string, Union>> $template_type_map
+     * @param-out Reconciler::RECONCILIATION_* $failed_reconciliation
+     */
+    private static function reconcileCtype(
+        PassesCtype $assertion,
+        Union $existing_var_type,
+        ?string $key,
+        StatementsAnalyzer $statements_analyzer,
+        bool $inside_loop,
+        array $template_type_map,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        ?int &$failed_reconciliation,
+        bool $negated,
+    ): Union {
+        $failed_reconciliation = Reconciler::RECONCILIATION_OK;
+        $passing_types = [];
+        $other_types = [];
+
+        foreach ($existing_var_type->getAtomicTypes() as $existing_atomic) {
+            if ($existing_atomic instanceof TInt) {
+                $existing_range = TIntRange::convertToIntRange($existing_atomic);
+            } elseif ($existing_atomic instanceof TArrayKey
+                || $existing_atomic instanceof TScalar
+                || $existing_atomic instanceof TNumeric
+            ) {
+                $existing_range = new TIntRange(null, null);
+                $other_types[] = $existing_atomic;
+            } else {
+                // a template that an int of its bound passes the check with is not narrowed
+                if ($existing_atomic instanceof TTemplateParam
+                    && !$existing_atomic->as->hasMixed()
+                    && self::reconcileCtype(
+                        $assertion,
+                        $existing_atomic->as,
+                        null,
+                        $statements_analyzer,
+                        $inside_loop,
+                        $template_type_map,
+                        null,
+                        $suppressed_issues,
+                        $bound_failed_reconciliation,
+                        $negated,
+                    )->hasInt()
+                ) {
+                    $passing_types[] = $existing_atomic;
+                } else {
+                    $other_types[] = $existing_atomic;
+                }
+
+                continue;
+            }
+
+            foreach ($assertion->int_ranges as $int_range) {
+                $passing_range = TIntRange::intersectIntRanges($existing_range, $int_range);
+
+                if ($passing_range !== null) {
+                    $passing_types[] = $existing_atomic instanceof TLiteralInt ? $existing_atomic : $passing_range;
+                }
+            }
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $other_type = $other_types ? new Union($other_types) : null;
+        $filtered_type = $other_type;
+
+        if ($other_type !== null
+            && $filtered_type !== null
+            && self::filterTypeWithAnother($codebase, $filtered_type, new Union([$assertion->string_type])) !== null
+        ) {
+            $string_type = self::reconcile(
+                new IsType($assertion->string_type),
+                $other_type,
+                $key,
+                $statements_analyzer,
+                $inside_loop,
+                $template_type_map,
+                null,
+                $suppressed_issues,
+                $string_failed_reconciliation,
+                $negated,
+            );
+
+            $passing_types = [...$passing_types, ...array_values($string_type->getAtomicTypes())];
+        }
+
+        if ($passing_types) {
+            return TypeCombiner::combine($passing_types, $codebase);
+        }
+
+        if ($code_location && $key !== null) {
+            self::triggerIssueForImpossible(
+                $existing_var_type,
+                $existing_var_type->getId(),
+                $key,
+                $assertion,
+                false,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+            );
+        }
+
+        $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
+
+        return Type::getNever();
     }
 
     /**
@@ -2016,7 +2148,9 @@ final class AssertionReconciler extends Reconciler
             $codebase,
             $type_2_atomic,
             $type_1_atomic,
-            !($type_1_atomic instanceof TNamedObject && $type_2_atomic instanceof TNamedObject),
+            !($type_1_atomic instanceof TNamedObject && $type_2_atomic instanceof TNamedObject)
+                && !(($type_1_atomic instanceof TArray || $type_1_atomic instanceof TKeyedArray)
+                    && ($type_2_atomic instanceof TArray || $type_2_atomic instanceof TKeyedArray)),
             false,
             $atomic_comparison_results,
         );
