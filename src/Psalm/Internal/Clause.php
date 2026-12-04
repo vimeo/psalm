@@ -353,8 +353,8 @@ final class Clause implements Stringable
     }
 
     /**
-     * The clause as a formula made for another conditional gives it: the ids of the conditional it was made for
-     * become those of the other one
+     * The clause with the ids of conditional $from_conditional_id replaced by $to_conditional_id, for a formula
+     * reused for another conditional
      */
     public function withConditionalId(int $from_conditional_id, int $to_conditional_id): self
     {

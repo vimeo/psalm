@@ -1419,6 +1419,23 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'anOrChainOfASwitchInALoopIsAnalysedWithTheTypesOfEachPass' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $y = 1;
+                        foreach ($list as $v) {
+                            switch ($v) {
+                                default:
+                                    if ($v === $y || $v === 7 || $v === 8 || $v === 9) {
+                                        /** @psalm-check-type-exact $v = 1|2|7|8|9 */
+                                        echo "a";
+                                    }
+                            }
+                            $y = 2;
+                        }
+                    }',
+            ],
             'anOrAssigningAVariableOnTheRightDoesNotAssertItsNewValueWhereTheLeftIsTrue' => [
                 'code' => '<?php
                     function load(?int $x): ?int {

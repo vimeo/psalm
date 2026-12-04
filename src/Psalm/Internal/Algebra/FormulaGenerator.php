@@ -147,6 +147,9 @@ final class FormulaGenerator
             $clauses = [...$left_assertions, ...$right_assertions];
 
             $node_data?->setFormula($conditional, $conditional_object_id, $inside_negation, $clauses);
+            // only the next level of the chain reads them again
+            $node_data?->forgetFormula($conditional->left);
+            $node_data?->forgetFormula($conditional->right);
 
             return $clauses;
         }
@@ -204,6 +207,9 @@ final class FormulaGenerator
             $clauses = Algebra::combineOredClauses($left_clauses, $right_clauses, $conditional_object_id);
 
             $node_data?->setFormula($conditional, $conditional_object_id, $inside_negation, $clauses);
+            // only the next level of the chain reads them again
+            $node_data?->forgetFormula($conditional->left);
+            $node_data?->forgetFormula($conditional->right);
 
             return $clauses;
         }

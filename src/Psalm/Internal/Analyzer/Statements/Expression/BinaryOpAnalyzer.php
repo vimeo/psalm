@@ -77,8 +77,6 @@ final class BinaryOpAnalyzer
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;
 
-            $statements_analyzer->node_data->forgetFormula($stmt);
-
             $expr_result = AndAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt,
@@ -98,8 +96,6 @@ final class BinaryOpAnalyzer
         ) {
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;
-
-            $statements_analyzer->node_data->forgetFormula($stmt);
 
             $expr_result = OrAnalyzer::analyze(
                 $statements_analyzer,
