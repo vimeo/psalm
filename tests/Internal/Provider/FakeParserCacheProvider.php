@@ -17,10 +17,17 @@ use function unserialize;
 final class FakeParserCacheProvider extends ParserCacheProvider
 {
     /**
-     * The contents, serialized statements and parse errors of each stub file, which every test case parses again, by
-     * the analysed PHP version they were parsed for
+     * The contents each stub file was parsed from, which every test case parses again, by the analysed PHP version
+     * they were parsed for
      *
-     * @var array<string, array{string, string, list<Error>}>
+     * @var array<string, string>
+     */
+    private static array $stub_contents = [];
+
+    /**
+     * The serialized statements and parse errors of each stub file, by the same keys
+     *
+     * @var array<string, array{string, list<Error>}>
      */
     private static array $stub_statements = [];
 
@@ -32,14 +39,14 @@ final class FakeParserCacheProvider extends ParserCacheProvider
     public function loadStatementsFromCache(string $file_path, ?string $file_content_hash): ?array
     {
         $key = self::getKey($file_path);
-        if (!isset(self::$stub_statements[$key]) || self::$stub_statements[$key][0] !== $file_content_hash) {
+        if (!isset(self::$stub_statements[$key]) || self::$stub_contents[$key] !== $file_content_hash) {
             return null;
         }
 
         /** @var list<Stmt> $stmts */
-        $stmts = unserialize(self::$stub_statements[$key][1]);
+        $stmts = unserialize(self::$stub_statements[$key][0]);
 
-        return [$stmts, self::$stub_statements[$key][2]];
+        return [$stmts, self::$stub_statements[$key][1]];
     }
 
     #[Override]
@@ -50,8 +57,18 @@ final class FakeParserCacheProvider extends ParserCacheProvider
         array $parse_errors,
     ): void {
         if (str_ends_with($file_path, '.phpstub')) {
-            self::$stub_statements[self::getKey($file_path)] = [$file_content_hash, serialize($stmts), $parse_errors];
+            $key = self::getKey($file_path);
+            self::$stub_contents[$key] = $file_content_hash;
+            self::$stub_statements[$key] = [serialize($stmts), $parse_errors];
         }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function evictStatements(string $file_path): void
+    {
     }
 
     /**

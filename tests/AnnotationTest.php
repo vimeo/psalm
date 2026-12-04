@@ -196,6 +196,98 @@ final class AnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    #[DataProvider('providerClassTemplateWithInvalidBound')]
+    public function testClassTemplateWithInvalidBoundStaysDeclared(string $template_tag): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * ' . $template_tag . '
+                 * @template V
+                 */
+                interface Pair {
+                    /** @return U */
+                    public function first();
+
+                    /** @return V */
+                    public function second();
+                }
+
+                /** @implements Pair<int, string> */
+                final class P implements Pair {
+                    public function first(): int {
+                        return 1;
+                    }
+
+                    public function second(): string {
+                        return "a";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidDocblock'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerClassTemplateWithInvalidBound(): iterable
+    {
+        yield 'missing' => ['@template-covariant U of'];
+        yield 'invalid type' => ['@template U of array<'];
+        yield 'unterminated bracket' => ['@template U of array<int'];
+    }
+
+    public function testClassPurityTemplateWithInvalidBoundStaysDeclared(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @psalm-purity-template P <= array<
+                 * @template T
+                 */
+                interface Runner {
+                    /**
+                     * @param T $t
+                     * @return T
+                     * @psalm-purity-from-template P
+                     */
+                    public function run($t);
+                }
+
+                /** @implements Runner[pure]<int> */
+                final class R implements Runner {
+                    /** @psalm-pure */
+                    public function run($t): int {
+                        return $t;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidDocblock'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testBodyIsAnalyzedAfterMismatchingDocblockReturnType(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -1080,6 +1172,19 @@ final class AnnotationTest extends TestCase
                 'assertions' => [
                     '$_a' => 'int',
                 ],
+            ],
+            'templateNamedLikeBoundKeyword' => [
+                'code' => '<?php
+                    /**
+                     * @template of
+                     * @param of $a
+                     * @return of
+                     */
+                    function foo($a) {
+                        return $a;
+                    }
+
+                    echo foo(1);',
             ],
             'validDocblockReturn' => [
                 'code' => '<?php
@@ -2811,6 +2916,14 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'Cannot create generic object with reserved word',
             ],
+            'hyphenatedNameWithGenericParamsInsideGenericType' => [
+                'code' => '<?php
+                    /** @return list<has-array-key<int>> */
+                    function f(): array {
+                        return [];
+                    }',
+                'error_message' => 'Unrecognized type has-array-key',
+            ],
             'spaceInsideTypeName' => [
                 'code' => '<?php
                     /**
@@ -3540,21 +3653,23 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
-            'SKIPPED-noCrashOnInvalidClassTemplateAsType' => [ // #13928
+            'noCrashOnInvalidClassTemplateAsType' => [
                 'code' => '<?php
                     /**
                      * @template T as ' . '
                      */
                     class A {}',
-                'error_message' => 'InvalidDocblock',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:27'
+                    . ' - Template missing as type',
             ],
-            'SKIPPED-noCrashOnInvalidFunctionTemplateAsType' => [ // #13928
+            'noCrashOnInvalidFunctionTemplateAsType' => [
                 'code' => '<?php
                     /**
                      * @template T as ' . '
                      */
                     function foo() : void {}',
-                'error_message' => 'InvalidDocblock',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21'
+                    . ' - Template T missing as type',
             ],
             'returnTypeNewLineIsIgnored' => [
                 'code' => '<?php

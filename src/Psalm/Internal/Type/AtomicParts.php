@@ -192,6 +192,33 @@ final class AtomicParts
     }
 
     /**
+     * The types of a union, with each iterable replaced by the array and the Traversable it may be
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     */
+    public static function splitIterables(array $types, Codebase $codebase): array
+    {
+        $split_types = [];
+
+        foreach ($types as $key => $type) {
+            if (!$type instanceof TIterable) {
+                $split_types[$key] = $type;
+
+                continue;
+            }
+
+            foreach (self::splitIterable($type, $codebase) as $part) {
+                $split_types[$part->getKey()] = $part;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
+     * The array and the Traversable an iterable may be
+     *
      * @return non-empty-list<Atomic>
      */
     private static function splitIterable(TIterable $type, Codebase $codebase): array

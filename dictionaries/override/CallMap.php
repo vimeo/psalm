@@ -5306,7 +5306,7 @@ return array (
   ),
   'date_interval_create_from_date_string' => 
   array (
-    0 => 'DateInterval',
+    0 => 'DateInterval|false',
     'datetime' => 'string',
   ),
   'date_interval_format' => 
@@ -9833,7 +9833,7 @@ return array (
   ),
   'eventhttprequest::gethost' => 
   array (
-    0 => 'null|string',
+    0 => 'string',
   ),
   'eventhttprequest::getinputbuffer' => 
   array (
@@ -9857,7 +9857,7 @@ return array (
   ),
   'eventhttprequest::geturi' => 
   array (
-    0 => 'null|string',
+    0 => 'string',
   ),
   'eventhttprequest::removeheader' => 
   array (
