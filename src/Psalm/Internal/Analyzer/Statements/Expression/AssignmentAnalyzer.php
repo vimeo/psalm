@@ -1519,6 +1519,23 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * A write the closure can't tie to a variable (`$$name = ...`, `extract()`) may change each variable it captured
+     * by reference
+     */
+    public static function markAllCapturedByRefWritten(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        $closure = $statements_analyzer->getSource();
+
+        if (!$closure instanceof ClosureAnalyzer) {
+            return;
+        }
+
+        foreach ($context->captured_by_ref as $var_id => $_) {
+            $closure->captured_by_ref_writes[$var_id] = true;
+        }
+    }
+
+    /**
      * Analyzes a static property that is written, by a regular assignment or by binding a reference to it.
      */
     private static function analyzeStaticPropertyTarget(
@@ -3810,6 +3827,9 @@ final class AssignmentAnalyzer
                     );
                 }
             }
+
+            // `$$name = ...` may write any variable
+            self::markAllCapturedByRefWritten($statements_analyzer, $context);
         }
     }
 

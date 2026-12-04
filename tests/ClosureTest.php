@@ -3794,11 +3794,6 @@ final class ClosureTest extends TestCase
                         }
                     }
 
-                    /** @param-out null $v */
-                    function nullify(mixed &$v): void {
-                        $v = null;
-                    }
-
                     function f(?Bag $x): void {
                         $has = $x !== null;
                         $f = function () use (&$x): void { $g = function () use (&$x): void { $x = null; }; $g(); };
@@ -3807,7 +3802,7 @@ final class ClosureTest extends TestCase
                             echo $x->get();
                         }
                     }',
-                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -3834,11 +3829,6 @@ final class ClosureTest extends TestCase
                         }
                     }
 
-                    /** @param-out null $v */
-                    function nullify(mixed &$v): void {
-                        $v = null;
-                    }
-
                     function f(?Bag $x): void {
                         $has = $x !== null;
                         $f = function () use (&$x): void { $y = &$x; $y = null; };
@@ -3847,7 +3837,67 @@ final class ClosureTest extends TestCase
                             echo $x->get();
                         }
                     }',
-                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCatchingIntoAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(Bag|Exception $x): void {
+                        $has = $x instanceof Bag;
+                        $f = function () use (&$x): void { try { throw new RuntimeException(); } catch (Exception $x) {} };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureExtractingIntoAByRefCaptureDropsTheClausesOnIt' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { extract(["x" => null]); };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureWritingAVariableVariableDropsTheClausesOnItsByRefCaptures' => [
+                'code' => '<?php
+                    final class Bag {
+                        public function get(): int {
+                            return 1;
+                        }
+                    }
+
+                    function f(?Bag $x): void {
+                        $has = $x !== null;
+                        $f = function () use (&$x): void { $n = "x"; $$n = null; };
+                        $f();
+                        if ($has) {
+                            echo $x->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:38',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

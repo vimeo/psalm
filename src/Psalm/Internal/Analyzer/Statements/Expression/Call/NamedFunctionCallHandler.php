@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
@@ -412,8 +413,13 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'extract') {
+            AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
             self::handleExtract($statements_analyzer, $codebase, $stmt, $context);
             return;
+        }
+
+        if (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && count($stmt->getArgs()) < 2) {
+            AssignmentAnalyzer::markAllCapturedByRefWritten($statements_analyzer, $context);
         }
 
         if ($function_id === 'compact') {
