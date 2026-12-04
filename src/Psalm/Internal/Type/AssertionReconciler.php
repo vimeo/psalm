@@ -980,7 +980,7 @@ final class AssertionReconciler extends Reconciler
         $new_type_has_interface = $new_type_part instanceof TNamedObject
             && ($codebase->interfaceExists($new_type_part->value)
                 || ($existing_var_type->hasObjectType()
-                    && !$codebase->classOrInterfaceOrEnumExists($new_type_part->value)));
+                    && !self::classLikeExists($codebase, $new_type_part->value)));
 
         $old_type_has_interface = false;
 
@@ -3516,10 +3516,19 @@ final class AssertionReconciler extends Reconciler
     /**
      * @psalm-capabilities read-props|write-props
      */
+    private static function classLikeExists(Codebase $codebase, string $class_name): bool
+    {
+        return $codebase->classOrInterfaceOrEnumExists($class_name)
+            || $codebase->classlikes->traitExists($class_name);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
     private static function canBeInterface(Codebase $codebase, string $class_name): bool
     {
         return $codebase->interfaceExists($class_name)
-            || !$codebase->classOrInterfaceOrEnumExists($class_name);
+            || !self::classLikeExists($codebase, $class_name);
     }
 
     /**

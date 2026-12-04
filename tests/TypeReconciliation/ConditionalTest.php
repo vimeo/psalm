@@ -8393,6 +8393,19 @@ final class ConditionalTest extends TestCase
                 'error_levels' => ['UndefinedClass'],
                 'php_version' => '8.0',
             ],
+            'classInstanceofTraitDoesNotContainType' => [
+                'code' => '<?php
+                    trait SomeTrait {}
+                    class SomeClass {}
+
+                    function f(SomeClass $c): void {
+                        if ($c instanceof SomeTrait) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['ClassMustBeFinal', 'UndefinedClass'],
+            ],
             'redundantInstanceofSameUndefinedClass' => [
                 'code' => '<?php
                     function f(MissingHubInterface $hub): void {
