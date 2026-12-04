@@ -846,7 +846,7 @@ final class TypeChecker extends TypeVisitor
     public function checkIntersection(TIntersection $atomic): void
     {
         $codebase = $this->source->getCodebase();
-        $self_class = $this->source->getFQCLN();
+        $self_class = $this->context?->self ?? $this->source->getFQCLN();
 
         $types = [];
 

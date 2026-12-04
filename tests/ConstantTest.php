@@ -4030,6 +4030,63 @@ final class ConstantTest extends TestCase
                     }',
                 'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Constant App\\Flags::MISSING is not defined',
             ],
+            'emptyIntersectionOfAClassConstantOfSelfInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait T {
+                        public function g(): void {
+                            /** @var self::A&string $x */
+                            $x = "a";
+                            echo $x;
+                        }
+                    }
+
+                    final class C {
+                        use T;
+
+                        public const A = 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - No value has all the types of the intersection',
+            ],
+            'emptyIntersectionOfAClassConstantOfParentInATrait' => [
+                'code' => '<?php
+                    trait T {
+                        public function g(): void {
+                            /** @var parent::A&string $x */
+                            $x = "a";
+                            echo $x;
+                        }
+                    }
+
+                    class P {
+                        public const A = 1;
+                    }
+
+                    final class C extends P {
+                        use T;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - No value has all the types of the intersection',
+            ],
+            'emptyIntersectionOfAClassConstantOfStaticInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait T {
+                        public function g(): void {
+                            /** @var static::A&string $x */
+                            $x = "a";
+                            echo $x;
+                        }
+                    }
+
+                    final class C {
+                        use T;
+
+                        public const A = 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - No value has all the types of the intersection',
+            ],
             'undefinedClassConstantOfSelfInAnIntersectionInATrait' => [
                 'code' => '<?php
                     namespace App;
