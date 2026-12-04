@@ -1200,6 +1200,18 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    public function testCallableParamWithAByReferenceMarkerInAnUnclosedGeneric(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(array<int &$x>):void');
+    }
+
+    public function testCallableParamWithAByReferenceMarkerInAnUnclosedShape(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(array{a: int &$x}):void');
+    }
+
     public function testCallableWithByReferenceOptionalParam(): void
     {
         $this->assertSame(

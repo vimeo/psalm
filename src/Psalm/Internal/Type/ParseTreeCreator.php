@@ -716,18 +716,12 @@ final class ParseTreeCreator
         }
 
         // `m(I1...$x)`: the ellipsis follows the type of a param, as in `m(I1 ...$x)`
-        if ($type_token[0] === '...' && !$this->current_leaf instanceof KeyedArrayTree) {
-            $leaf = $this->current_leaf;
-            $param_parent = $leaf->parent;
+        if ($type_token[0] === '...') {
+            $param = self::findParamOf($this->current_leaf);
 
-            while ($param_parent && !$param_parent instanceof MethodTree && !$param_parent instanceof CallableTree) {
-                $leaf = $param_parent;
-                $param_parent = $param_parent->parent;
-            }
-
-            if ($param_parent instanceof MethodTree) {
-                $this->current_leaf = $leaf;
-                $this->createMethodParam($type_token, $param_parent);
+            if ($param !== null && $param[1] instanceof MethodTree) {
+                $this->current_leaf = $param[0];
+                $this->createMethodParam($type_token, $param[1]);
                 return;
             }
         }
@@ -1116,6 +1110,36 @@ final class ParseTreeCreator
         $this->current_leaf = $new_parent_leaf;
     }
 
+    /**
+     * The type of the method or callable param that $leaf ends, with that method or callable; null inside
+     * an unclosed generic, shape or parenthesis, as in `array{a: int, ...}` or the malformed `m(array<int &$x>)`
+     *
+     * @return array{ParseTree, MethodTree|CallableTree}|null
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function findParamOf(ParseTree $leaf): ?array
+    {
+        $param_parent = $leaf;
+
+        do {
+            if (($param_parent instanceof GenericTree
+                    || $param_parent instanceof KeyedArrayTree
+                    || $param_parent instanceof EncapsulationTree)
+                && !$param_parent->terminated
+            ) {
+                return null;
+            }
+
+            $leaf = $param_parent;
+            $param_parent = $param_parent->parent;
+        } while ($param_parent && !$param_parent instanceof MethodTree && !$param_parent instanceof CallableTree);
+
+        return $param_parent instanceof MethodTree || $param_parent instanceof CallableTree
+            ? [$leaf, $param_parent]
+            : null;
+    }
+
     private function handleAmpersand(): void
     {
         if ($this->current_leaf instanceof Root) {
@@ -1140,19 +1164,10 @@ final class ParseTreeCreator
                 || ($next_token[0] === '...' && ($current_parent instanceof MethodTree
                     || ($token_after_next !== null && $token_after_next[0][0] === '$'))))
         ) {
-            $leaf = $this->current_leaf;
-            $param_parent = $current_parent;
+            $param = self::findParamOf($this->current_leaf);
 
-            while ($param_parent
-                && !$param_parent instanceof MethodTree
-                && !$param_parent instanceof CallableTree
-            ) {
-                $leaf = $param_parent;
-                $param_parent = $param_parent->parent;
-            }
-
-            if ($param_parent instanceof MethodTree || $param_parent instanceof CallableTree) {
-                $this->current_leaf = $leaf;
+            if ($param !== null) {
+                [$this->current_leaf, $param_parent] = $param;
 
                 if ($param_parent instanceof MethodTree) {
                     $this->createMethodParam($this->type_tokens[$this->t], $param_parent);
