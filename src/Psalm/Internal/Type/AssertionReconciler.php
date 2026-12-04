@@ -1968,10 +1968,6 @@ final class AssertionReconciler extends Reconciler
             return null;
         }
 
-        if (self::narrowsTypeArguments($codebase, $type_1_atomic, $type_2_atomic)) {
-            return $type_2_atomic;
-        }
-
         // a subclass of a generic class is the subclass with the type arguments the class has
         // (`Success<T>` for a `Result<T, E>` whose subclass `Success<T>` extends `Result<T, never>`)
         if ($type_1_atomic instanceof TGenericObject
