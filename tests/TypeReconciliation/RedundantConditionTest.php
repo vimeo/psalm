@@ -2797,6 +2797,12 @@ final class RedundantConditionTest extends TestCase
                                 echo 1;
                             }
                         }
+                    }',
+            ],
+            'concatenatingToThePropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class C {
+                        public string $p = "";
 
                         public function g(C $other): void {
                             if ($this->p === "ab") {
@@ -2808,6 +2814,62 @@ final class RedundantConditionTest extends TestCase
                             if ($this->p === "ab") {
                                 echo 1;
                             }
+                        }
+                    }',
+            ],
+            'assigningANestedPropertyOfAnotherObjectForgetsWhatTheClausesSayOfItsAlias' => [
+                'code' => '<?php
+                    final class Leaf {
+                        public string $p = "";
+                    }
+
+                    final class Holder {
+                        public Leaf $c;
+
+                        public function __construct() {
+                            $this->c = new Leaf();
+                        }
+                    }
+
+                    final class C {
+                        public Holder $h;
+
+                        public function __construct() {
+                            $this->h = new Holder();
+                        }
+
+                        public function f(Leaf $other): void {
+                            if ($this->h->c->p === "a") {
+                                return;
+                            }
+
+                            $other->p = "a"; // $other may be $this->h->c
+
+                            if ($this->h->c->p === "a") {
+                                echo 1;
+                            }
+                        }
+                    }',
+            ],
+            'assigningThePropertyOfAnUnrelatedObjectKeepsWhatTheClausesSayOfAnotherOne' => [
+                'code' => '<?php
+                    final class A {
+                        public ?string $p = null;
+                    }
+
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function f(A $a, B $b, bool $flag): void {
+                        if ($a->p === null && !$flag) {
+                            return;
+                        }
+
+                        $b->p = null; // a B is never an A
+
+                        if (!$flag) {
+                            echo strlen($a->p);
                         }
                     }',
             ],

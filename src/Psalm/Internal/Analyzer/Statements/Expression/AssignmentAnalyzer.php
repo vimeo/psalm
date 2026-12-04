@@ -138,6 +138,7 @@ use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strlen;
 use function strncasecmp;
 use function strpos;
 use function strtolower;
@@ -1034,11 +1035,30 @@ final class AssignmentAnalyzer
         $suffix = '->' . $property_name;
         $alias_ids = [];
 
+        $codebase = $statements_analyzer->getCodebase();
+        $assigned_object_type = $context->vars_in_scope[substr($assigned_var_id, 0, -strlen($suffix))] ?? null;
+
         foreach ($context->clauses as $clause) {
             foreach ($clause->possibilities as $var_id => $_) {
-                if ($var_id !== $assigned_var_id && str_ends_with($var_id, $suffix)) {
-                    $alias_ids[$var_id] = true;
+                if ($var_id === $assigned_var_id || !str_ends_with($var_id, $suffix)) {
+                    continue;
                 }
+
+                $object_type = $context->vars_in_scope[substr($var_id, 0, -strlen($suffix))] ?? null;
+
+                // an object that can't be the assigned one has its own property
+                if ($object_type !== null
+                    && $assigned_object_type !== null
+                    && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        $object_type,
+                        $assigned_object_type,
+                    )
+                ) {
+                    continue;
+                }
+
+                $alias_ids[$var_id] = true;
             }
         }
 
