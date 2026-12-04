@@ -340,10 +340,23 @@ otherwise Psalm reports [ImmutableDependency](../running_psalm/issues/ImmutableD
 A marker interface, declaring no method or property and inheriting none, is pure without an
 annotation, as it does nothing; unlike an interface marked `@psalm-pure`, it caps none of its
 implementers.
-Abstract methods, and the methods of interfaces, have no body to infer anything from, so each of
-them needs its own annotation, even inside a class with a contract
+Abstract methods, and the methods of interfaces, have no body to infer anything from. If their
+class has a contract, it says what every implementation may do. Otherwise each of them needs its
+own annotation
 ([MissingAbstractPureAnnotation](../running_psalm/issues/MissingAbstractPureAnnotation.md)); use
-`@psalm-impure` for one that may do anything.
+`@psalm-impure` for one that may do anything:
+
+```php
+<?php // suggestPurityAnnotations="true"
+/** @psalm-immutable */
+abstract class Shape {
+    abstract public function area(): float; // no issue: every implementation is capped at read-props
+}
+
+abstract class Job {
+    abstract public function run(): void; // MissingAbstractPureAnnotation
+}
+```
 
 ## How calls are charged
 

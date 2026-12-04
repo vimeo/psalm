@@ -45,9 +45,11 @@ final class ErrorLevelNote
                 ? 'the ' . $info_count . ' INFO issue' . ($info_count === 1 ? ' is a bug' : 's are bugs')
                     . ' and possible vulnerabilities as much as an error, that this level only downgrades.'
                 : 'the stricter levels report more issues, which this level downgrades to INFO or hides.')
-            . ' Fix every INFO issue too. Then, once the whole project passes with none left, lower errorLevel by one'
-            . ' (no need to ask: only raising it, or a suppression or a baseline, is the user\'s call), and fix what'
-            . ' the new level reports, until errorLevel is 1. Mixed issues are only reported at levels 1 and 2, and the'
-            . ' taint analysis can\'t follow a call on a mixed value.';
+            . ' Fix the INFO issues of the files you change like errors. When your task is done, tell the user the'
+            . ' level and how many INFO issues are left, and offer to bring the project to errorLevel 1. When the'
+            . ' request is about Psalm, a cleanup or strictness, or the user agrees: once the whole project passes,'
+            . ' lower errorLevel by one, without asking again, and fix what the new level reports, until errorLevel is'
+            . ' 1. Mixed issues are only reported at levels 1 and 2, and the taint analysis can\'t follow a call on a'
+            . ' mixed value.';
     }
 }

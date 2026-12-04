@@ -7,8 +7,9 @@ unchanged: [Tightening passing types](#tightening-passing-types).
 
 The goal of every project is `errorLevel="1"`. A higher level doesn't make the issues of the stricter levels
 go away: it reports them as INFO, or hides them, like `Mixed*` from level 3 on, though the taint analysis
-can't follow a call on a `mixed` value. Lower the level without asking, one level at a time until it is `1`;
-only a higher level, a suppression or a baseline is the user's call.
+can't follow a call on a `mixed` value. Once the climb is agreed, or the request is about Psalm, a cleanup or
+strictness, lower the level one level at a time until it is `1`, without asking again at each level; only a
+higher level, a suppression or a baseline is the user's call.
 
 ## Stricter options
 

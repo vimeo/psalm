@@ -16,6 +16,7 @@ use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Cli\ProjectBootstrap;
 use Psalm\Internal\CliUtils;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Composer;
 use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\Progress as LanguageServerProgress;
@@ -328,25 +329,146 @@ final class Session
         $issues = [];
 
         foreach (IssueBuffer::clear() as $file_path => $file_issues) {
-            if (!isset($files[$file_path])) {
-                continue;
+            if (isset($files[$file_path])) {
+                $issues = [...$issues, ...self::removeBaselined($this->config, $issue_baseline, $file_issues)];
             }
+        }
 
-            foreach ($file_issues as $issue_data) {
-                if (BaselineMatcher::consume(
-                    $this->config,
-                    $issue_baseline,
-                    $issue_data->file_name,
-                    $issue_data->type,
-                    $issue_data->selected_text,
-                )) {
-                    continue;
-                }
+        return $this->report($issues, count($files), $show_info, $types, $report_path, self::PATHS_NOTE);
+    }
 
+    /**
+     * The issues Psalm reports in the whole project, as `psalm` reports them: with unused code, unused suppressions,
+     * and taint paths between files if the config runs the taint analysis
+     *
+     * @param list<string> $types only these issue types, all of them if empty
+     * @param string $report_path where to write all the issues to if they are too many to return
+     */
+    public function checkProject(bool $show_info, array $types, string $report_path): string
+    {
+        [$issues, $file_count] = $this->analyzeEverything($this->config->run_taint_analysis);
+
+        return $this->report($issues, $file_count, $show_info, $types, $report_path, '');
+    }
+
+    /**
+     * The steps of the taint issues of the project, which a check of its files alone does not find
+     *
+     * @param list<string> $types only these issue types, all of them if empty
+     */
+    public function trace(?string $file, ?int $line, array $types): string
+    {
+        $file_path = $file === null ? null : $this->resolveFile($file);
+        [$issues] = $this->analyzeEverything(true);
+
+        $report_options = new ReportOptions();
+        $report_options->show_info = true;
+
+        return TaintReport::create((new JsonReport($issues, [], $report_options))->create(), $file_path, $line, $types);
+    }
+
+    /**
+     * Analyses every project file again, as a full run of `psalm` does
+     *
+     * @return array{list<IssueData>, int} the issues that the baseline leaves, and the number of files
+     */
+    private function analyzeEverything(bool $taint): array
+    {
+        $this->sync();
+
+        $files = [];
+        foreach ($this->file_states->getFiles() as $file_path) {
+            $files[$file_path] = $file_path;
+        }
+
+        $codebase = $this->codebase;
+        $track_unused_suppressions = $this->config->find_unused_psalm_suppress;
+
+        // every method is analysed again, also the unchanged ones whose issues a server keeps: the taint graph and
+        // the unused code detection need what their analysis adds
+        $codebase->file_reference_provider->setAnalyzedMethods([]);
+        $codebase->taint_flow_graph = $taint ? new TaintFlowGraph() : null;
+        $codebase->track_unused_suppressions = $track_unused_suppressions;
+
+        // the suppressions that the last run used
+        IssueBuffer::clearCache();
+        $this->config->clearIssueHandlerSuppressions();
+
+        try {
+            $codebase->reloadFiles($this->project_analyzer, array_keys($files));
+            $codebase->analyzer->addFilesToAnalyze($files);
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, $this->threads, false, true);
+        } finally {
+            // it holds the data flow of the whole project
+            $codebase->taint_flow_graph = null;
+            $codebase->track_unused_suppressions = false;
+        }
+
+        foreach ($files as $file_path) {
+            $this->analyzed_in[$file_path] = $this->generation;
+        }
+
+        foreach ($this->config->config_issues as $issue) {
+            IssueBuffer::maybeAdd($issue);
+        }
+
+        $issue_baseline = $this->issue_baseline;
+        $issues = [];
+
+        foreach (IssueBuffer::clear() as $file_issues) {
+            $issues = [...$issues, ...self::removeBaselined($this->config, $issue_baseline, $file_issues)];
+        }
+
+        if ($this->config->find_unused_baseline_entry) {
+            foreach (IssueBuffer::getUnusedBaselineEntries($issue_baseline) as $file_issues) {
+                $issues = [...$issues, ...$file_issues];
+            }
+        }
+
+        if ($this->config->find_unused_issue_handler_suppression) {
+            $issues = [...$issues, ...IssueBuffer::getUnusedIssueHandlerSuppressions($this->config)];
+        }
+
+        return [$issues, count($files)];
+    }
+
+    /**
+     * @param array<string,array<string,array{o:int, s:array<int, string>}>> $issue_baseline
+     * @param list<IssueData> $file_issues
+     * @return list<IssueData> the issues that are not in the baseline
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function removeBaselined(Config $config, array &$issue_baseline, array $file_issues): array
+    {
+        $issues = [];
+
+        foreach ($file_issues as $issue_data) {
+            if (!BaselineMatcher::consume(
+                $config,
+                $issue_baseline,
+                $issue_data->file_name,
+                $issue_data->type,
+                $issue_data->selected_text,
+            )) {
                 $issues[] = $issue_data;
             }
         }
 
+        return $issues;
+    }
+
+    /**
+     * @param list<IssueData> $issues
+     * @param list<string> $types
+     */
+    private function report(
+        array $issues,
+        int $file_count,
+        bool $show_info,
+        array $types,
+        string $report_path,
+        string $note,
+    ): string {
         $report_options = new ReportOptions();
         $report_options->use_color = false;
         $report_options->show_info = $show_info;
@@ -367,10 +489,10 @@ final class Session
         $level_note = ErrorLevelNote::create($this->config->level, $show_info ? $info_count : 0);
 
         $summary = $count === 0
-            ? 'No issues found in ' . self::countFiles(count($files)) . '.'
-            : $count . ' issue' . ($count === 1 ? '' : 's') . ' found in ' . self::countFiles(count($files)) . '.';
+            ? 'No issues found in ' . self::countFiles($file_count) . '.'
+            : $count . ' issue' . ($count === 1 ? '' : 's') . ' found in ' . self::countFiles($file_count) . '.';
 
-        $output = rtrim($report) . ($report === '' ? '' : "\n\n") . $summary . self::PATHS_NOTE;
+        $output = rtrim($report) . ($report === '' ? '' : "\n\n") . $summary . $note;
 
         if (strlen($output) <= CheckReport::MAX_LENGTH && $types === []) {
             return $output . $level_note;
@@ -381,7 +503,7 @@ final class Session
         file_put_contents($report_path, $json);
 
         return CheckReport::create($output, $json, $types, $report_path) . "\n\n"
-            . ($types === [] ? '' : 'Of all types: ') . $summary . self::PATHS_NOTE . $level_note;
+            . ($types === [] ? '' : 'Of all types: ') . $summary . $note . $level_note;
     }
 
     /**
