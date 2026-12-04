@@ -809,20 +809,22 @@ final class AlgebraTest extends TestCase
     public static function providerBoundsOredTogether(): iterable
     {
         yield 'overlapping' => [new IsGreaterThanOrEqualTo(10), new IsLessThanOrEqualTo(40), true];
-        yield 'overlapping, strict' => [new IsGreaterThan(19), new IsLessThan(21), true];
+        yield 'overlapping, strict' => [new IsGreaterThan(0), new IsLessThan(21), true];
         yield 'meeting, one inclusive' => [new IsGreaterThan(20), new IsLessThanOrEqualTo(20), true];
         yield 'meeting, both inclusive' => [new IsGreaterThanOrEqualTo(20), new IsLessThanOrEqualTo(20), true];
         yield 'meeting, both strict' => [new IsGreaterThan(20), new IsLessThan(20), false];
         yield 'next to each other' => [new IsGreaterThanOrEqualTo(21), new IsLessThanOrEqualTo(20), false];
         yield 'apart' => [new IsLessThan(10), new IsGreaterThan(20), false];
         yield 'both lower' => [new IsGreaterThan(10), new IsGreaterThanOrEqualTo(40), false];
-        yield 'null is less than 3' => [new IsGreaterThan(-5), new IsLessThan(3), true];
+        yield 'null is less than 3' => [new IsGreaterThanOrEqualTo(-5), new IsLessThan(3), true];
         yield 'null is neither greater than -1 nor less than 0' => [new IsGreaterThan(-1), new IsLessThan(0), false];
         yield 'null is neither at least -1 nor less than 0' => [
             new IsGreaterThanOrEqualTo(-1),
             new IsLessThan(0),
             false,
         ];
+        yield 'true is neither greater than 19 nor less than 21' => [new IsGreaterThan(19), new IsLessThan(21), false];
+        yield 'true is neither greater than -5 nor at most 0' => [new IsGreaterThan(-5), new IsLessThanOrEqualTo(0), false];
     }
 
     public function testFormulaOfOredRangesHasOneClausePerGap(): void

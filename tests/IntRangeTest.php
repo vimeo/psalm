@@ -169,6 +169,16 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'orOfBoundsOnABoolKeepsWhatTheOtherOperandSays' => [
+                'code' => '<?php
+                    /** @param int|bool $x */
+                    function scope($x, bool $y): void {
+                        if ($x > 19 && $y || $x < 21) {
+                        } else {
+                            /** @psalm-check-type-exact $y = bool */;
+                        }
+                    }',
+            ],
             'comparisonWithPhpIntMaxAndMinKeepsTheNonIntTypes' => [
                 'code' => '<?php
                     /** @param int|string $value */
