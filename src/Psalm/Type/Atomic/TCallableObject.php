@@ -37,10 +37,7 @@ final class TCallableObject extends TObject
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        $key = 'callable-object';
-        if ($this->callable !== null) {
-            $key .= $this->callable->getParamString() . $this->callable->getReturnTypeString();
-        }
+        $key = 'callable-object' . $this->getCallableString();
         if ($include_extra && $this->extra_types) {
             // parenthesised so that the intersection doesn't read as part of the return type
             $key = '(' . $key . ')&' . implode('&', $this->extra_types);
@@ -51,11 +48,55 @@ final class TCallableObject extends TObject
     #[Override]
     public function getId(bool $exact = true): string
     {
-        $id = 'callable-object';
-        if ($this->callable !== null) {
-            $id .= $this->callable->getParamString() . $this->callable->getReturnTypeString();
+        return 'callable-object' . $this->getCallableString() . $this->getIntersectionTypesId($exact);
+    }
+
+    /**
+     * Written as `object&callable[pure](int):string`, which parses back; the intersection members go before the
+     * callable, whose return type would otherwise take them
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        if ($use_phpdoc_format) {
+            // without the signature, as callables are in that format
+            return 'callable-object' . $this->getIntersectionTypesId(false);
         }
-        return $id . $this->getIntersectionTypesId($exact);
+
+        if ($this->callable === null) {
+            return parent::toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
+        }
+
+        $intersection_types = '';
+        foreach ($this->extra_types as $extra_type) {
+            $intersection_types .= $extra_type->toNamespacedString($namespace, $aliased_classes, $this_class, false)
+                . '&';
+        }
+
+        return 'object&' . $intersection_types
+            . $this->callable->toNamespacedString($namespace, $aliased_classes, $this_class, false);
+    }
+
+    /**
+     * The `impure` purity is left out, so the id of an impure callable object stays `callable-object(...)`
+     */
+    private function getCallableString(): string
+    {
+        if ($this->callable === null) {
+            return '';
+        }
+
+        $purity = $this->callable->purity->getId();
+
+        return ($purity === 'impure' ? '' : '[' . $purity . ']')
+            . $this->callable->getParamString()
+            . $this->callable->getReturnTypeString();
     }
 
     /**
