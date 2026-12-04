@@ -1084,6 +1084,17 @@ final class TemplateInferredTypeReplacer
             return false;
         }
 
+        // related class-likes are compared with their type arguments by the caller
+        // (`Traversable<int, int>` and `Traversable<string, string>` share no object)
+        if ($a_storage->name === $b_storage->name
+            || isset($a_storage->class_implements[strtolower($b_storage->name)])
+            || isset($a_storage->parent_interfaces[strtolower($b_storage->name)])
+            || isset($b_storage->class_implements[strtolower($a_storage->name)])
+            || isset($b_storage->parent_interfaces[strtolower($a_storage->name)])
+        ) {
+            return false;
+        }
+
         if ($a_storage->is_interface) {
             return $b_storage->is_interface || (!$b_storage->final && !$b_storage->is_trait);
         }

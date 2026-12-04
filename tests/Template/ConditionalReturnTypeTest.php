@@ -3288,6 +3288,50 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => ['ClassMustBeFinal'],
                 'php_version' => '8.1',
             ],
+            'conditionalOnARelatedInterfaceWithOtherTypeArgumentsKeepsOneBranch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    interface I {}
+                    /**
+                     * @template T
+                     * @extends I<T>
+                     */
+                    interface SubI extends I {}
+                    /** @template T */
+                    interface J {}
+
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is I<int> ? "I" : "O")
+                     */
+                    function isIOfInt(mixed $x): string { throw new Exception(); }
+
+                    /** @return I<string> */
+                    function iOfString(): I { throw new Exception(); }
+                    /** @return SubI<string> */
+                    function subIOfString(): SubI { throw new Exception(); }
+                    /** @return J<string> */
+                    function jOfString(): J { throw new Exception(); }
+
+                    /** @implements I<string> */
+                    class ImplementsI implements I {}
+
+                    $same = isIOfInt(iOfString());
+                    $sub = isIOfInt(subIOfString());
+                    $implementing = isIOfInt(new ImplementsI());
+                    $unrelated = isIOfInt(jOfString());
+                    PHP,
+                'assertions' => [
+                    '$same===' => "'O'",
+                    '$sub===' => "'O'",
+                    '$implementing===' => "'O'",
+                    '$unrelated===' => "'I'|'O'",
+                ],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.1',
+            ],
             'iterableArgumentResolvesThroughTheArrayAndTraversableBranches' => [
                 'code' => <<<'PHP'
                     <?php
