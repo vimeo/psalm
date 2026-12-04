@@ -48,7 +48,6 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
@@ -59,7 +58,6 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -454,19 +452,7 @@ final class ReturnAnalyzer
                     );
                 }
 
-                if ($storage->returns_fresh
-                    && !$context->collect_initializations
-                    && !self::isFresh($stmt_type)
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidReturnStatement(
-                            $cased_method_id . ' declares @psalm-return-fresh, but this may return an object '
-                                . 'that something else holds',
-                            new CodeLocation($source, $stmt->expr),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+                self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
 
                 if ($storage instanceof MethodStorage && $context->self) {
                     $self_class = $context->self;
@@ -738,31 +724,47 @@ final class ReturnAnalyzer
     }
 
     /**
+     * The callers of a function-like declaring `@psalm-return-fresh` may mutate what it returns: it must be a new
+     * object nothing else holds, or a value holding no object
+     */
+    private static function checkReturnsFresh(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): void {
+        if (!$storage->returns_fresh
+            // a generator function returns the generator, which is always new, not what its `return` gives
+            || $storage->has_yield
+            || $context->collect_initializations
+        ) {
+            return;
+        }
+
+        // the type of the expression, not that of a `@var` above the statement
+        $type = $statements_analyzer->node_data->getType($expr);
+
+        if ($type === null || $type->reference_free || $type->holdsNoObject()) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InvalidReturnStatement(
+                $cased_method_id . ' declares @psalm-return-fresh, but this may return an object that something else '
+                    . 'holds',
+                new CodeLocation($statements_analyzer->getSource(), $expr),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * The body of a method of a trait is analyzed as one of each class using it: what it returns is returned by
      * the calls of the method on that class (see FunctionLikeAnalyzer::getBodyMethodId()). Its value is not
      * checked against the return type, except for a value returned by a generator through a declared type
      * without Generator.
      */
-    /**
-     * Whether a returned value is fresh: a new object nothing else holds, or a value that holds no object
-     *
-     * @psalm-mutation-free
-     */
-    private static function isFresh(Union $type): bool
-    {
-        if ($type->reference_free) {
-            return true;
-        }
-
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof Scalar && !$atomic instanceof TNull) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private static function analyzeReturnInTraitMethod(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Return_ $stmt,
@@ -781,6 +783,10 @@ final class ReturnAnalyzer
 
         $storage = $source->getFunctionLikeStorage($statements_analyzer);
         $cased_method_id = $source->getCorrectlyCasedMethodId($context->self);
+
+        if ($stmt->expr) {
+            self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
+        }
 
         if ($stmt->expr && $storage->location) {
             self::handleTaints(

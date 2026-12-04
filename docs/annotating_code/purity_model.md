@@ -586,8 +586,8 @@ as one it creates with `new`. Its callers may then mutate the returned object, i
 example, as freely as an object they create themselves.
 
 Psalm checks each `return` statement: it must return an object created there, a generator, the
-result of another call declaring `@psalm-return-fresh`, or a value holding no object (a scalar or
-`null`). Anything else is an `InvalidReturnStatement`. An override of a method declaring it must
+result of another call declaring `@psalm-return-fresh`, or a value holding no object (scalars, `null`
+and arrays of them), like the `null` of `$found ? new Ids($ids) : null`. Anything else is an `InvalidReturnStatement`. An override of a method declaring it must
 declare it too (`MethodSignatureMismatch`), as the callers of the overridden method rely on it.
 
 ```php

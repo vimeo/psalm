@@ -3012,6 +3012,47 @@ final class CapabilitiesTest extends TestCase
                         return $s + $all->current();
                     }',
             ],
+            'returnFreshMayReturnANewObjectOrNull' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    /** @psalm-return-fresh */
+                    function maybe(bool $c): ?Box {
+                        return $c ? new Box() : null;
+                    }
+
+                    /** @psalm-return-fresh */
+                    function described(): Box {
+                        /** @var Box */
+                        return new Box();
+                    }
+
+                    /**
+                     * @psalm-return-fresh
+                     * @return Generator<int, int, mixed, Box>
+                     */
+                    function generate(Box $held): Generator {
+                        yield 1;
+                        return $held;
+                    }',
+            ],
+            'newObjectOrNullMayBeMutatedLikeANewObject' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function make(bool $c): int {
+                        $b = $c ? new Box() : null;
+                        if ($b !== null) {
+                            $b->n = 1;
+                        }
+                        return 0;
+                    }',
+            ],
             'paramDefaultsMayUseTheGlobalsOfAWriteGlobalsFunction' => [
                 'code' => '<?php
                     final class Box {
@@ -4692,6 +4733,45 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:36 - Holder::get declares @psalm-return-fresh, but this may return an object that something else holds',
+            ],
+            'returnFreshCannotReturnAHeldObjectUnderAVarDocblock' => [
+                'code' => '<?php
+                    final class Box {}
+
+                    final class Holder {
+                        private ?Box $last = null;
+
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-mutation-free
+                         */
+                        public function get(): Box {
+                            /** @var Box */
+                            return $this->last ?? new Box();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36 - Holder::get declares @psalm-return-fresh',
+            ],
+            'returnFreshTraitMethodCannotReturnAHeldObject' => [
+                'code' => '<?php
+                    final class Box {}
+
+                    trait Holds {
+                        private ?Box $last = null;
+
+                        /**
+                         * @psalm-return-fresh
+                         * @psalm-mutation-free
+                         */
+                        public function get(): Box {
+                            return $this->last ?? new Box();
+                        }
+                    }
+
+                    final class Holder {
+                        use Holds;
+                    }',
+                'error_message' => 'Holder::get declares @psalm-return-fresh, but this may return an object that something else holds',
             ],
             'overrideOfAReturnFreshMethodMustDeclareIt' => [
                 'code' => '<?php
