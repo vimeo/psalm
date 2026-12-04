@@ -12,6 +12,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
@@ -286,15 +287,12 @@ final class Algebra
             $clauses = array_values($simplified_clauses);
 
             // two clauses on one variable resolve to a clause without possibilities, which would have made both
-            // redundant above: only a pair with a clause on several variables can remove a resolvent.
-            // From each index, the index of the next clause on several variables:
-            $next_several_variables_index = [$clause_count => $clause_count];
-
-            for ($k = $clause_count - 1; $k >= 0; $k--) {
-                $next_several_variables_index[$k] = count($clauses[$k]->possibilities) > 1
-                    ? $k
-                    : $next_several_variables_index[$k + 1];
-            }
+            // redundant above: only a pair with a clause on several variables can remove a resolvent
+            $all_indexes = array_keys($clauses);
+            $several_variables_indexes = array_keys(array_filter(
+                $clauses,
+                static fn(Clause $clause): bool => count($clause->possibilities) > 1,
+            ));
 
             for ($i = 0; $i < $clause_count; $i++) {
                 $clause_a = $clauses[$i];
@@ -303,15 +301,11 @@ final class Algebra
                     continue;
                 }
 
-                $skips_one_variable_clauses = count($clause_a->possibilities) <= 1;
+                $other_indexes = count($clause_a->possibilities) > 1 ? $all_indexes : $several_variables_indexes;
 
-                for ($k = $i + 1; $k < $clause_count; $k++) {
-                    if ($skips_one_variable_clauses) {
-                        $k = $next_several_variables_index[$k];
-
-                        if ($k === $clause_count) {
-                            break;
-                        }
+                foreach ($other_indexes as $k) {
+                    if ($k <= $i) {
+                        continue;
                     }
 
                     $clause_b = $clauses[$k];
