@@ -69,8 +69,14 @@ const EXCLUDES = [
 
 /** Extension versions pinned for specific versions, by base extension name. */
 const PINS = [
+    // event 4 requires PHP 8.1
+    '7.0' => ['event' => '3.2.0'],
     // grpc 1.85.0 needs GCC 10, newer than that of the Alpine 3.10 base image
-    '7.1' => ['grpc' => '1.84.0'],
+    '7.1' => ['grpc' => '1.84.0', 'event' => '3.2.0'],
+    '7.2' => ['event' => '3.2.0'],
+    '7.3' => ['event' => '3.2.0'],
+    '7.4' => ['event' => '3.2.0'],
+    '8.0' => ['event' => '3.2.0'],
 ];
 
 /**
@@ -250,15 +256,20 @@ function run(string $cmd, int $attempts = 3): void
     }
 }
 
-/** Run a command capturing stdout; abort on failure. */
-function capture(string $cmd): string
+/** Run a command capturing stdout; retry a failure (a registry can fail for a moment), abort if all fail. */
+function capture(string $cmd, int $attempts = 3): string
 {
-    $out = [];
-    exec($cmd . ' 2>/dev/null', $out, $exit);
-    if ($exit !== 0) {
-        fail("Command failed ($exit): $cmd");
+    for ($attempt = 1;; $attempt++) {
+        $out = [];
+        exec($cmd . ' 2>/dev/null', $out, $exit);
+        if ($exit === 0) {
+            return implode("\n", $out);
+        }
+        if ($attempt === $attempts) {
+            fail("Command failed ($exit): $cmd");
+        }
+        sleep(10);
     }
-    return implode("\n", $out);
 }
 
 /** Fetch a URL as a string (with retries), aborting on persistent failure. */
