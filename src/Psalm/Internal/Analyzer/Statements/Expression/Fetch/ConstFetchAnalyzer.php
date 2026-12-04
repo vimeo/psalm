@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -238,6 +239,48 @@ final class ConstFetchAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Counts the constants a loop of top-level code define()s as declared in all of the loop, as an iteration may
+     * read what an earlier one declared
+     *
+     * @param array<PhpParser\Node> $loop_nodes
+     */
+    public static function declareLoopConstants(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $loop_nodes,
+    ): void {
+        if (!self::getDeclaredConstants($statements_analyzer, $context)) {
+            return;
+        }
+
+        foreach ((new NodeFinder())->findInstanceOf($loop_nodes, PhpParser\Node\Expr\FuncCall::class) as $call) {
+            if (!$call->name instanceof PhpParser\Node\Name
+                || $call->name->toLowerString() !== 'define'
+                || $call->isPartialFunctionApplication()
+            ) {
+                continue;
+            }
+
+            $args = ArgumentsAnalyzer::getCallMapArgs('define', $call->getArgs());
+
+            if (!isset($args[0], $args[1])) {
+                continue;
+            }
+
+            $const_name = self::getConstName(
+                $args[0]->value,
+                $statements_analyzer->node_data,
+                $statements_analyzer->getCodebase(),
+                $statements_analyzer->getAliases(),
+            );
+
+            if ($const_name !== null) {
+                $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($const_name)] = true;
+            }
+        }
     }
 
     /**
