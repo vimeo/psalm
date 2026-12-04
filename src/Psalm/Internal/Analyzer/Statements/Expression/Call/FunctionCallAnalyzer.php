@@ -558,6 +558,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $config->eventDispatcher->dispatchAfterEveryFunctionCallAnalysis($event);
 
             if ($is_first_class_callable) {
+                self::checkDeprecatedOrInternalFunction(
+                    $statements_analyzer,
+                    $function_call_info,
+                    $code_location,
+                    $context,
+                );
+
                 return true;
             }
         }
@@ -794,52 +801,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     ),
                 );
             }
-
-            if ($function_call_info->function_storage->deprecated && $function_call_info->function_id) {
-                IssueBuffer::maybeAdd(
-                    new DeprecatedFunction(
-                        'The function ' . $function_call_info->function_id . ' has been marked as deprecated',
-                        $code_location,
-                        $function_call_info->function_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-
-            if ($function_call_info->function_id !== null && !$context->collect_initializations) {
-                $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
-                if (!NamespaceAnalyzer::isWithinAny(
-                    $caller_identifier,
-                    $function_call_info->function_storage->internal,
-                )) {
-                    IssueBuffer::maybeAdd(
-                        new InternalFunction(
-                            'The function ' . $function_call_info->function_id . ' is internal to '
-                                . InternalClass::listToPhrase($function_call_info->function_storage->internal)
-                                . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                            $code_location,
-                            $function_call_info->function_id,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
-            }
         }
 
-        // a builtin a PHP version deprecates, whether or not a stub declares it
-        $deprecation_message = $function_call_info->function_id !== null
-            && $function_call_info->in_call_map
-            && !$function_call_info->function_storage?->deprecated
-                ? PhpDeprecations::getFunctionMessage($function_call_info->function_id)
-                : null;
-
-        if ($deprecation_message !== null && $function_call_info->function_id !== null) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedFunction($deprecation_message, $code_location, $function_call_info->function_id),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
+        self::checkDeprecatedOrInternalFunction($statements_analyzer, $function_call_info, $code_location, $context);
 
         if ($function_name instanceof PhpParser\Node\Name && $function_call_info->function_id) {
             NamedFunctionCallHandler::handle(
@@ -2182,6 +2146,62 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return $closure_storage === null
             ? null
             : MethodCallPurityAnalyzer::getMemoizedResultsKeptByClosureCall($context, $codebase, $closure_storage);
+    }
+
+    /**
+     * The deprecated and internal functions a call, or a closure of the function (`f(...)`), uses
+     */
+    private static function checkDeprecatedOrInternalFunction(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionCallInfo $function_call_info,
+        CodeLocation $code_location,
+        Context $context,
+    ): void {
+        $function_storage = $function_call_info->function_storage;
+
+        if ($function_storage) {
+            if ($function_storage->deprecated && $function_call_info->function_id) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedFunction(
+                        'The function ' . $function_call_info->function_id . ' has been marked as deprecated',
+                        $code_location,
+                        $function_call_info->function_id,
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+
+            if ($function_call_info->function_id !== null && !$context->collect_initializations) {
+                $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+
+                if (!NamespaceAnalyzer::isWithinAny($caller_identifier, $function_storage->internal)) {
+                    IssueBuffer::maybeAdd(
+                        new InternalFunction(
+                            'The function ' . $function_call_info->function_id . ' is internal to '
+                                . InternalClass::listToPhrase($function_storage->internal)
+                                . ' but called from ' . ($caller_identifier ?: 'root namespace'),
+                            $code_location,
+                            $function_call_info->function_id,
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+            }
+        }
+
+        // a builtin a PHP version deprecates, whether or not a stub declares it
+        $deprecation_message = $function_call_info->function_id !== null
+            && $function_call_info->in_call_map
+            && !$function_storage?->deprecated
+                ? PhpDeprecations::getFunctionMessage($function_call_info->function_id)
+                : null;
+
+        if ($deprecation_message !== null && $function_call_info->function_id !== null) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedFunction($deprecation_message, $code_location, $function_call_info->function_id),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**

@@ -344,16 +344,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 
-        if ($is_first_class_callable) {
-            return $return_type_candidate;
-        }
-
-        if ($method_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
-        }
-
         $in_call_map = InternalCallMapHandler::inCallMap((string) ($declaring_method_id ?? $method_id));
 
+        // a closure of the method (`$o->m(...)`) gives the same access to it as a call
         if ($in_call_map) {
             MethodCallProhibitionAnalyzer::checkBuiltinDeprecation(
                 $statements_analyzer,
@@ -363,17 +356,25 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt_name->name,
             );
         } else {
-            $name_code_location = new CodeLocation($statements_analyzer, $stmt_name);
-
             MethodCallProhibitionAnalyzer::analyze(
                 $statements_analyzer,
                 $context,
                 $method_id,
                 $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName(),
-                $name_code_location,
+                new CodeLocation($statements_analyzer, $stmt_name),
                 $statements_analyzer->getSuppressedIssues(),
             );
+        }
 
+        if ($is_first_class_callable) {
+            return $return_type_candidate;
+        }
+
+        if ($method_storage) {
+            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+        }
+
+        if (!$in_call_map) {
             $getter_return_type = self::getMagicGetterOrSetterProperty(
                 $statements_analyzer,
                 $stmt,

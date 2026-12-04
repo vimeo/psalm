@@ -22,6 +22,36 @@ final class DeprecatedAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfAMethodHiddenByCallStaticIsNotDeprecated' => [
+                'code' => '<?php
+                    final class Magic {
+                        /** @deprecated */
+                        private static function hidden(): void {}
+
+                        public static function __callStatic(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
+                    Magic::hidden();
+                    $f = Magic::hidden(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedMethodUnderSuppress' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public static function d(): void {}
+                    }
+
+                    /** @psalm-suppress DeprecatedMethod */
+                    $f = M::d(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'deprecatedClassUsingATraitWithSelfAndStaticReturnTypes' => [
                 'code' => '<?php
                     trait MyTrait {
@@ -199,6 +229,40 @@ final class DeprecatedAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfADeprecatedFunction' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    function dep(): void {}
+
+                    $f = dep(...);',
+                'error_message' => 'DeprecatedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedMethod' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public function d(): void {}
+                    }
+
+                    $f = (new M())->d(...);',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedStaticMethod' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public static function d(): void {}
+                    }
+
+                    $f = M::d(...);',
+                'error_message' => 'DeprecatedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'deprecatedClassReturnedByAMethodOfAnotherTrait' => [
                 'code' => '<?php
                     /** @deprecated */
