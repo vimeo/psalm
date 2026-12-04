@@ -5613,6 +5613,20 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'MixedArrayAssignment',
             ],
+            'shapeMergedWithANonEmptyListKeepsItsKeyAndValueAssociation' => [
+                'code' => '<?php
+                    /** @param array{a: int}|non-empty-list<string> $u */
+                    function takesU(array $u): void {}
+                    takesU(["a" => "not an int"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeMergedWithANonEmptyListRejectsAListOfTheWrongItem' => [
+                'code' => '<?php
+                    /** @param array{a: int}|non-empty-list<string> $u */
+                    function takesU(array $u): void {}
+                    takesU([5]);',
+                'error_message' => 'InvalidArgument',
+            ],
         ];
     }
 }

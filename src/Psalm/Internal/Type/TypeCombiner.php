@@ -2509,7 +2509,9 @@ final class TypeCombiner
 
     /**
      * A non-empty list and another shape each hold some key, but none that both hold, and the result is still never
-     * empty: no shape says that, so a generic non-empty array does. Shapes without a list keep their optional keys.
+     * empty: no shape says that, so a generic non-empty array does. Only when every entry is already covered by the
+     * generic key and value types, otherwise the key and value association would be lost. Shapes without a list keep
+     * their optional keys.
      */
     private static function getFilledArrayOfOptionalEntries(
         TypeCombination $combination,
@@ -2532,15 +2534,19 @@ final class TypeCombiner
                 return null;
             }
 
-            $key_type = Type::combineUnionTypes(
-                $key_type,
-                new Union([
-                    is_int($property_name)
-                        ? new TLiteralInt($property_name, $from_docblock)
-                        : Type::getAtomicStringFromLiteral($property_name, $from_docblock),
-                ]),
-            );
-            $value_type = Type::combineUnionTypes($value_type, $property_type->setPossiblyUndefined(false));
+            $entry_key_type = new Union([
+                is_int($property_name)
+                    ? new TLiteralInt($property_name, $from_docblock)
+                    : Type::getAtomicStringFromLiteral($property_name, $from_docblock),
+            ]);
+            $entry_value_type = $property_type->setPossiblyUndefined(false);
+
+            // an entry that the generic type does not already cover would lose its key and value association
+            if (Type::combineUnionTypes($key_type, $entry_key_type)->getId() !== $key_type->getId()
+                || Type::combineUnionTypes($value_type, $entry_value_type)->getId() !== $value_type->getId()
+            ) {
+                return null;
+            }
         }
 
         return $combination->all_arrays_lists
