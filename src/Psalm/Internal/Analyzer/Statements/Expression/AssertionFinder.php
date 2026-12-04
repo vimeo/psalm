@@ -87,6 +87,7 @@ use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\NotNonEmptyCountable;
+use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Possibilities;
 use Psalm\Storage\PropertyStorage;
@@ -2567,8 +2568,11 @@ final class AssertionFinder
             'is_null' => new IsType(new Atomic\TNull()),
             'is_iterable' => new IsType(new Atomic\TIterable()),
             'is_countable' => new IsCountable(),
-            'ctype_digit' => new IsType(new Atomic\TNumericString),
-            'ctype_lower' => new IsType(new Atomic\TNonEmptyLowercaseString),
+            'ctype_digit' => new PassesCtype(
+                new Atomic\TNumericString,
+                [new Atomic\TIntRange(48, 57), new Atomic\TIntRange(256, null)],
+            ),
+            'ctype_lower' => new PassesCtype(new Atomic\TNonEmptyLowercaseString, [new Atomic\TIntRange(97, 122)]),
             default => null,
         };
     }
@@ -2615,8 +2619,6 @@ final class AssertionFinder
             } elseif ($first_var_type
                 && $codebase
                 && $assertion_type instanceof IsType
-                // a string passing a ctype check is of the type, but a string of the type may not pass it ("-5")
-                && !str_starts_with($function_id, 'ctype_')
             ) {
                 self::processIrreconcilableTypeCheck(
                     $first_var_type,
