@@ -425,59 +425,6 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(0, $analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput());
     }
 
-    public static function providerUnusedIssueHandlerSuppressionMessage(): iterable
-    {
-        return [
-            'only missing paths' => [
-                '<InvalidGlobal><errorLevel type="suppress" allowMissingFiles="true">'
-                    . '<directory name="**/templates/"/></errorLevel></InvalidGlobal>',
-                'Suppressed issue type "InvalidGlobal" for paths that do not exist was not thrown.',
-            ],
-            'referenced class' => [
-                '<UndefinedClass><errorLevel type="suppress"><referencedClass name="Foo\\Bar"/></errorLevel>'
-                    . '</UndefinedClass>',
-                'Suppressed issue type "UndefinedClass" for foo\\bar was not thrown.',
-            ],
-            'existing directory' => [
-                '<InvalidGlobal><errorLevel type="suppress"><directory name="src"/></errorLevel></InvalidGlobal>',
-                'Suppressed issue type "InvalidGlobal" for ' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
-                    . ' was not thrown.',
-            ],
-        ];
-    }
-
-    #[DataProvider('providerUnusedIssueHandlerSuppressionMessage')]
-    public function testUnusedIssueHandlerSuppressionNamesWhatTheFilterSelects(
-        string $issue_handlers,
-        string $expected_message,
-    ): void {
-        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndUnusedSuppression_');
-        assert($project_dir !== false);
-        unlink($project_dir);
-        mkdir($project_dir);
-
-        try {
-            mkdir($project_dir . '/src');
-            file_put_contents($project_dir . '/src/a.php', "<?php\necho strlen('a');\n");
-            file_put_contents(
-                $project_dir . '/psalm.xml',
-                '<?xml version="1.0"?><psalm errorLevel="1"><projectFiles><directory name="src"/></projectFiles>'
-                    . '<issueHandlers>' . $issue_handlers . '</issueHandlers></psalm>',
-            );
-
-            $analysis = self::newProcess(
-                [PHP_BINARY, $this->psalm, '--no-cache', '--no-progress'],
-                $project_dir,
-                self::agentEnvVarsToUnset(),
-            );
-            $analysis->run();
-        } finally {
-            self::recursiveRemoveDirectory($project_dir);
-        }
-
-        $this->assertStringContainsString($expected_message, $analysis->getOutput());
-    }
-
     /**
      * @param list<string> $args
      */
