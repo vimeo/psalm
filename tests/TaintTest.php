@@ -4952,6 +4952,46 @@ final class TaintTest extends TestCase
                         return $r["a"];
                     }',
             ],
+            'unescapingFunctionOrMethodCalledWithUntaintedValuesIsNoSource' => [
+                'code' => '<?php
+                    /** @psalm-taint-unescape html */
+                    function decode(string $str): string {
+                        return str_replace("&lt;", "<", $str);
+                    }
+
+                    class Decoder {
+                        /** @psalm-taint-unescape html */
+                        public function decode(string $str): string {
+                            return str_replace("&lt;", "<", $str);
+                        }
+
+                        /** @psalm-taint-unescape html */
+                        public static function decodeStatic(string $str): string {
+                            return str_replace("&lt;", "<", $str);
+                        }
+                    }
+
+                    /** @psalm-taint-unescape html */
+                    function passThrough(string $str): string {
+                        return $str;
+                    }
+
+                    /**
+                     * @psalm-taint-unescape user_secret
+                     * @psalm-taint-unescape system_secret
+                     */
+                    function decrypt(string $payload): string {
+                        return base64_decode($payload);
+                    }
+
+                    function show(Decoder $decoder): void {
+                        echo decode("&lt;b>static");
+                        echo $decoder->decode("&lt;b>static");
+                        echo Decoder::decodeStatic("&lt;b>static");
+                        echo passThrough(htmlspecialchars("&lt;b>static"));
+                        echo decrypt("payload");
+                    }',
+            ],
             'sourceOfAllTaintsButSsrfCutOutOfAUrlIsNoSsrf' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-source ~ssrf */
@@ -12442,6 +12482,34 @@ final class TaintTest extends TestCase
                     $x = B::id((string) $_GET["a"]);
                     echo A::id("safe");',
             ],
+            'databaseSelectBuiltFromLiteralsInABranchStoresNothing' => [
+                'code' => '<?php
+                    function search(PDO $pdo, bool $withB): void {
+                        $sql = "SELECT 1 FROM t WHERE a = :a";
+                        if ($withB) {
+                            $sql .= " AND b = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT b FROM other")->fetchColumn();
+                    }',
+            ],
+            'databaseWriteBuiltFromLiteralsInABranchStoresOnlyInItsColumn' => [
+                'code' => '<?php
+                    function write(PDO $pdo, bool $onlyOne): void {
+                        $sql = "UPDATE t SET a = :a";
+                        if ($onlyOne) {
+                            $sql .= " WHERE c = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT b FROM other")->fetchColumn();
+                    }',
+            ],
         ];
     }
 
@@ -12464,6 +12532,56 @@ final class TaintTest extends TestCase
                         /** @var list<string> $written */
                         $written = $hooks[$hook]["k"];
                         echo implode("", $written);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unescapingFunctionAddsTheKindBackToATaintedValue' => [
+                'code' => '<?php
+                    /** @psalm-taint-unescape html */
+                    function decode(string $str): string {
+                        return str_replace("&lt;", "<", $str);
+                    }
+
+                    echo decode(htmlspecialchars((string) $_GET["x"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'unescapingFunctionAddsASecretBackToAnEscapedSecret' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-unescape user_secret
+                     * @psalm-taint-unescape system_secret
+                     */
+                    function decrypt(string $payload): string {
+                        return base64_decode($payload);
+                    }
+
+                    /**
+                     * @psalm-taint-escape user_secret
+                     * @psalm-taint-escape system_secret
+                     */
+                    function encrypt(string $value): string {
+                        return base64_encode($value);
+                    }
+
+                    /** @psalm-taint-source user_secret */
+                    function password(): string {
+                        return "";
+                    }
+
+                    echo decrypt(encrypt(password()));',
+                'error_message' => 'TaintedUserSecret',
+            ],
+            'unescapingMethodAddsTheKindBackToATaintedValue' => [
+                'code' => '<?php
+                    class Decoder {
+                        /** @psalm-taint-unescape html */
+                        public function decode(string $str): string {
+                            return str_replace("&lt;", "<", $str);
+                        }
+                    }
+
+                    function show(Decoder $decoder): void {
+                        echo $decoder->decode(htmlspecialchars((string) $_GET["x"]));
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -33428,6 +33546,21 @@ final class TaintTest extends TestCase
                     final class B extends A {}
 
                     echo B::src();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'databaseWriteBuiltFromLiteralsInABranchIsReadFromItsColumn' => [
+                'code' => '<?php
+                    function write(PDO $pdo, bool $onlyOne): void {
+                        $sql = "UPDATE t SET a = :a";
+                        if ($onlyOne) {
+                            $sql .= " WHERE c = 1";
+                        }
+                        $pdo->prepare($sql)->execute(["a" => (string) $_GET["y"]]);
+                    }
+
+                    function read(PDO $pdo): void {
+                        echo (string) $pdo->query("SELECT a FROM t")->fetchColumn();
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
         ];

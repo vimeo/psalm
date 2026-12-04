@@ -196,6 +196,49 @@ final class ConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'identicalArraysOfUnrelatedInterfacesIntersectTheirValues' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @param array<A> $x
+                     * @param array<B> $y
+                     */
+                    function f(array $x, array $y): void {
+                        if ($x === $y) {
+                            /** @psalm-check-type-exact $x = array<array-key, A&B> */;
+                            /** @psalm-check-type-exact $y = array<array-key, A&B> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<A> $x
+                     * @param array<int, B> $y
+                     */
+                    function g(array $x, array $y): void {
+                        if ($x === $y) {
+                            /** @psalm-check-type-exact $x = list<A&B> */;
+                            /** @psalm-check-type-exact $y = list<A&B> */;
+                        }
+                    }',
+            ],
+            'identicalArraysOfAnInterfaceAndItsImplementationKeepTheNarrower' => [
+                'code' => '<?php
+                    interface A {}
+                    final class C implements A {}
+
+                    /**
+                     * @param array<A> $x
+                     * @param array<C> $y
+                     */
+                    function f(array $x, array $y): void {
+                        if ($x === $y) {
+                            /** @psalm-check-type-exact $x = array<array-key, C> */;
+                            /** @psalm-check-type-exact $y = array<array-key, C> */;
+                        }
+                    }',
+            ],
             'isScalarOfACallableKeepsItsCallableString' => [
                 'code' => '<?php
                     /** @var callable|int $c */

@@ -173,6 +173,10 @@ final class TryAnalyzer
             && !in_array(ScopeAnalyzer::ACTION_NONE, $context->loop_scope->final_actions, true);
 
         if (!$all_catches_leave) {
+            // the code after the try is also reached from a catch, which an exception thrown anywhere in the body
+            // enters: the clauses of the body hold only where it ended normally
+            $context->clauses = $old_context->clauses;
+
             foreach ($newly_assigned_var_ids as $assigned_var_id => $_) {
                 $context->removeVarFromConflictingClauses($assigned_var_id);
             }

@@ -187,6 +187,7 @@ workaround explicitly in the report.
   when two branches insert at the same spot, and the start and end are the spots every
   PR would pick (`providerValidCodeParse` and `providerInvalidCodeParse` in
   `tests/TaintTest.php` especially).
+- Revert each `src/` hunk of a change on its own: some test must fail without it.
 - Data-provider entries are passed **by position**; string keys are ignored. To pin a PHP
   version write `'assertions' => [], 'ignored_issues' => [], 'php_version' => '8.1'`
   (valid) or `'error_levels' => [], 'php_version' => ...` (invalid). `'php_version'`
