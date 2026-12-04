@@ -2313,6 +2313,54 @@ final class TraitTest extends TestCase
                     '$a===' => 'string',
                 ],
             ],
+            'traitConstructorCallingParentConstructorInherited' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class Component {
+                        public string $name;
+
+                        public function __construct() {
+                            $this->name = 'x';
+                        }
+                    }
+
+                    trait Promotes {
+                        public function __construct(public string $message) {
+                            parent::__construct();
+                        }
+                    }
+
+                    abstract class Base extends Component {
+                        use Promotes;
+                    }
+
+                    final class Child extends Base {}
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traitConstructorInitialisesPropertyInheritedByChild' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait SetsLabel {
+                        protected string $label;
+
+                        public function __construct() {
+                            $this->label = "";
+                        }
+                    }
+
+                    abstract class B2 {
+                        use SetsLabel;
+                    }
+
+                    final class C2 extends B2 {}
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'immutableTraitMethodOfAMutableClassForgottenAfterAMutation' => [
                 'code' => <<<'PHP'
                     <?php
