@@ -31,6 +31,7 @@ use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEmptyMixed;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -60,6 +61,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
+use Psalm\Type\Atomic\TVoid;
 
 use function array_any;
 use function array_diff;
@@ -745,6 +747,35 @@ trait UnionTrait
     public function hasObject(): bool
     {
         return isset($this->types['object']);
+    }
+
+    /**
+     * Whether the value holds no object: only scalars and arrays of them, not even a closure or an iterator
+     *
+     * @psalm-mutation-free
+     */
+    public function holdsNoObject(): bool
+    {
+        foreach ($this->types as $type) {
+            if ($type instanceof TArray) {
+                if (!$type->type_params[1]->holdsNoObject()) {
+                    return false;
+                }
+            } elseif ($type instanceof TKeyedArray) {
+                if (!$type->getGenericValueType()->holdsNoObject()) {
+                    return false;
+                }
+            } elseif (!$type instanceof Scalar
+                && !$type instanceof TEnumCase
+                && !$type instanceof TNull
+                && !$type instanceof TVoid
+                && !$type instanceof TNever
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

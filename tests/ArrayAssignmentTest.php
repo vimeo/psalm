@@ -962,6 +962,37 @@ final class ArrayAssignmentTest extends TestCase
                         return $roots;
                     }',
             ],
+            'offsetAssignedToAPossiblyUndefinedShapeMakesItsOtherOffsetsOptional' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (rand(0, 1)) {
+                            $a = ["y" => 1];
+                        }
+
+                        $a["x"] = 2;
+
+                        /** @psalm-check-type-exact $a = array{x: 2, y?: 1} */;
+                    }
+
+                    function g(): void {
+                        if (rand(0, 1)) {
+                            $a = ["y" => 1];
+                        }
+
+                        $a["y"] = 2;
+
+                        /** @psalm-check-type-exact $a = array{y: 2} */;
+                    }
+
+                    function h(): void {
+                        $c = ["y" => 1];
+                        $c["x"] = 2;
+
+                        /** @psalm-check-type-exact $c = array{x: 2, y: 1} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'offsetAssignedToANullableShapeMakesItsOtherOffsetsOptional' => [
                 'code' => '<?php
                     $a = rand(0, 1) ? ["y" => 1] : null;

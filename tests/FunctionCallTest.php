@@ -24,6 +24,35 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param array<TKey, TValue> $a
+                     * @return list<TValue>
+                     */
+                    function values(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+
+                        return array_values($a);
+                    }
+
+                    /**
+                     * @template TI of int
+                     * @template TValue
+                     * @param array<TI, TValue> $a
+                     * @return list<TValue>
+                     */
+                    function intValues(array $a): array {
+                        return array_is_list($a) ? $a : array_values($a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'strtolowerAndStrtoupperOfLiterals' => [
                 'code' => '<?php
                     $lower = strtolower("Hello");

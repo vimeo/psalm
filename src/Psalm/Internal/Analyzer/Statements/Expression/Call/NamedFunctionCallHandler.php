@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -243,6 +244,7 @@ final class NamedFunctionCallHandler
         }
 
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
+        TimingComparisonAnalyzer::analyzeFunctionCall($statements_analyzer, $stmt, $function_id, $stmt->getArgs());
 
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
@@ -391,6 +393,14 @@ final class NamedFunctionCallHandler
                         if (!$context->inside_negation) {
                             $context->check_consts = false;
                         }
+                    } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
+                            ->declared_constants[strtolower($fq_const_name = ltrim($fq_const_name, '\\'))])
+                        && !$context->hasVariable($fq_const_name)
+                    ) {
+                        // a constant the file declares further down is known with its type once it is checked,
+                        // in this context only: setConstType() would count it as declared for the whole file
+                        $context->vars_in_scope[$fq_const_name] = $const_type;
+                        $context->constants[$fq_const_name] = $const_type;
                     }
                 } else {
                     $context->check_consts = false;

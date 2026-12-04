@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
@@ -175,6 +176,14 @@ final class SwitchCaseAnalyzer
             }
 
             $case_context->inside_conditional = $was_inside_conditional;
+
+            TimingComparisonAnalyzer::analyzeComparison(
+                $statements_analyzer,
+                $case->cond,
+                'case',
+                $stmt->cond,
+                $case->cond,
+            );
 
             $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
