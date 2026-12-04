@@ -565,7 +565,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        $context->capabilities = $storage->capabilities;
+        $context->capabilities = Capabilities::forBody($storage->capabilities, $storage->has_mutations_annotation);
         if ($storage instanceof MethodStorage) {
             if (
                 // Allow constructors to mutate (override immutability)
@@ -937,6 +937,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 if ($project_analyzer->suggestsPurityAnnotations()
                     && !$storage->has_mutations_annotation
                     && $storage->location
+                    // the contract of its class already says what every implementation may do
+                    && !($storage instanceof MethodStorage
+                        && $storage->defining_fqcln !== null
+                        && $codebase->classlike_storage_provider->get($storage->defining_fqcln)
+                            ->has_mutations_annotation)
                 ) {
                     IssueBuffer::maybeAdd(
                         new MissingAbstractPureAnnotation(
@@ -1170,8 +1175,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 // what a call of the closure leaves in the variables it writes through the references: what they hold
                 // where it returns
                 $byref_use_types = [];
+                $byref_use_creation_types = [];
 
                 if ($this instanceof ClosureAnalyzer) {
+                    // what is known of an offset or property of a capture can change while the capture keeps its type
+                    if (!array_diff_key($this->captured_by_ref_enclosing_types, $byref_vars)) {
+                        foreach ($byref_vars as $var_id => $creation_type) {
+                            $byref_use_creation_types[substr($var_id, 1)] = $creation_type;
+                        }
+                    }
+
                     foreach ($this->captured_by_ref_writes as $var_id => $_) {
                         if (isset($byref_vars[$var_id])) {
                             $byref_use_types[substr($var_id, 1)] = self::combineByRefPathTypes(
@@ -1197,6 +1210,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->callable_id,
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
+                            $byref_use_creation_types,
                         ),
                     ], ['reference_free' => true]),
                 );
