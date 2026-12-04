@@ -805,6 +805,7 @@ final class AlgebraTest extends TestCase
 
     /**
      * @return iterable<string, array{Assertion, Assertion, bool}>
+     * @psalm-pure
      */
     public static function providerBoundsOredTogether(): iterable
     {
