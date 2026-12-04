@@ -74,6 +74,43 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'renameClassWhoseConstantIsFetchedOnAnExpression' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const C = 1;
+                    }
+
+                    class Repo {
+                        public function get(): A {
+                            return new A();
+                        }
+                    }
+
+                    function f(Repo $r): int {
+                        return $r->get()::C + (new A())::C;
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {
+                        const C = 1;
+                    }
+
+                    class Repo {
+                        public function get(): B {
+                            return new B();
+                        }
+                    }
+
+                    function f(Repo $r): int {
+                        return $r->get()::C + (new B())::C;
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameClassInDocblockOfTypedProperty' => [
                 'input' => '<?php
                     namespace Ns;
