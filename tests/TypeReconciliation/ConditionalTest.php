@@ -212,6 +212,69 @@ final class ConditionalTest extends TestCase
                         if ($af != $ls) {
                             /** @psalm-check-type-exact $af = array<string, float> */;
                         }
+                    }
+
+                    /**
+                     * @param list<list<int>> $lli
+                     * @param list<list<string>> $lls
+                     */
+                    function nested(array $lli, array $lls): void {
+                        if ($lli == $lls) {
+                            /** @psalm-check-type-exact $lli = list<list<int>> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $li
+                     * @param list<bool> $lb
+                     */
+                    function boolValues(array $li, array $lb): void {
+                        if ($li == $lb) {
+                            /** @psalm-check-type-exact $li = list<int> */;
+                        }
+                    }',
+            ],
+            'looseEqualityOfArraysOfTheSameValueKindNarrowsLikeIdentity' => [
+                'code' => '<?php
+                    /** @param list<string> $ls */
+                    function literalList(array $ls): void {
+                        if ($ls == ["foo", "bar"]) {
+                            /** @psalm-check-type-exact $ls = list{"foo", "bar"} */;
+                        }
+                    }
+
+                    /** @param array<string, string> $as */
+                    function literalShape(array $as): void {
+                        if ($as == ["a" => "x"]) {
+                            /** @psalm-check-type-exact $as = array{a: "x"} */;
+                        }
+                    }
+
+                    /** @param list<int> $li */
+                    function literalInts(array $li): void {
+                        if ($li == [1, 2]) {
+                            /** @psalm-check-type-exact $li = list{1, 2} */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $li
+                     * @param list<positive-int> $lp
+                     */
+                    function narrowerList(array $li, array $lp): void {
+                        if ($li == $lp) {
+                            /** @psalm-check-type-exact $li = list<int<1, max>> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $li
+                     * @param non-empty-list<positive-int> $lp
+                     */
+                    function nonEmptyList(array $li, array $lp): void {
+                        if ($li == $lp) {
+                            /** @psalm-check-type-exact $li = non-empty-list<int<1, max>> */;
+                        }
                     }',
             ],
             'identicalArraysOfUnrelatedInterfacesIntersectTheirValues' => [
