@@ -1538,7 +1538,6 @@
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$clientConfiguration->TCPServerAddress]]></code>
       <code><![CDATA[$clientConfiguration->TCPServerAddress]]></code>
-      <code><![CDATA[$clientConfiguration->onchangeLineLimit]]></code>
       <code><![CDATA[empty($additional_info)]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -2891,9 +2890,6 @@
       <code><![CDATA[Type::getString()]]></code>
       <code><![CDATA[Type::getString()]]></code>
     </ImpureMethodCall>
-    <ImpurePropertyAssignment>
-      <code><![CDATA[$cloned->value_param]]></code>
-    </ImpurePropertyAssignment>
   </file>
   <file src="src/Psalm/Type/Atomic/TClosure.php">
     <ImmutableDependency>

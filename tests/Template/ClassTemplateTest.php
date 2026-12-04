@@ -463,6 +463,41 @@ final class ClassTemplateTest extends TestCase
                         return $c->rebuild("x", 1.5);
                     }',
             ],
+            'staticDeclaredByAParentOfTheBoundOfATemplateReceiverIsTheTemplate' => [
+                'code' => '<?php
+                    /** @property-read string|null $category */
+                    class Bag {
+                        public function __get(string $name): ?string {
+                            return null;
+                        }
+
+                        public function with(): static {
+                            return clone $this;
+                        }
+                    }
+
+                    abstract class Base extends Bag {}
+
+                    final class Concrete extends Base {}
+
+                    /**
+                     * @template T of Base
+                     * @param T $obj
+                     * @return T
+                     */
+                    function fill(Base $obj): Base {
+                        $obj = $obj->with();
+                        if ($obj->category !== null) {
+                            return $obj->with();
+                        }
+                        return $obj;
+                    }
+
+                    $copy = fill(new Concrete());',
+                'assertions' => [
+                    '$copy===' => 'Concrete',
+                ],
+            ],
             'staticWithOtherTypeArgumentsOfATemplateReceiverKeepsTheIntersectionOfTheBound' => [
                 'code' => '<?php
                     /**

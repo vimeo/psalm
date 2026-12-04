@@ -52,7 +52,7 @@ These come first, before every other rule here:
 
   `@caseName` matches the data-set name exactly; don't append `$` (it then matches
   nothing). "No tests executed!" means a wrong filter, or a stale `vendor/` (PHPUnit
-  must be ≥ 10.5: check `vendor/bin/phpunit --version`, and run `composer install` if
+  must be ≥ 11.5: check `vendor/bin/phpunit --version`, and run `composer install` if
   it's older).
 - Also fine locally: targeted `./psalm --no-cache` repros on a scratch project (skill
   `psalm-repro`), single-file self-analysis, and one full self-analysis.

@@ -564,6 +564,13 @@ final class InstancePropertyAssignmentAnalyzer
                 ExpressionAnalyzer::analyze($statements_analyzer, $prop->default, $context);
 
                 if ($prop_default_type = $statements_analyzer->node_data->getType($prop->default)) {
+                    self::taintPropertyDefault(
+                        $statements_analyzer,
+                        $context->self . '::$' . $prop->name->name,
+                        $prop_default_type,
+                        $stmt->isStatic(),
+                    );
+
                     self::analyze(
                         $statements_analyzer,
                         $prop,
@@ -574,6 +581,33 @@ final class InstancePropertyAssignmentAnalyzer
                     );
                 }
             }
+        }
+    }
+
+    /**
+     * The default value of a property holds the taints of the constants it is made of
+     */
+    private static function taintPropertyDefault(
+        StatementsAnalyzer $statements_analyzer,
+        string $property_id,
+        Union $default_type,
+        bool $is_static,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || $default_type->parent_nodes === []) {
+            return;
+        }
+
+        $property_node = DataFlowNode::getForPropertyFetch($property_id);
+        $graph->addNode($property_node);
+
+        if ($is_static) {
+            $graph->addSharedState($property_node);
+        }
+
+        foreach ($default_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $property_node, 'property-assignment');
         }
     }
 

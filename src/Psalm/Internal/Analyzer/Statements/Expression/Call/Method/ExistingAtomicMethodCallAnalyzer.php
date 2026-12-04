@@ -336,8 +336,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $overload,
         );
 
-        if ($method_storage?->has_yield && !$is_first_class_callable) {
-            // a generator method always returns a new generator: nothing else holds it
+        if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
+            // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
+            // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 

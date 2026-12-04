@@ -659,7 +659,7 @@ abstract class Type
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 500,
+        int $literal_limit = 512,
         ?bool $possibly_undefined = null,
     ): Union {
         return self::combineUnions(
@@ -694,7 +694,7 @@ abstract class Type
             $codebase,
             true,
             true,
-            500,
+            512,
             null,
             $overwrite_array_values,
         );
@@ -820,7 +820,11 @@ abstract class Type
                 $combined_type->had_template = true;
             }
 
-            if ($type_1->reference_free && $type_2->reference_free) {
+            // a value holding no object, like the `null` of `$c ? new A() : null`, leaves the other one fresh
+            if ($type_1->reference_free
+                ? $type_2->reference_free || $type_2->holdsNoObject()
+                : $type_2->reference_free && $type_1->holdsNoObject()
+            ) {
                 $combined_type->reference_free = true;
             }
 
