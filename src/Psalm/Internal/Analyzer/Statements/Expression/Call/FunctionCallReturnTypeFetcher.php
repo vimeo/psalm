@@ -3157,12 +3157,13 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $function_call_node,
         int $input_taints,
     ): void {
-        // Docblock-defined taints should override inherited
+        // Docblock-defined taints should override inherited; what `@psalm-taint-unescape` adds back only taints what
+        // flows into the return
         $added_taints = 0;
         if ($function_storage->taint_source_types !== 0) {
             $added_taints = $function_storage->taint_source_types;
-        } elseif ($function_storage->added_taints !== 0) {
-            $added_taints = $function_storage->added_taints;
+        } elseif ($function_storage->returned_taints !== 0) {
+            $added_taints = $function_storage->returned_taints;
         }
 
         // a source can only return taints its native return type can hold: a `string` is never a NoSQL query
