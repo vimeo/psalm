@@ -629,7 +629,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            if (IssueBuffer::accepts(
+            // what the class has from the missing class-like is unknown: the analysis stops here, also in a loop
+            if (IssueBuffer::acceptsOrRecords(
                 new MissingDependency(
                     $fq_class_name . ' depends on class or interface '
                         . $dependency_class_name . ' that does not exist',
