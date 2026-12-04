@@ -22,6 +22,58 @@ final class ListTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'destructuredNullableListGivesNullToTheOffsetAndItsArray' => [
+                'code' => '<?php
+                    /** @var list{int}|null $s */
+                    $s = rand(0, 1) ? [1] : null;
+                    $a = [];
+                    [$a["x"]] = $s;
+                    $t = $a["x"];',
+                'assertions' => [
+                    '$a===' => 'array{x: int|null}',
+                    '$t===' => 'int|null',
+                ],
+            ],
+            'destructuredNullableShapeGivesNullToTheKeyedOffsetAndItsArray' => [
+                'code' => '<?php
+                    /** @var array{k: int}|null $s */
+                    $s = rand(0, 1) ? ["k" => 1] : null;
+                    $a = [];
+                    ["k" => $a["x"]] = $s;',
+                'assertions' => [
+                    '$a===' => 'array{x: int|null}',
+                ],
+            ],
+            'suppressedDestructuringGivesNullToTheOffsetAndItsArray' => [
+                'code' => '<?php
+                    /** @var list{int, int} $s */
+                    $s = [1, 2];
+                    $a = [];
+                    @[$a["x"], $a["y"]] = $s;
+                    $y = $a["y"];
+
+                    /** @var array<string, int> $m */
+                    $m = ["p" => 1, "q" => 2];
+                    $b = [];
+                    @["p" => $b["x"], "q" => $b["y"]] = $m;
+                    $by = $b["y"];',
+                'assertions' => [
+                    '$a===' => 'array{x: int, y: int|null}',
+                    '$y===' => 'int|null',
+                    '$b===' => 'array{x: int|null, y: int|null}',
+                    '$by===' => 'int|null',
+                ],
+            ],
+            'destructuredNonNullListKeepsTheTypeOfTheOffsetsArray' => [
+                'code' => '<?php
+                    /** @var list{int} $s */
+                    $s = [1];
+                    $a = [];
+                    [$a["x"]] = $s;',
+                'assertions' => [
+                    '$a===' => 'array{x: int}',
+                ],
+            ],
             'keyedDestructuringIntoAnOffsetUpdatesTheArray' => [
                 'code' => '<?php
                     $users = [];
@@ -316,6 +368,31 @@ final class ListTest extends TestCase
                     'PossiblyInvalidArrayAccess',
                 ],
             ],
+            'unsealedShapeWithOneArgumentIsTheValueType' => [
+                'code' => '<?php
+                    /** @var array{a: int, ...<string>} $a */
+                    $a = ["a" => 1];',
+                'assertions' => [
+                    '$a===' => 'array{a: int, ...<array-key, string>}',
+                ],
+            ],
+            'shapesWithoutFieldsCanBeOpen' => [
+                'code' => '<?php
+                    /** @var array{...} $a */
+                    $a = [];
+                    /** @var list{...} $b */
+                    $b = [];
+                    /** @var array{...<int, string>} $c */
+                    $c = [];
+                    /** @var list{...<string>} $d */
+                    $d = [];',
+                'assertions' => [
+                    '$a===' => 'array<array-key, mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'array<int, string>',
+                    '$d===' => 'list<string>',
+                ],
+            ],
         ];
     }
 
@@ -326,6 +403,18 @@ final class ListTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'destructuredNullableListIntoATypedProperty' => [
+                'code' => '<?php
+                    final class P {
+                        public int $p = 0;
+                    }
+
+                    /** @param list{int}|null $s */
+                    function f(?array $s, P $o): void {
+                        [$o->p] = $s;
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignmentValue',
+            ],
             'keyedDestructuringIntoAPropertyChecksItsType' => [
                 'code' => '<?php
                     final class O {
@@ -374,6 +463,41 @@ final class ListTest extends TestCase
                 'code' => '<?php
                     [...$a] = [1];',
                 'error_message' => 'Spread operator is not supported in assignments',
+            ],
+            'destructuringAMixedVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): void {
+                        [$a] = $m;
+                    }',
+                'error_levels' => ['MixedAssignment'],
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on mixed variable $m',
+            ],
+            'destructuringAPossiblyNonArrayVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param array<int, int>|Countable $b */
+                    function f($b): void {
+                        [$a] = $b;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on non-array variable $b of type Countable',
+            ],
+            'destructuringANonArrayVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param string $s */
+                    function f($s): void {
+                        [$a] = $s;
+                    }',
+                'error_levels' => ['InvalidArrayOffset'],
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Cannot access array value on non-array variable $s of type string',
+            ],
+            'destructuringANullVariableNamesTheSource' => [
+                'code' => '<?php
+                    /** @param null $source */
+                    function f($source): void {
+                        list($a) = $source;
+                    }',
+                'error_levels' => ['InvalidArrayOffset'],
+                'error_message' => 'PossiblyNullArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Cannot access array value on null variable $source',
             ],
             'foreachDestructuringWithKeyedAndUnkeyedEntries' => [
                 'code' => '<?php

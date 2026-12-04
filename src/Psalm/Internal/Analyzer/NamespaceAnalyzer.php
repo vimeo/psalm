@@ -56,8 +56,8 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     {
         $leftover_stmts = [];
 
-        if (!isset(self::$public_namespace_constants[$this->namespace_name])) {
-            self::$public_namespace_constants[$this->namespace_name] = [];
+        if (!isset(self::$public_namespace_constants[strtolower($this->namespace_name)])) {
+            self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
         }
 
         $codebase = $this->getCodebase();
@@ -84,12 +84,39 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 // type the file's own analysis found
                 if ($analyze_statements) {
                     foreach ($stmt->consts as $const) {
-                        self::$public_namespace_constants[$this->namespace_name][$const->name->name] = Type::getMixed();
+                        self::$public_namespace_constants[strtolower($this->namespace_name)][$const->name->name]
+                            = Type::getMixed();
                     }
                 }
 
                 $leftover_stmts[] = $stmt;
             } else {
+                // so that FileAnalyzer::getMethodMutations() finds the methods of a class declared in an `if`, e.g. a
+                // parent constructor, as for an `if` outside a namespace (see FileAnalyzer::populateCheckers())
+                if ($stmt instanceof PhpParser\Node\Stmt\If_) {
+                    $branches = [$stmt, ...$stmt->elseifs];
+
+                    if ($stmt->else) {
+                        $branches[] = $stmt->else;
+                    }
+
+                    foreach ($branches as $branch) {
+                        foreach ($branch->stmts as $if_stmt) {
+                            if (($if_stmt instanceof PhpParser\Node\Stmt\Class_
+                                    || $if_stmt instanceof PhpParser\Node\Stmt\Enum_)
+                                && $if_stmt->name
+                                && $this->isScannedDeclaration($if_stmt)
+                            ) {
+                                $fq_class_name = Type::getFQCLNFromString($if_stmt->name->name, $this->getAliases());
+                                $this->source->addConditionalClassAnalyzer(
+                                    $fq_class_name,
+                                    new ClassAnalyzer($if_stmt, $this, $fq_class_name),
+                                );
+                            }
+                        }
+                    }
+                }
+
                 $leftover_stmts[] = $stmt;
             }
         }
@@ -116,6 +143,27 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * The scanner skips the declarations in a branch of an `if` it knows is not taken, so the class-like may have no
+     * storage, or the storage of a declaration in another branch
+     */
+    private function isScannedDeclaration(PhpParser\Node\Stmt\ClassLike $stmt): bool
+    {
+        if (!$stmt->name) {
+            return false;
+        }
+
+        $fq_class_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->getAliases()));
+        $classlike_storage_provider = $this->getCodebase()->classlike_storage_provider;
+
+        return $classlike_storage_provider->has($fq_class_name_lc)
+            && ClassLikeAnalyzer::isStorageDeclaration(
+                $classlike_storage_provider->get($fq_class_name_lc),
+                $stmt,
+                $this->getFilePath(),
+            );
     }
 
     public function collectAnalyzableClassLike(PhpParser\Node\Stmt\ClassLike $stmt): void
@@ -150,7 +198,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
      */
     public function setConstType(string $const_name, Union $const_type): void
     {
-        self::$public_namespace_constants[$this->namespace_name][$const_name] = $const_type;
+        self::$public_namespace_constants[strtolower($this->namespace_name)][$const_name] = $const_type;
     }
 
     /**
@@ -160,6 +208,9 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     public static function getConstantsForNamespace(string $namespace_name, int $visibility): array
     {
         // @todo this does not allow for loading in namespace constants not already defined in the current sweep
+        // namespace names are case-insensitive
+        $namespace_name = strtolower($namespace_name);
+
         if (!isset(self::$public_namespace_constants[$namespace_name])) {
             self::$public_namespace_constants[$namespace_name] = [];
         }
