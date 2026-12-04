@@ -6417,6 +6417,27 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
             ],
+            'nonFinalClassWithoutPrivatePropertiesDoesNotFollowAPublicMethodOfItsTraitCalledFromItsTrait' => [
+                'code' => '<?php
+                    interface H {}
+
+                    trait T4 {
+                        public function __construct(H $h) {
+                            $this->init($h);
+                        }
+
+                        public function init(H $h): void {
+                            $this->h4 = $h;
+                        }
+                    }
+
+                    class NotSetPublic {
+                        use T4;
+
+                        public H $h4;
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
             'finalClassFollowsItsOwnOverrideOfTheTraitMethod' => [
                 'code' => '<?php
                     interface H {}
