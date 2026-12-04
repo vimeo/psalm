@@ -2,7 +2,7 @@
 
 Psalm now has built-in Language Server Compatibility support so you can run it in your favourite IDE.
 
-It currently supports diagnostics (i.e. finding errors and warnings), go-to-definition and hover, with limited support for autocompletion (PRs are welcome!).
+It currently supports diagnostics (i.e. finding errors and warnings), go-to-definition, hover, signature help and the document outline (document symbols), with limited support for autocompletion (PRs are welcome!).
 
 It works well in a variety of editors (listed alphabetically):
 
@@ -110,6 +110,37 @@ Add settings to `coc-settings.json`:
 ### VS Code
 
 [Get the Psalm plugin here](https://marketplace.visualstudio.com/items?itemName=getpsalm.psalm-vscode-plugin) (Requires VS Code 1.26+):
+
+## Settings
+
+The editor can change the command-line options while the server runs. The server reads the `psalm` section of the
+client configuration when it starts and whenever the configuration changes, and also takes the same keys from the
+`initializationOptions` of the initialize request, as `{"psalm": {...}}`:
+
+```jsonc
+{
+  "psalm": {
+    "provideHover": false,            // --enable-provide-hover=false
+    "provideCompletion": true,        // --enable-autocomplete
+    "provideDefinition": true,        // --enable-provide-definition
+    "provideSignatureHelp": true,     // --enable-provide-signature-help
+    "provideDocumentSymbols": true,   // --enable-provide-document-symbols
+    "provideCodeActions": true,       // --enable-code-actions
+    "provideDiagnostics": true,       // --enable-provide-diagnostics, false clears the shown diagnostics
+    "hideWarnings": false,            // --show-diagnostic-warnings=true
+    "findUnusedVariables": true,      // findUnusedVariablesAndParams in psalm.xml
+    "baseline": "psalm-baseline.xml", // --use-baseline, "" for none
+    "onChangeDebounceMs": 200,        // --on-change-debounce-ms
+    "onOpenDebounceMs": 0,            // --on-open-debounce-ms
+    "onchangeLineLimit": 5000,        // --disable-on-change, 0 for no analysis while typing
+    "logLevel": 3                     // 1 error, 2 warning, 3 info, 4 log (--verbose)
+  }
+}
+```
+
+A key the editor leaves out keeps its current value. Changing `provideDiagnostics`, `hideWarnings`,
+`findUnusedVariables` or `baseline` analyzes the open files again. A change over `onchangeLineLimit` is analyzed once the
+limit allows it, or together with the open files.
 
 ## Running the server in a docker container
 

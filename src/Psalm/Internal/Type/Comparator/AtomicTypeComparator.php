@@ -11,6 +11,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -56,6 +57,7 @@ use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_merge;
+use function array_shift;
 use function array_values;
 use function assert;
 use function count;
@@ -91,6 +93,12 @@ final class AtomicTypeComparator
                     && $input_type_part->extra_types))
         ) {
             return ObjectComparator::isShallowlyContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            ) && self::areTypeParamsContainedBy(
                 $codebase,
                 $input_type_part,
                 $container_type_part,
@@ -555,14 +563,19 @@ final class AtomicTypeComparator
                 $atomic_comparison_result,
             )
         ) {
-            if ($container_type_part instanceof TGenericObject || $container_type_part instanceof TIterable) {
-                return GenericTypeComparator::isContainedBy(
-                    $codebase,
-                    $input_type_part,
-                    $container_type_part,
-                    $allow_interface_equality,
-                    $atomic_comparison_result,
-                );
+            $type_params_contained = self::areTypeParamsContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            );
+
+            if (!$type_params_contained
+                || $container_type_part instanceof TGenericObject
+                || $container_type_part instanceof TIterable
+            ) {
+                return $type_params_contained;
             }
 
             if ($container_type_part instanceof TNamedObject
@@ -1363,12 +1376,28 @@ final class AtomicTypeComparator
             return true;
         }
 
+        return self::canPartsBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality);
+    }
+
+    /**
+     * Whether two types neither of which contains the other can be identical through their parts, or as a subclass
+     * and its generic parent
+     */
+    private static function canPartsBeIdentical(
+        Codebase $codebase,
+        Atomic $type1_part,
+        Atomic $type2_part,
+        bool $allow_interface_equality,
+    ): bool {
         // e.g. callable and string can both be a callable-string
         $type1_parts = AtomicParts::split($type1_part, $type2_part, $codebase);
         $type2_parts = $type1_parts === null ? AtomicParts::split($type2_part, $type1_part, $codebase) : null;
 
         if ($type1_parts === null && $type2_parts === null) {
-            return false;
+            // an object of a subclass can be an object of its generic parent when the type arguments it gives the
+            // parent may be the parent's (`Kid&static` for `Par<'b'>`, where `Kid` gives its own template to `Par`)
+            return self::canSubclassBeOfGenericParent($codebase, $type1_part, $type2_part)
+                || self::canSubclassBeOfGenericParent($codebase, $type2_part, $type1_part);
         }
 
         foreach ($type1_parts ?? [$type1_part] as $type1_part_part) {
@@ -1380,6 +1409,43 @@ final class AtomicTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * Whether an object of the class of $subclass can be the generic $parent: the type arguments it gives the parent
+     * can each be those of $parent
+     */
+    private static function canSubclassBeOfGenericParent(Codebase $codebase, Atomic $subclass, Atomic $parent): bool
+    {
+        if (!$subclass instanceof TNamedObject
+            || !$parent instanceof TGenericObject
+            || strtolower($subclass->value) === strtolower($parent->value)
+            || !$codebase->classOrInterfaceExists($subclass->value)
+            || !$codebase->classOrInterfaceExists($parent->value)
+            || !$codebase->classExtendsOrImplements($subclass->value, $parent->value)
+        ) {
+            return false;
+        }
+
+        $mapped_type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $subclass,
+            $parent,
+        );
+
+        foreach ($parent->type_params as $offset => $parent_type_param) {
+            if (isset($mapped_type_params[$offset])
+                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $mapped_type_params[$offset],
+                    $parent_type_param,
+                )
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1558,5 +1624,168 @@ final class AtomicTypeComparator
                 $shape->from_docblock,
             ),
         ]);
+    }
+
+    /**
+     * Each generic part of the container, an intersection or not, holds the type params of a part of the input
+     *
+     * @param TNamedObject|TTemplateParam|TIterable $input_type_part
+     * @param TNamedObject|TTemplateParam|TIterable $container_type_part
+     */
+    private static function areTypeParamsContainedBy(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        Atomic $container_type_part,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $container_is_generic = $container_type_part instanceof TGenericObject
+            || $container_type_part instanceof TIterable;
+
+        if (!$container_type_part->extra_types) {
+            if (!$container_is_generic) {
+                return true;
+            }
+
+            if (!$input_type_part->extra_types) {
+                return GenericTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_type_part,
+                    $container_type_part,
+                    $allow_interface_equality,
+                    $atomic_comparison_result,
+                );
+            }
+        }
+
+        $input_type_parts = [
+            $input_type_part->setIntersectionTypes([]),
+            ...array_values($input_type_part->extra_types),
+        ];
+
+        $container_type_parts = [
+            $container_type_part->setIntersectionTypes([]),
+            ...array_values($container_type_part->extra_types),
+        ];
+
+        $failed_result = null;
+
+        foreach ($container_type_parts as $container_part) {
+            if (!$container_part instanceof TGenericObject && !$container_part instanceof TIterable) {
+                continue;
+            }
+
+            $part_failed_result = null;
+
+            foreach ($input_type_parts as $i => $input_part) {
+                $part_comparison_result = new TypeComparisonResult();
+
+                if ($input_part instanceof TTemplateParam) {
+                    // a template whose bound holds the params proves the part, but its failure doesn't count
+                    if (UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $input_part->as,
+                        new Union([$container_part]),
+                        false,
+                        false,
+                        $part_comparison_result,
+                        $allow_interface_equality,
+                    )) {
+                        $atomic_comparison_result?->addTypeVariableBounds($part_comparison_result);
+
+                        continue 2;
+                    }
+
+                    continue;
+                }
+
+                if ((!$input_part instanceof TNamedObject && !$input_part instanceof TIterable)
+                    || !ObjectComparator::isShallowlyContainedBy(
+                        $codebase,
+                        $input_part,
+                        $container_part,
+                        false,
+                        null,
+                    )
+                ) {
+                    continue;
+                }
+
+                // the input is each of its parts: one holding the params is enough
+                if (GenericTypeComparator::isContainedBy(
+                    $codebase,
+                    $input_part,
+                    $container_part,
+                    $allow_interface_equality,
+                    $part_comparison_result,
+                )) {
+                    if ($atomic_comparison_result) {
+                        $atomic_comparison_result->addTypeVariableBounds($part_comparison_result);
+
+                        // the params the part is widened to, with the other parts kept
+                        $replacement = $part_comparison_result->replacement_atomic_type;
+
+                        if (!$atomic_comparison_result->replacement_atomic_type
+                            && ($replacement instanceof TNamedObject || $replacement instanceof TIterable)
+                        ) {
+                            $atomic_comparison_result->replacement_atomic_type = self::replaceIntersectionPart(
+                                $input_type_parts,
+                                $i,
+                                $replacement,
+                            );
+                        }
+                    }
+
+                    continue 2;
+                }
+
+                if ($part_failed_result) {
+                    $part_failed_result->mergeFailedPart($part_comparison_result);
+                } else {
+                    $part_failed_result = $part_comparison_result;
+                }
+            }
+
+            if (!$part_failed_result) {
+                continue;
+            }
+
+            // a coercion holds only if every failed part is one
+            if ($failed_result) {
+                $failed_result->mergeFailedPart($part_failed_result);
+            } else {
+                $failed_result = $part_failed_result;
+            }
+        }
+
+        if ($failed_result) {
+            $atomic_comparison_result?->mergeFailedPart($failed_result);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param non-empty-list<TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $parts
+     * @return TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject
+     * @psalm-mutation-free
+     */
+    private static function replaceIntersectionPart(
+        array $parts,
+        int $offset,
+        TNamedObject|TIterable $replacement,
+    ): Atomic {
+        $parts[$offset] = $replacement;
+        $primary = array_shift($parts);
+
+        $extra_types = [];
+
+        foreach ($parts as $part) {
+            $extra_types[$part->getKey()] = $part;
+        }
+
+        return $primary->setIntersectionTypes($extra_types);
     }
 }

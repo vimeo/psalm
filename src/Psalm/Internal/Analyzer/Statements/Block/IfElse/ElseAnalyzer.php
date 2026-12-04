@@ -221,10 +221,17 @@ final class ElseAnalyzer
 
         $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
 
-        if ($else && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)
-            && $if_scope->phantom_classes_of_blocks
-        ) {
-            $outer_context->phantom_classes = array_intersect_key(...$if_scope->phantom_classes_of_blocks);
+        // the classes every block that falls through to the code after the if has proved to exist
+        if ($else) {
+            $phantom_classes_of_blocks = $if_scope->phantom_classes_of_blocks;
+
+            if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
+                $phantom_classes_of_blocks[] = $else_context->phantom_classes;
+            }
+
+            if ($phantom_classes_of_blocks) {
+                $outer_context->phantom_classes = array_intersect_key(...$phantom_classes_of_blocks);
+            }
         }
 
         // if it doesn't end in a return
