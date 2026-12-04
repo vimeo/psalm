@@ -4421,6 +4421,36 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'taintFlowProxyKeepsCallSitesSeparate' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    function identity(string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy identity($value) -> return */
+                    function proxy(string $value): string {
+                        return "";
+                    }
+
+                    $dirty = proxy((string) $_GET["input"]); echo proxy("safe");',
+            ],
+            'taintFlowProxyUsesTheDefaultForAnOmittedArgument' => [
+                'code' => '<?php
+                    const FALLBACK = "";
+
+                    function first(string $value, string $other): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy first($default, $input) -> return */
+                    function proxy(string $default = FALLBACK, string $input = ""): string {
+                        return "";
+                    }
+
+                    echo proxy();
+                    echo proxy(input: (string) $_GET["input"]);',
+            ],
             'escapedTextWithReplacementsThatDecodeNothing' => [
                 'code' => '<?php
                     $x = htmlspecialchars((string) $_GET["x"], ENT_QUOTES);
@@ -31470,6 +31500,20 @@ final class TaintTest extends TestCase
                     echo some_stub($r);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintFlowProxyBindsNamedArgumentsByParameter' => [
+                'code' => '<?php
+                    function first(string $value): string {
+                        return $value;
+                    }
+
+                    /** @psalm-flow proxy first($input) -> return */
+                    function proxy(string $input, string $other): string {
+                        return "";
+                    }
+
+                    echo proxy(other: "", input: (string) $_GET["input"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintFlowMethodProxyAndReturn' => [
                 'code' => '<?php
                     class dummy {
@@ -31486,6 +31530,22 @@ final class TaintTest extends TestCase
                     $r = $_GET["untrusted"];
 
                     echo some_stub($r);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintFlowStaticMethodProxyAndReturn' => [
+                'code' => '<?php
+                    final class Formatter {
+                        public static function format(string $text): string {
+                            return $text;
+                        }
+                    }
+
+                    /** @psalm-flow proxy Formatter::format($value) -> return */
+                    function proxy(string $value): string {
+                        return "";
+                    }
+
+                    echo proxy((string) $_GET["input"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintPopen' => [
