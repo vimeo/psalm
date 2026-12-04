@@ -83,8 +83,8 @@ trait CanAlias
                     );
                     if ($codebase->collect_locations) {
                         // register the path
-                        $codebase->use_referencing_locations[$use_path_lc][] =
-                            new CodeLocation($this, $use);
+                        $location = new CodeLocation($this, $use);
+                        $codebase->use_referencing_locations[$use_path_lc][$location->getHash()] = $location;
                     }
 
                     if ($codebase->alter_code) {
@@ -150,8 +150,8 @@ trait CanAlias
                 case PhpParser\Node\Stmt\Use_::TYPE_NORMAL:
                     if ($codebase->collect_locations) {
                         // register the path
-                        $codebase->use_referencing_locations[strtolower($use_path)][] =
-                            new CodeLocation($this, $use);
+                        $location = new CodeLocation($this, $use);
+                        $codebase->use_referencing_locations[strtolower($use_path)][$location->getHash()] = $location;
                     }
 
                     $this->aliased_classes[strtolower($use_alias)] = $use_path;
