@@ -11923,6 +11923,23 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'privateHelpersOfACliOnlyMethodPrintToATerminal' => [
+                'code' => '<?php
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->prepare();
+                        }
+
+                        private function prepare(): void {
+                            self::show();
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+            ],
             'traitMethodOfACliOnlyClassPrintsToATerminal' => [
                 'code' => '<?php
                     trait Imports {
@@ -22337,6 +22354,70 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'creatingAFirstClassCallableDoesNotProveCliOnlyInvocation' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function makeCallback(): Closure {
+                            return self::show(...);
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperCalledFromAnEscapingArrowFunction' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function makeCallback(): Closure {
+                            return static fn () => self::show();
+                        }
+
+                        private static function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperMayBeCalledThroughACallableArray' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public function run(): void { $this->compare(1, 2); }
+
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort([$this, "compare"]);
+                        }
+
+                        private function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperMayBeCalledThroughACallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @psalm-cli-only */
+                        public static function run(): void { self::compare(1, 2); }
+
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort("Command::compare");
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            echo (string) $_GET["file"];
+                            return $a <=> $b;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'cliOnlyCodeDyingWithASecretLeaksIt' => [
                 'code' => '<?php
                     /** @psalm-taint-source system_secret */
@@ -22529,6 +22610,73 @@ final class TaintTest extends TestCase
                         echo systemSecret();
                     }',
                 'error_message' => 'TaintedSystemSecret',
+            ],
+            'privateHelperSharedWithAWebMethodPrintsToAResponse' => [
+                'code' => '<?php
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->show();
+                        }
+
+                        public function web(): void {
+                            $this->show();
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateHelperReachableThroughADynamicWebCallPrintsToAResponse' => [
+                'code' => '<?php
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->show();
+                        }
+
+                        public function web(string $name): void {
+                            $this->$name();
+                        }
+
+                        private function show(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'privateCliHelperStillPrintsSecrets' => [
+                'code' => '<?php
+                    /** @psalm-taint-source system_secret */
+                    function systemSecret(): string { return ""; }
+
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->show();
+                        }
+
+                        private function show(): void {
+                            echo systemSecret();
+                        }
+                    }',
+                'error_message' => 'TaintedSystemSecret',
+            ],
+            'privateCliHelperStillReportsTaintedHeaders' => [
+                'code' => '<?php
+                    final class ImportCommand {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            $this->sendHeader();
+                        }
+
+                        private function sendHeader(): void {
+                            header((string) $_GET["header"] . ": /");
+                        }
+                    }',
+                'error_message' => 'TaintedHeader',
             ],
             'cliOnlyCodeKeepsTheTaintsOfItsValuesForTheOtherSinks' => [
                 'code' => '<?php
