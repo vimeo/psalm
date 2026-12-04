@@ -15,10 +15,19 @@ use Throwable;
 
 /**
  * @internal
- * @implements Task<int, void, void>
+ * @implements Task<int, null, ReferenceBatch>
  */
 final class AnalyzerTask implements Task
 {
+    private const FILES_PER_FLUSH = 8;
+
+    private static int $files_since_flush = 0;
+
+    public static function resetReferenceFlush(): void
+    {
+        self::$files_since_flush = 0;
+    }
+
     /**
      * @psalm-suppress PossiblyUnusedMethod
      * @psalm-mutation-free
@@ -32,7 +41,21 @@ final class AnalyzerTask implements Task
         $pa = ProjectAnalyzer::getInstance();
 
         try {
-            return Analyzer::analysisWorker($pa->getConfig(), $pa->progress, $this->file);
+            $result = Analyzer::analysisWorker($pa->getConfig(), $pa->progress, $this->file);
+
+            if (++self::$files_since_flush === self::FILES_PER_FLUSH) {
+                $provider = $pa->getCodebase()->file_reference_provider;
+                foreach (ReferenceBatch::collect($provider) as $batch) {
+                    $channel->send($batch);
+                    $channel->receive($cancellation);
+                }
+
+                $provider->setMethodDependencies([]);
+                $provider->setMethodParamUses([]);
+                self::resetReferenceFlush();
+            }
+
+            return $result;
         } catch (Throwable $e) {
             throw CrashContext::forParent($e);
         }

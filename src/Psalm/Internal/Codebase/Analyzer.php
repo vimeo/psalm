@@ -25,6 +25,7 @@ use Psalm\Internal\FileManipulation\UnifiedDiffRenderer;
 use Psalm\Internal\Fork\AnalyzerTask;
 use Psalm\Internal\Fork\InitAnalyzerTask;
 use Psalm\Internal\Fork\Pool;
+use Psalm\Internal\Fork\ReferenceBatch;
 use Psalm\Internal\Fork\ShutdownAnalyzerTask;
 use Psalm\Internal\Fork\Snapshot;
 use Psalm\Internal\Fork\TaskCrashedException;
@@ -425,6 +426,10 @@ final class Analyzer
                             $this->progress->startPhase(Phase::MERGING_THREAD_RESULTS);
                             $this->progress->expand($pool->threads - $merged);
                         }
+                    },
+                    message_handler: static function (ReferenceBatch $batch) use ($codebase): null {
+                        $batch->mergeInto($codebase->file_reference_provider);
+                        return null;
                     },
                     final_task: new ShutdownAnalyzerTask(),
                     consume: function (array $pool_data) use ($codebase, &$remaining, &$merged): void {
