@@ -1777,6 +1777,58 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'keyOfTheSameArrayAsAnOffsetOfAnArrayKeyedByATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     * @param array<K, V> $a
+                     * @return list<V>
+                     */
+                    function f(array $a): array
+                    {
+                        $values = [];
+
+                        $first = array_key_first($a);
+                        if ($first !== null) {
+                            $values[] = $a[$first];
+                        }
+
+                        foreach (array_keys($a) as $k) {
+                            $values[] = $a[$k];
+                        }
+
+                        $found = array_search(1, $a, true);
+                        if ($found !== false) {
+                            $values[] = $a[$found];
+                        }
+
+                        $match = array_find_key($a, static fn(mixed $v): bool => $v === 1);
+                        if ($match !== null) {
+                            $values[] = $a[$match];
+                        }
+
+                        return $values;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+                'php_version' => '8.4',
+            ],
+            'templateWithoutABoundAsAnOffsetOfAKnownArrayIsOnlyACoercion' => [
+                'code' => '<?php
+                    /**
+                     * @template Tk
+                     * @param Tk $k
+                     * @param array<string, int> $known
+                     */
+                    function read(mixed $k, array $known): int
+                    {
+                        return $known[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayTypeCoercion'],
+                'php_version' => '8.0',
+            ],
             'stringOffsetCombinedWithOtherNonEmptyStrings' => [
                 'code' => '<?php
                     /**
@@ -4710,19 +4762,26 @@ final class ArrayAccessTest extends TestCase
                     . ' - Cannot access value on variable $result[$k] using an offset of type Tk:fn-my_to_array as'
                     . ' mixed, which may be anything',
             ],
-            'templateWithoutABoundAsAnOffsetOfAKnownArrayIsACoercion' => [
+            'keyOfAnotherArrayKeyedByATemplateAsAnArrayOffset' => [
                 'code' => '<?php
                     /**
-                     * @template Tk
-                     * @param Tk $k
-                     * @param array<string, int> $known
+                     * @template K
+                     * @param array<K, int> $b
                      */
-                    function read(mixed $k, array $known): int
+                    function f(array $b): array
                     {
-                        return $known[$k];
+                        $r = [];
+                        $first = array_key_first($b);
+                        if ($first !== null) {
+                            $r[$first] = 1;
+                        }
+
+                        return $r;
                     }',
-                'error_message' => 'MixedArrayTypeCoercion',
-                'error_levels' => [],
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29'
+                    . ' - Cannot access value on variable $r[$first] using an offset of type K:fn-f as mixed,'
+                    . ' which may be anything',
+                'error_levels' => ['MixedArgumentTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'writeToAnOffsetOfADomNamedNodeMapIsInvalid' => [

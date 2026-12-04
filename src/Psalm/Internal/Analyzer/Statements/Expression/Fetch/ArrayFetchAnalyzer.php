@@ -1438,8 +1438,8 @@ final class ArrayFetchAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
             } elseif (!$offset_reported
-                && !$statements_analyzer->node_data->isOffsetChecked($stmt)
-                && self::hasTemplateOfAnyType($offset_type)
+                // not for a write: in a loop, the array has the keys written in the earlier iterations
+                && self::hasTemplateOfAnyType($offset_type, $in_assignment ? null : $array_type)
             ) {
                 // a template without a bound may be given anything, like mixed
                 $statements_analyzer->node_data->markOffsetChecked($stmt);
@@ -1470,12 +1470,34 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Whether the offset holds a template without a bound that is not a key of the accessed array: a key of the array
+     * itself is an array key (`$a[array_key_first($a)]`)
+     *
      * @psalm-pure
      */
-    private static function hasTemplateOfAnyType(MutableUnion $offset_type): bool
+    private static function hasTemplateOfAnyType(MutableUnion $offset_type, ?Union $array_type = null): bool
     {
+        $key_templates = [];
+
+        foreach ($array_type?->getAtomicTypes() ?? [] as $array_atomic_type) {
+            $key_type = match (true) {
+                $array_atomic_type instanceof TArray => $array_atomic_type->type_params[0],
+                $array_atomic_type instanceof TKeyedArray => $array_atomic_type->fallback_params[0] ?? null,
+                default => null,
+            };
+
+            foreach ($key_type?->getAtomicTypes() ?? [] as $key_atomic_type) {
+                if ($key_atomic_type instanceof TTemplateParam) {
+                    $key_templates[$key_atomic_type->param_name][$key_atomic_type->defining_class] = true;
+                }
+            }
+        }
+
         foreach ($offset_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam && $atomic_type->as->hasMixed()) {
+            if ($atomic_type instanceof TTemplateParam
+                && $atomic_type->as->hasMixed()
+                && !isset($key_templates[$atomic_type->param_name][$atomic_type->defining_class])
+            ) {
                 return true;
             }
         }
