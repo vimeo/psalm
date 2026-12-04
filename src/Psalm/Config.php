@@ -2938,6 +2938,18 @@ final class Config
         return $suppressions;
     }
 
+    /**
+     * Forgets how many issues each `issueHandlers` suppression suppressed, before a run that analyses the code again
+     */
+    public function clearIssueHandlerSuppressions(): void
+    {
+        foreach ($this->issue_handlers as $handler) {
+            foreach ($handler->getFilters() as $filter) {
+                $filter->suppressions = 0;
+            }
+        }
+    }
+
     /** @param array{type: string, index: int, count: int}[] $filters */
     public function combineIssueHandlerSuppressions(array $filters): void
     {
@@ -3309,7 +3321,7 @@ final class Config
             if ($enabled === null && $codebase->language_server) {
                 $enabled = true;
             } elseif ($enabled === null) {
-                $referenced_extensions ??= self::getReferencedExtensions($codebase);
+                $referenced_extensions ??= self::getReferencedExtensions();
                 $enabled = isset($referenced_extensions[$ext]);
             }
             if ($enabled) {
@@ -3403,26 +3415,15 @@ final class Config
 
     /**
      * The extensions whose stubs declare a class-like, function or constant the scanned files reference: also the
-     * parents, interfaces and traits of their class-likes. What the bodies of a dependency reference only matters in
-     * its traits, whose methods are analysed in the classes using them.
+     * parents, interfaces and traits of their class-likes
      *
      * @return array<string, true>
      */
-    private static function getReferencedExtensions(Codebase $codebase): array
+    private static function getReferencedExtensions(): array
     {
         $extensions = [];
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if ($file_storage->referenced_extensions !== []
-                && ($codebase->analyzer->isOwnCodeFile($file_storage->file_path)
-                    || array_any(
-                        $file_storage->classlikes_in_file,
-                        static fn(string $fq_classlike_name): bool =>
-                            $codebase->classlike_storage_provider->has($fq_classlike_name)
-                            && $codebase->classlike_storage_provider->get($fq_classlike_name)->is_trait,
-                    ))
-            ) {
-                $extensions += $file_storage->referenced_extensions;
-            }
+            $extensions += $file_storage->referenced_extensions;
 
             foreach ([
                 $file_storage->referenced_classlikes,
