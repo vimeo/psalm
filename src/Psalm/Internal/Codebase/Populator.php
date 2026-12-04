@@ -131,6 +131,8 @@ final class Populator
 
         Perf\Collector::step('populate.methods');
 
+        $this->addPropertyMutationsOfCalledMethods();
+
         // every method's capabilities are known now: bind what consuming the generators they
         // return, and iterating the iterators their classes are, may do
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
@@ -447,6 +449,88 @@ final class Populator
         $storage = $this->classlike_storage_provider->get($fq_class_name);
 
         return isset($storage->parent_interfaces['traversable']) || isset($storage->class_implements['traversable']);
+    }
+
+    /**
+     * Adds the properties of `$this` that the methods a method calls on `$this` write to those it writes, until
+     * nothing changes: the method called may call another one
+     */
+    private function addPropertyMutationsOfCalledMethods(): void
+    {
+        do {
+            $changed = false;
+
+            foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+                foreach ($class_storage->methods as $method_storage) {
+                    if ($method_storage->is_static) {
+                        continue;
+                    }
+
+                    foreach ($method_storage->called_function_like_ids as $function_like_id => $_) {
+                        $callee_storage = $this->getCalledMethodStorage($class_storage, $function_like_id);
+
+                        if ($callee_storage === null
+                            || $callee_storage === $method_storage
+                            || $callee_storage->is_static
+                        ) {
+                            continue;
+                        }
+
+                        foreach ($callee_storage->this_property_mutations ?? [] as $name => $writes_property) {
+                            $existing = $method_storage->this_property_mutations[$name] ?? null;
+                            $merged = $writes_property || $existing === true;
+
+                            if ($existing !== $merged) {
+                                $method_storage->this_property_mutations[$name] = $merged;
+                                $changed = true;
+                            }
+                        }
+
+                        foreach ($callee_storage->this_property_item_mutations as $name => $item_mutations) {
+                            foreach ($item_mutations as $sub_path => $writes_last) {
+                                $existing = $method_storage->this_property_item_mutations[$name][$sub_path] ?? null;
+                                $merged = $writes_last || $existing === true;
+
+                                if ($existing !== $merged) {
+                                    $method_storage->this_property_item_mutations[$name][$sub_path] = $merged;
+                                    $changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } while ($changed);
+    }
+
+    /**
+     * The method of `$this` a call of FunctionLikeStorage::$called_function_like_ids of a method of the class runs:
+     * one of the class (`$this->m()`, `self::m()`, `static::m()`) or of a parent class (`parent::m()`)
+     *
+     * @param lowercase-string $function_like_id
+     * @psalm-capabilities read-props
+     */
+    private function getCalledMethodStorage(ClassLikeStorage $storage, string $function_like_id): ?MethodStorage
+    {
+        $parts = explode('::', $function_like_id, 2);
+
+        if (!isset($parts[1])) {
+            return null;
+        }
+
+        [$fq_class_name, $method_name] = $parts;
+
+        if ($fq_class_name !== strtolower($storage->name)) {
+            if (!isset($storage->parent_classes[$fq_class_name])
+                || !$this->classlike_storage_provider->has($fq_class_name)
+            ) {
+                return null;
+            }
+
+            $storage = $this->classlike_storage_provider->get($fq_class_name);
+        }
+
+        return $this->getDeclaringMethodStorage($storage, $method_name);
     }
 
     /**

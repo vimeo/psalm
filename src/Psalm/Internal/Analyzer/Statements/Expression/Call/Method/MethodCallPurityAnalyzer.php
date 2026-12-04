@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
@@ -967,6 +968,8 @@ final class MethodCallPurityAnalyzer
                 $context->assigned_var_ids[$lhs_var_id . '->' . $name] ??= 0;
             }
         }
+
+        CallAnalyzer::forgetArgumentPropertiesWrittenByCallee($statements_analyzer, $context, $method_storage, $args);
     }
 
     /**
@@ -1094,6 +1097,11 @@ final class MethodCallPurityAnalyzer
             $type = Type::combineUnionTypes($result->property_types_after_call[$property_id], $type);
         }
 
+        // what it held may still be there, as the data flow of taint analysis sees it
+        if (isset($context->vars_in_scope[$property_id])) {
+            $type = $type->addParentNodes($context->vars_in_scope[$property_id]->parent_nodes);
+        }
+
         $result->property_types_after_call[$property_id] = $type;
         $result->property_writer_counts[$property_id] = ($result->property_writer_counts[$property_id] ?? 0) + 1;
         $context->vars_in_scope[$property_id] = $type;
@@ -1157,6 +1165,26 @@ final class MethodCallPurityAnalyzer
             $name,
             $class_storage,
         );
+
+        if ($declared_type === null && !isset($class_storage->declaring_property_ids[$name])) {
+            // a private property of a parent class, declared there or in a trait it uses, which a method of the parent
+            // class writes
+            foreach ($class_storage->parent_classes as $parent_class) {
+                $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
+
+                if (isset($parent_storage->declaring_property_ids[$name])) {
+                    $declared_type = AssignmentAnalyzer::getExpandedPropertyType(
+                        $codebase,
+                        $parent_storage->name,
+                        $name,
+                        $parent_storage,
+                    );
+
+                    // the template types of the parent class are not those of the receiver
+                    return $declared_type?->hasTemplate() ? null : $declared_type;
+                }
+            }
+        }
 
         if ($declared_type === null || !$class_template_params) {
             return $declared_type;
@@ -1424,6 +1452,14 @@ final class MethodCallPurityAnalyzer
             if ($declared_type === null) {
                 $context->forgetPropertyOfHeldObject($property_id);
 
+                if (isset($context->vars_in_scope[$property_id])) {
+                    $context->vars_in_scope[$property_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$property_id],
+                        $name,
+                    );
+                }
+
                 return;
             }
 
@@ -1443,8 +1479,11 @@ final class MethodCallPurityAnalyzer
             $declared_type = self::getTypeAfterItemWrites($codebase, $type_before, $declared_type);
         }
 
-        // assigned rather than forgotten, so that it holds this type after the branches of a condition too
-        $context->vars_in_scope[$property_id] = $declared_type;
+        // assigned rather than forgotten, so that it holds this type after the branches of a condition too; what it
+        // held may still be there, as the data flow of taint analysis sees it
+        $context->vars_in_scope[$property_id] = $type_before !== null
+            ? $declared_type->addParentNodes($type_before->parent_nodes)
+            : $declared_type;
         $context->possibly_assigned_var_ids[$property_id] = true;
     }
 
