@@ -5,6 +5,12 @@ Which issue types each level adds: `docs/running_psalm/error_levels.md`. Go one 
 is its own pass through the phases below. Tightening the types of code that already passes, with the level
 unchanged: [Tightening passing types](#tightening-passing-types).
 
+The goal of every project is `errorLevel="1"`. A higher level doesn't make the issues of the stricter levels
+go away: it reports them as INFO, or hides them, like `Mixed*` from level 3 on, though the taint analysis
+can't follow a call on a `mixed` value. Once the climb is agreed, or the request is about Psalm, a cleanup or
+strictness, lower the level one level at a time until it is `1`, without asking again at each level; only a
+higher level, a suppression or a baseline is the user's call.
+
 ## Stricter options
 
 `psalm.xml` attributes beyond `errorLevel` and their defaults. An option on by default is off only where
@@ -28,7 +34,7 @@ parameters off at every level — set `findUnusedVariablesAndParams="true"` to k
   `<phpv>` in every Psalter command: the native types Psalter adds must exist in that version.
 - **Gate:** the current level passes (`0`, a baseline counts). If it doesn't, finish the current level first.
 
-## Phase 1 — Preview and agree (ask first)
+## Phase 1 — Preview
 
 See the next level without touching `psalm.xml`; `--error-level` overrides the config for one run:
 
@@ -37,11 +43,11 @@ vendor/bin/psalm --no-progress --error-level=<N-1> --output-format=count --repor
 php scripts/summary.php <report> --limit=40
 ```
 
-Show the counts, then ask and wait for the answers, unless the request already gives them:
+Show the counts, and go on: the target is the next level, then the one after it, until `1`, and every issue
+is fixed. Ask only for:
 
-- the target level: the next one, or further;
-- what to do with issues left over: fix all, or a baseline (it hides them, see [fixing.md](fixing.md));
-- the decisions of Phase 2 that depend on the PHP version, such as a polyfill.
+- the decisions of Phase 2 that depend on the PHP version, such as a polyfill;
+- an issue you can't fix without a suppression or a baseline (it hides the issue, see [fixing.md](fixing.md)).
 
 More than 100 issues or issues in more than 10 files: run Phases 2 and 3 through
 [cleanup.md](cleanup.md), with `--error-level=<N-1>` in its Psalm commands.
@@ -85,10 +91,10 @@ One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.
 
 ## Phase 4 — Switch and gate
 
-1. Set `errorLevel="<N-1>"` in `psalm.xml`; the request to raise the level covers this change.
+1. Set `errorLevel="<N-1>"` in `psalm.xml`, without asking.
 2. Agreed leftovers: `--set-baseline=<file>` rewrites the whole baseline, old entries included.
 3. **Gate:** `vendor/bin/psalm --no-progress --no-cache` exits `0`.
-4. Further target: start again at Phase 1 with the next level.
+4. Unless the level is now `1`, start again at Phase 1 with the next level.
 
 ## Tightening passing types
 

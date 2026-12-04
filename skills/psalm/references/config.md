@@ -64,5 +64,6 @@ the function wins over it. At file scope, `$x` keeps the type it was assigned.
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
+| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal or a `count()` check on a list; past it, the remaining items get the generic type |
 
 `issueHandlers` and baselines: [fixing.md](fixing.md).

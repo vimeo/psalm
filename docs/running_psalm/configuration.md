@@ -724,6 +724,18 @@ Please note that changing this setting might introduce unwanted side effects and
 This setting controls the maximum size of shaped arrays that will be transformed into a shaped `array{key1: "value", key2: T}` type during Psalm analysis.
 Arrays bigger than this value (100 by default) will be transformed in a generic `non-empty-array` type, instead.
 
+A `count()` check on a list adds at most this many keys to its shape:
+```php
+/** @return list<int> */
+function getList(): array {
+    return [];
+}
+$c = getList();
+assert(count($c) < 3);   // $c: list{0?: int, 1?: int}
+$d = getList();
+assert(count($d) < 500); // $d: list<int>
+```
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
 #### longScanWarning

@@ -1179,6 +1179,31 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'emptyPrivateConstructorThatForbidsInstantiation' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct()
+                        {
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+            ],
+            'privateConstructorWithOnlyACommentThatForbidsInstantiation' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const A = "a";
+
+                        private function __construct()
+                        {
+                            // static class, prevents instantiation
+                        }
+                    }
+
+                    echo Events::A;',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromAParentScopeIsUsed' => [
                 'code' => '<?php
                     class Row {
@@ -3642,6 +3667,34 @@ final class UnusedCodeTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'unusedPrivateConstructorWithABody' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct()
+                        {
+                            echo "created";
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+                'error_message' => 'UnusedConstructor',
+            ],
+            'unusedPrivateConstructorWithAParameter' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct(int $id)
+                        {
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+                'error_message' => 'UnusedConstructor',
+                'error_levels' => ['UnusedParam'],
+            ],
             'privateMethodNotNamedByALiteralIsUnused' => [
                 'code' => '<?php
                     final class Foo {

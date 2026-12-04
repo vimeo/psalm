@@ -13,10 +13,12 @@ use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\McpServer;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Mcp\Session;
+use Psalm\Internal\Mcp\SharedSession;
 use Psalm\Internal\Mcp\Worker;
 use Psalm\Internal\Mcp\WorkerTools;
 use Psalm\Report;
 
+use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
 use function array_slice;
@@ -28,6 +30,7 @@ use function fwrite;
 use function gc_disable;
 use function is_array;
 use function is_string;
+use function realpath;
 use function setlocale;
 use function time;
 
@@ -169,9 +172,11 @@ final class Mcp
 
             (new McpServer(new WorkerTools(
                 self::getWorkerCommand($argv),
-                self::getPsalmCommand($options, $path_to_config, $current_dir),
+                self::getChangeCommand('--alter', ['php-version', 'threads'], $options, $path_to_config, $current_dir),
+                self::getChangeCommand('--refactor', ['threads'], $options, $path_to_config, $current_dir),
                 $current_dir,
                 $path_to_config !== null,
+                self::getSharedPath($options, $current_dir),
             )))->run();
             exit;
         }
@@ -209,11 +214,30 @@ final class Mcp
     }
 
     /**
+     * Where a language server that analyses the project like this server would listen
+     *
+     * @param array<string,string|false|list<string|false>> $options
+     */
+    private static function getSharedPath(array $options, string $current_dir): ?string
+    {
+        if (array_diff_key($options, ['r' => true, 'root' => true, 'use-ini-defaults' => true]) !== []) {
+            return null;
+        }
+
+        $config = Config::locateConfigFile($current_dir);
+
+        // the paths of the tools are relative to the root
+        return $config !== null && realpath(dirname($config)) === realpath($current_dir)
+            ? SharedSession::getPath($config)
+            : null;
+    }
+
+    /**
      * The files that decide what Psalm loads, whether they exist or not
      *
      * @return list<string>
      */
-    private static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
+    public static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
     {
         $composer_dir = $current_dir . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'composer'
             . DIRECTORY_SEPARATOR;
@@ -270,23 +294,29 @@ final class Mcp
     }
 
     /**
-     * The `psalm` run that checks the whole project, with the options of this server that apply to it. They are the
-     * operator's options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
+     * The `psalm` run that changes files, with the options of this server that apply to it. They are the operator's
+     * options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
      *
+     * @param list<string> $supported_options
      * @param array<string,string|false|list<string|false>> $options
      * @return list<string>
      * @psalm-taint-escape shell
      */
-    private static function getPsalmCommand(array $options, ?string $path_to_config, string $current_dir): array
-    {
+    private static function getChangeCommand(
+        string $mode,
+        array $supported_options,
+        array $options,
+        ?string $path_to_config,
+        string $current_dir,
+    ): array {
         $phar = self::getPhar();
 
         $command = [
             PHP_BINARY,
             $phar !== '' ? $phar : dirname(__DIR__, 4) . '/psalm',
+            $mode,
             '--no-progress',
             '--monochrome',
-            '--output-format=console',
             '--root=' . $current_dir,
         ];
 
@@ -294,14 +324,10 @@ final class Mcp
             $command[] = '--config=' . $path_to_config;
         }
 
-        foreach (['use-baseline', 'php-version', 'threads'] as $option) {
+        foreach ($supported_options as $option) {
             if (isset($options[$option]) && is_string($options[$option])) {
                 $command[] = '--' . $option . '=' . $options[$option];
             }
-        }
-
-        if (isset($options['ignore-baseline'])) {
-            $command[] = '--ignore-baseline';
         }
 
         return $command;
