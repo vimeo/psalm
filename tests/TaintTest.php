@@ -13604,6 +13604,36 @@ final class TaintTest extends TestCase
                     echo $c->name;',
                 'error_message' => 'TaintedHtml',
             ],
+            'flowNotHidingATaintIsReportedPastAConvergenceOfFlowsHidingIt' => [
+                // Flows hiding the redirect behind the place of their value in a URL and one that doesn't converge at
+                // $row: that one still reaches the Location header with it.
+                'code' => '<?php
+                    function relay(array $row): void {
+                        foreach ($row as $url) {
+                            header("Location: " . (string) $url);
+                        }
+                    }
+
+                    relay(["a" => "https://example.com/?q=" . urlencode((string) ($_GET["a"] ?? ""))]);
+                    relay(["b" => "https://example.com/?q=" . urlencode((string) ($_GET["b"] ?? ""))]);
+                    relay(["c" => "https://example.com/?q=" . urlencode((string) ($_GET["c"] ?? ""))]);
+                    relay(["d" => "https://example.com/?q=" . urlencode((string) ($_GET["d"] ?? ""))]);
+                    relay(["e" => "https://example.com/?q=" . urlencode((string) ($_GET["e"] ?? ""))]);
+                    relay(["f" => "https://example.com/?q=" . urlencode((string) ($_GET["f"] ?? ""))]);
+                    relay(["g" => "https://example.com/?q=" . urlencode((string) ($_GET["g"] ?? ""))]);
+                    relay(["h" => "https://example.com/?q=" . urlencode((string) ($_GET["h"] ?? ""))]);
+                    relay(["i" => "https://example.com/?q=" . urlencode((string) ($_GET["i"] ?? ""))]);
+                    relay(["j" => "https://example.com/?q=" . urlencode((string) ($_GET["j"] ?? ""))]);
+                    relay(["k" => "https://example.com/?q=" . urlencode((string) ($_GET["k"] ?? ""))]);
+                    relay(["l" => "https://example.com/?q=" . urlencode((string) ($_GET["l"] ?? ""))]);
+                    relay(["m" => "https://example.com/?q=" . urlencode((string) ($_GET["m"] ?? ""))]);
+                    relay(["n" => "https://example.com/?q=" . urlencode((string) ($_GET["n"] ?? ""))]);
+                    relay(["o" => "https://example.com/?q=" . urlencode((string) ($_GET["o"] ?? ""))]);
+                    relay(["p" => "https://example.com/?q=" . urlencode((string) ($_GET["p"] ?? ""))]);
+                    relay(["q" => (string) ($_GET["q"] ?? "")]);
+                ',
+                'error_message' => 'TaintedRedirect',
+            ],
             'cutPastAConvergenceGivesBackWhatAPlaceInAStringRemoved' => [
                 // Past the convergence of the flows of differently keyed arrays, substr() cutting the start fixing the
                 // server off gives the value the redirect back.
