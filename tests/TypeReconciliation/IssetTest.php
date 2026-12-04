@@ -9,9 +9,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -75,6 +79,34 @@ final class IssetTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testIssetOfANestedFetchAsOneAlternativeDoesNotSetAnOffsetWhoseValueIsNever(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{id?: never, ...<string, string>} $m */
+                function f(array $m): ?string {
+                    if (isset($m["id"]["x"]) || $m["id"]["x"] === null) {
+                        return $m["id"];
+                    }
+
+                    return "none";
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertContains(
+            'PossiblyUndefinedArrayOffset 5:32',
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     /**
@@ -3486,6 +3518,56 @@ final class IssetTest extends TestCase
                         return "none";
                     }',
                 'error_message' => 'NoValue',
+            ],
+            'issetOfAFetchNestedInAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (isset($m["id"][0])) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'issetOfAPropertyOfAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (isset($m["id"]->x)) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+                'error_levels' => ['NullPropertyFetch'],
+            ],
+            'arrayKeyExistsOfAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (array_key_exists("id", $m)) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'nonEmptyFetchNestedInAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (!empty($m["id"]["x"])) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+                'error_levels' => ['TypeDoesNotContainType'],
             ],
             'receiverOfACallUnderAFetchInIssetIsRead' => [ // #14999
                 'code' => '<?php

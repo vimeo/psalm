@@ -245,8 +245,6 @@ class Reconciler
             $is_real = ($old_new_types[$key] ?? null) === $new_type_parts;
             $is_equality = $is_real;
             $asserts_offset_exists = false;
-            // a clause that holds on its own implies the value is set (also through a fetch nested in it)
-            $is_asserted_set = false;
 
             foreach ($new_type_parts as $new_type_part_parts) {
                 foreach ($new_type_part_parts as $new_type_part_part) {
@@ -254,14 +252,6 @@ class Reconciler
                         || (count($new_type_part_parts) === 1
                             && ($new_type_part_part instanceof IsIsset
                                 || $new_type_part_part instanceof ArrayKeyExists));
-
-                    $is_asserted_set = $is_asserted_set
-                        || (count($new_type_part_parts) === 1
-                            && ($new_type_part_part instanceof IsIsset
-                                || $new_type_part_part instanceof IsEqualIsset
-                                || $new_type_part_part instanceof ArrayKeyExists
-                                || $new_type_part_part instanceof HasStringArrayAccess
-                                || $new_type_part_part instanceof HasIntOrStringArrayAccess));
 
                     if ($new_type_part_part->isNegation()) {
                         $has_negation = true;
@@ -610,10 +600,10 @@ class Reconciler
             if (!$did_type_exist && $result_type->isNever()) {
                 // the offset of a shape that can never hold a value is not possibly undefined where it is asserted
                 // to be set: the branch is not reachable
-                if ($is_asserted_set
-                    && isset($existing_types[$key])
+                if (isset($existing_types[$key])
                     && $existing_types[$key]->isNever()
                     && $existing_types[$key]->possibly_undefined
+                    && self::isAssertedSet($key, $old_new_types)
                 ) {
                     $existing_types[$key] = $existing_types[$key]->setPossiblyUndefined(false);
                 }
@@ -964,6 +954,36 @@ class Reconciler
         }
 
         return $existing_types;
+    }
+
+    /**
+     * Whether a clause that holds on its own sets the value of the key or of a fetch nested in it. Read from the
+     * assertions before the nested ones are added: those are added for a first assertion that has alternatives too
+     *
+     * @param array<string, array<array<int, Assertion>>> $new_types
+     * @psalm-pure
+     */
+    private static function isAssertedSet(string $key, array $new_types): bool
+    {
+        foreach ($new_types as $nk => $type) {
+            if ($nk !== $key && !str_starts_with($nk, $key . '[') && !str_starts_with($nk, $key . '->')) {
+                continue;
+            }
+
+            foreach ($type as $assertions) {
+                $assertion = reset($assertions);
+
+                if (count($assertions) === 1
+                    && ($assertion instanceof IsIsset
+                        || $assertion instanceof ArrayKeyExists
+                        || ($nk !== $key && $assertion instanceof NonEmpty))
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
