@@ -1748,26 +1748,30 @@ final class FormulaGenerator
             $link = $link->var;
         }
 
-        $root_id = ExpressionIdentifier::getExtendedVarId($link, $this_class_name, $source);
-
-        if ($receiver === null || $nullsafe_links < 2 || $root_id === null) {
+        if ($receiver === null || $nullsafe_links < 2) {
             return null;
         }
 
-        // an argument that writes the root of the chain (`$a?->b?->c($a = null)`) changes what the receivers are
-        foreach ($calls as $call) {
-            foreach (self::getWrittenExprs($call->getArgs(), true) as $target) {
-                $target_id = is_string($target)
-                    ? $target
-                    : ExpressionIdentifier::getExtendedVarId($target, $this_class_name, $source);
+        $receiver_id = ExpressionIdentifier::getExtendedVarId(
+            self::withoutNullsafeFetches($receiver),
+            $this_class_name,
+            $source,
+        );
 
-                if ($target_id === null
-                    || $target_id === $root_id
-                    || str_starts_with($target_id, $root_id . '->')
-                    || str_starts_with($target_id, $root_id . '[')
-                ) {
-                    return null;
-                }
+        if ($receiver_id === null) {
+            return null;
+        }
+
+        // an argument that writes a receiver of the chain (`$a?->b?->c($a = null)`) changes what it is
+        foreach ($calls as $call) {
+            if (self::argumentsMayReassign(
+                $call,
+                $receiver_id,
+                $this_class_name,
+                $source,
+                self::getNodeData($source),
+            )) {
+                return null;
             }
         }
 

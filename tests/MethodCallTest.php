@@ -1254,6 +1254,50 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafeChainWithTwoHopsAndArgumentsWithoutAnIdNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public function find(string $_k): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function literal(?Holder $h): void {
+                        if ($h?->box?->find("x") !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->find("y");
+                        }
+                    }
+
+                    function call(?Holder $h, string $k): void {
+                        if ($h?->box?->find(strtolower($k)) !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->find($k);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsEndingInAFirstClassCallableIsAnalysed' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->box?->get(...) !== null) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullsafePropertyComparedToNullNarrowsTheReceiverAndTheProperty' => [
                 'code' => '<?php
                     final class B {
