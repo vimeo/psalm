@@ -3826,6 +3826,91 @@ final class IssetTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'issetOfADynamicPropertyNameReadsTheName' => [
+                'code' => '<?php
+                    final class R {
+                        public ?array $p = null;
+                    }
+
+                    function f(R $r): bool {
+                        if (rand(0, 1)) {
+                            $n = "p";
+                        }
+
+                        return isset($r->{$n});
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOnAnOffsetOfADynamicPropertyReadsTheName' => [
+                'code' => '<?php
+                    final class R {
+                        public ?array $p = null;
+                    }
+
+                    function f(R $r): mixed {
+                        if (rand(0, 1)) {
+                            $n = "p";
+                        }
+
+                        return $r->{$n}["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADynamicStaticPropertyNameReadsTheName' => [
+                'code' => '<?php
+                    final class R {
+                        public static ?array $s = null;
+                    }
+
+                    function f(): bool {
+                        if (rand(0, 1)) {
+                            $n = "s";
+                        }
+
+                        return isset(R::${$n});
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceOnAnOffsetOfADynamicClassConstantReadsTheName' => [
+                'code' => '<?php
+                    final class R {
+                        const P = ["k" => 1];
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) {
+                            $n = "P";
+                        }
+
+                        return R::{$n}["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'issetOfAnOffsetOfADynamicClassConstantOfAnObjectReadsTheName' => [
+                'code' => '<?php
+                    final class R {
+                        const P = ["k" => 1];
+                    }
+
+                    function f(R $c): bool {
+                        if (rand(0, 1)) {
+                            $n = "P";
+                        }
+
+                        return isset($c::{$n}["k"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'coalesceOnAFetchFromANullsafeCallKeepsDynamicNameIssues' => [
                 'code' => '<?php
                     final class R {
