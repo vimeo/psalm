@@ -13,6 +13,8 @@ use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
 use function array_column;
+use function array_filter;
+use function array_values;
 use function assert;
 use function basename;
 use function dirname;
@@ -839,6 +841,50 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ['partial.php: DuplicateFunction', 'view.php: InvalidReturnStatement', 'view.php: InvalidReturnType'],
             $compiled_issues,
         );
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function testThreadedAnalysisKeepsFlushedAndFinalParameterUses(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        // With two workers, 21 files guarantee an eight-file flush and a shutdown remainder.
+        for ($i = 0; $i < 21; ++$i) {
+            $extra_parameter = $i === 0 ? ', int $unused' : '';
+            $extra_argument = $i === 0 ? ', 1' : '';
+            file_put_contents(self::$tmpDir . "/src/Counter$i.php", <<<PHP
+                <?php
+                class Counter$i
+                {
+                    public function printCount(int \$count$extra_parameter): void
+                    {
+                        echo \$count;
+                    }
+                }
+
+                (new Counter$i())->printCount(1$extra_argument);
+                PHP);
+        }
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-cache', '--threads=2', '--find-unused-code', '--output-format=json'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+        $this->assertSame(2, $process->getExitCode(), $process->getErrorOutput());
+
+        /** @var list<array{type: string, file_name: string, message: string}> $issues */
+        $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $unused_params = array_values(array_filter(
+            $issues,
+            static fn(array $issue): bool => $issue['type'] === 'PossiblyUnusedParam',
+        ));
+        $this->assertCount(1, $unused_params);
+        $this->assertSame('Counter0.php', basename($unused_params[0]['file_name']));
+        $this->assertStringContainsString('Param #2', $unused_params[0]['message']);
     }
 
     public function testParseErrorIsReportedOnEveryRunWithAWarmCache(): void

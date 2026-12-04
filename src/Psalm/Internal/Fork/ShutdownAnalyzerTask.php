@@ -45,6 +45,7 @@ final class ShutdownAnalyzerTask implements Task
 
         $perf = Perf\Collector::workerData();
 
+        // The reference sets include the remainder after the last acknowledged flush.
         // @codingStandardsIgnoreStart
         return [
             'issues'                                     => IssueBuffer::getAllIssuesData(),

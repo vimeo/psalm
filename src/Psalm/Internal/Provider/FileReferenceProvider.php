@@ -442,10 +442,7 @@ final class FileReferenceProvider
     {
         foreach ($references as $key => $reference) {
             if (isset(self::$method_dependencies[$key])) {
-                self::$method_dependencies[$key] = array_merge(
-                    $reference,
-                    self::$method_dependencies[$key],
-                );
+                self::$method_dependencies[$key] += $reference;
             } else {
                 self::$method_dependencies[$key] = $reference;
             }
@@ -462,10 +459,7 @@ final class FileReferenceProvider
             if (isset(self::$method_param_uses[$method_id])) {
                 foreach ($method_param_uses as $offset => $reference_map) {
                     if (isset(self::$method_param_uses[$method_id][$offset])) {
-                        self::$method_param_uses[$method_id][$offset] = array_merge(
-                            self::$method_param_uses[$method_id][$offset],
-                            $reference_map,
-                        );
+                        self::$method_param_uses[$method_id][$offset] += $reference_map;
                     } else {
                         self::$method_param_uses[$method_id][$offset] = $reference_map;
                     }
