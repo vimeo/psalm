@@ -58,7 +58,6 @@ use function array_diff_key;
 use function array_intersect;
 use function array_intersect_key;
 use function array_merge;
-use function array_reverse;
 use function count;
 use function in_array;
 use function is_string;
@@ -69,6 +68,7 @@ use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
+use function var_export;
 
 /**
  * @internal
@@ -1142,7 +1142,7 @@ final class SwitchCaseAnalyzer
         $has_default = false;
 
         // the chain of the outermost statements holds the labels of all the others
-        foreach ([...self::getOredTerms($fall_through_if->cond), $last_label_expr] as $term) {
+        foreach ([$last_label_expr, ...self::getOredTerms($fall_through_if->cond)] as $term) {
             if (!$term instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
                 if ($has_default || !self::isDefaultPlaceholder($term)) {
                     return;
@@ -1193,7 +1193,7 @@ final class SwitchCaseAnalyzer
             $default_term = null;
             $needle = null;
 
-            foreach (array_reverse($terms) as $term) {
+            foreach ($terms as $term) {
                 if ($term instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
                     $needle = $term->left;
                     $options[] = new VirtualArrayItem($term->right, null, false, $term->right->getAttributes());
@@ -1216,21 +1216,22 @@ final class SwitchCaseAnalyzer
     }
 
     /**
+     * The terms of a left-nested `||` chain, from the last one to the first
+     *
      * @return non-empty-list<PhpParser\Node\Expr>
-     * @psalm-pure
      */
     private static function getOredTerms(PhpParser\Node\Expr $expr): array
     {
-        $reversed_terms = [];
+        $terms = [];
 
         while ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
-            $reversed_terms[] = $expr->right;
+            $terms[] = $expr->right;
             $expr = $expr->left;
         }
 
-        $reversed_terms[] = $expr;
+        $terms[] = $expr;
 
-        return array_reverse($reversed_terms);
+        return $terms;
     }
 
     /**
@@ -1257,7 +1258,7 @@ final class SwitchCaseAnalyzer
         }
 
         if ($atomic_type instanceof TLiteralFloat) {
-            return 'f' . $atomic_type->value;
+            return 'f' . var_export($atomic_type->value, true);
         }
 
         return null;
