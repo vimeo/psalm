@@ -1386,26 +1386,6 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
-            'referenceBoundPropertyNamedByOneOfSeveralLiteralsSurvivesAnUnrelatedWrite' => [
-                'code' => '<?php
-                    final class A {
-                        /** @var "x"|"y" */
-                        public string $key = "x";
-                        public ?string $x = "";
-                        public ?string $y = null;
-                        public ?string $n = null;
-                    }
-
-                    function takesString(string $s): void {}
-
-                    function f(A $o): void {
-                        $p = &$o->key;
-                        if ($o->{$p} !== null) {
-                            $o->n = null;
-                            takesString($o->{$p});
-                        }
-                    }',
-            ],
             'issetGuardsAMagicPropertyNamedByOneOfSeveralLiterals' => [
                 'code' => '<?php
                     /**
@@ -6288,6 +6268,85 @@ final class PropertyTypeTest extends TestCase
                         return (string) $o->{$p};
                     }',
                 'error_message' => 'UndefinedPropertyFetch',
+            ],
+            'referenceBoundPropertyNamedByOneOfSeveralLiteralsIsForgottenAfterAnUnrelatedWrite' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var "x"|"y" */
+                        public string $key = "x";
+                        public ?string $x = "";
+                        public ?string $y = null;
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    function f(A $o): void {
+                        $p = &$o->key;
+                        if ($o->{$p} !== null) {
+                            $o->n = null;
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'referenceBoundPropertyNamedByOneOfSeveralLiteralsIsForgottenThroughAPropertyOffset' => [
+                'code' => '<?php
+                    final class I {
+                        public int $i = 0;
+                    }
+
+                    final class A {
+                        /** @var array{0: "x"|"y", "a->b": "x"|"y"} */
+                        public array $keys = [0 => "x", "a->b" => "x"];
+                        public ?string $x = "";
+                        public ?string $y = null;
+
+                        public function flip(): void {
+                            $this->keys[0] = "y";
+                            $this->keys["a->b"] = "y";
+                        }
+
+                        public function propOffset(I $i): void {
+                            if (!isset($this->keys[$i->i])) {
+                                return;
+                            }
+
+                            $p = &$this->keys[$i->i];
+                            if ($this->{$p} !== null) {
+                                $this->flip();
+                                takesString($this->{$p});
+                            }
+                        }
+                    }
+
+                    function takesString(string $s): void {}',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'referenceBoundPropertyNamedByOneOfSeveralLiteralsIsForgottenThroughAQuotedOffset' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array{0: "x"|"y", "a->b": "x"|"y"} */
+                        public array $keys = [0 => "x", "a->b" => "x"];
+                        public ?string $x = "";
+                        public ?string $y = null;
+
+                        public function flip(): void {
+                            $this->keys[0] = "y";
+                            $this->keys["a->b"] = "y";
+                        }
+
+                        public function quotedOffset(): void {
+                            $p = &$this->keys["a->b"];
+                            if ($this->{$p} !== null) {
+                                $this->flip();
+                                takesString($this->{$p});
+                            }
+                        }
+                    }
+
+                    function takesString(string $s): void {}',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'referenceBoundPropertyNamedByOneOfSeveralLiteralsIsForgottenThroughANestedTarget' => [
                 'code' => '<?php
