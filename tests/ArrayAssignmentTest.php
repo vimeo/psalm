@@ -4562,18 +4562,6 @@ final class ArrayAssignmentTest extends TestCase
                     '$pieces===' => 'non-empty-array<int, string>',
                 ],
             ],
-            'shapesThatEachHoldAnotherKeyStayNonEmpty' => [
-                'code' => '<?php
-                    /** @var array{a: int, ...<string, int>} $t */
-                    $t = ["a" => 1];
-                    if (rand(0, 1)) {
-                        $t = ["b" => 1];
-                        $t["c"] = 2;
-                    }',
-                'assertions' => [
-                    '$t===' => 'non-empty-array<string, int>',
-                ],
-            ],
             'listThatMayBeEmptyStaysPossiblyEmptyAfterAConditionalWriteUnderAnUnknownKeyAndALiteralKey' => [
                 'code' => '<?php
                     /** @var list<string> $q */

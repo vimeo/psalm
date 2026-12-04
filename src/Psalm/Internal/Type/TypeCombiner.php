@@ -1220,6 +1220,10 @@ final class TypeCombiner
                 $combination->objectlike_some_sealed = true;
             }
 
+            if ($type->is_list) {
+                $combination->objectlike_some_list = true;
+            }
+
             if ($type->fallback_params) {
                 foreach ($missing_entries as $k => $_) {
                     if (!$combination->fallbackKeyContains($k)) {
@@ -2504,8 +2508,8 @@ final class TypeCombiner
     }
 
     /**
-     * Arrays that each hold some key, but no key that all of them hold, are still never empty:
-     * no shape says that, so a generic non-empty array does.
+     * A non-empty list and another shape each hold some key, but none that both hold, and the result is still never
+     * empty: no shape says that, so a generic non-empty array does. Shapes without a list keep their optional keys.
      */
     private static function getFilledArrayOfOptionalEntries(
         TypeCombination $combination,
@@ -2514,6 +2518,7 @@ final class TypeCombiner
         bool $from_docblock,
     ): ?Atomic {
         if (!$combination->array_always_filled
+            || !$combination->objectlike_some_list
             || $fallback_key_type === null
             || $fallback_value_type === null
         ) {
