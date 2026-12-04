@@ -26,7 +26,8 @@ final class VersionUtils
     private static ?array $versions = null;
 
     /**
-     * @psalm-suppress UnusedConstructor it's here to prevent instantiations
+     * Prevents instantiations
+     *
      * @psalm-mutation-free
      */
     private function __construct()
