@@ -14,6 +14,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -45,12 +46,19 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
 use function array_intersect;
 use function array_intersect_key;
 use function array_merge;
+use function array_reverse;
 use function count;
 use function in_array;
 use function is_string;
@@ -266,6 +274,8 @@ final class SwitchCaseAnalyzer
             return null;
         }
 
+        $last_label_expr = $case_equality_expr;
+
         if ($switch_scope->leftover_case_equality_expr) {
             $case_or_default_equality_expr = $case_equality_expr;
 
@@ -316,6 +326,8 @@ final class SwitchCaseAnalyzer
 
         $case_context->break_types[] = 'switch';
 
+        $fall_through_if = $switch_scope->leftover_statements[0] ?? null;
+
         $switch_scope->leftover_statements = [];
         $switch_scope->leftover_case_equality_expr = null;
 
@@ -331,6 +343,20 @@ final class SwitchCaseAnalyzer
             $entry_formula,
             $case_equality_expr,
         );
+
+        if ($fall_through_if instanceof VirtualIf
+            && $last_label_expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && $switch_var_id !== null
+            && isset($case_context->vars_in_scope[$switch_var_id])
+        ) {
+            self::simplifyFallThroughConditions(
+                $statements_analyzer,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_var_id,
+                $case_context->vars_in_scope[$switch_var_id],
+            );
+        }
 
         $statements_analyzer->analyze($case_stmts, $case_context);
 
@@ -1030,32 +1056,208 @@ final class SwitchCaseAnalyzer
             $nested_or_options = self::getOptionsFromNestedOr($case_equality_expr, $var);
 
             if ($nested_or_options) {
-                return new VirtualFuncCall(
-                    new VirtualFullyQualified(['in_array']),
-                    [
-                        new VirtualArg(
-                            $var,
-                            false,
-                            false,
-                            $var->getAttributes(),
-                        ),
-                        new VirtualArg(
-                            new VirtualArray(
-                                $nested_or_options,
-                                $case_equality_expr->getAttributes(),
-                            ),
-                            false,
-                            false,
-                            $case_equality_expr->getAttributes(),
-                        ),
-                        new VirtualArg(
-                            new VirtualConstFetch(
-                                new VirtualFullyQualified(['true']),
-                            ),
-                        ),
-                    ],
-                );
+                return self::getInArrayCall($var, $nested_or_options, $case_equality_expr->getAttributes(), []);
             }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<PhpParser\Node\ArrayItem> $options
+     * @param array<string, mixed> $array_attributes
+     * @param array<string, mixed> $call_attributes
+     */
+    private static function getInArrayCall(
+        PhpParser\Node\Expr $needle,
+        array $options,
+        array $array_attributes,
+        array $call_attributes,
+    ): VirtualFuncCall {
+        return new VirtualFuncCall(
+            new VirtualFullyQualified(['in_array']),
+            [
+                new VirtualArg(
+                    $needle,
+                    false,
+                    false,
+                    $needle->getAttributes(),
+                ),
+                new VirtualArg(
+                    new VirtualArray($options, $array_attributes),
+                    false,
+                    false,
+                    $array_attributes,
+                ),
+                new VirtualArg(
+                    new VirtualConstFetch(
+                        new VirtualFullyQualified(['true']),
+                    ),
+                ),
+            ],
+            $call_attributes,
+        );
+    }
+
+    /**
+     * Turns the `$s === 'a' || $s === 'b' || ...` conditions of the statements a group of cases falls through into
+     * `in_array($s, [...], true)`: analysing the chain costs the cube of its length.
+     *
+     * Only when the labels are distinct literals that $s can still be, and the case they fall into has a label too:
+     * each comparison of the chain can then be true or false, so it reports nothing, and narrows $s like in_array().
+     */
+    private static function simplifyFallThroughConditions(
+        StatementsAnalyzer $statements_analyzer,
+        VirtualIf $fall_through_if,
+        PhpParser\Node\Expr\BinaryOp\Identical $last_label_expr,
+        string $switch_var_id,
+        Type\Union $var_type,
+    ): void {
+        $ifs = [$fall_through_if];
+
+        // a case that falls through with statements wraps the conditional statements of the cases before it
+        while (($first_stmt = $ifs[count($ifs) - 1]->stmts[0] ?? null) instanceof VirtualIf
+            && $first_stmt->getAttribute('switchFallthrough')
+        ) {
+            $ifs[] = $first_stmt;
+        }
+
+        $possible_values = [];
+        $possible_types = [];
+
+        foreach ($var_type->getAtomicTypes() as $atomic_type) {
+            $literal_key = self::getLiteralKey($atomic_type);
+
+            if ($literal_key !== null) {
+                $possible_values[$literal_key] = true;
+            } elseif ($atomic_type::class === TString::class
+                || $atomic_type::class === TInt::class
+                || $atomic_type::class === TFloat::class
+            ) {
+                $possible_types[$atomic_type::class] = true;
+            }
+        }
+
+        $seen_values = [];
+        $has_default = false;
+
+        // the chain of the outermost statements holds the labels of all the others
+        foreach ([...self::getOredTerms($fall_through_if->cond), $last_label_expr] as $term) {
+            if (!$term instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+                if ($has_default || !self::isDefaultPlaceholder($term)) {
+                    return;
+                }
+
+                $has_default = true;
+
+                continue;
+            }
+
+            if (ExpressionIdentifier::getExtendedVarId($term->left, null, $statements_analyzer) !== $switch_var_id
+                || !($term->right instanceof PhpParser\Node\Scalar
+                    || $term->right instanceof PhpParser\Node\Expr\ConstFetch
+                    || $term->right instanceof PhpParser\Node\Expr\ClassConstFetch
+                    || ($term->right instanceof PhpParser\Node\Expr\UnaryMinus
+                        && $term->right->expr instanceof PhpParser\Node\Scalar))
+            ) {
+                return;
+            }
+
+            $label_type = $statements_analyzer->node_data->getType($term->right);
+            $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
+            $literal_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
+
+            if ($literal_key === null
+                || isset($seen_values[$literal_key])
+                || (!isset($possible_values[$literal_key])
+                    && !isset($possible_types[match ($label_atomic_type::class) {
+                        TLiteralInt::class => TInt::class,
+                        TLiteralFloat::class => TFloat::class,
+                        default => TString::class,
+                    }]))
+            ) {
+                return;
+            }
+
+            $seen_values[$literal_key] = true;
+        }
+
+        foreach ($ifs as $if) {
+            $terms = self::getOredTerms($if->cond);
+
+            if (count($terms) < 2) {
+                continue;
+            }
+
+            $options = [];
+            $default_term = null;
+            $needle = null;
+
+            foreach (array_reverse($terms) as $term) {
+                if ($term instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+                    $needle = $term->left;
+                    $options[] = new VirtualArrayItem($term->right, null, false, $term->right->getAttributes());
+                } else {
+                    $default_term = $term;
+                }
+            }
+
+            if ($needle === null) {
+                continue;
+            }
+
+            $attributes = $if->cond->getAttributes();
+            $in_array_call = self::getInArrayCall($needle, $options, $attributes, $attributes);
+
+            $if->cond = $default_term
+                ? new VirtualBooleanOr($in_array_call, $default_term, $attributes)
+                : $in_array_call;
+        }
+    }
+
+    /**
+     * @return non-empty-list<PhpParser\Node\Expr>
+     * @psalm-pure
+     */
+    private static function getOredTerms(PhpParser\Node\Expr $expr): array
+    {
+        $reversed_terms = [];
+
+        while ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr) {
+            $reversed_terms[] = $expr->right;
+            $expr = $expr->left;
+        }
+
+        $reversed_terms[] = $expr;
+
+        return array_reverse($reversed_terms);
+    }
+
+    /**
+     * The condition {@see addFallThroughCase()} gives a `default` label
+     */
+    private static function isDefaultPlaceholder(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof VirtualFuncCall
+            && $expr->name instanceof PhpParser\Node\Name
+            && $expr->name->toLowerString() === 'rand';
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getLiteralKey(Type\Atomic $atomic_type): ?string
+    {
+        if ($atomic_type instanceof TLiteralString) {
+            return 's' . $atomic_type->value;
+        }
+
+        if ($atomic_type instanceof TLiteralInt) {
+            return 'i' . $atomic_type->value;
+        }
+
+        if ($atomic_type instanceof TLiteralFloat) {
+            return 'f' . $atomic_type->value;
         }
 
         return null;
