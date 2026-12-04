@@ -617,12 +617,21 @@ final class DiagnosticTest extends AsyncTestCase
         string $child,
         array $expected_issue_types,
     ): void {
-        $this->publishedDiagnostics([
-            $this->didOpen('a.php', 1, $parent_before),
-            $this->didOpen('b.php', 1, $child),
-            $this->didSave('a.php', 2, $parent_after),
-        ], 4, null, $times, issue_types: $issue_types);
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $parent_before),
+                $this->didOpen('b.php', 1, $child),
+            ],
+            4,
+            null,
+            $times,
+            issue_types: $issue_types,
+            // after the first analysis, which would otherwise read the saved parent along with the opened files
+            after_published: [$this->didSave('a.php', 2, $parent_after)],
+            published_before: 2,
+        );
 
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
         $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
     }
 
