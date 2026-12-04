@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One line per PR: state, mergeability, failing and pending checks, unresolved review threads.
 # usage: status.sh [--wait] <pr>...
-# --wait first polls until no check of any PR is pending (run it in the background).
+# --wait first polls until no check of any PR is pending (run it in the background). It gives up on
+# checks that can't be read 5 times in a row. POLL=<seconds> between polls (default 240).
 set -uo pipefail
 
 repo=vimeo/psalm
@@ -21,15 +22,26 @@ checks() {
 }
 
 if [ "$wait" = 1 ]; then
+    unread_polls=0
     while :; do
-        left=0
+        pending=0
+        unread=0
         for n in "$@"; do
-            if ! c=$(checks "$n") || grep -q '^pending ' <<<"$c"; then
-                left=$((left + 1))
+            if ! c=$(checks "$n"); then
+                unread=1
+            elif grep -q '^pending ' <<<"$c"; then
+                pending=1
             fi
         done
-        [ "$left" -eq 0 ] && break
-        sleep 240
+        if [ "$unread" -eq 1 ]; then
+            unread_polls=$((unread_polls + 1))
+        else
+            unread_polls=0
+        fi
+        [ "$pending" -eq 1 ] || [ "$unread" -eq 1 ] || break
+        # an unreadable PR must not end the wait for the pending ones
+        [ "$pending" -eq 1 ] || [ "$unread_polls" -lt 5 ] || break
+        sleep "${POLL:-240}"
     done
 fi
 
