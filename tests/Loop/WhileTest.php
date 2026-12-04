@@ -434,6 +434,36 @@ final class WhileTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'whileChainOfPropertiesNotInScopeBeforeTheLoopKeepsTheirDeclaredType' => [
+                'code' => '<?php
+                    final class P {
+                        public static int|string $first = 0;
+                        public static int|string $second = 0;
+
+                        public int|string $a = 0;
+                        public int|string $b = 0;
+                    }
+
+                    function f(P $p): void {
+                        $c = 0;
+
+                        while (rand(0, 1)) {
+                            $p->a = $p->b;
+                            $p->b = $c;
+                            P::$first = P::$second;
+                            P::$second = $c;
+                            $c = "s";
+                        }
+
+                        $a = $p->a;
+                        $first = P::$first;
+                        /** @psalm-check-type-exact $a = int|string */
+                        /** @psalm-check-type-exact $first = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'barePostDecrementConditionIsMinusOneAfterTheLoop' => [
                 'code' => '<?php
                     $i = 3;
@@ -448,6 +478,34 @@ final class WhileTest extends TestCase
                 'assertions' => [
                     '$afterLoop===' => '-1',
                     '$afterIncrement===' => '0|1',
+                ],
+            ],
+            'postStepComparedWithAnIntLiteralIsShiftedAfterTheLoop' => [
+                'code' => '<?php
+                    $a = 3;
+                    while ($a-- !== 0) {}
+                    $afterNotIdentical = $a;
+
+                    $c = -3;
+                    while ($c++ !== 0) {}
+                    $afterIncrement = $c;
+
+                    $d = 3;
+                    while (0 !== $d--) {}
+                    $afterLiteralFirst = $d;
+
+                    $e = 3;
+                    do {} while ($e-- !== 0);
+                    $afterDoWhile = $e;
+
+                    for ($f = 3; $f-- !== 0;) {}
+                    $afterFor = $f;',
+                'assertions' => [
+                    '$afterNotIdentical===' => '-1',
+                    '$afterIncrement===' => '1',
+                    '$afterLiteralFirst===' => '-1',
+                    '$afterDoWhile===' => '-1',
+                    '$afterFor===' => '-1',
                 ],
             ],
             'whileCounterIncrementedThroughAReferenceIsWidened' => [
@@ -2953,6 +3011,33 @@ final class WhileTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'whileGenericPropertyNotInScopeCarriesTheTypeAssignedToIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    function f(): void {
+                        $box = new Box(0);
+                        $a = $c = 0;
+
+                        while (rand(0, 1)) {
+                            $z = 1;
+                            $a = $box->value;
+                            $box->value = $c;
+                            $c = true;
+                        }
+
+                        takesInt($a);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:34 - Argument 1 of takesInt expects int, but 0|true provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

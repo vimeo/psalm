@@ -80,6 +80,95 @@ final class TryCatchTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'conditionOfTheTryBodyIsReachableThroughACatchThatContinues' => [
+                'code' => '<?php
+                    function f(string $o): void {
+                        try {
+                            if ($o === "a") {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        if ($o === "a") {
+                            echo 1;
+                        }
+                    }
+
+                    function g(string $o, bool $z): void {
+                        try {
+                            if ($o === "a" || $z) {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        if ($o === "a") {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'conditionOfTheTryBodyHoldsAfterTheTryWhenEveryCatchLeaves' => [
+                'code' => '<?php
+                    function f(?string $o): int {
+                        try {
+                            if ($o === null) {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                            return 0;
+                        }
+
+                        return strlen($o);
+                    }',
+            ],
+            'conditionBeforeTheTryHoldsAfterACatchThatContinues' => [
+                'code' => '<?php
+                    function f(?string $o): int {
+                        if ($o === null) {
+                            return 0;
+                        }
+
+                        try {
+                            echo 1;
+                        } catch (Exception $e) {
+                        }
+
+                        return strlen($o);
+                    }',
+            ],
+            'variableAssignedBeforeEveryBreakOfAWhileTrueInATryIsDefinedAfterIt' => [
+                'code' => '<?php
+                    function withFinally(): int {
+                        try {
+                            while (true) {
+                                $h = rand(0, 1);
+                                if ($h) {
+                                    break;
+                                }
+                            }
+                        } finally {
+                            echo 1;
+                        }
+
+                        return $h;
+                    }
+
+                    function withALeavingCatch(): int {
+                        try {
+                            for (;;) {
+                                $h = rand(0, 1);
+                                if ($h) {
+                                    break;
+                                }
+                            }
+                        } catch (Exception $e) {
+                            return 0;
+                        }
+
+                        return $h;
+                    }',
+            ],
             'finallySeesAVariableSetBeforeAReturnInTheTry' => [
                 'code' => '<?php
                     function foo(int $a): bool
@@ -1188,6 +1277,22 @@ final class TryCatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableAssignedInAForeachThatMayNotRunInATryIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): int {
+                        try {
+                            foreach ($a as $_) {
+                                $h = 1;
+                            }
+                        } finally {
+                            echo 1;
+                        }
+
+                        return $h;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'variableUnsetInAConditionOfAFinallyBlockIsPossiblyUndefinedAfterTheTry' => [
                 'code' => '<?php
                     function g(): void {}

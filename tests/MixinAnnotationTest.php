@@ -1047,10 +1047,10 @@ final class MixinAnnotationTest extends TestCase
                         }
                     }
 
-                    // guards that the call goes to the mixin; the leaked `&static` is the same as on master
+                    // guards that the call goes to the mixin
                     $a = Http::withHeaders();',
                 'assertions' => [
-                    '$a===' => 'PendingRequest&static',
+                    '$a===' => 'PendingRequest',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
