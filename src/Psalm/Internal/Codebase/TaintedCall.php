@@ -116,6 +116,8 @@ final class TaintedCall
                 $graph->addArgumentValuesSink($param_node, $param->value_sinks);
             }
 
+            $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+
             $nodes_by_param[$param_offset][] = $argument_node;
 
             // the arguments of a variadic parameter all decide its conditions: one whose type isn't known, none
@@ -143,6 +145,12 @@ final class TaintedCall
         $return_node = DataFlowNode::getForMethodReturn($cased_function_id, $storage, $specialization_location);
         $graph->addNode($return_node);
 
+        $builtin_id = strtolower($cased_function_id);
+        $types_by_name = [];
+        foreach ($types_by_param as $param_offset => $type) {
+            $types_by_name[$storage->params[$param_offset]->name] = $type;
+        }
+
         FunctionCallReturnTypeFetcher::taintUsingParamFlows(
             $storage,
             $graph,
@@ -152,6 +160,7 @@ final class TaintedCall
             $return_node,
             $input_taints,
             $storage->removed_taints,
+            DecodingCalls::getPathTypeFromTypes($builtin_id, $types_by_name),
         );
 
         FunctionCallReturnTypeFetcher::taintUsingStorage($storage, $graph, $return_node, $input_taints);
@@ -170,34 +179,26 @@ final class TaintedCall
             $template_result,
         );
 
-        $handler_added_taints = $added_taints;
-
-        // the builtins whose escapes the handlers of a PHP call read from its flags: the decoders give back taints to
-        // the flows of the call only
-        $builtin_id = strtolower($cased_function_id);
+        // the builtins whose escapes the handlers of a PHP call read from its flags
         if ($builtin_id === 'json_encode') {
             // without flags, it has none
             [$certain_bits, $possible_bits] = count($argument_nodes) > 1
                 ? ConstantFlags::getTypeBits($argument_types[1] ?? null)
                 : [0, 0];
             $removed_taints |= JsonFunctionTainter::getRemovedTaints($certain_bits, $possible_bits);
-        } elseif ($builtin_id === 'json_decode') {
-            $added_taints |= JsonFunctionTainter::GIVEN_BACK_TAINTS;
         } else {
-            [$builtin_added_taints, $builtin_removed_taints] = HtmlFunctionTainter::getWiredCallTaints(
+            $removed_taints |= HtmlFunctionTainter::getWiredCallRemovedTaints(
                 $codebase->analysis_php_version_id,
                 $builtin_id,
                 count($argument_nodes),
                 $argument_types,
             );
-            $added_taints |= $builtin_added_taints;
-            $removed_taints |= $builtin_removed_taints;
         }
         $graph->addPath($return_node, $call_node, 'arg', $added_taints, $removed_taints);
 
         // what a handler adds to the call is there whatever the call is given
-        if (($handler_added_taints & ~$removed_taints) !== 0) {
-            $graph->addSource($call_node->setTaints($handler_added_taints & ~$removed_taints));
+        if (($added_taints & ~$removed_taints) !== 0) {
+            $graph->addSource($call_node->setTaints($added_taints & ~$removed_taints));
         }
 
         return $call_node;

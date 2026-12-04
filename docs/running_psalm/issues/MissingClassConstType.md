@@ -27,3 +27,14 @@ class A {
     public const int B = 0;
 }
 ```
+
+or, in code that still supports PHP versions without typed constants, with a docblock type:
+
+```php
+<?php
+
+class A {
+    /** @var int */
+    public const B = 0;
+}
+```
