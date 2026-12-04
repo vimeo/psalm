@@ -2992,6 +2992,27 @@ final class IssetTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'issetModeStillHoldsAroundTheNameOfAVariableVariable' => [
+                'code' => '<?php
+                    function isDefined(string $n): bool {
+                        return isset(${$n});
+                    }
+
+                    function offsets(string $n): mixed {
+                        return ${$n}["k"]["l"] ?? 1;
+                    }
+
+                    function guardedName(): mixed {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return ${$n ?? "y"} ?? 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetOfDynamicOffsetSetsPossiblyUndefinedMixedVariable' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -3910,6 +3931,52 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'issetOfAVariableVariableReadsTheName' => [
+                'code' => '<?php
+                    function f(): bool {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return isset(${$n});
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'emptyOfAVariableVariableReadsTheName' => [
+                'code' => '<?php
+                    function f(): bool {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return empty(${$n});
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'coalesceOnAnOffsetOfAVariableVariableReadsTheName' => [
+                'code' => '<?php
+                    function f(): mixed {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return ${$n}["k"] ?? 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANestedVariableVariableReadsTheInnermostName' => [
+                'code' => '<?php
+                    function f(): bool {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return isset(${${$n}});
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'coalesceOnAFetchFromANullsafeCallKeepsDynamicNameIssues' => [
                 'code' => '<?php
