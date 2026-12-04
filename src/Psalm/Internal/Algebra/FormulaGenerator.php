@@ -79,6 +79,31 @@ final class FormulaGenerator
         bool $inside_negation = false,
         bool $cache = true,
     ): array {
+        $node_data = $cache && $source instanceof StatementsAnalyzer
+            && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            ? $source->node_data
+            : null;
+
+        // an `||` or `&&` chain asks for the formula of each of its left operands, which hold the rest of the chain
+        $cached_formula = $node_data?->getFormula($conditional);
+
+        if ($cached_formula !== null && $cached_formula[1] === $inside_negation) {
+            [$cached_conditional_id, , $cached_clauses] = $cached_formula;
+
+            return $cached_conditional_id === $conditional_object_id
+                ? $cached_clauses
+                : array_map(
+                    static fn(Clause $clause): Clause => $clause->withConditionalId(
+                        $cached_conditional_id,
+                        $conditional_object_id,
+                    ),
+                    $cached_clauses,
+                );
+        }
+
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd ||
             $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
         ) {
@@ -119,7 +144,11 @@ final class FormulaGenerator
                 ));
             }
 
-            return [...$left_assertions, ...$right_assertions];
+            $clauses = [...$left_assertions, ...$right_assertions];
+
+            $node_data?->setFormula($conditional, $conditional_object_id, $inside_negation, $clauses);
+
+            return $clauses;
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr ||
@@ -172,7 +201,11 @@ final class FormulaGenerator
                 );
             }
 
-            return Algebra::combineOredClauses($left_clauses, $right_clauses, $conditional_object_id);
+            $clauses = Algebra::combineOredClauses($left_clauses, $right_clauses, $conditional_object_id);
+
+            $node_data?->setFormula($conditional, $conditional_object_id, $inside_negation, $clauses);
+
+            return $clauses;
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical

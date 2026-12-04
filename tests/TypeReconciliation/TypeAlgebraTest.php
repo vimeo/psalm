@@ -1339,6 +1339,86 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'longOrAndAndChainsNarrowLikeShortOnes' => [
+                'code' => '<?php
+                    function orChain(string $s): string {
+                        if ($s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e" || $s === "f") {
+                            /** @psalm-check-type-exact $s = "a"|"b"|"c"|"d"|"e"|"f" */
+                            return $s;
+                        }
+
+                        /** @psalm-check-type-exact $s = string */
+                        return "";
+                    }
+
+                    function earlyReturnOnAnOrChain(?int $a, ?string $b, mixed $c): int {
+                        if ($a === null || $b === null || !is_string($c) || $c === "" || $a < 0 || $b === "x") {
+                            return 0;
+                        }
+
+                        /** @psalm-check-type-exact $a = int<0, max> */
+                        /** @psalm-check-type-exact $b = string */
+                        /** @psalm-check-type-exact $c = non-empty-string */
+                        return $a;
+                    }
+
+                    function andChain(?int $a, ?string $b, mixed $c): int {
+                        if ($a !== null && $b !== null && is_string($c) && $c !== "" && $a >= 0 && $b !== "x") {
+                            /** @psalm-check-type-exact $a = int<0, max> */
+                            /** @psalm-check-type-exact $c = non-empty-string */
+                            return $a;
+                        }
+
+                        return 0;
+                    }
+
+                    function andInADeepOrChain(int|string|null $a, int|string|null $b): void {
+                        if ($a === 1 || $a === 2 || $a === 3 || $a === 4 || (is_string($a) && $b !== null) || $a === 5) {
+                            /** @psalm-check-type-exact $a = 1|2|3|4|5|string */
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $a = int|null|string */
+                            echo "else";
+                        }
+                    }
+
+                    function elseifAfterAnOrChain(string $s): int {
+                        if ($s === "a") {
+                            return 1;
+                        } elseif ($s === "b" || $s === "c" || $s === "d" || $s === "e" || $s === "f") {
+                            /** @psalm-check-type-exact $s = "b"|"c"|"d"|"e"|"f" */
+                            return 2;
+                        }
+
+                        return 3;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'anOrChainInALoopIsAnalysedWithTheTypesOfEachPass' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $x = null;
+                        $y = null;
+                        foreach ($list as $v) {
+                            if ($x === null || $y === null || $v === 1 || $v === 2 || $v === 3) {
+                                /** @psalm-check-type-exact $x = 1|null */
+                                echo "if";
+                            } else {
+                                /** @psalm-check-type-exact $x = 1 */
+                                /** @psalm-check-type-exact $y = "y" */
+                                /** @psalm-check-type-exact $v = int */
+                                echo "else";
+                            }
+                            $x = 1;
+                            if ($v > 5) {
+                                $y = "y";
+                            }
+                        }
+                    }',
+            ],
             'anOrAssigningAVariableOnTheRightDoesNotAssertItsNewValueWhereTheLeftIsTrue' => [
                 'code' => '<?php
                     function load(?int $x): ?int {
@@ -7064,6 +7144,14 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:49',
             ],
+            'deadOperandOfAnElseIfAfterALongChainOfOrsIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        if ($s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e") {
+                        } elseif ($s === "f" || $s === "c") {}
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:49',
+            ],
             'deadOperandOfAValueAnInArrayExcludedIsParadoxical' => [
                 'code' => '<?php
                     function f(string $o): string {
@@ -7093,6 +7181,28 @@ final class TypeAlgebraTest extends TestCase
                         return "c";
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:43',
+            ],
+            'deadOperandDeepInALongChainOfOrsIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o): string {
+                        if ($o === "c") {
+                            return "a";
+                        }
+
+                        if ($o === "a" || $o === "b" || $o === "d" || $o === "e" || $o === "f" || $o === "c" || $o === "g") {
+                            return "b";
+                        }
+
+                        return "c";
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:99',
+            ],
+            'operandOfAnImpossibleTypeAtTheEndOfALongChainOfOrs' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i === 1 || $i === 2 || $i === 3 || $i === 4 || $i === 5 || is_string($i)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:89',
             ],
             'deadOperandNextToAnAssignmentOfAnotherVariableIsParadoxical' => [
                 'code' => '<?php
