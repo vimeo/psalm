@@ -136,6 +136,39 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'orOfManyRangesNarrows' => [
+                'code' => '<?php
+                    function scope(int $cp): void {
+                        if ($cp >= 10 && $cp <= 15 || $cp >= 20 && $cp <= 25 || $cp >= 30 && $cp <= 35
+                            || $cp >= 40 && $cp <= 45 || $cp >= 50 && $cp <= 55 || $cp >= 60 && $cp <= 65
+                            || $cp >= 70 && $cp <= 75 || $cp >= 80 && $cp <= 85 || $cp >= 90 && $cp <= 95
+                            || $cp >= 100 && $cp <= 105 || $cp >= 110 && $cp <= 115 || $cp >= 120 && $cp <= 125
+                            || $cp >= 130 && $cp <= 135 || $cp >= 140 && $cp <= 145 || $cp >= 150 && $cp <= 155
+                            || $cp >= 160 && $cp <= 165 || $cp >= 170 && $cp <= 175
+                        ) {
+                            /** @psalm-check-type-exact $cp = int<10, 175> */;
+                        }
+                    }',
+            ],
+            'orOfRangesNarrowsBothBranches' => [
+                'code' => '<?php
+                    /** @param int|string $c */
+                    function scope(int $a, int $b, $c, int $d): void {
+                        if ($a >= 50 && $a <= 60 || $a >= 10 && $a <= 20 || $a > 29 && $a < 41) {
+                            /** @psalm-check-type-exact $a = int<10, 60> */;
+                        }
+                        if ($b < 10 || $b > 20 && $b < 30 || $b > 40) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $b = int<10, 40> */;
+                        if ($c >= 10 && $c <= 20 || $c >= 30 && $c <= 40) {
+                            /** @psalm-check-type-exact $c = int<10, 40>|string */;
+                        }
+                        if ($d >= 10 && $d <= 20 || $d >= 21 && $d <= 30) {
+                            /** @psalm-check-type-exact $d = int<10, 30> */;
+                        }
+                    }',
+            ],
             'comparisonWithPhpIntMaxAndMinKeepsTheNonIntTypes' => [
                 'code' => '<?php
                     /** @param int|string $value */
@@ -1809,6 +1842,30 @@ final class IntRangeTest extends TestCase
                         if (!is_float($sum)) {}
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'checkInsideAnOrOfRangesIsRedundant' => [
+                'code' => '<?php
+                    function f(int $cp): void {
+                        if ($cp >= 10 && $cp <= 20 || $cp >= 30 && $cp <= 40 || $cp >= 50 && $cp <= 60) {
+                            if ($cp >= 10) {}
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Type int<10, 60> for $cp is always >= 10',
+            ],
+            'checkInsideAnOrOfManyRangesIsImpossible' => [
+                'code' => '<?php
+                    function f(int $cp): void {
+                        if ($cp >= 10 && $cp <= 15 || $cp >= 20 && $cp <= 25 || $cp >= 30 && $cp <= 35
+                            || $cp >= 40 && $cp <= 45 || $cp >= 50 && $cp <= 55 || $cp >= 60 && $cp <= 65
+                            || $cp >= 70 && $cp <= 75 || $cp >= 80 && $cp <= 85 || $cp >= 90 && $cp <= 95
+                            || $cp >= 100 && $cp <= 105 || $cp >= 110 && $cp <= 115 || $cp >= 120 && $cp <= 125
+                            || $cp >= 130 && $cp <= 135 || $cp >= 140 && $cp <= 145 || $cp >= 150 && $cp <= 155
+                            || $cp >= 160 && $cp <= 165 || $cp >= 170 && $cp <= 175
+                        ) {
+                            if ($cp > 175) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<10, 175> for $cp is never > 175',
             ],
             'additionOfBoundedRangesCannotOverflowToFloat' => [
                 'code' => '<?php
