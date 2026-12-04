@@ -7,6 +7,7 @@ namespace Psalm\Type;
 use Override;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
+use Psalm\Internal\TypeVisitor\FromTypeVariableMarker;
 use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic\TClassString;
@@ -234,11 +235,23 @@ final class Union implements TypeNode
                 if ($obj === null) {
                     $obj = clone $this;
                 }
-                /** @psalm-suppress ImpurePropertyAssignment We just cloned this object */
                 $obj->{$key} = $value;
             }
         }
         return $obj ?? $this;
+    }
+
+    /**
+     * Sets Atomic::$from_type_variable of all the types, however deeply nested
+     *
+     * @internal
+     * @psalm-suppress ImpureMethodCall FromTypeVariableMarker clones what it changes
+     */
+    public function setFromTypeVariable(bool $from_type_variable, bool $marks_numbers = true): self
+    {
+        $type = $this;
+        (new FromTypeVariableMarker($from_type_variable, $marks_numbers))->traverse($type);
+        return $type;
     }
 
     /**

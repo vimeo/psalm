@@ -483,6 +483,57 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullsafeMethodCallIdenticalToAValueNarrowsTheReceiverWhereItIsIdentical' => [
+                'code' => '<?php
+                    final class Item {
+                        public function m(): int {
+                            return 1;
+                        }
+
+                        public function drop(?Item &$other): int {
+                            $other = null;
+                            return 1;
+                        }
+                    }
+
+                    function f(?Item $item): void {
+                        if ($item?->m() === 5) {
+                            /** @psalm-check-type-exact $item = Item */;
+                            echo $item->m();
+                        }
+                    }
+
+                    function g(?Item $item): int {
+                        if ($item?->m() !== 5) {
+                            /** @psalm-check-type-exact $item = Item|null */;
+                            return 0;
+                        }
+
+                        /** @psalm-check-type-exact $item = Item */;
+                        return $item->m();
+                    }
+
+                    function h(?Item $item): void {
+                        if (5 === $item?->m()) {
+                            /** @psalm-check-type-exact $item = Item */;
+                        }
+                    }
+
+                    function i(?Item $item, ?int $maybe): void {
+                        if ($item?->m() === $maybe) {
+                            /** @psalm-check-type-exact $item = Item|null */;
+                        }
+                    }
+
+                    function j(?Item $item): void {
+                        if ($item?->drop($item) === 1) {
+                            /** @psalm-check-type-exact $item = Item|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nullsafePropertyNotIdenticalToAValueNarrowsTheReceiverWhereItIsIdentical' => [
                 'code' => '<?php
                     final class Item {

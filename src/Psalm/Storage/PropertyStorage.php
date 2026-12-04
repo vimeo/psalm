@@ -40,6 +40,11 @@ final class PropertyStorage implements HasAttributesInterface
      */
     public bool $is_final = false;
 
+    /**
+     * Whether the property is declared `abstract`
+     */
+    public bool $is_abstract = false;
+
     public ?CodeLocation $location = null;
 
     public ?CodeLocation $stmt_location = null;
@@ -139,6 +144,11 @@ final class PropertyStorage implements HasAttributesInterface
 
     public ?PropertyHookStorage $hook_get = null;
     public ?PropertyHookStorage $hook_set = null;
+
+    /**
+     * A hooked property with no value of its own: none of its hooks reads or writes it
+     */
+    public bool $is_virtual = false;
 
     /**
      * @psalm-mutation-free

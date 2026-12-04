@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -45,6 +46,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -94,8 +96,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         $method_name_lc = $method_id->method_name;
 
-        $cased_method_id = $fq_class_name . '::' . $stmt_name->name;
-
+        // a call through __call() runs its body
+        $cased_method_id = $fq_class_name . '::'
+            . ($method_name_lc === strtolower($stmt_name->name) ? $stmt_name->name : '__call');
 
         $result->existent_method_ids[$method_id->__toString()] = true;
 
@@ -324,7 +327,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $context,
             $method_id,
             $declaring_method_id,
-            $method_id,
+            // a return type provider of the class whose `@mixin` the method was found through types the call first
+            $mixin_user_class !== null ? new MethodIdentifier($mixin_user_class, $method_name_lc) : $method_id,
             $cased_method_id,
             $lhs_type_part,
             $static_type,
@@ -334,8 +338,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $overload,
         );
 
-        if ($method_storage?->has_yield && !$is_first_class_callable) {
-            // a generator method always returns a new generator: nothing else holds it
+        if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
+            // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
+            // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 
@@ -375,6 +380,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt_name,
                 $context,
                 $fq_class_name,
+                $lhs_type_part,
             );
 
             if ($getter_return_type) {
@@ -415,7 +421,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                         $class_storage->parent_class,
                         true,
                         false,
-                        MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_type),
+                        MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
                         true,
                     );
                 }
@@ -436,7 +442,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $class_storage->parent_class,
                     true,
                     false,
-                    MethodCallReturnTypeFetcher::isFinalReceiver($codebase, $static_type),
+                    MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
                     true,
                 );
 
@@ -598,6 +604,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Identifier $stmt_name,
         Context $context,
         string $fq_class_name,
+        TNamedObject $lhs_type_part,
     ): ?Union {
         $method_name = strtolower($stmt_name->name);
         if (!in_array($method_name, ['__get', '__set'], true)) {
@@ -616,6 +623,18 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $property_id = $fq_class_name . '::$' . $prop_name;
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        // a template of the class is what the object's type arguments say
+        $localize = static fn(Union $type, bool $star_input): Union => $lhs_type_part instanceof TGenericObject
+            ? AtomicPropertyFetchAnalyzer::localizePropertyType(
+                $codebase,
+                $type,
+                $lhs_type_part,
+                $class_storage,
+                $class_storage,
+                $star_input,
+            )
+            : $type;
 
         $codebase->propertyExists(
             $property_id,
@@ -649,12 +668,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     : null;
 
                 if (isset($class_storage->pseudo_property_set_types['$' . $prop_name]) && $second_arg_type) {
-                    $pseudo_set_type = TypeExpander::expandUnion(
-                        $codebase,
-                        $class_storage->pseudo_property_set_types['$' . $prop_name],
-                        $fq_class_name,
-                        new TNamedObject($fq_class_name),
-                        $class_storage->parent_class,
+                    $pseudo_set_type = $localize(
+                        TypeExpander::expandUnion(
+                            $codebase,
+                            $class_storage->pseudo_property_set_types['$' . $prop_name],
+                            $fq_class_name,
+                            new TNamedObject($fq_class_name),
+                            $class_storage->parent_class,
+                        ),
+                        true,
                     );
 
                     $union_comparison_results = new TypeComparisonResult();
@@ -744,7 +766,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
 
                 if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
-                    return $class_storage->pseudo_property_get_types['$' . $prop_name];
+                    return $localize($class_storage->pseudo_property_get_types['$' . $prop_name], false);
                 }
 
                 break;

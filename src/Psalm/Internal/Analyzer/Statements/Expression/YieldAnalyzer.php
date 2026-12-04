@@ -58,6 +58,8 @@ final class YieldAnalyzer
                     $doc_comment,
                     $statements_analyzer,
                     $statements_analyzer->getAliases(),
+                    $statements_analyzer->getTemplateTypeMap(),
+                    $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases,
                 );
             } catch (DocblockParseException $e) {
                 IssueBuffer::maybeAdd(
@@ -242,6 +244,17 @@ final class YieldAnalyzer
                 $yield_candidate_type,
                 $codebase,
             );
+        }
+
+        foreach ([$stmt->key, $stmt->value] as $yielded_expr) {
+            if ($yielded_expr !== null) {
+                ObjectHandOffAnalyzer::forgetFreshness(
+                    $statements_analyzer,
+                    $context,
+                    $yielded_expr,
+                    $statements_analyzer->node_data->getType($yielded_expr),
+                );
+            }
         }
 
         if ($yield_type) {

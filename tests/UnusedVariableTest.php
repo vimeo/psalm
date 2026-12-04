@@ -58,6 +58,87 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
+                'code' => '<?php
+                    /** @param list<iterable<int, array<array-key, string|null>>> $sets */
+                    function g(array $sets): void {
+                        foreach ($sets as $rows) {
+                            /** @var string $a */
+                            foreach ($rows as ["a" => $a]) {
+                                echo $a;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'varAnnotationOnDestructuringNarrowsPreviousDefinition' => [
+                'code' => '<?php
+                    /** @param array{a: string|null} $arr */
+                    function c(array $arr, string $a): void {
+                        echo $a;
+                        /** @var string $a */
+                        ["a" => $a] = $arr;
+                        echo $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'varAnnotationOnDestructuringForeachNarrowsPreviousDefinition' => [
+                'code' => '<?php
+                    /** @param list<iterable<int, array<array-key, string|null>>> $sets */
+                    function d(array $sets): void {
+                        $a = "";
+                        echo $a;
+                        foreach ($sets as $rows) {
+                            /** @var string $a */
+                            foreach ($rows as ["a" => $a]) {
+                                echo $a;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'varAnnotationOnForeachDefinesPossiblyUndefinedVariable' => [
+                'code' => '<?php
+                    function p(string $s): void {
+                        if (rand(0, 1)) {
+                            $prev = $s;
+                        }
+                        /** @var string $prev */
+                        foreach ([1, 2] as $x) {
+                            echo $prev . $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'varAnnotationOnPossiblyUndefinedVariableIsNotUnnecessary' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        if (rand(0, 1)) {
+                            $a = $s;
+                        }
+                        /** @var string $a */
+                        echo $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'varAnnotationOnNestedDestructuringForeachNarrowsPreviousDefinition' => [
+                'code' => '<?php
+                    /** @param list<array{0: array{0: string|null}}> $rows */
+                    function r3(array $rows, string $a): void {
+                        echo $a;
+                        /** @var string $a */
+                        foreach ($rows as [[$a]]) {
+                            echo $a;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
@@ -2929,6 +3010,13 @@ final class UnusedVariableTest extends TestCase
                         print_r($source);
                     }',
             ],
+            'printOfAnArgumentThatMayNotBeReturned' => [
+                'code' => '<?php
+                    function show(bool $b, bool $return): void {
+                        print_r($b, $return);
+                        var_export($b, false);
+                    }',
+            ],
             'implicitSpread' => [
                 'code' => '<?php
                     function validate(bool $b, bool $c) : void {
@@ -4539,6 +4627,27 @@ final class UnusedVariableTest extends TestCase
                     /** @var string $s */
                     foreach (foo() as $s) {
                         echo $s;
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'unnecessaryVarOnOtherVariableOfDestructuringForeach' => [
+                'code' => '<?php
+                    /** @param list<array{a: int}> $rows */
+                    function r2(array $rows, string $b): void {
+                        /** @var string $b */
+                        foreach ($rows as ["a" => $a]) {
+                            echo $a . $b;
+                        }
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'unnecessaryVarOnOtherVariableOfDestructuringAssignment' => [
+                'code' => '<?php
+                    /** @param array{a: int} $arr */
+                    function f(array $arr, string $b): void {
+                        /** @var string $b */
+                        [\'a\' => $a] = $arr;
+                        echo $a . $b;
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
             ],

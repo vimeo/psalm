@@ -12,6 +12,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\DoesNotHaveArrayValue;
+use Psalm\Storage\Assertion\FailsCtype;
 use Psalm\Storage\Assertion\IsClassNotEqual;
 use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
@@ -74,6 +75,10 @@ final class NegatedAssertionReconciler extends Reconciler
         int &$failed_reconciliation,
         bool $inside_loop,
     ): Union {
+        if ($assertion instanceof FailsCtype) {
+            return $existing_var_type;
+        }
+
         $existing_var_type = ClosedInheritanceToUnion::map(
             $existing_var_type,
             $statements_analyzer->getCodebase(),
@@ -407,8 +412,9 @@ final class NegatedAssertionReconciler extends Reconciler
             }
 
             if ($key && $code_location && !$is_equality) {
+                // the type before the negation removed its atoms tells where they come from
                 self::triggerIssueForImpossible(
-                    $existing_var_type,
+                    $original_var_type,
                     $old_var_type_string,
                     $key,
                     $assertion,
