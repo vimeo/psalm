@@ -571,8 +571,9 @@ variables wouldn't see the new taints, so Psalm forbids changing the object afte
 - its properties are treated as readonly and cannot be reassigned outside the constructor (except on a fresh `clone`);
 - its methods cannot mutate `$this`;
 - its methods cannot write other objects, static properties, or global variables either, except for caches: they may
-  call function-likes declaring [`write-caches`](../annotating_code/purity_model.md#caches), or declare it themselves.
-  Taints written to a cache still reach whatever reads them back, through any instance.
+  call function-likes declaring [`write-caches`](../annotating_code/purity_model.md#caches), or declare it themselves
+  (their own properties stay readonly). Taints written to a cache, in global state or in another object, still reach
+  whatever reads them back, through any instance.
 
 To update a specialized object, return a modified copy as `withName()` does above. Subclasses inherit specialization and
 must also carry the annotation, or Psalm reports

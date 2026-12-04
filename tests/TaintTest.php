@@ -880,6 +880,83 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * After a literal start fixing the scheme of a URL to one that doesn't run code (a path, a query, `https:`), the
+     * value can't make it a `javascript:` URL, wherever the URL is printed later. Unknown text put before it (which may
+     * be `javascript:`), a scheme running code before it, and a builtin cutting the URL give the taint back. A scheme
+     * that runs code, also after a value that isn't known, a character reference, which an attribute value decodes, a
+     * character a builtin may map to a letter, and literals ending in different places of a scheme leave it open.
+     */
+    public function testUrlSchemeFixedByTheStartOfAValue(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function run(string $base, bool $flag): void {
+                $url = (string) ($_GET["url"] ?? "");
+                $path = "/user/" . $url;
+                echo "<a href=\"" . htmlspecialchars($path) . "\">";
+                $query = "?q={$url}";
+                echo "<a href=\"" . htmlspecialchars($query) . "\">";
+                $https = sprintf("https://example.com/%s", $url);
+                echo "<a href=\"" . htmlspecialchars($https) . "\">";
+                $origin = "https://example.com" . $path;
+                echo "<a href=\"" . htmlspecialchars($origin) . "\">";
+                $based = $base . $path;
+                echo "<a href=\"" . htmlspecialchars($based) . "\">";
+                $letters = "java" . $url;
+                echo "<a href=\"" . htmlspecialchars($letters) . "\">";
+                $cut = substr($path, 6);
+                echo "<a href=\"" . htmlspecialchars($cut) . "\">";
+                $reference = "&" . $url;
+                echo "<a href=\"" . $reference . "\">";
+                $ampersand = "&/" . $url;
+                echo "<a href=\"" . htmlspecialchars($ampersand) . "\">";
+                $script = "javascript:" . $url;
+                echo "<a href=\"" . htmlspecialchars($script) . "\">";
+                echo "<a href=\"javascript:" . htmlspecialchars($url) . "\">";
+                $upper = mb_strtoupper("java\u{17F}" . $url);
+                echo "<a href=\"" . htmlspecialchars($upper) . "\">";
+                if (str_starts_with($url, "javascript:")) {
+                    echo "<a href=\"" . htmlspecialchars($url) . "\">";
+                }
+                echo "<a href=\"javascript:" . htmlspecialchars($path) . "\">";
+                echo "<a href=\"" . $base . "javascript:" . htmlspecialchars($url) . "\">";
+                $start = $flag ? "<a href=\"java" : "<a href=\"/x";
+                echo $start . htmlspecialchars($url) . "\">";
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [
+                [13, 'TaintedUrlScheme'],
+                [15, 'TaintedUrlScheme'],
+                [17, 'TaintedUrlScheme'],
+                [19, 'TaintedHtml'],
+                [19, 'TaintedTextWithQuotes'],
+                [19, 'TaintedUrlScheme'],
+                [23, 'TaintedUrlScheme'],
+                [24, 'TaintedUrlScheme'],
+                [26, 'TaintedUrlScheme'],
+                [28, 'TaintedUrlScheme'],
+                [30, 'TaintedUrlScheme'],
+                [31, 'TaintedUrlScheme'],
+                [33, 'TaintedUrlScheme'],
+            ],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
      * What real_escape_string() returns is only safe in SQL quotes: outside of them, or with no quotes, it is
      * reported once, as a value that wasn't escaped at all is
      */
@@ -30273,6 +30350,41 @@ final class TaintTest extends TestCase
 
                     (new Child((string) $_GET["x"]))->remember();
                     echo (new Child("safe"))->recall();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'specializedInstanceWritesACachePropertyReadBackByAnotherInstance' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private array $values = [];
+
+                        /** @psalm-capabilities read-props|write-caches */
+                        public function put(string $key, string $value): void {
+                            $this->values[$key] = $value;
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $key): string {
+                            return $this->values[$key];
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        public function __construct(private Memo $memo, private string $s) {}
+
+                        public function remember(): void {
+                            $this->memo->put("k", $this->s);
+                        }
+
+                        public function recall(): string {
+                            return $this->memo->get("k");
+                        }
+                    }
+
+                    $memo = new Memo();
+                    (new Child($memo, (string) $_GET["x"]))->remember();
+                    echo (new Child($memo, "safe"))->recall();',
                 'error_message' => 'TaintedHtml',
             ],
             'specializedInstanceWritesItsOwnCacheReadBackByAnotherInstance' => [
