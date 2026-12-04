@@ -58,7 +58,6 @@ use function count;
 use function implode;
 use function is_array;
 use function sort;
-use function strtolower;
 
 use const PHP_INT_MAX;
 
@@ -1173,7 +1172,7 @@ final class UnionTypeComparator
     }
 
     /**
-     * Splits int and string literals and enum cases, keyed by their value, from the other parts
+     * Splits int and string literals and enum cases, keyed by getKey(), from the other parts
      *
      * @param list<Atomic> $parts
      * @return array{array<string, TLiteralInt|TLiteralString|TEnumCase>, list<Atomic>}
@@ -1185,12 +1184,11 @@ final class UnionTypeComparator
         $others = [];
 
         foreach ($parts as $part) {
-            if ($part::class === TLiteralString::class) {
-                $literals['s' . $part->value] = $part;
-            } elseif ($part::class === TLiteralInt::class) {
-                $literals['i' . $part->value] = $part;
-            } elseif ($part::class === TEnumCase::class && $part->extra_types === []) {
-                $literals['e' . strtolower($part->value) . '::' . $part->case_name] = $part;
+            if ($part::class === TLiteralString::class
+                || $part::class === TLiteralInt::class
+                || ($part::class === TEnumCase::class && $part->extra_types === [])
+            ) {
+                $literals[$part->getKey()] = $part;
             } else {
                 $others[] = $part;
             }
