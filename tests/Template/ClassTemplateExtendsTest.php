@@ -111,6 +111,117 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'extendsFillingATemplateBoundByStaticWithTheFinalClassItself' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Child extends SB {
+                        public function get() { return $this; }
+                    }
+
+                    $child = (new Child())->get();',
+                'assertions' => ['$child===' => 'Child'],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
+            'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
+                'code' => '<?php
+                    /**
+                     * @template TSuccess
+                     * @template TError
+                     */
+                    abstract class Result {
+                        /** @return TSuccess|TError */
+                        abstract public function get(): mixed;
+                    }
+
+                    /**
+                     * @template TSuccess
+                     * @extends Result<TSuccess, never>
+                     */
+                    final class Success extends Result {
+                        /** @param TSuccess $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return TSuccess */
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template TSuccess
+                     * @template TError
+                     * @param Result<TSuccess, TError> $result
+                     * @return TSuccess
+                     */
+                    function expectSuccess(Result $result): mixed {
+                        assert($result instanceof Success);
+
+                        return $result->get();
+                    }
+
+                    /** @var Result<int, string> $r */
+                    $r = new Success(1);
+                    $value = expectSuccess($r);',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofStaticOfAChildForwardingItsTemplateToAGenericParentCanBeTrueOrFalse' => [
+                'code' => '<?php
+                    /** @template T of "a"|"b" */
+                    class Par {
+                        public function w(): int { return 1; }
+                    }
+
+                    /**
+                     * @template U of "a"|"b"
+                     * @extends Par<U>
+                     */
+                    class Kid extends Par {
+                        /** @param list<Par<"b">|Closure> $items */
+                        public function g(array $items): void {
+                            foreach ($items as $item) {
+                                $_r = $item instanceof static ? $item->w() : $item;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorPassesItsTemplatedParamToAMethodOfThis' => [
+                'code' => '<?php
+                    /** @template TOptions as array<string, mixed> */
+                    abstract class Provider {
+                        protected stdClass $client;
+
+                        /** @param TOptions $options */
+                        public function __construct(array $options, stdClass $client) {
+                            $this->client = $client;
+                            $this->setOptions($options);
+                        }
+
+                        /** @param TOptions $options */
+                        public function setOptions(array $options): void {}
+                    }
+
+                    /** @extends Provider<array{timeout?: int}> */
+                    final class HttpProvider extends Provider {
+                        private int $retries = 1;
+
+                        public function getRetries(): int {
+                            return $this->retries;
+                        }
+                    }',
+            ],
             'nonTemplatedParentMethodsImplementAnInterfaceOfTheChild' => [
                 'code' => '<?php
                     interface Entity {}
@@ -7652,6 +7763,39 @@ final class ClassTemplateExtendsTest extends TestCase
                      */
                     class CC implements I {}',
                 'error_message' => 'MissingTemplateParam',
+            ],
+            'extendsFillingATemplateBoundByStaticWithANonFinalClassItself' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<NonFinal> */
+                    class NonFinal extends SB {
+                        public function get() { return $this; }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:27 - Extended template param T expects type NonFinal&static, type NonFinal given',
+            ],
+            'extendsFillingATemplateBoundByStaticWithAnotherClass' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Child extends SB {
+                        public function get() { return $this; }
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Sibling extends SB {
+                        public function get() { return new Child(); }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:33 - Extended template param T expects type Sibling, type Child given',
             ],
             'extendsTemplateButLikeBadly' => [
                 'code' => '<?php

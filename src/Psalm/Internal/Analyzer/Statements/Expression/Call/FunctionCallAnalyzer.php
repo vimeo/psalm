@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -61,6 +62,8 @@ use Psalm\Issue\UnusedFunctionCall;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
+use Psalm\Node\Expr\VirtualStaticCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
@@ -102,6 +105,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_column;
 use function array_filter;
@@ -203,6 +207,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $real_stmt = $stmt;
 
+        if ($function_name instanceof PhpParser\Node\Name) {
+            $stmt = BuiltinCallArguments::getPositionalCall($statements_analyzer, $stmt, $function_name, $context);
+        }
+
         $args = $is_first_class_callable ? [] : $stmt->getArgs();
 
         if ($function_name instanceof PhpParser\Node\Name
@@ -257,13 +265,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // a literal callable string: from here on it is a call of the named function
                 $function_name = $function_call_info->new_function_name;
 
-                if ($codebase->functions->functionExists(
-                    $statements_analyzer,
-                    strtolower(implode('\\', $function_name->getParts())),
-                )) {
+                $named_function_id = strtolower(implode('\\', $function_name->getParts()));
+
+                // also a builtin the PHP running Psalm lacks
+                if ($codebase->functions->functionExists($statements_analyzer, $named_function_id)
+                    || InternalCallMapHandler::inCallMap($named_function_id)
+                ) {
                     $function_call_info = self::handleNamedFunction(
                         $statements_analyzer,
                         $stmt,
+                        $real_stmt,
                         $function_name,
                         $context,
                         $code_location,
@@ -289,6 +300,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info = self::handleNamedFunction(
                 $statements_analyzer,
                 $stmt,
+                $real_stmt,
                 $function_name,
                 $context,
                 $code_location,
@@ -503,8 +515,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
             );
 
-            if ($function_call_info->function_storage?->has_yield) {
-                // a generator function always returns a new generator: nothing else holds it
+            if ($function_call_info->function_storage?->has_yield
+                || $function_call_info->function_storage?->returns_fresh
+            ) {
+                // a generator function always returns a new generator, and `@psalm-return-fresh` a new object:
+                // nothing else holds it
                 $stmt_type = $stmt_type->setProperties(['reference_free' => true]);
             }
 
@@ -603,6 +618,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
         }
 
+        if ($function_name instanceof PhpParser\Node\Expr) {
+            self::taintCallableMethods(
+                $statements_analyzer,
+                $context,
+                $stmt,
+                $real_stmt,
+                $function_name,
+                $function_call_info,
+            );
+        }
+
         foreach ($function_call_info->defined_constants as $const_name => $const_type) {
             $context->constants[$const_name] = $const_type;
             $context->vars_in_scope[$const_name] = $const_type;
@@ -671,6 +697,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result,
         );
 
+        if ($function_call_info->function_storage !== null && !$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_storage,
+                $stmt->getArgs(),
+            );
+        }
+
         self::checkFunctionNoDiscard(
             $statements_analyzer,
             $stmt,
@@ -699,6 +734,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_call_info->function_storage) {
             $function_storage = $function_call_info->function_storage;
+            // the conditions holding the call look these assertions up by the call written in them
+            $written_stmt = $stmt->name === $real_stmt->name ? $real_stmt : $stmt;
 
             if ($function_storage->assertions && $function_name instanceof PhpParser\Node\Name) {
                 self::applyAssertionsToContext(
@@ -726,14 +763,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($function_storage->if_true_assertions) {
                 $statements_analyzer->node_data->setIfTrueAssertions(
-                    $stmt,
+                    $written_stmt,
                     array_map(
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
                             $function_storage->if_true_assertions,
                             $function_storage,
-                            $stmt->getArgs(),
+                            $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
                         ),
@@ -743,14 +780,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($function_storage->if_false_assertions) {
                 $statements_analyzer->node_data->setIfFalseAssertions(
-                    $stmt,
+                    $written_stmt,
                     array_map(
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
                             $function_storage->if_false_assertions,
                             $function_storage,
-                            $stmt->getArgs(),
+                            $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
                         ),
@@ -938,6 +975,65 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             false,
             $callable->properties[0]->from_global_state,
         ) | (isset($context->vars_in_scope['$this']) ? $capabilities & Capabilities::WRITE_THIS_PROPS : 0);
+    }
+
+    /**
+     * Follows the taints of a call of callable arrays and `Class::method` strings through the methods they name, as
+     * those of the calls of the methods: what is wrong with these isn't reported, the callable was checked already
+     */
+    private static function taintCallableMethods(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
+        PhpParser\Node\Expr $function_name,
+        FunctionCallInfo $function_call_info,
+    ): void {
+        if ($statements_analyzer->getTaintFlowGraphWithSuppressed() === null || $context->collect_initializations) {
+            return;
+        }
+
+        foreach ($function_call_info->callable_methods as [$method_id, $object_type]) {
+            $name = new VirtualIdentifier($method_id->method_name, $function_name->getAttributes());
+
+            if ($object_type?->hasObjectType() === true) {
+                $object = $function_name instanceof PhpParser\Node\Expr\Array_
+                    && isset($function_name->items[0])
+                    && !$function_name->items[0]->unpack
+                    ? $function_name->items[0]->value
+                    : new VirtualPipeValue($object_type, $function_name->getAttributes());
+
+                $call = new VirtualMethodCall($object, $name, $stmt->getArgs(), $stmt->getAttributes());
+            } else {
+                $call = new VirtualStaticCall(
+                    new VirtualFullyQualified($method_id->fq_class_name, $function_name->getAttributes()),
+                    $name,
+                    $stmt->getArgs(),
+                    $stmt->getAttributes(),
+                );
+            }
+
+            $old_data_provider = $statements_analyzer->node_data;
+            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
+            IssueBuffer::startRecording();
+
+            try {
+                ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
+                $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
+            } finally {
+                IssueBuffer::clearRecordingLevel();
+                IssueBuffer::stopRecording();
+                $statements_analyzer->node_data = $old_data_provider;
+            }
+
+            if ($parent_nodes !== []) {
+                $statements_analyzer->node_data->setType(
+                    $real_stmt,
+                    ($statements_analyzer->node_data->getType($real_stmt) ?? Type::getMixed())
+                        ->addParentNodes($parent_nodes),
+                );
+            }
+        }
     }
 
     /**
@@ -1176,6 +1272,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private static function handleNamedFunction(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node\Name $function_name,
         Context $context,
         CodeLocation $code_location,
@@ -1236,7 +1333,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         ) {
             ArgumentMapPopulator::recordArgumentPositions(
                 $statements_analyzer,
-                $stmt,
+                // the written arguments
+                $stmt->name === $real_stmt->name ? $real_stmt : $stmt,
                 $codebase,
                 $function_call_info->function_id,
             );
@@ -2004,6 +2102,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
             }
 
+            // what the closure was made of may hand its arguments over
+            if ($closure instanceof TClosure && $closure->callable_id !== null) {
+                ObjectHandOffAnalyzer::analyzeClosureCall(
+                    $statements_analyzer,
+                    $context,
+                    $closure->callable_id,
+                    $stmt->getArgs(),
+                    $function_name,
+                );
+            }
+
             GlobalStateAnalyzer::checkArguments(
                 $statements_analyzer,
                 $context,
@@ -2093,6 +2202,37 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return $closure_storage !== null && $closure_storage->is_static;
     }
 
+    /**
+     * `[$object, 'a'|'b']` is the callable array of each of the names
+     *
+     * @return non-empty-list<Atomic>|null
+     * @psalm-pure
+     */
+    private static function splitCallableArrayByMethodName(TKeyedArray $array): ?array
+    {
+        if (count($array->properties) !== 2
+            || !isset($array->properties[0], $array->properties[1])
+            || $array->properties[1]->possibly_undefined
+            || count($method_names = $array->properties[1]->getAtomicTypes()) < 2
+            || !array_all(
+                $method_names,
+                static fn(Atomic $method_name): bool => $method_name instanceof TLiteralString,
+            )
+        ) {
+            return null;
+        }
+
+        $object = $array->properties[0];
+
+        return array_map(
+            static fn(Atomic $method_name): Atomic => $array->setProperties([
+                0 => $object,
+                1 => new Union([$method_name]),
+            ]),
+            array_values($method_names),
+        );
+    }
+
     private static function getAnalyzeNamedExpression(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -2160,6 +2300,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ...$var_atomic_types,
                         ...self::getTemplateCalledTypes($statements_analyzer, $var_type_part),
                     ];
+                    continue;
+                }
+
+                if ($var_type_part instanceof TKeyedArray
+                    && ($callable_arrays = self::splitCallableArrayByMethodName($var_type_part)) !== null
+                ) {
+                    $var_atomic_types = [...$callable_arrays, ...$var_atomic_types];
                     continue;
                 }
 
@@ -2256,6 +2403,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     }
 
                     if ($potential_method_id) {
+                        $function_call_info->callable_methods[] = [
+                            $potential_method_id,
+                            $var_type_part instanceof TKeyedArray ? array_values($var_type_part->properties)[0] : null,
+                        ];
+                    }
+
+                    if ($potential_method_id) {
                         $codebase->methodExists(
                             $potential_method_id,
                             $context->calling_method_id,
@@ -2318,7 +2472,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
                 }
 
-                return $function_call_info;
+                if (!$stmt_name_type->isFromTypeVariable()) {
+                    return $function_call_info;
+                }
             }
 
             if ($statements_analyzer->taint_flow_graph
@@ -2328,6 +2484,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     'TaintedInput',
                 )
                 && !self::isOnlyObjects($stmt_name_type)
+                && (!self::isOnlyLiteralMethodsOfObjects($stmt_name_type)
+                    || $stmt_name_type->containsFromTypeVariable())
             ) {
                 assert($statements_analyzer->data_flow_graph !== null);
                 $arg_location = new CodeLocation($statements_analyzer->getSource(), $function_name);
@@ -2940,6 +3098,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
 
                 if (!$stmt->isFirstClassCallable()) {
+                    if ($function_call_info->function_storage !== null) {
+                        ObjectHandOffAnalyzer::analyzeCall(
+                            $statements_analyzer,
+                            $context,
+                            $function_call_info->function_storage,
+                            $stmt->getArgs(),
+                        );
+                    }
+
                     if ($reads_globals) {
                         $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
                     }
@@ -3106,10 +3273,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      *
      * @psalm-pure
      */
-    private static function isOnlyObjects(Union $type): bool
+    public static function isOnlyObjects(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TNamedObject && !$atomic instanceof TObject) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOnlyLiteralMethodsOfObjects(Union $type): bool
+    {
+        // the object of `[$object, 'method']` gives the class, not the name of what is called
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TKeyedArray
+                || !isset($atomic->properties[0], $atomic->properties[1])
+                || !self::isOnlyObjects($atomic->properties[0])
+                || !$atomic->properties[1]->allStringLiterals()
+            ) {
                 return false;
             }
         }
