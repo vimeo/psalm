@@ -10,6 +10,7 @@ use function array_filter;
 use function array_slice;
 use function array_values;
 use function arsort;
+use function basename;
 use function count;
 use function dirname;
 use function implode;
@@ -20,8 +21,10 @@ use function is_int;
 use function is_string;
 use function json_decode;
 use function mkdir;
+use function preg_match;
 use function rtrim;
 use function strlen;
+use function sys_get_temp_dir;
 use function usort;
 
 use const JSON_THROW_ON_ERROR;
@@ -38,6 +41,18 @@ final class CheckReport
     public const MAX_LENGTH = 40_000;
 
     private const MAX_COUNTS = 20;
+
+    /**
+     * Whether the path is one that psalm-mcp gives to a report
+     */
+    public static function isReportPath(string $report_path): bool
+    {
+        $directory = dirname($report_path);
+
+        return dirname($directory) === sys_get_temp_dir()
+            && preg_match('/^psalm-mcp-[0-9a-f]{16}$/D', basename($directory)) === 1
+            && preg_match('/^check-\d+\.json$/D', basename($report_path)) === 1;
+    }
 
     /**
      * Creates the directory of a report, which only this user can read
@@ -109,6 +124,28 @@ final class CheckReport
                 . ' NOT shown. Call psalm_check with `types` or narrower `paths` to see others.' . "\n"
             : '')
             . $footer;
+    }
+
+    /**
+     * The INFO issues of a report, 0 if it is invalid
+     *
+     * @param string $json the issues, as `psalm --report=report.json` writes them
+     * @psalm-pure
+     */
+    public static function countInfo(string $json): int
+    {
+        /** @var mixed $report */
+        $report = json_decode($json, true);
+        $count = 0;
+
+        /** @var mixed $issue */
+        foreach (is_array($report) ? $report : [] as $issue) {
+            if (is_array($issue) && ($issue['severity'] ?? null) === 'info') {
+                $count++;
+            }
+        }
+
+        return $count;
     }
 
     /**

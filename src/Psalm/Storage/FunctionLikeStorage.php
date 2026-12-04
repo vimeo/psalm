@@ -221,6 +221,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     public bool $has_yield = false;
 
+    /** Whether the body hands objects to other code, with Fiber::suspend() or through a generator or a fiber */
+    public bool $hands_over_objects = false;
+
+    /** Whether what it hands over may be `$this`, or held by it */
+    public bool $hands_over_this = false;
+
     public ?string $return_type_description = null;
 
     /**
@@ -313,6 +319,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public bool $builtin = false;
 
     public int $taint_source_types = 0;
+
+    /**
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it implements or overrides are
+     * sources of, and neither are the methods overriding it that have no `@psalm-taint-source` of their own
+     */
+    public bool $no_taint_source = false;
 
     /**
      * The taints of the sources under keys of what the function-like returns, the keys outermost first:
