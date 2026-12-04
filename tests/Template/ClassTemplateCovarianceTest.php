@@ -711,6 +711,24 @@ final class ClassTemplateCovarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'allowCovarianceOnlyInTheBoundOfATemplateInAnInvariantArg' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class BaseA {
+                        /** @param T $v */
+                        abstract public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template-covariant U
+                     * @template T of list<U>
+                     * @extends BaseA<T>
+                     */
+                    abstract class ChildBound extends BaseA {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -721,6 +739,15 @@ final class ClassTemplateCovarianceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'covariantTemplateInTheClassStringParamOfAMethod' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Factory {
+                        /** @param class-string<T> $class */
+                        public function register(string $class): void;
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Template param T of Factory is marked covariant and cannot be used here',
+            ],
             'covariantTemplateInAnInvariantParamOfAGenericWithACovariantParam' => [
                 'code' => '<?php
                     /**
@@ -815,6 +842,40 @@ final class ClassTemplateCovarianceTest extends TestCase
                      */
                     class CovariantFoo extends InvariantFoo {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'preventExtendingWithCovarianceNestedInAnInvariantArg' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @param T $v */
+                        abstract public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template-covariant T
+                     * @extends Base<list<T>>
+                     */
+                    abstract class Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Cannot extend an invariant template param T into a covariant context',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'preventExtendingWithContravarianceNestedInAnInvariantArg' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {
+                        /** @param T $v */
+                        abstract public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template-contravariant T
+                     * @extends Base<array<string, T>>
+                     */
+                    abstract class Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - Cannot extend an invariant template param T into a contravariant context',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'expectsTemplatedObject' => [
                 'code' => '<?php

@@ -107,6 +107,12 @@ final class TemplateResult
     public bool $static_class_is_final = false;
 
     /**
+     * The class the called method appears in (the class using it, for a method of a trait): `self` in its template
+     * bounds, which is not the class of the caller
+     */
+    public ?string $self_class = null;
+
+    /**
      * @param array<string, array<string, Union>> $template_types
      * @param array<string, array<string, Union>> $lower_bounds
      * @psalm-mutation-free
@@ -256,6 +262,7 @@ final class TemplateResult
 
         $instance->static_class_type = $result->static_class_type;
         $instance->static_class_is_final = $result->static_class_is_final;
+        $instance->self_class = $result->self_class;
 
         return $instance;
     }
