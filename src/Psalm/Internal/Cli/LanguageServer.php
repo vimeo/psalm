@@ -287,9 +287,7 @@ final class LanguageServer
             $clientConfiguration->baseline = $options['use-baseline'];
         }
 
-        if (isset($options['disable-on-change']) && is_numeric($options['disable-on-change'])) {
-            $clientConfiguration->onchangeLineLimit = (int) $options['disable-on-change'];
-        }
+        $clientConfiguration->onchangeLineLimit = self::getOnchangeLineLimit($options);
 
         if (isset($options['on-change-debounce-ms']) && is_numeric($options['on-change-debounce-ms'])) {
             $clientConfiguration->onChangeDebounceMs = (int) $options['on-change-debounce-ms'];
@@ -366,6 +364,28 @@ final class LanguageServer
             $inMemory,
             Psalm::getThreads($options, $config, true),
         );
+    }
+
+    /**
+     * The line limit of --disable-on-change: 0 when the option is given without a value, so that no change is
+     * analyzed, the given line count when it has one, and null (no limit) when it isn't given
+     *
+     * @param array<string,string|false|list<string|false>> $options
+     * @psalm-pure
+     */
+    public static function getOnchangeLineLimit(array $options): ?int
+    {
+        if (!isset($options['disable-on-change'])) {
+            return null;
+        }
+
+        $value = $options['disable-on-change'];
+
+        if ($value === false) {
+            return 0;
+        }
+
+        return is_numeric($value) ? (int) $value : null;
     }
 
     /** @param array<string,string|false|list<string|false>> $options */

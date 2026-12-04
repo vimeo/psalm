@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
@@ -311,6 +312,16 @@ final class NewAnalyzer extends CallAnalyzer
                     $stmt->class,
                     $fq_class_name,
                     $context,
+                );
+            }
+
+            if ($stmt->class instanceof PhpParser\Node\Name) {
+                ConstFetchAnalyzer::checkClassDeclaredLater(
+                    $statements_analyzer,
+                    $context,
+                    $stmt,
+                    $fq_class_name,
+                    null,
                 );
             }
 
@@ -677,7 +688,8 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * What the constructor leaves in the context: the globals it writes, then what it asserts
+     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, then
+     * what it asserts
      */
     private static function applyConstructorEffects(
         StatementsAnalyzer $statements_analyzer,
@@ -691,6 +703,15 @@ final class NewAnalyzer extends CallAnalyzer
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
         GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+
+        if (!$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
+        }
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
             return;

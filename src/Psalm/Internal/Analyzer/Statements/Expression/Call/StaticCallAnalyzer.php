@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -278,28 +279,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            // `parent::__construct()`, or the constructor of an ancestor called by its name
-            if ($context->collect_initializations
-                && $context->self !== null
-                && !$stmt->isFirstClassCallable()
-                && isset($stmt->name->name)
-                && $stmt->name->name === '__construct'
-                && $codebase->classlike_storage_provider->has($fq_class_name)
-                && $codebase->classExtends($context->self, $fq_class_name)
-            ) {
-                $called_class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
-
-                if (isset($called_class_storage->declaring_method_ids['__construct'])) {
-                    self::markInitializedByAncestorConstructor(
-                        $codebase,
-                        $context,
-                        $codebase->classlike_storage_provider->get(
-                            $called_class_storage->declaring_method_ids['__construct']->fq_class_name,
-                        ),
-                    );
-                }
-            }
-
             if ($codebase->store_node_types
                 && $fq_class_name
                 && !$context->collect_initializations
@@ -519,8 +498,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
     /**
      * Marks the properties of the class of a constructor that `parent::__construct()` or `Ancestor::__construct()`
      * runs as initialized, where the analysis of its body doesn't
+     *
+     * @internal
      */
-    private static function markInitializedByAncestorConstructor(
+    public static function markInitializedByAncestorConstructor(
         Codebase $codebase,
         Context $context,
         ClassLikeStorage $construct_class_storage,
@@ -850,13 +831,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($method_storage
-            && $get_return_node
-            && $method_storage->taint_source_types
-        ) {
+        // as for the methods of objects (see MethodCallReturnTypeFetcher)
+        $taint_source_types = 0;
+        if ($method_storage && $get_return_node) {
+            $taint_source_types = $method_storage->taint_source_types
+                ?: MethodCallReturnTypeFetcher::getSourceTaintsOfOverride($codebase, $method_id, $method_storage);
+        }
+
+        if ($method_storage && $get_return_node && $taint_source_types !== 0) {
             $method_node = $get_return_node(
                 null,
-                $method_storage->taint_source_types
+                $taint_source_types
                     & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
             );
 
@@ -927,6 +912,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 $cased_method_id,
                 $node_location,
+            );
+
+            $return_type_candidate = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $cased_method_id,
+                $node_location,
+                $return_type_candidate,
+                $method_id,
             );
 
             // a method of `$this` called through its class or a parent class (`parent::set()`): the receiver is
