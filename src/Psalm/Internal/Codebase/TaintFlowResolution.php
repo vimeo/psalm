@@ -290,9 +290,6 @@ final class TaintFlowResolution
     /** The ints of a later reach of a state (see $later_reaches) */
     private const LATER_REACH_SIZE = 6;
 
-    /** @var array<string, true> */
-    private array $sink_reachable = [];
-
     /**
      * Node id => the nodes linked to it by a specialization, either way
      *
@@ -1075,7 +1072,7 @@ final class TaintFlowResolution
 
     public function resolve(Progress $progress): void
     {
-        $this->prepareGraph();
+        $sink_reachable = $this->prepareGraph();
 
         $sources = $this->sources;
         ksort($sources);
@@ -1083,7 +1080,7 @@ final class TaintFlowResolution
         foreach ($sources as $id => $source) {
             $source_taints = $this->table->getTaints($source);
 
-            if (!isset($this->sink_reachable[$id]) || $source_taints === 0) {
+            if (!isset($sink_reachable[$id]) || $source_taints === 0) {
                 continue;
             }
 
@@ -1101,6 +1098,8 @@ final class TaintFlowResolution
 
             $this->reach($id, -1, $open_assignments, 0, $source_taints, -1, 0, -1);
         }
+
+        unset($sink_reachable);
 
         // Each round walks the states reached, or given more taints, in the previous one. The states are
         // finitely many: there is an entry per unspecialized node entered and per convergence, a filter per
@@ -1125,6 +1124,9 @@ final class TaintFlowResolution
 
         // the walks back to the origins of the flows (see buildTrace()) only need the states, how they were reached,
         // and the calls entering the entries first or with new taints: the rest goes before they make theirs
+        $this->forward_edges = [];
+        $this->observable_depths = [];
+        $this->taint_adding_reachable = [];
         $this->state_ids = [];
         $this->state_copies = [];
         $this->entry_ids = [];
@@ -1154,9 +1156,10 @@ final class TaintFlowResolution
      * Restricts the resolution to the nodes from which a sink is reachable, and computes what it needs to
      * know of the graph beforehand.
      *
+     * @return array<string, true> the nodes from which a sink is reachable
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function prepareGraph(): void
+    private function prepareGraph(): array
     {
         /** @var array<string, string|list<string>> $reverse */
         $reverse = [];
@@ -1190,10 +1193,11 @@ final class TaintFlowResolution
         // The search runs backwards from the sinks over the forward edges, treating specialization links
         // as bidirectional so that a node whose specialized or de-specialized form can reach a sink is
         // itself kept (the resolution walk maps freely between the two).
+        $sink_reachable = [];
         $queue = [];
 
         foreach ($this->sinks as $id => $_) {
-            $this->sink_reachable[$id] = true;
+            $sink_reachable[$id] = true;
             $queue[] = $id;
         }
 
@@ -1201,22 +1205,22 @@ final class TaintFlowResolution
             $id = array_pop($queue);
 
             foreach ((array) ($reverse[$id] ?? []) as $from_id) {
-                if (!isset($this->sink_reachable[$from_id])) {
-                    $this->sink_reachable[$from_id] = true;
+                if (!isset($sink_reachable[$from_id])) {
+                    $sink_reachable[$from_id] = true;
                     $queue[] = $from_id;
                 }
             }
 
             foreach ($this->specialization_links[$id] ?? [] as $linked_id => $_) {
-                if (!isset($this->sink_reachable[$linked_id])) {
-                    $this->sink_reachable[$linked_id] = true;
+                if (!isset($sink_reachable[$linked_id])) {
+                    $sink_reachable[$linked_id] = true;
                     $queue[] = $linked_id;
                 }
             }
         }
 
         foreach ($this->forward_edges as $from_id => $destinations) {
-            if (!isset($this->sink_reachable[$from_id])) {
+            if (!isset($sink_reachable[$from_id])) {
                 unset($this->forward_edges[$from_id]);
 
                 continue;
@@ -1225,7 +1229,7 @@ final class TaintFlowResolution
             // Only the edges a flow can take, in the same order whichever order the analysis of the files
             // added them in: the traces of the flows reported depend on the order the states are walked in.
             foreach ($destinations as $to_id => $_) {
-                if (!isset($this->sink_reachable[$to_id]) || !isset($this->nodes[$to_id])) {
+                if (!isset($sink_reachable[$to_id]) || !isset($this->nodes[$to_id])) {
                     unset($destinations[$to_id]);
                 }
             }
@@ -1247,6 +1251,8 @@ final class TaintFlowResolution
 
         $this->computeObservableDepths($reverse);
         $this->computeTaintAddingReachable($reverse);
+
+        return $sink_reachable;
     }
 
     /**
