@@ -87,6 +87,7 @@ use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\NotNonEmptyCountable;
+use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Possibilities;
 use Psalm\Storage\PropertyStorage;
@@ -431,76 +432,97 @@ final class AssertionFinder
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\Isset_) {
-            foreach ($conditional->vars as $isset_var) {
-                $var_name = ExpressionIdentifier::getExtendedVarId(
-                    $isset_var,
-                    $this_class_name,
-                    $source,
-                );
-
-                if ($var_name) {
-                    if ($isset_var instanceof PhpParser\Node\Expr\Variable
-                        && $source instanceof StatementsAnalyzer
-                        && ($var_type = $source->node_data->getType($isset_var))
-                        && !$var_type->isMixed()
-                        && !$var_type->possibly_undefined
-                        && !$var_type->possibly_undefined_from_try
-                    ) {
-                        $if_types[$var_name] = [[new IsNotType(new TNull())]];
-                    } else {
-                        $if_types[$var_name] = [[new IsIsset]];
-                    }
-                } else {
-                    // look for any variables we *can* use for an isset assertion
-                    $array_root = $isset_var;
-
-                    while ($array_root instanceof PhpParser\Node\Expr\ArrayDimFetch && !$var_name) {
-                        $array_root = $array_root->var;
-
-                        $var_name = ExpressionIdentifier::getExtendedVarId(
-                            $array_root,
-                            $this_class_name,
-                            $source,
-                        );
-                    }
-
-                    if ($var_name) {
-                        $if_types[$var_name] = [[new IsEqualIsset]];
-                    }
-                }
-
-                // each offset of the chain is a key of its array
-                $dim_fetch = $isset_var;
-
-                while ($dim_fetch instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                    if ($dim_fetch->dim
-                        && $source instanceof StatementsAnalyzer
-                        && ($key_var_name = ExpressionIdentifier::getExtendedVarId(
-                            $dim_fetch->dim,
-                            $this_class_name,
-                            $source,
-                        )) !== null
-                        && ($array_type = $source->node_data->getType($dim_fetch->var))
-                        && ($key_type = $source->node_data->getType($dim_fetch->dim))
-                        && ($key_assertion = self::getKeyOfTemplateAssertion(
-                            $dim_fetch->var,
-                            $array_type,
-                            $key_type,
-                            $this_class_name,
-                            $source,
-                        ))
-                    ) {
-                        $if_types[$key_var_name][] = [$key_assertion];
-                    }
-
-                    $dim_fetch = $dim_fetch->var;
-                }
-            }
-
-            return $if_types ? [$if_types] : [];
+            return self::getIssetAssertions($conditional, $this_class_name, $source);
         }
 
         return [];
+    }
+
+    /**
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getIssetAssertions(
+        PhpParser\Node\Expr\Isset_ $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): array {
+        $if_types = [];
+
+        foreach ($conditional->vars as $isset_var) {
+            $var_name = ExpressionIdentifier::getExtendedVarId(
+                $isset_var,
+                $this_class_name,
+                $source,
+            );
+
+            $var_name ??= self::getIdOfSetNullsafeChain($isset_var, $this_class_name, $source);
+
+            if ($var_name) {
+                if ($isset_var instanceof PhpParser\Node\Expr\Variable
+                    && $source instanceof StatementsAnalyzer
+                    && ($var_type = $source->node_data->getType($isset_var))
+                    && !$var_type->isMixed()
+                    && !$var_type->possibly_undefined
+                    && !$var_type->possibly_undefined_from_try
+                ) {
+                    $if_types[$var_name] = [[new IsNotType(new TNull())]];
+                } else {
+                    $if_types[$var_name] = [[new IsIsset]];
+                }
+            } else {
+                // look for any variables we *can* use for an isset assertion
+                $array_root = $isset_var;
+
+                while ($array_root instanceof PhpParser\Node\Expr\ArrayDimFetch && !$var_name) {
+                    $array_root = $array_root->var;
+
+                    $var_name = ExpressionIdentifier::getExtendedVarId(
+                        $array_root,
+                        $this_class_name,
+                        $source,
+                    );
+                }
+
+                if ($var_name) {
+                    $if_types[$var_name] = [[new IsEqualIsset]];
+                }
+            }
+
+            // each offset of the chain is a key of its array
+            $dim_fetch = $isset_var;
+
+            while ($dim_fetch instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if ($dim_fetch->dim
+                    && $source instanceof StatementsAnalyzer
+                    && ($key_var_name = ExpressionIdentifier::getExtendedVarId(
+                        $dim_fetch->dim,
+                        $this_class_name,
+                        $source,
+                    )) !== null
+                    && ($array_type = $source->node_data->getType($dim_fetch->var))
+                    && ($key_type = $source->node_data->getType($dim_fetch->dim))
+                    && ($key_assertion = self::getKeyOfTemplateAssertion(
+                        $dim_fetch->var,
+                        $array_type,
+                        $key_type,
+                        $this_class_name,
+                        $source,
+                    ))
+                ) {
+                    $if_types[$key_var_name][] = [$key_assertion];
+                }
+
+                $dim_fetch = $dim_fetch->var;
+            }
+
+            $receiver_assertions = self::getNullsafeReceiverAssertions($isset_var, $this_class_name, $source);
+
+            foreach ($receiver_assertions as $receiver_id => $receiver_assertion) {
+                $if_types[$receiver_id][] = [$receiver_assertion];
+            }
+        }
+
+        return $if_types ? [$if_types] : [];
     }
 
     /**
@@ -676,7 +698,7 @@ final class AssertionFinder
         $typed_value_position = self::hasTypedValueComparison($conditional, $source);
 
         if ($typed_value_position) {
-            return self::getTypedValueComparisonAssertions(
+            $assertions = self::getTypedValueComparisonAssertions(
                 $conditional,
                 $this_class_name,
                 $source,
@@ -684,9 +706,63 @@ final class AssertionFinder
                 $typed_value_position,
                 $negated,
             );
+
+            $step_assertions = self::getSteppedVariableComparisonAssertions(
+                $conditional,
+                $this_class_name,
+                $source,
+                $negated,
+            );
+
+            if ($step_assertions === []) {
+                return $assertions;
+            }
+
+            return $assertions === [] ? $step_assertions : [$assertions[0] + $step_assertions[0]];
         }
 
         return self::getOperandTypeComparisonAssertions($conditional, $this_class_name, $source, $codebase);
+    }
+
+    /**
+     * `$a-- !== 0` compares the value `$a` had before: what `$a` holds afterwards is compared with the integer shifted
+     * by one (see getComparedVarId())
+     *
+     * @param Identical|Equal|NotIdentical|NotEqual $conditional
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
+     */
+    private static function getSteppedVariableComparisonAssertions(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+        bool $negated,
+    ): array {
+        if ($conditional->left instanceof PhpParser\Node\Expr\PostInc
+            || $conditional->left instanceof PhpParser\Node\Expr\PostDec
+        ) {
+            [$step, $value, $later_operand] = [$conditional->left, $conditional->right, $conditional->right];
+        } elseif ($conditional->right instanceof PhpParser\Node\Expr\PostInc
+            || $conditional->right instanceof PhpParser\Node\Expr\PostDec
+        ) {
+            [$step, $value, $later_operand] = [$conditional->right, $conditional->left, null];
+        } else {
+            return [];
+        }
+
+        $value_type = $source->node_data->getType($value);
+
+        if ($value_type === null || !$value_type->isSingleIntLiteral()) {
+            return [];
+        }
+
+        $compared_value = $value_type->getSingleIntLiteral()->value;
+        $var_id = self::getComparedVarId($step, $later_operand, $this_class_name, $source, $compared_value);
+
+        if ($var_id === null) {
+            return [];
+        }
+
+        return [[$var_id => [[self::withPolarity(new IsIdentical(new TLiteralInt($compared_value)), $negated)]]]];
     }
 
     /**
@@ -2546,8 +2622,11 @@ final class AssertionFinder
             'is_null' => new IsType(new Atomic\TNull()),
             'is_iterable' => new IsType(new Atomic\TIterable()),
             'is_countable' => new IsCountable(),
-            'ctype_digit' => new IsType(new Atomic\TNumericString),
-            'ctype_lower' => new IsType(new Atomic\TNonEmptyLowercaseString),
+            'ctype_digit' => new PassesCtype(
+                new Atomic\TNumericString,
+                [new Atomic\TIntRange(48, 57), new Atomic\TIntRange(256, null)],
+            ),
+            'ctype_lower' => new PassesCtype(new Atomic\TNonEmptyLowercaseString, [new Atomic\TIntRange(97, 122)]),
             default => null,
         };
     }
@@ -2594,8 +2673,6 @@ final class AssertionFinder
             } elseif ($first_var_type
                 && $codebase
                 && $assertion_type instanceof IsType
-                // a string passing a ctype check is of the type, but a string of the type may not pass it ("-5")
-                && !str_starts_with($function_id, 'ctype_')
             ) {
                 self::processIrreconcilableTypeCheck(
                     $first_var_type,
@@ -2664,6 +2741,108 @@ final class AssertionFinder
         return count($nullsafe_receivers) === 1
             ? ExpressionIdentifier::getExtendedVarId($nullsafe_receivers[0], $this_class_name, $source)
             : null;
+    }
+
+    /**
+     * The receivers of the nullsafe links of a chain of fetches and calls: `$a` and `$a?->b` for `$a?->b?->c['k']`
+     *
+     * @psalm-capabilities read-props
+     * @return list<PhpParser\Node\Expr>
+     */
+    public static function getReceiversOfNullsafeLinks(PhpParser\Node\Expr $chain): array
+    {
+        $receivers = [];
+
+        while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $chain instanceof PhpParser\Node\Expr\PropertyFetch
+            || $chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $chain instanceof PhpParser\Node\Expr\MethodCall
+            || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            if ($chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $receivers[] = $chain->var;
+            }
+
+            $chain = $chain->var;
+        }
+
+        return $receivers;
+    }
+
+    /**
+     * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
+     * receiver is a variable that may be undefined (as for `isset($a)`). A receiver that cannot be null has none.
+     *
+     * @return array<string, Assertion>
+     */
+    private static function getNullsafeReceiverAssertions(
+        PhpParser\Node\Expr $chain,
+        ?string $this_class_name,
+        FileSource $source,
+    ): array {
+        $assertions = [];
+
+        foreach (self::getReceiversOfNullsafeLinks($chain) as $receiver) {
+            $state = self::getNullsafeReceiverState($receiver, $source);
+
+            if ($state === NullsafeReceiverState::NotNull) {
+                continue;
+            }
+
+            $receiver_id = self::getNullsafeChainVarId($receiver, $this_class_name, $source);
+
+            if ($receiver_id !== null) {
+                $assertions[$receiver_id] = $state === NullsafeReceiverState::Undefined
+                    ? new IsIsset
+                    : new IsNotType(new TNull());
+            }
+        }
+
+        return $assertions;
+    }
+
+    /**
+     * Whether the receiver of a nullsafe link can be null, or is a variable that may be undefined
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getNullsafeReceiverState(
+        PhpParser\Node\Expr $receiver,
+        FileSource $source,
+    ): NullsafeReceiverState {
+        $type = $source instanceof StatementsAnalyzer ? $source->node_data->getType($receiver) : null;
+
+        if ($type === null || $type->isMixed()) {
+            return NullsafeReceiverState::Nullable;
+        }
+
+        if ($receiver instanceof PhpParser\Node\Expr\Variable
+            && ($type->possibly_undefined || $type->possibly_undefined_from_try)
+        ) {
+            return NullsafeReceiverState::Undefined;
+        }
+
+        return $type->isNullable() ? NullsafeReceiverState::Nullable : NullsafeReceiverState::NotNull;
+    }
+
+    /**
+     * The id of a chain with nullsafe links that is set, `isset($a?->b['k'])` setting `$a->b['k']`; null for a chain
+     * that has none
+     */
+    private static function getIdOfSetNullsafeChain(
+        PhpParser\Node\Expr $chain,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?string {
+        return self::getReceiversOfNullsafeLinks($chain) === []
+            ? null
+            : ExpressionIdentifier::getExtendedVarId(
+                FormulaGenerator::withoutNullsafeFetches($chain),
+                $this_class_name,
+                $source,
+            );
     }
 
     /**

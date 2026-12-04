@@ -384,6 +384,48 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'numericStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'nonEmptyLiteralStringAndNumericString' => [
+                'non-empty-string',
+                [
+                    'non-empty-literal-string',
+                    'numeric-string',
+                ],
+            ],
+            'numericStringAndNonEmptyLowercaseString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-lowercase-string',
+                ],
+            ],
+            'nonFalsyStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'non-falsy-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'nonEmptyStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'non-empty-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'numericStringAndLowercaseString' => [
+                'string',
+                [
+                    'numeric-string',
+                    'lowercase-string',
+                ],
+            ],
             'boolAbsorbsFalse' => [
                 'bool',
                 ['bool', 'false'],
@@ -1129,6 +1171,48 @@ final class TypeCombinationTest extends TestCase
                 [
                     'Traversable<mixed, mixed>&Iterator',
                     'Traversable<mixed, mixed>&Iterator',
+                ],
+            ],
+            'iterableIsNotIntersectedWithWhatOnlyAnotherIterableIs' => [
+                'iterable<mixed, mixed>',
+                [
+                    'iterable<int, string>',
+                    'iterable&Countable',
+                ],
+            ],
+            'iterablesIntersectedWithDifferentTypesAreNotIntersected' => [
+                'iterable<mixed, mixed>',
+                [
+                    'iterable&Countable',
+                    'iterable&Stringable',
+                ],
+            ],
+            'iterablesIntersectedWithTheSameTypeStayIntersected' => [
+                'iterable<int, int|string>&Countable',
+                [
+                    'iterable<int, string>&Countable',
+                    'iterable<int, int>&Countable',
+                ],
+            ],
+            'traversableIsNotIntersectedWithWhatOnlyAnotherTraversableIs' => [
+                'Traversable<int, int|string>',
+                [
+                    'Traversable<int, string>&Countable',
+                    'Traversable<int, int>',
+                ],
+            ],
+            'genericObjectsIntersectedWithDifferentArgumentsOfAGenericAreKeptApart' => [
+                'I<int>&J<array{a: int}>|I<int>&J<array{b: int}>',
+                [
+                    'I<int>&J<array{a: int}>',
+                    'I<int>&J<array{b: int}>',
+                ],
+            ],
+            'genericObjectsIntersectedWithAGenericOfDifferentArgumentsAreKeptApart' => [
+                'I<int>&J<int>|I<int>&J<string>',
+                [
+                    'I<int>&J<string>',
+                    'I<int>&J<int>',
                 ],
             ],
             'objectLikePlusArrayEqualsArray' => [

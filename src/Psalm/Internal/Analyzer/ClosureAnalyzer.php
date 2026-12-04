@@ -322,16 +322,26 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         $codebase = $statements_analyzer->getCodebase();
+        $types_at_call = $context->vars_in_scope;
 
         foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
             if (!$closure instanceof TClosure) {
                 continue;
             }
 
+            $holds_creation_types = self::holdsCreationTypes($types_at_call, $closure);
+
             foreach ($closure->byref_use_types as $use_name => $written_type) {
                 $var_id = '$' . $use_name;
 
                 if (isset($var_ids[$var_id], $context->vars_in_scope[$var_id])) {
+                    // from these very types, with their literals, the closure leaves what it left where it was created
+                    if ($holds_creation_types) {
+                        $written_type = $closure->byref_use_creation_types[$use_name]
+                            ->setByRef($written_type->by_ref)
+                            ->setParentNodes($written_type->parent_nodes);
+                    }
+
                     $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
                         $context->vars_in_scope[$var_id],
                         $written_type,
@@ -340,6 +350,23 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether every variable the closure captured by reference still has the type it had once the closure was created
+     *
+     * @param array<string, Union> $types
+     * @psalm-pure
+     */
+    private static function holdsCreationTypes(array $types, TClosure $closure): bool
+    {
+        foreach ($closure->byref_use_creation_types as $use_name => $creation_type) {
+            if (!isset($types['$' . $use_name]) || $types['$' . $use_name]->getId() !== $creation_type->getId()) {
+                return false;
+            }
+        }
+
+        return $closure->byref_use_creation_types !== [];
     }
 
     /**
