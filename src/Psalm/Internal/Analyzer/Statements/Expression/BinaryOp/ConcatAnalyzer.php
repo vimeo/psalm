@@ -71,7 +71,7 @@ use function substr;
 final class ConcatAnalyzer
 {
     /**
-     * The most literals a concatenation builds, and a cast expands a bounded int range into
+     * The most literals a concatenation, or a cast of a bounded int range, produces
      */
     public const MAX_LITERALS = 64;
 
