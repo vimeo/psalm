@@ -55,6 +55,7 @@ use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
+use Psalm\StatementsSource;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyExists;
@@ -3413,6 +3414,10 @@ final class AssertionFinder
             }
 
             if ($class_keyword === 'self' || $class_keyword === 'parent') {
+                if (!$source instanceof StatementsSource) {
+                    return [];
+                }
+
                 $type_name = $class_keyword === 'self' ? $source->getFQCLN() : $source->getParentFQCLN();
 
                 if ($type_name === null) {
