@@ -161,6 +161,10 @@ final class FunctionLikeDocblockScanner
                     $storage->throw_locations[$exception_fqcln] = $throw_location;
                 }
 
+                if (count($throw_group) === 1) {
+                    $storage->throws_alone[$throw_group[0]] = true;
+                }
+
                 if (count($throw_group) > 1) {
                     foreach ($throw_group as $exception_fqcln) {
                         $storage->throw_intersections[$exception_fqcln][] = array_values(

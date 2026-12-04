@@ -111,6 +111,23 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'extendsFillingATemplateBoundByStaticWithTheFinalClassItself' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Child extends SB {
+                        public function get() { return $this; }
+                    }
+
+                    $child = (new Child())->get();',
+                'assertions' => ['$child===' => 'Child'],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
             'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
                 'code' => '<?php
                     /**
@@ -7746,6 +7763,39 @@ final class ClassTemplateExtendsTest extends TestCase
                      */
                     class CC implements I {}',
                 'error_message' => 'MissingTemplateParam',
+            ],
+            'extendsFillingATemplateBoundByStaticWithANonFinalClassItself' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<NonFinal> */
+                    class NonFinal extends SB {
+                        public function get() { return $this; }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:27 - Extended template param T expects type NonFinal&static, type NonFinal given',
+            ],
+            'extendsFillingATemplateBoundByStaticWithAnotherClass' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Child extends SB {
+                        public function get() { return $this; }
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Sibling extends SB {
+                        public function get() { return new Child(); }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:33 - Extended template param T expects type Sibling, type Child given',
             ],
             'extendsTemplateButLikeBadly' => [
                 'code' => '<?php
