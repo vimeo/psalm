@@ -2009,9 +2009,7 @@ final class Context
         array $preserved_methods = [],
         ?string $object_var_id = null,
     ): void {
-        // the body of a callee declaring write-caches may write the properties of any object
-        $forget_properties = ($callee_capabilities
-            & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_CACHES)) !== 0;
+        $forget_properties = Capabilities::mayWriteProperties($callee_capabilities);
         $forget_statics = ($callee_capabilities & Capabilities::WRITE_GLOBALS) !== 0;
 
         if (!$forget_properties && !$forget_statics) {

@@ -38,7 +38,8 @@ This lets code that may not write global state or other objects, such as the met
 [`@psalm-taint-specialize`](../security_analysis/index.md), use caches. Psalm takes the declaration at its word: the body
 of a function-like declaring `write-caches` may write any global state and any object, and call code needing them. After
 a call needing `write-caches`, Psalm forgets what it knew about static and instance properties, as the call may have
-written either.
+written either. A function-like declaring `write-globals` may write global state only: it needs `write-props` or
+`write-this-props` to write properties, and calls to it leave what Psalm knows about instance properties in place.
 
 ```php
 <?php
@@ -52,6 +53,25 @@ final class Names
     public static function format(string $name): string
     {
         return self::$names[$name] ??= ucfirst($name);
+    }
+}
+
+final class Connection {}
+
+final class Mapper
+{
+    private ?Connection $connection = null;
+
+    /** @psalm-capabilities read-props|write-caches */
+    public function connection(): Connection
+    {
+        return $this->connection ??= new Connection(); // no issue
+    }
+
+    /** @psalm-capabilities read-props|write-globals */
+    public function reset(): void
+    {
+        $this->connection = null; // ImpurePropertyAssignment
     }
 }
 ```

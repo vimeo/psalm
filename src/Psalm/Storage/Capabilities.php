@@ -192,9 +192,9 @@ final class Capabilities
 
     /**
      * What the body of a function-like with $capabilities may do: declaring `write-caches` lets it write
-     * global state and the properties of `$this` and of other objects, which its callers see as
-     * `write-caches` only. Without the declaration, e.g. in the methods of a class whose capabilities
-     * include it, it allows calling such function-likes only.
+     * global state, and the properties of `$this` and of other objects unless it declares `write-globals`,
+     * which its callers see as `write-caches` only. Without the declaration, e.g. in the methods of a class
+     * whose capabilities include it, it allows calling such function-likes only.
      *
      * @param CapabilitySet $capabilities
      * @return CapabilitySet
@@ -202,9 +202,31 @@ final class Capabilities
      */
     public static function forBody(int $capabilities, bool $declared): int
     {
-        return $declared && ($capabilities & self::WRITE_CACHES) !== 0
+        return $declared && self::writesOnlyCaches($capabilities)
             ? $capabilities | self::WRITE_GLOBALS | self::WRITE_THIS_PROPS | self::WRITE_PROPS
             : $capabilities;
+    }
+
+    /**
+     * Whether a callee with $capabilities may write the properties of objects: one that writes no global state
+     * but caches may keep them in objects
+     *
+     * @param CapabilitySet $capabilities
+     * @psalm-pure
+     */
+    public static function mayWriteProperties(int $capabilities): bool
+    {
+        return ($capabilities & (self::WRITE_PROPS | self::WRITE_THIS_PROPS)) !== 0
+            || self::writesOnlyCaches($capabilities);
+    }
+
+    /**
+     * @param CapabilitySet $capabilities
+     * @psalm-pure
+     */
+    private static function writesOnlyCaches(int $capabilities): bool
+    {
+        return ($capabilities & self::WRITE_GLOBALS) === self::WRITE_CACHES;
     }
 
     /**

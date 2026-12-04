@@ -904,8 +904,7 @@ final class MethodCallPurityAnalyzer
             ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
 
         if (!$config->remember_property_assignments_after_call
-            && ($method_capabilities
-                & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_CACHES)) !== 0
+            && Capabilities::mayWriteProperties($method_capabilities)
         ) {
             $context->removeMutableObjectVars(false, $method_capabilities);
         } elseif ($this_property_mutations !== null && $this_property_mutations !== []) {
@@ -950,7 +949,7 @@ final class MethodCallPurityAnalyzer
                 $context->removeMutableObjectVars(false, $method_capabilities);
             }
 
-            if ((($callee_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0
+            if ((Capabilities::mayWriteProperties($callee_capabilities)
                     // a body writing nothing but its local variables, unless an override may run instead
                     && !($method_storage->writes_only_this_properties && !$method_storage->overridden_downstream))
                 || self::isCalledForItsTemplatesEffects($method_storage)
