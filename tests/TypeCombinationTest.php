@@ -399,6 +399,48 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'numericStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'nonEmptyLiteralStringAndNumericString' => [
+                'non-empty-string',
+                [
+                    'non-empty-literal-string',
+                    'numeric-string',
+                ],
+            ],
+            'numericStringAndNonEmptyLowercaseString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-lowercase-string',
+                ],
+            ],
+            'nonFalsyStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'non-falsy-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'nonEmptyStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'non-empty-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'numericStringAndLowercaseString' => [
+                'string',
+                [
+                    'numeric-string',
+                    'lowercase-string',
+                ],
+            ],
             'boolAbsorbsFalse' => [
                 'bool',
                 ['bool', 'false'],

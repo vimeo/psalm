@@ -105,6 +105,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_column;
 use function array_filter;
@@ -514,8 +515,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
             );
 
-            if ($function_call_info->function_storage?->has_yield) {
-                // a generator function always returns a new generator: nothing else holds it
+            if ($function_call_info->function_storage?->has_yield
+                || $function_call_info->function_storage?->returns_fresh
+            ) {
+                // a generator function always returns a new generator, and `@psalm-return-fresh` a new object:
+                // nothing else holds it
                 $stmt_type = $stmt_type->setProperties(['reference_free' => true]);
             }
 
@@ -692,6 +696,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
             $template_result,
         );
+
+        if ($function_call_info->function_storage !== null && !$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_storage,
+                $stmt->getArgs(),
+            );
+        }
 
         self::checkFunctionNoDiscard(
             $statements_analyzer,
@@ -2255,6 +2268,30 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $var_atomic_types = [
                         ...$var_atomic_types,
                         ...self::getTemplateCalledTypes($statements_analyzer, $var_type_part),
+                    ];
+                    continue;
+                }
+
+                // `[$object, 'a'|'b']` is the callable array of each of the names
+                if ($var_type_part instanceof TKeyedArray
+                    && count($var_type_part->properties) === 2
+                    && isset($var_type_part->properties[0], $var_type_part->properties[1])
+                    && !$var_type_part->properties[1]->possibly_undefined
+                    && count($method_names = $var_type_part->properties[1]->getAtomicTypes()) > 1
+                    && array_all(
+                        $method_names,
+                        static fn(Atomic $method_name): bool => $method_name instanceof TLiteralString,
+                    )
+                ) {
+                    $var_atomic_types = [
+                        ...array_map(
+                            static fn(Atomic $method_name): Atomic => $var_type_part->setProperties([
+                                0 => $var_type_part->properties[0],
+                                1 => new Union([$method_name]),
+                            ]),
+                            array_values($method_names),
+                        ),
+                        ...$var_atomic_types,
                     ];
                     continue;
                 }
