@@ -73,7 +73,9 @@ use Psalm\Type\Union;
 
 use function array_push;
 use function assert;
+use function count;
 use function is_numeric;
+use function max;
 use function str_contains;
 use function strpbrk;
 use function strtolower;
@@ -242,6 +244,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof NotNonEmptyCountable) {
             return self::reconcileNotNonEmptyCountable(
                 $assertion,
+                $codebase,
                 $existing_var_type,
                 $key,
                 $negated,
@@ -255,6 +258,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof DoesNotHaveAtLeastCount) {
             return self::reconcileNotNonEmptyCountable(
                 $assertion,
+                $codebase,
                 $existing_var_type,
                 $key,
                 $negated,
@@ -589,6 +593,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
      */
     private static function reconcileNotNonEmptyCountable(
         Assertion $assertion,
+        Codebase $codebase,
         Union $existing_var_type,
         ?string $key,
         bool $negated,
@@ -630,7 +635,14 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
                         // Possible
                     } else {
-                        if ($array_atomic_type->is_list && $array_atomic_type->fallback_params) {
+                        // past the shape size limit, the list keeps its fallback instead of an optional key per item
+                        if ($array_atomic_type->is_list
+                            && $array_atomic_type->fallback_params
+                            && $count - 1 <= max(
+                                count($array_atomic_type->properties),
+                                $codebase->config->max_shaped_array_size,
+                            )
+                        ) {
                             $properties = [];
                             for ($x = 0; $x < ($count-1); $x++) {
                                 $properties []= $array_atomic_type->properties[$x]
@@ -1694,6 +1706,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
     /**
      * @param list<Atomic> $types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combineRemainingTypes(array $types, Union $existing_var_type): ?Union
     {

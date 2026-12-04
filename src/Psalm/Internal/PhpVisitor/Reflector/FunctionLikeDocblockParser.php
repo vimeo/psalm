@@ -530,12 +530,21 @@ final class FunctionLikeDocblockParser
 
         if (isset($parsed_docblock->tags['psalm-taint-source'])) {
             foreach ($parsed_docblock->tags['psalm-taint-source'] as $param) {
+                if (str_starts_with(trim($param), '(')) {
+                    $line_parts = CommentAnalyzer::splitDocLine(trim($param));
+                    $info->conditional_taint_sources[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+
+                    continue;
+                }
+
                 $param_parts = preg_split('/\s+/', trim($param));
                 if ($param_parts === false) {
                     throw new AssertionError(preg_last_error_msg());
                 }
 
-                if ($param_parts[0]) {
+                if ($param_parts[0] === 'none' && !str_starts_with($param_parts[1] ?? '', 'return[')) {
+                    $info->no_taint_source = true;
+                } elseif ($param_parts[0]) {
                     $t = self::registerTaint($codebase, $param_parts[0], $code_location, $info->scan_issues);
                     $keys = isset($param_parts[1]) && str_starts_with($param_parts[1], 'return[')
                         ? self::parseReturnKeys($param_parts[1])
@@ -562,6 +571,15 @@ final class FunctionLikeDocblockParser
                         $code_location,
                     );
                 }
+            }
+
+            if ($info->no_taint_source && count($parsed_docblock->tags['psalm-taint-source']) > 1) {
+                $info->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source none can\'t be combined with another source in docblock for '
+                        . $cased_function_id,
+                    $code_location,
+                );
+                $info->no_taint_source = false;
             }
         } elseif (isset($parsed_docblock->tags['return-taint'])) {
             // support for MediaWiki taint plugin
@@ -624,6 +642,10 @@ final class FunctionLikeDocblockParser
 
         if (isset($parsed_docblock->tags['psalm-taint-specialize'])) {
             $info->specialize_call = true;
+        }
+
+        if (isset($parsed_docblock->tags['psalm-return-fresh'])) {
+            $info->returns_fresh = true;
         }
     }
 

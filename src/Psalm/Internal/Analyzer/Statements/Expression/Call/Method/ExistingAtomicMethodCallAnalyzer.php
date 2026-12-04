@@ -325,7 +325,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $context,
             $method_id,
             $declaring_method_id,
-            $method_id,
+            // a return type provider of the class whose `@mixin` the method was found through types the call first
+            $mixin_user_class !== null ? new MethodIdentifier($mixin_user_class, $method_name_lc) : $method_id,
             $cased_method_id,
             $lhs_type_part,
             $static_type,
@@ -335,8 +336,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $overload,
         );
 
-        if ($method_storage?->has_yield && !$is_first_class_callable) {
-            // a generator method always returns a new generator: nothing else holds it
+        if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
+            // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
+            // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 

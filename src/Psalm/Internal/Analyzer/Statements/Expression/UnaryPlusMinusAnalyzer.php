@@ -19,7 +19,6 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TString;
-use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function is_int;
@@ -150,7 +149,14 @@ final class UnaryPlusMinusAnalyzer
 
             if ($stmt_value_type && $stmt_value_type->parent_nodes) {
                 foreach ($stmt_value_type->parent_nodes as $parent_node) {
-                    $graph->addPath($parent_node, $new_parent_node, $type, 0, TaintKind::ALL);
+                    // what a number can carry (see BinaryOpAnalyzer::addDataFlow())
+                    $graph->addPath(
+                        $parent_node,
+                        $new_parent_node,
+                        $type,
+                        0,
+                        $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints()),
+                    );
                 }
             }
         }

@@ -74,6 +74,8 @@ use function str_contains;
 use function strtolower;
 use function substr;
 
+use const PHP_INT_MAX;
+
 /**
  * @internal
  */
@@ -243,9 +245,18 @@ final class ArrayFunctionArgumentsAnalyzer
         $closure_index = $method_id === 'array_map' ? 0 : 1;
 
         $array_arg_types = [];
+        $unpacked_arg_count = 0;
 
         foreach ($args as $i => $arg) {
             if ($i === 0 && $method_id === 'array_map') {
+                continue;
+            }
+
+            // any number of arrays, the values of the unpacked one
+            if ($arg->unpack && $method_id === 'array_map') {
+                $unpacked_arg_count++;
+                $array_arg_types[] = null;
+
                 continue;
             }
 
@@ -277,7 +288,8 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         if ($closure_arg && $closure_arg_type) {
-            $min_closure_param_count = $max_closure_param_count = count($array_arg_types);
+            $max_closure_param_count = $unpacked_arg_count > 0 ? PHP_INT_MAX : count($array_arg_types);
+            $min_closure_param_count = count($array_arg_types) - $unpacked_arg_count;
 
             if ($method_id === 'array_filter') {
                 $max_closure_param_count = count($args) > 2 ? 2 : 1;
@@ -1319,7 +1331,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @return array{Union, Union}|null
      */
-    private static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
+    public static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
     {
         $element_types = self::collectArrayWalkElementTypes($array_type, $recursive);
 
