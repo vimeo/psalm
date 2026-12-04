@@ -226,7 +226,7 @@ final class Capabilities
      */
     private static function writesOnlyCaches(int $capabilities): bool
     {
-        return ($capabilities & self::WRITE_GLOBALS) === self::WRITE_CACHES;
+        return ($capabilities & self::WRITE_CACHES) !== 0 && ($capabilities & self::WRITE_OTHER_GLOBALS) === 0;
     }
 
     /**
