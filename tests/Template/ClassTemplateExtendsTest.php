@@ -6931,6 +6931,107 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classStringWrittenToAPropertyIsTheOneTheSubclassBinds' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var class-string<T>|null */
+                        protected ?string $model = null;
+
+                        /** @var list<class-string<T>> */
+                        protected array $models = [];
+                    }
+
+                    /** @extends Base<Foo> */
+                    final class Child extends Base {
+                        /** @param class-string<Foo> $model */
+                        public function set(string $model): void {
+                            $this->model = $model;
+                            $this->models = [$model];
+                        }
+                    }',
+            ],
+            'classStringAssignedToAPropertyInAConstructorTheSubclassInherits' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Repository {
+                        /** @var class-string<T> */
+                        protected string $model;
+
+                        /** @var class-string<T> */
+                        protected string $given;
+
+                        /** @param class-string<T> $given */
+                        public function __construct(string $given) {
+                            $this->given = $given;
+                            $this->model = $this->getModel();
+                        }
+
+                        /** @return class-string<T> */
+                        abstract protected function getModel(): string;
+                    }
+
+                    final class Foo {}
+
+                    /** @extends Repository<Foo> */
+                    final class FooRepository extends Repository {
+                        protected function getModel(): string {
+                            return Foo::class;
+                        }
+                    }',
+            ],
+            'classStringWrittenToAPropertyBoundToObjectOrAnIntersection' => [
+                'code' => '<?php
+                    class Foo {}
+                    interface Marker {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var class-string<T>|null */
+                        protected ?string $model = null;
+                    }
+
+                    /** @extends Base<object> */
+                    final class AnyChild extends Base {
+                        /** @param class-string $model */
+                        public function set(string $model): void {
+                            $this->model = $model;
+                        }
+                    }
+
+                    /** @extends Base<Foo&Marker> */
+                    final class MarkedChild extends Base {
+                        /** @param class-string<Foo&Marker> $model */
+                        public function set(string $model): void {
+                            $this->model = $model;
+                        }
+                    }',
+            ],
+            'classStringParamInheritedByASubclassPassingItsOwnTemplate' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var class-string<T>|null */
+                        protected ?string $model = null;
+
+                        /** @param class-string<T> $model */
+                        public function set(string $model): void {}
+                    }
+
+                    /**
+                     * @template U of Foo
+                     * @extends Base<U>
+                     */
+                    final class Child extends Base {
+                        public function set(string $model): void {
+                            $this->model = $model;
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -8771,6 +8872,26 @@ final class ClassTemplateExtendsTest extends TestCase
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:36'
                     . " - The inferred type 'IntColl::class' does not match the declared return type"
                     . " 'class-string<Coll<bool>>' for Child::getType",
+            ],
+            'anotherClassStringWrittenToAPropertyTheSubclassBinds' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Other {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var class-string<T>|null */
+                        protected ?string $model = null;
+                    }
+
+                    /** @extends Base<Foo> */
+                    final class Child extends Base {
+                        public function set(): void {
+                            $this->model = Other::class;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:44'
+                    . " - \$this->model with declared type 'class-string<Foo>|null' cannot be assigned",
             ],
             'implementedClassStringOfGenericReturnTypeMismatch' => [
                 'code' => '<?php
