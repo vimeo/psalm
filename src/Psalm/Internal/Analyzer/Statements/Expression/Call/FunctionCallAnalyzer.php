@@ -105,6 +105,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_column;
 use function array_filter;
@@ -2201,6 +2202,37 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return $closure_storage !== null && $closure_storage->is_static;
     }
 
+    /**
+     * `[$object, 'a'|'b']` is the callable array of each of the names
+     *
+     * @return non-empty-list<Atomic>|null
+     * @psalm-pure
+     */
+    private static function splitCallableArrayByMethodName(TKeyedArray $array): ?array
+    {
+        if (count($array->properties) !== 2
+            || !isset($array->properties[0], $array->properties[1])
+            || $array->properties[1]->possibly_undefined
+            || count($method_names = $array->properties[1]->getAtomicTypes()) < 2
+            || !array_all(
+                $method_names,
+                static fn(Atomic $method_name): bool => $method_name instanceof TLiteralString,
+            )
+        ) {
+            return null;
+        }
+
+        $object = $array->properties[0];
+
+        return array_map(
+            static fn(Atomic $method_name): Atomic => $array->setProperties([
+                0 => $object,
+                1 => new Union([$method_name]),
+            ]),
+            array_values($method_names),
+        );
+    }
+
     private static function getAnalyzeNamedExpression(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -2268,6 +2300,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ...$var_atomic_types,
                         ...self::getTemplateCalledTypes($statements_analyzer, $var_type_part),
                     ];
+                    continue;
+                }
+
+                if ($var_type_part instanceof TKeyedArray
+                    && ($callable_arrays = self::splitCallableArrayByMethodName($var_type_part)) !== null
+                ) {
+                    $var_atomic_types = [...$callable_arrays, ...$var_atomic_types];
                     continue;
                 }
 

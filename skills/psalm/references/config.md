@@ -65,5 +65,6 @@ the function wins over it. At file scope, `$x` keeps the type it was assigned.
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
 | `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal or a `count()` check on a list; past it, the remaining items get the generic type |
+| `hoistConstants` | `false` | constants count as defined from the start of their file: no `UndefinedConstant` for a use before the `const` |
 
 `issueHandlers` and baselines: [fixing.md](fixing.md).
