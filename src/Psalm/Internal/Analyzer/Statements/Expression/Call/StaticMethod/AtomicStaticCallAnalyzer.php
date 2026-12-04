@@ -758,6 +758,10 @@ final class AtomicStaticCallAnalyzer
                     }
                 }
 
+                if ($fake_method_exists) {
+                    return true;
+                }
+
                 // the call of a method the caller can't access is the call of __callStatic()
                 if ($forwarded_to_callstatic) {
                     $callstatic_self_class = null;
