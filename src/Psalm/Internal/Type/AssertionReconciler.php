@@ -977,22 +977,17 @@ final class AssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        $new_type_has_interface = false;
-
-        if ($new_type_part->isObjectType()) {
-            if ($new_type_part instanceof TNamedObject &&
-                $codebase->interfaceExists($new_type_part->value)
-            ) {
-                $new_type_has_interface = true;
-            }
-        }
+        $new_type_has_interface = $new_type_part instanceof TNamedObject
+            && ($codebase->interfaceExists($new_type_part->value)
+                || ($existing_var_type->hasObjectType()
+                    && !$codebase->classOrInterfaceOrEnumExists($new_type_part->value)));
 
         $old_type_has_interface = false;
 
         if ($existing_var_type->hasObjectType()) {
             foreach ($existing_var_type->getAtomicTypes() as $existing_type_part) {
-                if ($existing_type_part instanceof TNamedObject &&
-                    $codebase->interfaceExists($existing_type_part->value)
+                if ($existing_type_part instanceof TNamedObject
+                    && self::canBeInterface($codebase, $existing_type_part->value)
                 ) {
                     $old_type_has_interface = true;
                     break;
@@ -1090,8 +1085,8 @@ final class AssertionReconciler extends Reconciler
                 }
 
                 if ($existing_var_type_part instanceof TNamedObject
-                    && ($codebase->classExists($existing_var_type_part->value)
-                        || $codebase->interfaceExists($existing_var_type_part->value))
+                    && (self::canBeInterface($codebase, $existing_var_type_part->value)
+                        || $codebase->classExists($existing_var_type_part->value))
                     && self::canBeIntersected($codebase, $existing_var_type_part, $new_type_part)
                 ) {
                     $intersected_type_part = $new_type_part;
@@ -1946,8 +1941,8 @@ final class AssertionReconciler extends Reconciler
             return $inferred;
         }
 
-        if (($codebase->interfaceExists($type_1_atomic->value)
-                || $codebase->interfaceExists($type_2_atomic->value))
+        if ((self::canBeInterface($codebase, $type_1_atomic->value)
+                || self::canBeInterface($codebase, $type_2_atomic->value))
             && self::canBeIntersected($codebase, $type_1_atomic, $type_2_atomic)
         ) {
             if ($type_1_atomic instanceof TGenericObject && !$type_2_atomic instanceof TGenericObject) {
@@ -3349,14 +3344,14 @@ final class AssertionReconciler extends Reconciler
                     return $template_class_strings;
                 }
 
-                $new_type_has_interface_string = $codebase->interfaceExists($assertion_type->value);
+                $new_type_has_interface_string = self::canBeInterface($codebase, $assertion_type->value);
 
                 $old_type_has_interface_string = false;
 
                 foreach ($existing_var_type->getAtomicTypes() as $existing_type_part) {
                     if ($existing_type_part instanceof TClassString
                         && $existing_type_part->as_type
-                        && $codebase->interfaceExists($existing_type_part->as_type->value)
+                        && self::canBeInterface($codebase, $existing_type_part->as_type->value)
                     ) {
                         $old_type_has_interface_string = true;
                         break;
@@ -3410,8 +3405,9 @@ final class AssertionReconciler extends Reconciler
                             continue;
                         }
 
-                        if ($codebase->classExists($existing_var_type_part->value)
-                            || $codebase->interfaceExists($existing_var_type_part->value)
+                        if ((self::canBeInterface($codebase, $existing_var_type_part->value)
+                                || $codebase->classExists($existing_var_type_part->value))
+                            && self::canBeIntersected($codebase, $existing_var_type_part, $new_type_part)
                         ) {
                             $existing_var_type_part = $existing_var_type_part->addIntersectionType($new_type_part);
                             $acceptable_atomic_types[] = $existing_var_type_part;
@@ -3515,6 +3511,15 @@ final class AssertionReconciler extends Reconciler
         return strtolower($interface_name) === 'unitenum'
             || ($codebase->interfaceExists($interface_name)
                 && $codebase->interfaceExtends($interface_name, 'UnitEnum'));
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function canBeInterface(Codebase $codebase, string $class_name): bool
+    {
+        return $codebase->interfaceExists($class_name)
+            || !$codebase->classOrInterfaceOrEnumExists($class_name);
     }
 
     /**

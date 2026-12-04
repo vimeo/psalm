@@ -189,6 +189,50 @@ final class ConditionalTest extends TestCase
         );
     }
 
+    public function testNarrowingUndefinedClassWithAnotherUndefinedClassOnlyReportsUndefinedClass(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Broadcaster
+            {
+                public function __construct(private MissingHubInterface $hub) {}
+
+                public function viaIsA(): void
+                {
+                    if (is_a($this->hub, MissingFrankenHub::class)) {
+                        echo "a";
+                    }
+                }
+
+                public function viaInstanceOf(): void
+                {
+                    if ($this->hub instanceof MissingFrankenHub) {
+                        echo "b";
+                    }
+                }
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . '@' . $issue->line_from;
+        }
+
+        self::assertSame(
+            [
+                'UndefinedClass@4',
+                'UndefinedClass@8',
+                'MixedArgument@8',
+                'UndefinedClass@15',
+            ],
+            $issues,
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -2601,6 +2645,87 @@ final class ConditionalTest extends TestCase
                     if (is_a($a_class, A::class, true)) {
                       echo "cool";
                     }',
+            ],
+            'isAAndInstanceofBetweenUndefinedClasses' => [
+                'code' => '<?php
+                    final class Broadcaster
+                    {
+                        public function __construct(private MissingHubInterface $hub) {}
+
+                        public function viaIsA(): void
+                        {
+                            if (is_a($this->hub, MissingFrankenHub::class)) {
+                                $h = $this->hub;
+                                /** @psalm-check-type-exact $h = MissingFrankenHub&MissingHubInterface */
+                                echo "a";
+                            }
+                        }
+
+                        public function viaInstanceOf(): void
+                        {
+                            if ($this->hub instanceof MissingFrankenHub) {
+                                $h = $this->hub;
+                                /** @psalm-check-type-exact $h = MissingFrankenHub&MissingHubInterface */
+                                echo "b";
+                            }
+                        }
+
+                        /** @param MissingHubInterface|int $union */
+                        public function viaUnion(mixed $union): void
+                        {
+                            if ($union instanceof MissingFrankenHub) {
+                                /** @psalm-check-type-exact $union = MissingFrankenHub&MissingHubInterface */
+                                echo "c";
+                            }
+                        }
+
+                        /**
+                         * @template T of MissingHubInterface
+                         * @param T $value
+                         */
+                        public function viaTemplate(object $value): void
+                        {
+                            if ($value instanceof MissingFrankenHub) {
+                                /** @psalm-check-type-exact $value = MissingFrankenHub&T */
+                                echo "d";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'isAAndInstanceofBetweenUndefinedAndOpenClass' => [
+                'code' => '<?php
+                    class KnownOpen {}
+
+                    function checkOpenWithMissing(KnownOpen $o): void {
+                        if (is_a($o, MissingFrankenHub::class)) {
+                            /** @psalm-check-type-exact $o = KnownOpen&MissingFrankenHub */
+                            echo "a";
+                        }
+                    }
+
+                    function checkMissingWithOpen(MissingHubInterface $m): void {
+                        if ($m instanceof KnownOpen) {
+                            /** @psalm-check-type-exact $m = KnownOpen&MissingHubInterface */
+                            echo "b";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'ClassMustBeFinal'],
+            ],
+            'isAWithClassStringOfUndefinedClasses' => [
+                'code' => '<?php
+                    /** @param class-string<MissingHubInterface> $hub_class */
+                    function checkClassString(string $hub_class): void {
+                        if (is_a($hub_class, MissingFrankenHub::class, true)) {
+                            /** @psalm-check-type-exact $hub_class = class-string<MissingFrankenHub&MissingHubInterface> */
+                            echo "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
             ],
             'specificArrayFields' => [
                 'code' => '<?php
@@ -8256,6 +8381,37 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'scalarInstanceofUndefinedClassDoesNotContainType' => [
+                'code' => '<?php
+                    function f(int|string $x): void {
+                        if ($x instanceof MissingFrankenHub) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'redundantInstanceofSameUndefinedClass' => [
+                'code' => '<?php
+                    function f(MissingHubInterface $hub): void {
+                        if ($hub instanceof MissingHubInterface) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'negatedInstanceofSameUndefinedClassDoesNotContainType' => [
+                'code' => '<?php
+                    function f(MissingHubInterface $hub): void {
+                        if (!$hub instanceof MissingHubInterface) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
             ],
             'varAssignedUnderConditionIsPossiblyUndefinedAfterTheConditionChanges' => [
                 'code' => '<?php
