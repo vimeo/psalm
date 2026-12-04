@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Closure as ClosureNode;
+use PhpParser\Node\Expr\ConstFetch;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -518,7 +519,11 @@ final class Functions
         }
 
         if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
-            && !isset($args[1])
+            // they print, unless they are told to return what they print
+            && !(isset($args[1])
+                && (($args[1]->value instanceof ConstFetch
+                        && $args[1]->value->name->toLowerString() === 'true')
+                    || $type_provider?->getType($args[1]->value)?->isTrue()))
         ) {
             return Capabilities::IO;
         }

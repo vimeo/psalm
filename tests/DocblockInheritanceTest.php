@@ -176,7 +176,180 @@ final class DocblockInheritanceTest extends TestCase
                     $array = ["a" => 1];
                     (new Q())->listOf($array);',
                 'assertions' => [
-                    '$array===' => 'array<array-key, mixed>',
+                    '$array===' => 'list<1>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'theParameterOfAnOverrideOfAnOverrideInheritsItsTypeWithTheTemplatesOfTheFirstMethod' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T
+                         * @param array<array-key, T> $array
+                         * @param-out list<T> $array
+                         */
+                        public function listOf(array &$array): void;
+                    }
+
+                    class Q implements P {
+                        /** @return void */
+                        #[Override]
+                        public function listOf(array &$array): void {
+                            $array = array_values($array);
+                        }
+                    }
+
+                    final class R extends Q {
+                        /** @return void */
+                        #[Override]
+                        public function listOf(array &$array): void {
+                            $array = array_values($array);
+                        }
+                    }
+
+                    trait Lists {
+                        /** @return void */
+                        public function listOf(array &$array): void {
+                            $array = array_values($array);
+                        }
+                    }
+
+                    final class S implements P {
+                        use Lists;
+                    }
+
+                    $array = ["a" => 1];
+                    (new R())->listOf($array);
+                    $ofTrait = ["a" => 2];
+                    (new S())->listOf($ofTrait);',
+                'assertions' => [
+                    '$array===' => 'list<1>',
+                    '$ofTrait===' => 'list<2>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'aMethodWithoutDocblockInheritsTheTypeOfItsByReferenceParameter' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param-out list<T> $value
+                         * @return T
+                         */
+                        public function wrap(&$value);
+                    }
+
+                    final class Q implements P {
+                        #[Override]
+                        public function wrap(&$value) {
+                            $result = $value;
+                            $value = [$value];
+                            return $result;
+                        }
+                    }
+
+                    $value = 1;
+                    $result = (new Q())->wrap($value);',
+                'assertions' => [
+                    '$value===' => 'list<1>',
+                    '$result===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'theInheritedReturnTypeHasTheTemplateTheOverrideRedeclares' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param list<T> $list
+                         * @return T
+                         */
+                        public function first($value, array $list);
+                    }
+
+                    final class AllParams implements P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @param list<T> $list
+                         */
+                        #[Override]
+                        public function first($value, array $list) {
+                            return $value;
+                        }
+                    }
+
+                    final class OneParam implements P {
+                        /**
+                         * @template T
+                         * @param T $value
+                         */
+                        #[Override]
+                        public function first($value, array $list) {
+                            return $value;
+                        }
+                    }
+
+                    final class OtherParam implements P {
+                        /** @param list<mixed> $list */
+                        #[Override]
+                        public function first($value, array $list) {
+                            return $value;
+                        }
+                    }
+
+                    $all = (new AllParams())->first("a", [1]);
+                    $one = (new OneParam())->first("a", [1]);
+                    $other = (new OtherParam())->first("a", [1]);',
+                'assertions' => [
+                    '$all===' => "'a'|1",
+                    '$one===' => "'a'|1",
+                    '$other===' => "'a'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'aConditionalReturnTypeOnAParameterOfATemplateOfTheMethod' => [
+                'code' => '<?php
+                    interface P {
+                        /**
+                         * @template T as bool
+                         * @param T $many
+                         * @return (T is true ? string : array)
+                         */
+                        public function find(bool $many = true);
+                    }
+
+                    final class Q implements P {
+                        /** @return ($many is true ? string : list<string>) */
+                        #[Override]
+                        public function find(bool $many = true): string|array {
+                            return $many ? "a" : ["a"];
+                        }
+                    }
+
+                    final class R implements P {
+                        /**
+                         * @template T as bool
+                         * @param T $many
+                         * @return ($many is true ? string : list<string>)
+                         */
+                        #[Override]
+                        public function find(bool $many = true): string|array {
+                            return $many ? "a" : ["a"];
+                        }
+                    }
+
+                    $q = (new Q())->find(false);
+                    $r = (new R())->find(false);',
+                'assertions' => [
+                    '$q===' => 'list<string>',
+                    '$r===' => 'list<string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
