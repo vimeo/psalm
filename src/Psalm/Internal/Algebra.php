@@ -12,7 +12,9 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_intersect_key;
+use function array_key_first;
 use function array_keys;
 use function array_pop;
 use function array_values;
@@ -120,6 +122,17 @@ final class Algebra
             $cloned_clauses[$clause->hash] = $clause;
         }
 
+        // the loop below only removes possibilities: one that no clause has now is never found
+        $present_possibilities = [];
+
+        foreach ($cloned_clauses as $clause) {
+            foreach ($clause->possibilities as $var_id => $var_possibilities) {
+                foreach ($var_possibilities as $possibility_key => $_) {
+                    $present_possibilities[$var_id][$possibility_key] = true;
+                }
+            }
+        }
+
         // remove impossible types
         foreach ($cloned_clauses as $clause_a_hash => $clause_a) {
             if (!$clause_a->reconcilable || $clause_a->wedge) {
@@ -179,6 +192,10 @@ final class Algebra
             $negated_clause_type = $only_type->getNegation();
             $negated_clause_type_string = (string)$negated_clause_type;
 
+            if (!isset($present_possibilities[$clause_var][$negated_clause_type_string])) {
+                continue;
+            }
+
             foreach ($cloned_clauses as $clause_b_hash => $clause_b) {
                 if ($clause_a === $clause_b || !$clause_b->reconcilable || $clause_b->wedge) {
                     continue;
@@ -217,29 +234,47 @@ final class Algebra
             }
         }
 
+        // a clause contains another only if it has the other's first possibility
+        $containable_clauses = [];
+        $clauses_without_possibilities = [];
+
+        foreach ($cloned_clauses as $clause_b) {
+            if (!$clause_b->reconcilable || $clause_b->wedge) {
+                continue;
+            }
+
+            $first_var_id = array_key_first($clause_b->possibilities);
+
+            if ($first_var_id === null) {
+                $clauses_without_possibilities[] = $clause_b;
+            } else {
+                $first_possibility_key = array_key_first($clause_b->possibilities[$first_var_id]);
+                $containable_clauses[$first_var_id][$first_possibility_key][] = $clause_b;
+            }
+        }
+
         $simplified_clauses = [];
 
         foreach ($cloned_clauses as $clause_a) {
-            $is_redundant = false;
-
-            foreach ($cloned_clauses as $clause_b) {
-                if ($clause_a === $clause_b
-                    || !$clause_b->reconcilable
-                    || $clause_b->wedge
-                    || $clause_a->wedge
-                ) {
-                    continue;
+            if (!$clause_a->wedge) {
+                foreach ($clauses_without_possibilities as $clause_b) {
+                    if ($clause_a !== $clause_b && $clause_a->contains($clause_b)) {
+                        continue 2;
+                    }
                 }
 
-                if ($clause_a->contains($clause_b)) {
-                    $is_redundant = true;
-                    break;
+                foreach ($clause_a->possibilities as $var_id => $var_possibilities) {
+                    foreach ($var_possibilities as $possibility_key => $_) {
+                        foreach ($containable_clauses[$var_id][$possibility_key] ?? [] as $clause_b) {
+                            if ($clause_a !== $clause_b && $clause_a->contains($clause_b)) {
+                                continue 4;
+                            }
+                        }
+                    }
                 }
             }
 
-            if (!$is_redundant) {
-                $simplified_clauses[$clause_a->hash] = $clause_a;
-            }
+            $simplified_clauses[$clause_a->hash] = $clause_a;
         }
 
         $clause_count = count($simplified_clauses);
@@ -250,6 +285,15 @@ final class Algebra
         // where X and Y are sets of orred terms
         if ($clause_count > 2 && $clause_count < 256) {
             $clauses = array_values($simplified_clauses);
+
+            // two clauses on one variable resolve to a clause without possibilities, which would have made both
+            // redundant above: only a pair with a clause on several variables can remove a resolvent
+            $all_indexes = array_keys($clauses);
+            $several_variables_indexes = array_keys(array_filter(
+                $clauses,
+                static fn(Clause $clause): bool => count($clause->possibilities) > 1,
+            ));
+
             for ($i = 0; $i < $clause_count; $i++) {
                 $clause_a = $clauses[$i];
 
@@ -257,7 +301,13 @@ final class Algebra
                     continue;
                 }
 
-                for ($k = $i + 1; $k < $clause_count; $k++) {
+                $other_indexes = count($clause_a->possibilities) > 1 ? $all_indexes : $several_variables_indexes;
+
+                foreach ($other_indexes as $k) {
+                    if ($k <= $i) {
+                        continue;
+                    }
+
                     $clause_b = $clauses[$k];
 
                     // a clause that was removed as a resolvent is no parent of another resolvent

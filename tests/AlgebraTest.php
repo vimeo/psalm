@@ -769,6 +769,44 @@ final class AlgebraTest extends TestCase
             ],
             ['$a is not int(1)'],
         ];
+
+        yield 'clause containing another one by its last variable is redundant' => [
+            [
+                ['$b' => [new IsIsset()]],
+                ['$a' => [new IsType(new TInt())], '$b' => [new IsIsset()]],
+            ],
+            ['$b is isset'],
+        ];
+
+        yield 'clause containing another one by its last assertion of a variable is redundant' => [
+            [
+                ['$a' => [new IsType(new TString())]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())]],
+            ],
+            ['$a is string'],
+        ];
+
+        yield 'resolvent between clauses on one variable is redundant' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$d' => [new Truthy()]],
+                ['$e' => [new IsNotIdentical(new TLiteralInt(1))]],
+                ['$b' => [new Truthy()], '$d' => [new Truthy()]],
+                ['$e' => [new IsNotIdentical(new TLiteralInt(2))]],
+            ],
+            ['($a) || ($b)', '$c', '(!$a) || ($d)', '$e is not int(1)', '$e is not int(2)'],
+        ];
+
+        yield 'chain of values a variable is not' => [
+            [
+                ['$a' => [new IsNotIdentical(new TLiteralInt(1))]],
+                ['$a' => [new IsNotIdentical(new TLiteralInt(2))]],
+                ['$a' => [new IsNotIdentical(new TLiteralInt(3))]],
+                ['$a' => [new IsIdentical(new TLiteralInt(2)), new IsIdentical(new TLiteralInt(4))]],
+            ],
+            ['$a is not int(1)', '$a is not int(2)', '$a is not int(3)', '$a is int(4)'],
+        ];
     }
 
     public function testCombineOredClausesKeepsNumericKeys(): void
