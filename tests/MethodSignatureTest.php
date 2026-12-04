@@ -2412,6 +2412,20 @@ final class MethodSignatureTest extends TestCase
                         use MyTrait;
                     }',
             ],
+            'docblockParamWidenedToMixedInDescendant' => [
+                'code' => '<?php
+                    class P {
+                        /** @param int $x */
+                        public function take($x): void {}
+                    }
+                    final class C extends P {
+                        public function take(mixed $x): void {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'MixedParamInImplementation' => [
                 'code' => '<?php
                     interface I
@@ -2989,7 +3003,7 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'returnTypeMessageOfAMethodWithoutOneIsMixed' => [
+            'returnTypeMessageOfAMethodWithoutOne' => [
                 'code' => '<?php
                     abstract class A {
                         abstract public function run(): array|false;
@@ -3001,7 +3015,7 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Method B::run"
-                    . " with return type 'mixed' is different to return type",
+                    . " has no return type, but inherited method A::run declares",
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -3731,7 +3745,7 @@ final class MethodSignatureTest extends TestCase
                 ',
                 'error_message' => 'Method Baz::b should accept named arguments as Foo::b does',
             ],
-            'SKIPPED-noMixedTypehintInDescendant' => [ // #13926
+            'noMixedTypehintInDescendant' => [
                 'code' => '<?php
                     class a {
                         public function test(): mixed {
@@ -3744,8 +3758,78 @@ final class MethodSignatureTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'MethodSignatureMismatch',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:8:25 - Method b::test"
+                    . " has no return type, but inherited method a::test declares 'mixed",
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInInterfaceImplementation' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    final class ImplI implements I {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:5:33 - Method ImplI::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInAbstractTraitMethodImplementation' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function get(): mixed;
+                    }
+                    final class UsesT {
+                        use T;
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Method UsesT::get"
+                    . " has no return type, but inherited method T::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInTraitMethodImplementingInterface' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    trait Provides {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                    final class FromTrait implements I {
+                        use Provides;
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:10:33 - Method Provides::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInInheritedInterfaceImplementation' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    class ParentNoType {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                    final class ChildOfParent extends ParentNoType implements I {}
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:10:33 - Method ParentNoType::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => ['MissingReturnType'],
                 'php_version' => '8.0',
             ],
             'stringableChildInterfaceStillRequiresDeclaredReturnType' => [
