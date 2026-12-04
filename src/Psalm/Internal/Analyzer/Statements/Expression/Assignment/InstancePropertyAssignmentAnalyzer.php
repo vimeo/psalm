@@ -68,6 +68,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
@@ -1262,8 +1263,10 @@ final class InstancePropertyAssignmentAnalyzer
             )
         ) {
             if ($var_id) {
-                if ($lhs_type_part instanceof TNamedObject &&
-                    strtolower($lhs_type_part->value) === 'stdclass'
+                if (($lhs_type_part instanceof TNamedObject
+                        && strtolower($lhs_type_part->value) === 'stdclass')
+                    || ($lhs_type_part instanceof TObjectWithProperties
+                        && isset($lhs_type_part->properties[$prop_name]))
                 ) {
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
