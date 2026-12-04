@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -119,7 +120,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $call_arg_type = $statements_source->node_data->getType($call_arg->value);
 
                 if (!$call_arg_type || $call_arg->unpack) {
-                    return Type::getArray();
+                    return Type::getArray()->addParentNodes(
+                        RekeyedArrayTaints::getZippedNodes($statements_source, $event->getStmt(), $call_args),
+                    );
                 }
 
                 $call_arg_types []= $call_arg_type;

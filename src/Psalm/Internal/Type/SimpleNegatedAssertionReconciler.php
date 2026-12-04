@@ -73,7 +73,9 @@ use Psalm\Type\Union;
 
 use function array_push;
 use function assert;
+use function count;
 use function is_numeric;
+use function max;
 use function str_contains;
 use function strpbrk;
 use function strtolower;
@@ -242,6 +244,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof NotNonEmptyCountable) {
             return self::reconcileNotNonEmptyCountable(
                 $assertion,
+                $codebase,
                 $existing_var_type,
                 $key,
                 $negated,
@@ -255,6 +258,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof DoesNotHaveAtLeastCount) {
             return self::reconcileNotNonEmptyCountable(
                 $assertion,
+                $codebase,
                 $existing_var_type,
                 $key,
                 $negated,
@@ -589,6 +593,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
      */
     private static function reconcileNotNonEmptyCountable(
         Assertion $assertion,
+        Codebase $codebase,
         Union $existing_var_type,
         ?string $key,
         bool $negated,
@@ -630,7 +635,14 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
                         // Possible
                     } else {
-                        if ($array_atomic_type->is_list && $array_atomic_type->fallback_params) {
+                        // past the shape size limit, the list keeps its fallback instead of an optional key per item
+                        if ($array_atomic_type->is_list
+                            && $array_atomic_type->fallback_params
+                            && $count - 1 <= max(
+                                count($array_atomic_type->properties),
+                                $codebase->config->max_shaped_array_size,
+                            )
+                        ) {
                             $properties = [];
                             for ($x = 0; $x < ($count-1); $x++) {
                                 $properties []= $array_atomic_type->properties[$x]
@@ -1082,6 +1094,19 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 if ($type !== null) {
                     $non_scalar_types[] = $type;
                 }
+            } elseif ($type instanceof TCallable) {
+                $redundant = false;
+
+                if ($is_equality) {
+                    $non_scalar_types[] = $type;
+                } else {
+                    // a callable-string is a scalar, the other callables are not
+                    $non_scalar_types[] = TKeyedArray::makeCallable([
+                        new Union([new TClassString, new TObject]),
+                        Type::getNonEmptyString(),
+                    ]);
+                    $non_scalar_types[] = new TCallableObject($type->from_docblock, $type);
+                }
             } elseif (!($type instanceof Scalar)) {
                 $non_scalar_types[] = $type;
             } else {
@@ -1352,7 +1377,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
         $non_float_types = [];
-        $redundant = true;
+        // An integer calculation may have overflowed to a float.
+        $redundant = $is_equality
+            || !$existing_var_type->from_calculation
+            || !$existing_var_type->hasInt();
 
         foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam) {

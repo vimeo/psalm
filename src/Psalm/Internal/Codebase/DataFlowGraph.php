@@ -48,6 +48,12 @@ abstract class DataFlowGraph
      */
     public const DECODING_PATH_TYPE = 'decoding';
 
+    /** The same for what decodes hexadecimal digits, whose text holds nothing of what it encodes (bin2hex()) */
+    public const HEX_DECODING_PATH_TYPE = 'hex-decoding';
+
+    /** The same for what only decodes quotes: str_replace('&quot;', '"', ...) */
+    public const QUOTE_DECODING_PATH_TYPE = 'quote-decoding';
+
     /** The same for what only decodes the special characters of HTML: htmlspecialchars_decode() */
     public const HTML_DECODING_PATH_TYPE = 'html-decoding';
 
@@ -69,6 +75,7 @@ abstract class DataFlowGraph
         self::UNSERIALIZATION_PATH_TYPE => TaintKind::ARRAY_ONLY,
         self::TEXT_UNSERIALIZATION_PATH_TYPE => TaintKind::ALL,
         self::DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
+        self::HEX_DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
         // html_entity_decode() decodes any other character (&#10;)
         self::DECODING_WITHOUT_QUOTES_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY ^ TaintKind::INPUT_HAS_QUOTES,
         // < > & " and '
@@ -84,6 +91,12 @@ abstract class DataFlowGraph
         self::HTML_DECODING_WITHOUT_QUOTES_PATH_TYPE => TaintKind::INPUT_HTML
             | TaintKind::INPUT_HTML_ATTRIBUTE
             | TaintKind::INPUT_XPATH,
+        // " and ', but for has_quotes and html_attribute: text with typographic quotes is seldom put in an attribute
+        self::QUOTE_DECODING_PATH_TYPE => TaintKind::INPUT_SQL
+            | TaintKind::INPUT_SQL_UNQUOTED
+            | TaintKind::INPUT_SHELL
+            | TaintKind::INPUT_EVAL
+            | TaintKind::INPUT_XPATH_LITERAL,
         // it undoes the escapes adding backslashes before quotes
         self::UNSLASHING_PATH_TYPE => TaintKind::INPUT_SQL
             | TaintKind::INPUT_SQL_UNQUOTED
