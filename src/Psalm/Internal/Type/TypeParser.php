@@ -2890,6 +2890,14 @@ final class TypeParser
                     );
                 }
 
+                // the types of the other keys are given as `...<TKey, TValue>` (`...<TValue>` for a list)
+                if ($property_branch->children !== []) {
+                    throw new TypeParseTreeException(
+                        'Unexpected type after ..., use ...<'
+                            . (strtolower($type) === 'list' ? '' : 'TKey, ') . 'TValue>',
+                    );
+                }
+
                 $sealed = false;
 
                 break;
