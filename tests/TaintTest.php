@@ -12208,6 +12208,26 @@ final class TaintTest extends TestCase
                         echo $request->toArray()["other"];
                     }',
             ],
+            'elementsOfANamedPropertyKeepTheirIntegerKeysApart' => [
+                'code' => '<?php
+                    final class Request {
+                        /** @var array<array-key, string> */
+                        private array $vars = [];
+
+                        /** @psalm-flow ($value) -> $this->vars[$key] */
+                        public function set(int|string $key, string $value): void {}
+
+                        /** @psalm-flow $this->vars[$key] -> return */
+                        public function get(int|string $key): string {
+                            return "";
+                        }
+                    }
+
+                    $request = new Request();
+                    $request->set(7, (string) $_GET["x"]);
+                    echo $request->get(8);
+                    echo $request->get("07");',
+            ],
             'namedPropertySetByTheConstructorOfAnotherObjectWithItsTaintsPerInstance' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
@@ -22509,6 +22529,26 @@ final class TaintTest extends TestCase
                     function show(Bag $bag, bool $first): void {
                         echo $bag->get($first ? "a" : "b");
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'elementOfANamedPropertyGotThroughAnEquivalentDecimalStringKey' => [
+                'code' => '<?php
+                    final class Request {
+                        /** @var array<array-key, string> */
+                        private array $vars = [];
+
+                        /** @psalm-flow ($value) -> $this->vars[$key] */
+                        public function set(int|string $key, string $value): void {}
+
+                        /** @psalm-flow $this->vars[$key] -> return */
+                        public function get(int|string $key): string {
+                            return "";
+                        }
+                    }
+
+                    $request = new Request();
+                    $request->set(7, (string) $_GET["x"]);
+                    echo $request->get("7");',
                 'error_message' => 'TaintedHtml',
             ],
             'propertySetByOneOfSeveralNamesOnAnObjectTrackedPerInstance' => [
