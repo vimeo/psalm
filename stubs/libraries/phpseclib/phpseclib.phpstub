@@ -1,0 +1,362 @@
+<?php
+
+// The taints phpseclib 3 and 4 pass along: the random numbers BigInteger draws are secrets, such as the private
+// exponent of a Diffie-Hellman exchange, and what its arithmetic computes from a number, such as the shared secret
+// of the exchange, holds the taints of that number. Loaded when the analysed code uses the package, refining its
+// classes (see Config::visitStubFiles()).
+
+namespace phpseclib3\Math {
+
+class BigInteger implements \JsonSerializable
+{
+    /**
+     * @psalm-taint-source secret_key
+     */
+    public static function random(int $size): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-source secret_key
+     */
+    public static function randomPrime(int $size): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-source secret_key
+     */
+    public static function randomRange(BigInteger $min, BigInteger $max): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-source secret_key
+     */
+    public static function randomRangePrime(BigInteger $min, BigInteger $max): ?BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $y) -> return
+     */
+    public function add(BigInteger $y): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $y) -> return
+     */
+    public function subtract(BigInteger $y): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $x) -> return
+     */
+    public function multiply(BigInteger $x): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $y) -> return
+     */
+    public function divide(BigInteger $y): array
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $n) -> return
+     */
+    public function modInverse(BigInteger $n): ?BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $e, $n) -> return
+     */
+    public function powMod(BigInteger $e, BigInteger $n): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $e, $n) -> return
+     */
+    public function modPow(BigInteger $e, BigInteger $n): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $n) -> return
+     */
+    public function pow(BigInteger $n): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $x) -> return
+     */
+    public function bitwise_xor(BigInteger $x): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $x) -> return
+     */
+    public function bitwise_and(BigInteger $x): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $x) -> return
+     */
+    public function bitwise_or(BigInteger $x): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function negate(): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function abs(): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function toString(): string
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function __toString(): string
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function toBytes(bool $twos_compliment = false): string
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function toHex(bool $twos_compliment = false): string
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function toBits(bool $twos_compliment = false): string
+    {
+    }
+}
+}
+
+namespace phpseclib4\Math {
+
+class BigInteger implements \JsonSerializable
+{
+    /**
+     * @psalm-taint-source secret_key
+     */
+    public static function random(int $size): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-source secret_key
+     */
+    public static function randomPrime(int $size): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-source secret_key
+     */
+    public static function randomRange(BigInteger $min, BigInteger $max): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-source secret_key
+     */
+    public static function randomRangePrime(BigInteger $min, BigInteger $max): ?BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $y) -> return
+     */
+    public function add(BigInteger $y): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $y) -> return
+     */
+    public function subtract(BigInteger $y): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $x) -> return
+     */
+    public function multiply(BigInteger $x): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $y) -> return
+     */
+    public function divide(BigInteger $y): array
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $n) -> return
+     */
+    public function modInverse(BigInteger $n): ?BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $e, $n) -> return
+     */
+    public function powMod(BigInteger $e, BigInteger $n): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $e, $n) -> return
+     */
+    public function modPow(BigInteger $e, BigInteger $n): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $n) -> return
+     */
+    public function pow(BigInteger $n): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $x) -> return
+     */
+    public function bitwise_xor(BigInteger $x): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $x) -> return
+     */
+    public function bitwise_and(BigInteger $x): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this, $x) -> return
+     */
+    public function bitwise_or(BigInteger $x): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function negate(): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function abs(): BigInteger
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function toString(): string
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function __toString(): string
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function toBytes(bool $twos_compliment = false): string
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function toHex(bool $twos_compliment = false): string
+    {
+    }
+
+    /**
+     * @psalm-taint-specialize
+     * @psalm-flow ($this) -> return
+     */
+    public function toBits(bool $twos_compliment = false): string
+    {
+    }
+}
+}

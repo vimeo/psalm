@@ -21,6 +21,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
@@ -158,6 +159,10 @@ final class FunctionLikeDocblockScanner
                     $file_storage->referenced_classlikes[strtolower($exception_fqcln)] = $exception_fqcln;
                     $storage->throws[$exception_fqcln] = true;
                     $storage->throw_locations[$exception_fqcln] = $throw_location;
+                }
+
+                if (count($throw_group) === 1) {
+                    $storage->throws_alone[$throw_group[0]] = true;
                 }
 
                 if (count($throw_group) > 1) {
@@ -540,7 +545,7 @@ final class FunctionLikeDocblockScanner
                 $file_storage->scan_issues,
             );
             if ($t !== null) {
-                $storage->removed_taints |= $t;
+                $storage->removed_taints |= TaintFlowGraph::withSecretKeys($t);
             }
         }
         $invalid_annotations = [
@@ -743,6 +748,8 @@ final class FunctionLikeDocblockScanner
         ) {
             $storage->specialize_call = true;
         }
+
+        $storage->returns_fresh = $docblock_info->returns_fresh;
     }
 
     /**
@@ -1747,6 +1754,28 @@ final class FunctionLikeDocblockScanner
 
             if ($conditional !== null) {
                 $storage->conditionally_removed_taints[] = $conditional;
+            }
+        }
+
+        foreach ($docblock_info->conditional_taint_sources as $source) {
+            $conditional = self::parseTaintConditional(
+                $codebase,
+                $stmt,
+                $aliases,
+                $source,
+                'The taint of a source',
+                $function_template_types,
+                $class_template_types,
+                $type_aliases,
+                $storage,
+                $classlike_storage,
+                $cased_function_id,
+                $file_storage,
+                $file_scanner,
+            );
+
+            if ($conditional !== null) {
+                $storage->conditional_taint_sources[] = $conditional;
             }
         }
 

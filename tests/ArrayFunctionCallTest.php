@@ -213,6 +213,37 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'arrayMapWithAnInvokableObjectOrACallableTakingTheElements' => [
+                'code' => '<?php
+                    final class Upper
+                    {
+                        public function __invoke(string $value): string
+                        {
+                            return strtoupper($value);
+                        }
+                    }
+
+                    final class Sum
+                    {
+                        public function __invoke(int ...$values): int
+                        {
+                            return array_sum($values);
+                        }
+                    }
+
+                    /**
+                     * @param callable(string): string $typed
+                     * @return array{list<string>, list<string>, list<int>, list<mixed>}
+                     */
+                    function f(Upper $upper, callable $typed, callable $untyped): array {
+                        return [
+                            array_map($upper, ["a", "b"]),
+                            array_map($typed, ["a", "b"]),
+                            array_map(new Sum(), [1, 2], [3, 4]),
+                            array_map($untyped, [1, 2]),
+                        ];
+                    }',
+            ],
             'namedAndUnpackedArguments' => [
                 'code' => '<?php
                     /** @param list<int> $ints */
@@ -5770,6 +5801,28 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'usortCallbackOfASubtypeOfAMemberOfTheValueUnionIsPossiblyInvalid' => [
+                'code' => '<?php
+                    class Base {}
+                    final class Child extends Base {}
+
+                    /** @param list<Base|int> $l */
+                    function f(array $l): void {
+                        usort($l, fn(Child $a, Child $b): int => 0);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Type Base|int should be a subtype of Child',
+            ],
+            'usortCallbackOfAnUnrelatedTypeIsInvalid' => [
+                'code' => '<?php
+                    final class Child {}
+                    final class Other {}
+
+                    /** @param list<Other|int> $l */
+                    function f(array $l): void {
+                        usort($l, fn(Child $a, Child $b): int => 0);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Type Other|int should be a subtype of Child',
+            ],
             'arrayKeyExistsOfAKeyTheArrayCantHaveIsNeverTrue' => [
                 'code' => '<?php
                     /** @param array<"a"|"b", int> $data */
@@ -6885,6 +6938,44 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_map(static fn (int $first, int ...$rest): int => $first + array_sum($rest), $x, $y, $z);
                     }',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:42 - Parameter 3 of closure passed to function array_map expects int',
+            ],
+            'arrayMapWithAnInvokableObjectChecksTheElements' => [
+                'code' => '<?php
+                    final class Upper
+                    {
+                        public function __invoke(string $value): string
+                        {
+                            return strtoupper($value);
+                        }
+                    }
+
+                    function f(Upper $upper): void {
+                        $_mapped = array_map($upper, [1, 2]);
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:46 - Parameter 1 of closure passed to function array_map expects string, but 1|2 provided',
+            ],
+            'arrayMapWithACallableOfATypeChecksTheElements' => [
+                'code' => '<?php
+                    /** @param callable(string): string $callback */
+                    function f(callable $callback): void {
+                        $_mapped = array_map($callback, [1, 2]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:46 - Parameter 1 of closure passed to function array_map expects string, but 1|2 provided',
+            ],
+            'arrayMapWithAnInvokableObjectChecksTheNumberOfArrays' => [
+                'code' => '<?php
+                    final class Pair
+                    {
+                        public function __invoke(int $a, int $b): int
+                        {
+                            return $a + $b;
+                        }
+                    }
+
+                    function f(Pair $pair): void {
+                        $_mapped = array_map($pair, [1, 2]);
+                    }',
+                'error_message' => 'TooFewArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:46 - The callable passed to array_map will be called with one argument, expecting 2',
             ],
             'arrayMapWithACallbackTakingFewerParametersThanArrays' => [
                 'code' => '<?php

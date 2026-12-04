@@ -1706,6 +1706,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
     /**
      * @param list<Atomic> $types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combineRemainingTypes(array $types, Union $existing_var_type): ?Union
     {
