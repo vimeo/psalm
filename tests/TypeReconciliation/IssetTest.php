@@ -9,9 +9,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function sort;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -19,6 +22,44 @@ final class IssetTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    public function testIssetOfANullsafePropertyOffsetOfANonNullableReceiverIsOneRedundantCondition(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Box {
+                /** @var array<string, int> */
+                public array $items = [];
+            }
+
+            function f(Box $box): int {
+                if (isset($box?->items["k"])) {
+                    return $box->items["k"];
+                }
+
+                return 0;
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ': ' . $issue->message;
+        }
+
+        sort($issues);
+
+        self::assertSame(
+            [
+                'RedundantCondition 8: Type Box for $box is never null',
+                'TypeDoesNotContainNull 8: Box does not contain null',
+            ],
+            $issues,
+        );
+    }
 
     public function testIssetNarrowingOfObjectShapeIsForgottenAfterACallWhenPropertiesAreForgotten(): void
     {
@@ -150,6 +191,58 @@ final class IssetTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function onTheLeftOfACoalesce(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return $r?->info()["k"] ?? [];
+                    }
+
+                    function inIsset(): bool {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return isset($r?->info()["k"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetCheckedBeforeACallOnItInTheSameIssetIsSet' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    /** @param list<R> $list */
+                    function sameIsset(array $list): ?array {
+                        if (isset($list[0], $list[0]->info()["k"])) {
+                            return $list[0]->info();
+                        }
+
+                        return null;
+                    }
+
+                    /** @param list<R> $list */
+                    function afterACheck(array $list): mixed {
+                        if ($list) {
+                            return $list[0]->info()["k"] ?? 0;
+                        }
+
+                        return null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfAnUnsealedShapeSetWhereIssetIsFalseIsDefined' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3375,6 +3468,141 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'optionalObjectShapePropertyMayStayUnsetAfterAnIssetAlternative' => [
+                'code' => '<?php
+                    /** @param object{p?: mixed} $o */
+                    function f(object $o): bool {
+                        if (isset($o->p) && !is_bool($o->p)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $o->p ?? false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafePropertyOffsetNarrowsTheReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function fromIsset(?Box $box): int {
+                        if (isset($box?->items["k"])) {
+                            return $box->items["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    function fromNotEmpty(?Box $box): int {
+                        if (!empty($box?->items["k"])) {
+                            return $box->items["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    function fromEmpty(?Box $box): int {
+                        if (empty($box?->items["k"])) {
+                            return 0;
+                        }
+
+                        return $box->items["k"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafeChainOfAPossiblyUndefinedReceiverIsNotRedundant' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                        public ?string $name = null;
+                    }
+
+                    function undefinedReceiver(): void {
+                        if (rand(0, 1)) {
+                            $b = new Box();
+                        }
+
+                        if (isset($b?->items["k"])) {
+                            echo $b->items["k"];
+                        }
+
+                        if (isset($b?->name)) {
+                            echo $b->name;
+                        }
+
+                        if (!empty($b?->name)) {
+                            echo $b->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyUndefinedVariable'],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafeMethodChainNarrowsANullableVariableReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        /** @return array<string, int> */
+                        public function arr(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    function f(?Box $box): int {
+                        if (isset($box?->arr()["k"])) {
+                            return $box->arr()["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    function g(?Box $box): int {
+                        if (!empty($box?->arr()["k"])) {
+                            return $box->arr()["k"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafeChainNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function f(?Node $node): int {
+                        if (isset($node?->next?->items["k"])) {
+                            return $node->next->items["k"];
+                        }
+
+                        return 0;
+                    }
+
+                    function g(?Node $node): int {
+                        if (!empty($node?->next?->items["k"])) {
+                            return $node->next->items["k"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -3385,6 +3613,108 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'receiverOfACallUnderAFetchInIssetIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return isset($r->info()["k"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'receiverOfACallUnderAFetchInEmptyIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return empty($r->info()["k"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'receiverOfACallUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return $r->info()["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'receiverOfANullsafeChainUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $r = new R(); }
+                        return $r?->x?->info()["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'closureCalledUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $c = fn(): array => []; }
+                        return $c()["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'classOfAStaticCallUnderAFetchOnTheLeftOfACoalesceIsRead' => [ // #14999
+                'code' => '<?php
+                    final class R {
+                        public ?R $x = null;
+                        public function info(): ?array { return null; }
+                        public function self(): ?R { return $this; }
+                        public static function st(): array { return []; }
+                    }
+
+                    function f(): mixed {
+                        if (rand(0, 1)) { $c = R::class; }
+                        return $c::st()["k"] ?? [];
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyNullReference', 'PossiblyNullFunctionCall', 'UndefinedClass'],
+                'php_version' => '8.0',
+            ],
             'listItemAfterTheSmallestKeyOfAUnionKeyAssertionIsPossiblyUndefined' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4217,6 +4547,42 @@ final class IssetTest extends TestCase
                         throw new RuntimeException();
                     }',
                 'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'emptyOfANullsafePropertyOffsetKeepsTheReceiverNullableWhereItIsEmpty' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function f(?Box $box): int {
+                        if (empty($box?->items["k"])) {
+                            return $box->items["k"];
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+                'php_version' => '8.0',
+            ],
+            'issetOfANullsafePropertyOffsetDoesNotNarrowTheReceiverElsewhere' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var array<string, int> */
+                        public array $items = [];
+                    }
+
+                    function f(?Box $box): int {
+                        if (isset($box?->items["k"]) || rand(0, 1)) {
+                            return $box->items["k"];
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

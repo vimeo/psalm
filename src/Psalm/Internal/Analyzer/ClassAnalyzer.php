@@ -833,6 +833,24 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
+            // without a docblock type either, or in a readonly class, the property is reported as missing a type
+            // already
+            if ($property_storage->native_readonly
+                && !$property_storage->signature_type
+                && $property_storage->type
+                && !$property_class_storage->readonly
+                && $property_storage->location
+            ) {
+                IssueBuffer::maybeAdd(
+                    new MissingPropertyType(
+                        'Readonly property ' . $property_class_name . '::$' . $property_name . ' must have a type',
+                        $property_storage->location,
+                        $property_class_name . '::$' . $property_name,
+                    ),
+                    $property_storage->suppressed_issues,
+                );
+            }
+
             // PHP 8.5: a property that overrides a property of a parent class needs #[\Override]
             if ($property_class_name === $fq_class_name
                 && $codebase->analysis_php_version_id >= 8_05_00
@@ -908,6 +926,25 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     . ' than ' . $guide_class_name . '::$' . $property_name . ' (public(set))',
                                 $property_storage->location,
                             ),
+                        );
+                    }
+
+                    // a readonly property may implement an abstract (get-only hooked) one
+                    if ($property_storage->native_readonly !== $guide_property_storage->native_readonly
+                        && !$guide_property_storage->is_abstract
+                        && $property_class_name === $fq_class_name
+                        && $guide_class_storage->user_defined
+                        && $property_storage->location
+                    ) {
+                        IssueBuffer::maybeAdd(
+                            new OverriddenPropertyAccess(
+                                'Property ' . $fq_class_name . '::$' . $property_name . ' cannot redeclare the '
+                                    . ($guide_property_storage->native_readonly ? 'readonly' : 'non-readonly')
+                                    . ' property ' . $guide_class_name . '::$' . $property_name . ' as '
+                                    . ($property_storage->native_readonly ? 'readonly' : 'non-readonly'),
+                                $property_storage->location,
+                            ),
+                            $property_storage->suppressed_issues,
                         );
                     }
 
@@ -1555,10 +1592,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         )],
                     ];
 
+                // The declaring class can be a trait, which isn't an ancestor of this class.
                 $fake_constructor_stmts = [
                     new VirtualExpression(
                         new VirtualStaticCall(
-                            new VirtualFullyQualified($constructor_declaring_fqcln),
+                            new VirtualFullyQualified($constructor_appearing_fqcln),
                             new VirtualIdentifier('__construct', $fake_constructor_attributes),
                             $fake_constructor_stmt_args,
                             $fake_call_attributes,
@@ -1644,8 +1682,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 // a private property that the class only reads where isset() holds may be left uninitialised on
                 // purpose, so only the end of the constructor decides
-                if ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                    || !isset($this->getPropertiesOnlyReadUnderIsset()[$property_name])
+                if ($method_context->constructor_exits->states !== []
+                    && ($property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                        || !isset($this->getPropertiesOnlyReadUnderIsset()[$property_name]))
                 ) {
                     foreach ($method_context->constructor_exits->states as $exit_state) {
                         $exit_types[] = $exit_state['$this->' . $property_name]

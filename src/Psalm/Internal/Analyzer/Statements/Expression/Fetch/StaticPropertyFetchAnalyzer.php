@@ -47,6 +47,12 @@ use function strtolower;
  */
 final class StaticPropertyFetchAnalyzer
 {
+    /**
+     * Marks the fetch while it is analysed as the target of an assignment, which reports a property that is not
+     * defined. `.=` and `++` read the same node, so the mark is removed afterwards
+     */
+    public const ASSIGNMENT_TARGET_ATTRIBUTE = 'psalmStaticPropertyAssignmentTarget';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
@@ -310,7 +316,11 @@ final class StaticPropertyFetchAnalyzer
                 : null,
         )
         ) {
-            if ($context->inside_isset || !$context->check_classes) {
+            // the assignment reports the property that is not defined
+            if ($context->inside_isset
+                || !$context->check_classes
+                || $stmt->getAttribute(self::ASSIGNMENT_TARGET_ATTRIBUTE) === true
+            ) {
                 return true;
             }
 

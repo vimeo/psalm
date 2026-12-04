@@ -29,6 +29,14 @@ final class FileStorage
     public array $referenced_classlikes = [];
 
     /**
+     * The extensions whose stubs declare the functions the code calls, the constants it fetches and the symbols its
+     * strings name
+     *
+     * @var array<string, true>
+     */
+    public array $referenced_extensions = [];
+
+    /**
      * @var array<lowercase-string, string>
      */
     public array $required_classes = [];
