@@ -188,8 +188,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private int $depth = 0;
 
     /**
-     * The first statement of a method guarding the instances of a class with `@psalm-cli-only-instances`, which has to
-     * leave the SAPI narrowed to the command line (see CliOutput::checkInstanceGuard())
+     * The first statement of a method guarding the instances of a class with `@psalm-cli-only-instances`, or of a
+     * method only running from the command line that overrides one that may not, which has to leave the SAPI narrowed
+     * to the command line (see CliOutput::checkInstanceGuard() and CliOutput::checkGuardedOverride())
      */
     public ?PhpParser\Node\Stmt $cli_instance_guard = null;
 
@@ -414,7 +415,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Const_) {
                 foreach ($stmt->consts as $const) {
-                    ConstFetchAnalyzer::setConstType(
+                    ConstFetchAnalyzer::setDeclaredConstType(
                         $statements_analyzer,
                         $const->name->name,
                         SimpleTypeInferer::infer(

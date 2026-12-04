@@ -60,6 +60,95 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
             ],
+            'returnTypeOfAGenericConstructedFromValuesDoesNotNameATypeVariable' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class I {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+                    }
+
+                    function a() {
+                        return new I(5);
+                    }
+
+                    function b(bool $c) {
+                        return $c ? new I("x") : new I(1);
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class I {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+                    }
+
+                    /**
+                     * @psalm-return I<5>
+                     */
+                    function a(): I {
+                        return new I(5);
+                    }
+
+                    /**
+                     * @psalm-return I<\'x\'>|I<1>
+                     */
+                    function b(bool $c): I {
+                        return $c ? new I("x") : new I(1);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeOfAGenericHoldingItselfDoesNotRecurse' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+
+                        /** @param T $t */
+                        public function set($t): void {
+                            $this->t = $t;
+                        }
+                    }
+
+                    function a() {
+                        $b = new Box(5);
+                        $b->set($b);
+                        return $b;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+
+                        /** @param T $t */
+                        public function set($t): void {
+                            $this->t = $t;
+                        }
+                    }
+
+                    /**
+                     * @psalm-return Box<5|Box<mixed>>
+                     */
+                    function a(): Box {
+                        $b = new Box(5);
+                        $b->set($b);
+                        return $b;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'addMissingVoidReturnType56' => [
                 'input' => '<?php
                     function foo() { }',

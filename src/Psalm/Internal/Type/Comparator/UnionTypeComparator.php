@@ -13,7 +13,9 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
@@ -34,6 +36,7 @@ use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -114,12 +117,23 @@ final class UnionTypeComparator
         // does not depend on the order of the input parts
         $failed_parts = [];
 
+        // an ignored null or false still flows into a type variable, and has to be recorded as its bound
+        $has_type_variable_part = false;
+        if ($ignore_null || $ignore_false) {
+            foreach ($container_type_parts as $container_type_part) {
+                if ($container_type_part instanceof TTypeVariable) {
+                    $has_type_variable_part = true;
+                    break;
+                }
+            }
+        }
+
         while ($input_type_part = array_pop($input_atomic_types)) {
-            if ($input_type_part instanceof TNull && $ignore_null) {
+            if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
                 continue;
             }
 
-            if ($input_type_part instanceof TFalse && $ignore_false) {
+            if ($input_type_part instanceof TFalse && $ignore_false && !$has_type_variable_part) {
                 continue;
             }
 
@@ -252,14 +266,15 @@ final class UnionTypeComparator
                     && $input_type_part instanceof TCallable
                 ) {
                     $container_all_param_count = count($container_type_part->params);
+                    $container_fixed_param_count = $container_all_param_count;
                     $container_required_param_count = 0;
                     foreach ($container_type_part->params as $index => $container_param) {
-                        if (!$container_param->is_optional) {
-                            $container_required_param_count = $index + 1;
-                        }
-
                         if ($container_param->is_variadic === true) {
+                            // a variadic parameter and the optional ones before it may get no argument at all
                             $container_all_param_count = PHP_INT_MAX;
+                            $container_fixed_param_count = $container_required_param_count;
+                        } elseif (!$container_param->is_optional) {
+                            $container_required_param_count = $index + 1;
                         }
                     }
 
@@ -270,19 +285,16 @@ final class UnionTypeComparator
                     } else {
                         $input_all_param_count = count($input_type_part->params);
                         foreach ($input_type_part->params as $index => $input_param) {
-                            // can be false or not set at all
-                            if (!$input_param->is_optional) {
-                                $input_required_param_count = $index + 1;
-                            }
-
                             if ($input_param->is_variadic === true) {
                                 $input_all_param_count = PHP_INT_MAX;
+                            } elseif (!$input_param->is_optional) {
+                                $input_required_param_count = $index + 1;
                             }
                         }
                     }
 
                     // too few or too many non-optional params provided in callback
-                    if ($container_all_param_count > $input_all_param_count
+                    if ($container_fixed_param_count > $input_all_param_count
                         || $container_required_param_count > $input_all_param_count
                         || $input_required_param_count > $container_all_param_count
                         || $input_required_param_count > $container_required_param_count
@@ -564,10 +576,10 @@ final class UnionTypeComparator
         array $container_parts,
         ?TypeComparisonResult $union_comparison_result,
     ): array {
-        $input_parts = self::withConditionalsSplit(
+        $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
             self::getTypeParts($codebase, $input_type, !self::hasTemplateKeyOrValueOf($container_type)),
-        );
+        ));
 
         if ($container_type->hasTemplateOrStatic()) {
             return $input_parts;
@@ -593,6 +605,45 @@ final class UnionTypeComparator
         }
 
         return $parts;
+    }
+
+    /**
+     * The name `get_class()` gives of a union of classes is the name of any one of them, so each has to fit
+     *
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function withDependentGetClassesOfUnionsSplit(array $parts): array
+    {
+        $split_parts = [];
+
+        foreach ($parts as $part) {
+            if (!$part instanceof TDependentGetClass || $part->as_type->isSingleAtomic()) {
+                $split_parts[] = $part;
+
+                continue;
+            }
+
+            foreach ($part->as_type->getAtomicTypes() as $class_type) {
+                if ($class_type instanceof TTemplateParam) {
+                    $bound = $class_type->as->isSingleAtomic() ? $class_type->as->getSingleAtomic() : null;
+
+                    $split_parts[] = new TTemplateParamClass(
+                        $class_type->param_name,
+                        $class_type->as->getId(),
+                        $bound instanceof TNamedObject ? $bound : null,
+                        $class_type->defining_class,
+                    );
+
+                    continue;
+                }
+
+                $split_parts[] = new TClassString('object', $class_type instanceof TNamedObject ? $class_type : null);
+            }
+        }
+
+        return $split_parts;
     }
 
     /**
@@ -870,7 +921,9 @@ final class UnionTypeComparator
 
         $input_type_parts = [];
 
-        foreach (self::getTypeParts($codebase, $input_type) as $input_type_part) {
+        foreach (self::withDependentGetClassesOfUnionsSplit(
+            self::getTypeParts($codebase, $input_type),
+        ) as $input_type_part) {
             if (!$input_type_part instanceof TTypeVariable
                 && (($ignore_null && AtomicTypeComparator::isContainedBy($codebase, $input_type_part, new TNull()))
                     || ($ignore_false

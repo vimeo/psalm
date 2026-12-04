@@ -59,6 +59,29 @@ function deploy(EscapingRunner $runner): void {
 }
 ```
 
+### Redirects
+
+A sink taking a URL the client is redirected to needs the `url_component` and `url_path` taints as well as `redirect`,
+as `header()` has: a value after a literal `?` or `#`, or after the host of a URL, has no `redirect` taint.
+
+```php
+<?php
+
+final class Redirector {
+    /**
+     * @psalm-taint-sink redirect $url
+     * @psalm-taint-sink url_component $url
+     * @psalm-taint-sink url_path $url
+     */
+    public function to(string $url): void {}
+}
+
+function go(Redirector $redirector, string $base): void {
+    $redirector->to((string) $_GET["next"]); // TaintedRedirect
+    $redirector->to($base . "#" . (string) $_GET["tab"]); // TaintedUrlComponent
+}
+```
+
 ### Values of an array
 
 Append `[*]` to the parameter name to make only the values of the array given to the parameter a sink, not its keys:
@@ -76,6 +99,32 @@ final class TemplateLoader {
 ```
 
 Here a tainted template name is not reported, a tainted template source is.
+
+### Values under a key of an array
+
+Append a literal key (`['key']`, `["key"]` or `[0]`) to the parameter name to make only the value under that key of
+the array given to the parameter a sink:
+
+```php
+<?php
+
+interface Client {
+    /**
+     * @param array<array-key, mixed> $options
+     * @psalm-taint-sink shell $options['command']
+     */
+    public function run(array $options): void;
+}
+
+function deploy(Client $client, string $key): void {
+    $input = (string) $_GET["input"];
+
+    $client->run(["command" => $input]); // TaintedShell
+    $client->run(["label" => $input]);   // no issue
+    $client->run([$key => $input]);      // TaintedShell: $key may be "command"
+    $client->run($_GET);                 // TaintedShell: its keys aren't known
+}
+```
 
 ### Conditional sinks
 
