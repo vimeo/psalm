@@ -600,6 +600,71 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * The type inferred for an untyped closure param is what the templates of the expected param were bound to: it
+     * bounds them no further, so their upper bounds are put back after the callable is replaced. A template bound to
+     * mixed (or not bound) still takes the param's type as its upper bound.
+     *
+     * @return array<string, array<string, ?TemplateBound>>
+     * @psalm-mutation-free
+     */
+    private static function getUpperBoundsBoundByUntypedParams(
+        Atomic $atomic_type,
+        Atomic $input_type,
+        TemplateResult $template_result,
+    ): array {
+        if (!($atomic_type instanceof TCallable || $atomic_type instanceof TClosure)
+            || !($input_type instanceof TCallable || $input_type instanceof TClosure)
+            || $atomic_type->params === null
+            || $input_type->params === null
+        ) {
+            return [];
+        }
+
+        $upper_bounds = [];
+
+        foreach ($atomic_type->params as $offset => $param) {
+            $input_param = $input_type->params[$offset] ?? null;
+
+            if ($param->type === null
+                || $input_param === null
+                || !$input_param->type_inferred
+                || $input_param->signature_type !== null
+            ) {
+                continue;
+            }
+
+            $template_types = $param->type->getTemplateTypes();
+
+            if ($template_types === []) {
+                continue;
+            }
+
+            foreach ($template_types as $template_type) {
+                $lower_bounds = $template_result->lower_bounds
+                    [$template_type->param_name][$template_type->defining_class] ?? [];
+
+                if ($lower_bounds === []) {
+                    continue 2;
+                }
+
+                foreach ($lower_bounds as $lower_bound) {
+                    if ($lower_bound->type->hasMixed()) {
+                        continue 3;
+                    }
+                }
+            }
+
+            foreach ($template_types as $template_type) {
+                $upper_bounds[$template_type->param_name][$template_type->defining_class]
+                    = $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]
+                        ?? null;
+            }
+        }
+
+        return $upper_bounds;
+    }
+
+    /**
      * @param non-empty-list<Atomic> $matching_atomic_types
      * @return list<Atomic>
      */
@@ -621,6 +686,12 @@ final class TemplateStandinTypeReplacer
         $atomic_types = [];
 
         foreach ($matching_atomic_types as $matching_atomic_type) {
+            $upper_bounds_before = self::getUpperBoundsBoundByUntypedParams(
+                $atomic_type,
+                $matching_atomic_type,
+                $template_result,
+            );
+
             $replaced_atomic_type = $atomic_type->replaceTemplateTypesWithStandins(
                 $template_result,
                 $codebase,
@@ -633,6 +704,10 @@ final class TemplateStandinTypeReplacer
                 $add_lower_bound,
                 $depth + 1,
             );
+
+            if ($upper_bounds_before !== []) {
+                $template_result->restoreUpperBounds($upper_bounds_before);
+            }
 
             // not where another alternative stays in the union: what it holds is not given by the inferred template
             if ($was_single && $replaced_atomic_type !== $atomic_type && !$template_result->readonly) {

@@ -303,48 +303,11 @@ trait CallableTrait
                 }
 
                 $input_param_type = null;
-                $upper_bounds_before = null;
 
                 if (($input_type instanceof TClosure || $input_type instanceof TCallable)
                     && isset($input_type->params[$offset])
                 ) {
                     $input_param_type = $input_type->params[$offset]->type;
-
-                    // the type inferred for an untyped closure param is what the templates of this param were bound
-                    // to: it bounds them no further. One bound to mixed gave the param the template's bound instead
-                    if ($input_type->params[$offset]->type_inferred
-                        && $input_type->params[$offset]->signature_type === null
-                    ) {
-                        $template_types = $param->type->getTemplateTypes();
-                        $all_bound = $template_types !== [];
-
-                        foreach ($template_types as $template_type) {
-                            $lower_bounds = $template_result->lower_bounds
-                                [$template_type->param_name][$template_type->defining_class] ?? [];
-
-                            if ($lower_bounds === []) {
-                                $all_bound = false;
-                                break;
-                            }
-
-                            foreach ($lower_bounds as $lower_bound) {
-                                if ($lower_bound->type->hasMixed()) {
-                                    $all_bound = false;
-                                    break 2;
-                                }
-                            }
-                        }
-
-                        if ($all_bound) {
-                            $upper_bounds_before = [];
-
-                            foreach ($template_types as $template_type) {
-                                $upper_bounds_before[$template_type->param_name][$template_type->defining_class]
-                                    = $template_result->upper_bounds
-                                        [$template_type->param_name][$template_type->defining_class] ?? null;
-                            }
-                        }
-                    }
                 }
 
                 $new_param = $param->setType(TemplateStandinTypeReplacer::replace(
@@ -361,10 +324,6 @@ trait CallableTrait
                     null,
                     $depth,
                 ));
-
-                if ($upper_bounds_before !== null) {
-                    $template_result->restoreUpperBounds($upper_bounds_before);
-                }
                 $replaced = $replaced || $new_param !== $param;
                 $params[$offset] = $new_param;
             }
