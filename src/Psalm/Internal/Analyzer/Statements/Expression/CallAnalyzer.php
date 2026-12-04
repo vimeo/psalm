@@ -42,6 +42,7 @@ use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidScalarArgument;
 use Psalm\Issue\MixedArgumentTypeCoercion;
+use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
@@ -2154,13 +2155,21 @@ abstract class CallAnalyzer
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
                             } else {
+                                // some of the values may be of the type the callback takes
+                                $message = 'Type ' . $lower_bound_type->getId() . ' should be a subtype of '
+                                    . $upper_bound_type->getId();
+
                                 IssueBuffer::maybeAdd(
-                                    new InvalidArgument(
-                                        'Type ' . $lower_bound_type->getId() . ' should be a subtype of '
-                                                . $upper_bound_type->getId(),
-                                        $code_location,
-                                        $function_id,
-                                    ),
+                                    UnionTypeComparator::canBeContainedBy(
+                                        $statements_analyzer->getCodebase(),
+                                        $lower_bound_type,
+                                        $upper_bound_type,
+                                        true,
+                                        true,
+                                        coerced_parts_match: true,
+                                    )
+                                        ? new PossiblyInvalidArgument($message, $code_location, $function_id)
+                                        : new InvalidArgument($message, $code_location, $function_id),
                                     $statements_analyzer->getSuppressedIssues(),
                                 );
                             }
