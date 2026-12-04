@@ -2217,6 +2217,11 @@ final class ArrayAssignmentAnalyzer
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, $root_var);
 
+        // the array the item is written to, also when an offset isn't a variable (`$a[array_key_last($a)] = 1`)
+        if ($root_var_id !== null) {
+            $parent_var_id = $root_var_id . implode('', array_slice($var_id_additions, 0, -1));
+        }
+
         if ($root_var_id
             && $full_var_id
             && ($child_stmt_var_type = $statements_analyzer->node_data->getType($child_stmt->var))
