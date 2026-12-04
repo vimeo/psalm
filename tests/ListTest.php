@@ -252,6 +252,70 @@ final class ListTest extends TestCase
                     '$c' => 'mixed',
                 ],
             ],
+            'nestedDestructuringOfANullableShapeGivesNullToTheInnerItems' => [
+                'code' => '<?php
+                    /** @var list{list<int>}|null $s */
+                    $s = rand(0, 1) ? [[1]] : null;
+                    [[$a]] = $s;
+
+                    /** @var list{list{int, string}}|null $t */
+                    $t = rand(0, 1) ? [[1, "x"]] : null;
+                    [[$b, $c]] = $t;
+
+                    /** @var array{k: list{int}}|null $u */
+                    $u = rand(0, 1) ? ["k" => [1]] : null;
+                    ["k" => [$d]] = $u;',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                    '$b===' => 'int|null',
+                    '$c===' => 'null|string',
+                    '$d===' => 'int|null',
+                ],
+                'ignored_issues' => ['PossiblyUndefinedArrayOffset'],
+            ],
+            'nestedDestructuringOfANullableListGivesNullToTheInnerItems' => [
+                'code' => '<?php
+                    /** @var list<list<int>>|null $s */
+                    $s = rand(0, 1) ? [[1]] : null;
+                    [[$a]] = $s;',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                ],
+                'ignored_issues' => ['PossiblyUndefinedArrayOffset'],
+            ],
+            'nestedDestructuringOfAShapeOrFalseGivesNullToTheInnerItems' => [
+                'code' => '<?php
+                    /** @var list{list{int}}|false $s */
+                    $s = rand(0, 1) ? [[1]] : false;
+                    [[$a]] = $s;',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'nestedDestructuringOfAUnionOfShapesKeepsEveryInnerType' => [
+                'code' => '<?php
+                    /** @var list{list{int}}|list{list{string}} $s */
+                    $s = rand(0, 1) ? [[1]] : [["x"]];
+                    [[$a]] = $s;',
+                'assertions' => [
+                    '$a===' => 'int|string',
+                ],
+            ],
+            'nestedDestructuringOfATraversableArrayAccessTakesItsValues' => [
+                'code' => '<?php
+                    /** @var ArrayIterator<int, list{string}> $s */
+                    $s = new ArrayIterator([["x"]]);
+                    [[$a]] = $s;
+
+                    /** @var list{list{int}}|ArrayIterator<int, list{string}> $t */
+                    $t = rand(0, 1) ? [[1]] : new ArrayIterator([["x"]]);
+                    [[$b]] = $t;',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'int|string',
+                ],
+            ],
             'explicitLiteralKey' => [
                 'code' => '<?php
                     /** @param list<int> $a */
