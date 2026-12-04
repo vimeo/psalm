@@ -2374,6 +2374,26 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * Whether an array of these keys can be a list: a template's keys are those of its bound
+     *
+     * @psalm-pure
+     */
+    private static function keyCanBeInt(Union $key_type): bool
+    {
+        if ($key_type->hasArrayKey() || $key_type->hasInt()) {
+            return true;
+        }
+
+        foreach ($key_type->getAtomicTypes() as $key_atomic) {
+            if ($key_atomic instanceof TTemplateParam && self::keyCanBeInt($key_atomic->as)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param   string[]  $suppressed_issues
      * @param Reconciler::RECONCILIATION_* $failed_reconciliation
      */
@@ -2431,9 +2451,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     $type = $type->getGenericArrayType();
                 }
 
-                if ($type->type_params[0]->hasArrayKey()
-                    || $type->type_params[0]->hasInt()
-                ) {
+                if (self::keyCanBeInt($type->type_params[0])) {
                     if ($type instanceof TNonEmptyArray || $is_non_empty) {
                         $array_types[] = Type::getNonEmptyListAtomic($type->type_params[1]);
                     } else {

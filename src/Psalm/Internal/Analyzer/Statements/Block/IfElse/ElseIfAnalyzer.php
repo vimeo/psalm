@@ -24,14 +24,12 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Reconciler;
 
 use function array_any;
-use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_merge;
-use function array_reduce;
 use function array_unique;
 use function array_values;
 use function count;
@@ -202,18 +200,14 @@ final class ElseIfAnalyzer
                 $entry_clauses,
                 static fn(Clause $clause): bool => (bool) $clause->possibilities,
             )) {
-                $omit_keys = array_reduce(
-                    $entry_clauses,
-                    /**
-                     * @param array<string> $carry
-                     * @return array<string>
-                     */
-                    static fn(array $carry, Clause $clause): array
-                        => array_merge($carry, array_keys($clause->possibilities)),
-                    [],
-                );
+                $omit_keys = [];
 
-                $omit_keys = array_combine($omit_keys, $omit_keys);
+                foreach ($entry_clauses as $clause) {
+                    foreach ($clause->possibilities as $key => $_) {
+                        $omit_keys[$key] = $key;
+                    }
+                }
+
                 $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($entry_clauses));
 
                 // the entry clauses only get in the way when they assert something of the variable the condition

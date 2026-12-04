@@ -368,7 +368,16 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $taint_source_keys = [];
 
+    /**
+     * The taints added to what the function-like returns: those `@psalm-taint-unescape` adds back to what flows into
+     * it, and {@see self::$returned_taints}
+     */
     public int $added_taints = 0;
+
+    /**
+     * The taints AddTaints handlers add to the expressions the function-like returns: its calls are a source of them
+     */
+    public int $returned_taints = 0;
 
     public int $removed_taints = 0;
 
