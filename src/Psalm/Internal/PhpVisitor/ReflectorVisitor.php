@@ -763,7 +763,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     /**
      * Records that the method being scanned writes `$this->property` (see MethodStorage::$this_property_mutations),
-     * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations)
+     * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations), and that the
+     * function-like being scanned writes a property of an object a parameter holds (see
+     * FunctionLikeStorage::$param_property_mutations)
      */
     private function recordThisPropertyMutation(PhpParser\Node\Expr $target): void
     {
@@ -803,9 +805,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $storage = end($this->functionlike_node_scanners)->storage;
 
-        if (!$target instanceof PhpParser\Node\Expr\PropertyFetch
+        if ($storage === null
+            || !$target instanceof PhpParser\Node\Expr\PropertyFetch
             || !$target->var instanceof PhpParser\Node\Expr\Variable
-            || $target->var->name !== 'this'
+            || !is_string($target->var->name)
             || !$target->name instanceof PhpParser\Node\Identifier
         ) {
             return;
@@ -813,6 +816,17 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $name = $target->name->name;
         $writes_property = !$path && $writes_last;
+
+        if ($target->var->name !== 'this') {
+            foreach ($storage->params as $param) {
+                if ($param->name === $target->var->name && !$param->is_variadic) {
+                    $storage->param_property_mutations[$param->name][$name] = $writes_property
+                        || ($storage->param_property_mutations[$param->name][$name] ?? false);
+                }
+            }
+
+            return;
+        }
 
         if ($storage instanceof FunctionStorage && $storage->writes_only_this_properties && $writes_property) {
             $storage->this_property_mutations[$name] = true;

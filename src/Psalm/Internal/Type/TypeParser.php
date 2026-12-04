@@ -2080,6 +2080,7 @@ final class TypeParser
 
     /**
      * @param list<Atomic> $atomic_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getUnionOrNever(array $atomic_types, bool $from_docblock): Union
     {
