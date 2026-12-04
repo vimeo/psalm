@@ -20,11 +20,15 @@ function simplexml_load_string(string $data, ?string $class_name = 'SimpleXMLEle
 
 /**
  * @param class-string<SimpleXMLElement> $class_name
+ * @psalm-flow ($node) -> return
+ * @psalm-taint-specialize
  */
 function simplexml_import_dom(DOMNode $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
 
 /**
  * @param class-string<SimpleXMLElement> $class_name
+ * @psalm-flow ($node) -> return
+ * @psalm-taint-specialize
  * @php-from 8.1
  */
 function simplexml_import_dom(SimpleXMLElement|DOMNode $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
@@ -61,9 +65,17 @@ class SimpleXMLElement implements Traversable, Countable
 
     public function attributes(?string $namespaceOrPrefix = null, bool $isPrefix = false): ?SimpleXMLElement {}
 
+    /**
+     * @psalm-flow ($data) -> return
+     * @psalm-taint-specialize
+     */
     final public function __construct(string $data, int $options = 0, bool $dataIsURL = false, string $namespaceOrPrefix = '', bool $isPrefix = false) {}
 
-    /** @psalm-ignore-nullable-return */
+    /**
+     * @psalm-ignore-nullable-return
+     * @psalm-flow ($value) -> return
+     * @psalm-taint-specialize
+     */
     public function addChild(string $qualifiedName, ?string $value = null, ?string $namespace = null): ?SimpleXMLElement {}
 
     public function addAttribute(string $qualifiedName, string $value, ?string $namespace = null): void {}

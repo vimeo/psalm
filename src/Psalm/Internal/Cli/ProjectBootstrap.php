@@ -64,6 +64,9 @@ final class ProjectBootstrap
 
             $config->level = $config_level;
         }
+
+        CliUtils::initCachePhpVersion($options, $config);
+
         return $config;
     }
 
