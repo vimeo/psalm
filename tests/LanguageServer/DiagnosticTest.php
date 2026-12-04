@@ -1702,10 +1702,20 @@ final class DiagnosticTest extends AsyncTestCase
             },
         );
 
-        // a referenced timer, so that missing publications fail the assertion instead of ending the event loop
-        $timeout = EventLoop::delay(30, static fn() => $all_published->complete(null));
+        // a referenced timer, so that missing publications fail the test instead of ending the event loop
+        $timed_out = false;
+        $timeout = EventLoop::delay(30, static function () use ($all_published, &$timed_out): void {
+            $timed_out = true;
+            $all_published->complete(null);
+        });
         $all_published->getFuture()->await();
         EventLoop::cancel($timeout);
+        if ($timed_out) {
+            $this->fail(
+                "Expected $expected diagnostics publications, got " . count($published) . ': '
+                . json_encode($published, JSON_THROW_ON_ERROR),
+            );
+        }
         delay(0.5);
 
         return $published;
