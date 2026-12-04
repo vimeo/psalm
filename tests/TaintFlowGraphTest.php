@@ -179,6 +179,30 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * The comparisons of the files are merged with their graphs, also those with an operand nothing flows into
+     */
+    public function testTimingComparisonsAreMerged(): void
+    {
+        $files = [
+            'hashes.php' => '<?php
+                final class Hashes {
+                    public static function sign(string $data): string { return hash_hmac("sha256", $data, "key"); }
+                    public static function checksum(string $data): string { return md5($data); }
+                }',
+            'compared.php' => '<?php
+                if (Hashes::sign("a") === phpversion()) {}
+                if (md5((string) $_GET["a"]) === phpversion()) {}
+                if (phpversion() === md5("a")) {}
+                if (Hashes::checksum("a") === (string) $_GET["a"]) {}',
+        ];
+
+        $forward = $this->analyzeWithMergeOrder($files, false);
+
+        $this->assertCount(3, $forward);
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+    }
+
+    /**
      * A forked worker's graph reaches the main process serialized (see TaintFlowGraph::__serialize()). The graph
      * merged from it must be the same as the one merged from the worker's own object, and its nodes must not share
      * objects in the serialized string: PHP's unserialize() is slow to resolve a reference to one.

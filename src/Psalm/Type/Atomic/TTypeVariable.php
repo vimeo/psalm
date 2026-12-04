@@ -36,6 +36,16 @@ final class TTypeVariable extends Atomic
         parent::__construct($from_docblock);
     }
 
+    /**
+     * @internal
+     * @psalm-pure
+     */
+    #[Override]
+    public function isFromTypeVariable(): bool
+    {
+        return true;
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
@@ -243,7 +253,8 @@ final class TTypeVariable extends Atomic
     }
 
     /**
-     * A type variable has no docblock syntax: it is written with its name
+     * A type variable has no docblock syntax: it is written as the type it stands for, and as
+     * `mixed` where that type mentions the variable again
      *
      * @param array<lowercase-string, string> $aliased_classes
      */
@@ -254,6 +265,30 @@ final class TTypeVariable extends Atomic
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        return $this->name;
+        /**
+         * @var array<string, true> $rendering
+         * @psalm-suppress ImpureStaticVariable only tracks the variables being
+         *      rendered on the current call stack
+         */
+        static $rendering = [];
+
+        $resolved = isset($rendering[$this->name]) ? null : $this->getResolvedType(null, false);
+
+        if ($resolved === null) {
+            return 'mixed';
+        }
+
+        $rendering[$this->name] = true;
+
+        try {
+            return $resolved->toNamespacedString(
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                $use_phpdoc_format,
+            );
+        } finally {
+            unset($rendering[$this->name]);
+        }
     }
 }

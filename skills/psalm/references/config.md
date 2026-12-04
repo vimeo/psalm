@@ -26,17 +26,18 @@ Code using a function or class of an extension `composer.json` doesn't declare i
 `MissingExtensionRequirement`. Add the extension to `require` (`"ext-mbstring": "*"`), or to `suggest` when the
 code checks `extension_loaded()` first. An extension a declared one requires (`libxml` for `dom`, `pdo` for
 `pdo_mysql`) needs no declaration.
+In a monorepo, a file of a package takes the nearest `composer.json` above it: declare the extension in that one.
 
-Psalm loads the precise stubs of an extension (`pdo`, `redis`, `mongodb`, `imagick`, …) only when
-`composer.json` requires it or `psalm.xml` enables it; without them its methods may return `mixed`:
+Psalm loads the precise stubs of an extension (`pdo`, `redis`, `mongodb`, `imagick`, …) when the code uses one
+of its classes, functions or constants, whether or not `composer.json` requires it. `<enableExtensions>` declares
+an extension `composer.json` doesn't, but `ext-*` in `composer.json` is the better fix: it is true for the project
+anyway.
 
 ```xml
 <enableExtensions>
     <extension name="redis"/>
 </enableExtensions>
 ```
-
-`ext-*` in `composer.json` is the better fix: it is true for the project anyway.
 
 ## Stubs and plugins
 
@@ -63,5 +64,6 @@ the function wins over it. At file scope, `$x` keeps the type it was assigned.
 | `runTaintAnalysis` | `true` | `SECURITY` findings |
 | `phpVersion` | from `composer.json` | target PHP version; `--php-version` overrides it |
 | `ensureOverrideAttribute` | `true` | `MissingOverrideAttribute` for overriding methods without `#[\Override]` |
+| `maxShapedArraySize` | `100` | most keys of an array shape built from an array literal or a `count()` check on a list; past it, the remaining items get the generic type |
 
 `issueHandlers` and baselines: [fixing.md](fixing.md).
