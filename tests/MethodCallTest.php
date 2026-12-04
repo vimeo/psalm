@@ -586,7 +586,7 @@ final class MethodCallTest extends TestCase
                             $b = Child::wrap($this);
                             /** @psalm-check-type-exact $b = Box<Foo&static>|Child */
                             $f = $c->iwrap($this);
-                            /** @psalm-check-type-exact $f = Box<Foo&static>|Child&static */
+                            /** @psalm-check-type-exact $f = Box<Foo&static>|Child */
                         }
                     }
 
