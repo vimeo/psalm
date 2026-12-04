@@ -1314,12 +1314,17 @@ final class TaintFlowResolution
     private function computeObservableDepths(array $reverse): void
     {
         $queue = [];
+        $initial_depths = [];
 
         foreach ($this->forward_edges as $from_id => $destinations) {
             $depths = 0;
 
             foreach ($destinations as $path) {
-                $depths = self::maxDepths($depths, $this->getObservedDepths(0, $this->getPathTypeId($path->type)));
+                // An edge alone observes either zero or one depth per family, so their maximum is their union.
+                $depths |= $initial_depths[$path->type] ??= $this->getObservedDepths(
+                    0,
+                    $this->getPathTypeId($path->type),
+                );
             }
 
             if ($depths !== 0) {
