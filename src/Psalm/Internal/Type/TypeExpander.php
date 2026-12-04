@@ -1282,9 +1282,6 @@ final class TypeExpander
     }
 
     /**
-     * @psalm-pure
-     */
-    /**
      * Whether every class the template may be is $class_name or extends or implements it
      */
     private static function templateExtends(Codebase $codebase, TTemplateParam $template, string $class_name): bool
@@ -1303,6 +1300,9 @@ final class TypeExpander
         return true;
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getGenericBound(TTemplateParam $template): ?TGenericObject
     {
         $bound_types = $template->as->getAtomicTypes();
