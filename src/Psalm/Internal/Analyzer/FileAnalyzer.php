@@ -319,6 +319,7 @@ class FileAnalyzer extends SourceAnalyzer
     {
         $leftover_stmts = [];
         $after_taken_file_return = false;
+        $declared_classlikes = [];
 
         foreach ($stmts as $stmt) {
             if ($after_taken_file_return
@@ -339,8 +340,10 @@ class FileAnalyzer extends SourceAnalyzer
                 $namespace_analyzer->collectAnalyzableInformation(
                     $analyze_namespace_statements,
                     $after_taken_file_return,
+                    $declared_classlikes,
                 );
                 $after_taken_file_return = $namespace_analyzer->ends_file;
+                $declared_classlikes = $namespace_analyzer->declared_classlikes;
 
                 $this->namespace_aliased_classes[$namespace_name] = $namespace_analyzer->getAliases()->uses;
                 $this->namespace_aliased_classes_flipped[$namespace_name] =
@@ -378,8 +381,15 @@ class FileAnalyzer extends SourceAnalyzer
                 $leftover_stmts[] = $stmt;
 
                 $after_taken_file_return = $after_taken_file_return
-                    || ExpressionResolver::isTakenFileReturnGuard($this->codebase, $this->file_path, $stmt);
+                    || ExpressionResolver::isTakenFileReturnGuard(
+                        $this->codebase,
+                        $this->file_path,
+                        $stmt,
+                        $declared_classlikes,
+                    );
             }
+
+            $declared_classlikes = NamespaceAnalyzer::addDeclaredClassLike($declared_classlikes, $stmt, '');
         }
 
         return $leftover_stmts;

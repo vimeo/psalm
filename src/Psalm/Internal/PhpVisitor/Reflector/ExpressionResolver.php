@@ -400,11 +400,14 @@ final class ExpressionResolver
     /**
      * Whether a statement of the file is an `if` that leaves the file (a return or a throw) and that is known to be
      * taken, so that the statements after it never run: `if (!interface_exists(X::class)) { return; }` without X
+     *
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes see enterConditional()
      */
     public static function isTakenFileReturnGuard(
         Codebase $codebase,
         string $file_path,
         PhpParser\Node\Stmt $stmt,
+        array $declared_classlikes = [],
     ): bool {
         return $stmt instanceof PhpParser\Node\Stmt\If_
             && $stmt->else === null
@@ -416,7 +419,7 @@ final class ExpressionResolver
             && $stmt->cond->expr instanceof PhpParser\Node\Expr\FuncCall
             && $stmt->cond->expr->name instanceof PhpParser\Node\Name
             && isset(self::EXISTS_FUNCTION_KINDS[$stmt->cond->expr->name->toString()])
-            && self::enterConditional($codebase, $file_path, $stmt->cond) === true;
+            && self::enterConditional($codebase, $file_path, $stmt->cond, $declared_classlikes) === true;
     }
 
     /**
@@ -452,13 +455,18 @@ final class ExpressionResolver
         return false;
     }
 
+    /**
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes what the file being scanned
+     *      has declared before the condition, outside of any statement that may not run
+     */
     public static function enterConditional(
         Codebase $codebase,
         string $file_path,
         PhpParser\Node\Expr $expr,
+        array $declared_classlikes = [],
     ): ?bool {
         if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
-            $enter_negated = self::enterConditional($codebase, $file_path, $expr->expr);
+            $enter_negated = self::enterConditional($codebase, $file_path, $expr->expr, $declared_classlikes);
 
             return $enter_negated === null ? null : !$enter_negated;
         }
@@ -466,8 +474,18 @@ final class ExpressionResolver
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
         ) {
-            $enter_conditional_left = self::enterConditional($codebase, $file_path, $expr->left);
-            $enter_conditional_right = self::enterConditional($codebase, $file_path, $expr->right);
+            $enter_conditional_left = self::enterConditional(
+                $codebase,
+                $file_path,
+                $expr->left,
+                $declared_classlikes,
+            );
+            $enter_conditional_right = self::enterConditional(
+                $codebase,
+                $file_path,
+                $expr->right,
+                $declared_classlikes,
+            );
 
             if ($enter_conditional_left === false || $enter_conditional_right === false) {
                 return false;
@@ -479,8 +497,18 @@ final class ExpressionResolver
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
         ) {
-            $enter_conditional_left = self::enterConditional($codebase, $file_path, $expr->left);
-            $enter_conditional_right = self::enterConditional($codebase, $file_path, $expr->right);
+            $enter_conditional_left = self::enterConditional(
+                $codebase,
+                $file_path,
+                $expr->left,
+                $declared_classlikes,
+            );
+            $enter_conditional_right = self::enterConditional(
+                $codebase,
+                $file_path,
+                $expr->right,
+                $declared_classlikes,
+            );
 
             if ($enter_conditional_left === true || $enter_conditional_right === true) {
                 return true;
@@ -526,13 +554,17 @@ final class ExpressionResolver
             return null;
         }
 
-        return self::functionEvaluatesToTrue($codebase, $file_path, $expr);
+        return self::functionEvaluatesToTrue($codebase, $file_path, $expr, $declared_classlikes);
     }
 
+    /**
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes
+     */
     private static function functionEvaluatesToTrue(
         Codebase $codebase,
         string $file_path,
         PhpParser\Node\Expr\FuncCall $function,
+        array $declared_classlikes,
     ): ?bool {
         if (!$function->name instanceof PhpParser\Node\Name) {
             return null;
@@ -567,6 +599,14 @@ final class ExpressionResolver
                 && strtolower($function->getArgs()[0]->value->name->name) === 'class'
             ) {
                 $string_value = (string) $function->getArgs()[0]->value->class->getAttribute('resolvedName');
+            }
+
+            // declared by the file itself before the check, whatever the check guards
+            $declared_kind = $declared_classlikes[strtolower(ltrim((string) $string_value, '\\'))] ?? null;
+
+            if ($declared_kind !== null) {
+                // class_exists() is also true for enums, but not for interfaces
+                return $declared_kind === $kind || ($kind === 'class' && $declared_kind === 'enum');
             }
 
             return self::isDefinedElsewhere($codebase, $string_value, $file_path, $kind);

@@ -32,9 +32,12 @@
         "amphp/amp": "^3",
         "amphp/byte-stream": "^2",
         "amphp/parallel": "^2.4.0",
+        "amphp/process": "^2.1",
+        "amphp/sync": "^2.3",
         "composer/semver": "^1.4 || ^2.0 || ^3.0",
         "composer/xdebug-handler": "^2.0 || ^3.0",
         "danog/advanced-json-rpc": "^3.1",
+        "danog/ipc": "^1.3",
         "felixfbecker/language-server-protocol": "^1.5.3",
         "fidry/cpu-core-counter": "^1.2",
         "netresearch/jsonmapper": "^5.0",
@@ -43,7 +46,7 @@
         "psalm/plugin-mockery": "^1.3.2",
         "psalm/plugin-phpunit": "^1.3.6",
         "psalm/plugin-symfony": "^5.14",
-        "psalm/psalm-plugin-api": "0.5.4",
+        "psalm/psalm-plugin-api": "0.5.5",
         "sebastian/diff": "^4.0 || ^5.0 || ^6.0 || ^7.0 || ^8.0 || ^9.0",
         "spatie/array-to-xml": "^2.17.0 || ^3.0",
         "symfony/console": "^6.0 || ^7.0 || ^8.0",
@@ -78,7 +81,8 @@
         "ext-pcntl": "Used with ext-posix to analyse in parallel",
         "ext-posix": "Used with ext-pcntl to analyse in parallel",
         "ext-readline": "Used by psalm-review",
-        "ext-zlib": "Used to compress caching data when ext-zstd isn't available"
+        "ext-zlib": "Used to compress caching data when ext-zstd isn't available",
+        "llm/skills": "Installs Psalm's agent skill, for AI coding agents"
     },
     "config": {
         "allow-plugins": {
@@ -121,6 +125,7 @@
     "bin": [
         "psalm",
         "psalm-language-server",
+        "psalm-mcp",
         "psalm-plugin",
         "psalm-refactor",
         "psalm-review",

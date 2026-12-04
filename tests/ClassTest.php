@@ -192,6 +192,50 @@ final class ClassTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classUnderAGuardThatIsFalseForWhatTheFileDeclaredIsNotAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    final class Known {}
+                    interface KnownInterface {}
+
+                    if (!class_exists(Known::class)) {
+                        final class NeverDeclared {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }
+
+                    if (class_exists(KnownInterface::class)) {
+                        final class NotAClass {
+                            public function f(): string {
+                                return 2;
+                            }
+                        }
+                    }
+
+                    if (enum_exists(Known::class)) {
+                        final class NotAnEnum {
+                            public function f(): string {
+                                return 3;
+                            }
+                        }
+                    }
+
+                    if (class_exists(Known::class)) {
+                        final class Declared {}
+                    } else {
+                        final class Fallback {
+                            public function f(): string {
+                                return 4;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'classDeclaredUnderADefinedCheckOfAClassConstantIsTheOneItSelects' => [
                 'code' => '<?php
                     namespace App;
@@ -2221,6 +2265,75 @@ final class ClassTest extends TestCase
 
                     final class Runner implements \\Missing\\RunnerInterface {}',
                 'error_message' => 'UndefinedClass',
+            ],
+            'classAfterAReturnGuardOfAnInterfaceDeclaredEarlierInTheFileIsDeclared' => [
+                'code' => '<?php
+                    namespace App;
+
+                    interface Known {}
+
+                    if (!interface_exists(Known::class)) {
+                        return;
+                    }
+
+                    final class Runner implements Known {
+                        public function f(): string {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\Runner::f',
+            ],
+            'classUnderAGuardOfAClassDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    final class Known {}
+
+                    if (class_exists(Known::class)) {
+                        final class C {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\C::f',
+            ],
+            'functionUnderAGuardOfAnInterfaceDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    interface Known {}
+
+                    if (interface_exists(Known::class)) {
+                        function guarded(): string {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for'
+                    . ' App\guarded',
+            ],
+            'classUnderAGuardOfAnEnumDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    enum Known {
+                        case A;
+                    }
+
+                    if (class_exists(Known::class)) {
+                        final class C {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\C::f',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'classExistsProvedOnlyInAnElseThatFallsThroughIsNotKeptAfterTheIf' => [
                 'code' => '<?php

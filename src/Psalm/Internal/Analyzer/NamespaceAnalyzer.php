@@ -57,15 +57,28 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     public bool $ends_file = false;
 
     /**
+     * The class-likes the file has declared up to the end of the namespace (see
+     * ExpressionResolver::enterConditional())
+     *
+     * @var array<lowercase-string, 'class'|'interface'|'enum'>
+     */
+    public array $declared_classlikes = [];
+
+    /**
      * @param bool $after_taken_file_return whether the namespace follows a return of the file that is taken (see
      *     ExpressionResolver::isTakenFileReturnGuard()): only what PHP declares when it compiles the file is there
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes what the file has declared
+     *     before the namespace
      */
-    public function collectAnalyzableInformation(bool $analyze_statements, bool $after_taken_file_return = false): void
-    {
+    public function collectAnalyzableInformation(
+        bool $analyze_statements,
+        bool $after_taken_file_return = false,
+        array $declared_classlikes = [],
+    ): void {
         $leftover_stmts = [];
 
-        if (!isset(self::$public_namespace_constants[$this->namespace_name])) {
-            self::$public_namespace_constants[$this->namespace_name] = [];
+        if (!isset(self::$public_namespace_constants[strtolower($this->namespace_name)])) {
+            self::$public_namespace_constants[strtolower($this->namespace_name)] = [];
         }
 
         $codebase = $this->getCodebase();
@@ -96,7 +109,8 @@ final class NamespaceAnalyzer extends SourceAnalyzer
                 // type the file's own analysis found
                 if ($analyze_statements) {
                     foreach ($stmt->consts as $const) {
-                        self::$public_namespace_constants[$this->namespace_name][$const->name->name] = Type::getMixed();
+                        self::$public_namespace_constants[strtolower($this->namespace_name)][$const->name->name]
+                            = Type::getMixed();
                     }
                 }
 
@@ -106,10 +120,17 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             }
 
             $after_taken_file_return = $after_taken_file_return
-                || ExpressionResolver::isTakenFileReturnGuard($codebase, $this->getFilePath(), $stmt);
+                || ExpressionResolver::isTakenFileReturnGuard(
+                    $codebase,
+                    $this->getFilePath(),
+                    $stmt,
+                    $declared_classlikes,
+                );
+            $declared_classlikes = self::addDeclaredClassLike($declared_classlikes, $stmt, $this->namespace_name);
         }
 
         $this->ends_file = $after_taken_file_return;
+        $this->declared_classlikes = $declared_classlikes;
 
         if ($leftover_stmts && $analyze_statements) {
             $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
@@ -172,7 +193,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
      */
     public function setConstType(string $const_name, Union $const_type): void
     {
-        self::$public_namespace_constants[$this->namespace_name][$const_name] = $const_type;
+        self::$public_namespace_constants[strtolower($this->namespace_name)][$const_name] = $const_type;
     }
 
     /**
@@ -182,6 +203,9 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     public static function getConstantsForNamespace(string $namespace_name, int $visibility): array
     {
         // @todo this does not allow for loading in namespace constants not already defined in the current sweep
+        // namespace names are case-insensitive
+        $namespace_name = strtolower($namespace_name);
+
         if (!isset(self::$public_namespace_constants[$namespace_name])) {
             self::$public_namespace_constants[$namespace_name] = [];
         }
@@ -336,5 +360,33 @@ final class NamespaceAnalyzer extends SourceAnalyzer
             || $stmt instanceof PhpParser\Node\Stmt\Use_
             || $stmt instanceof PhpParser\Node\Stmt\GroupUse
             || ($stmt instanceof PhpParser\Node\Stmt\ClassLike && !ExpressionResolver::isDeclaredAtRuntime($stmt));
+    }
+
+    /**
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes
+     * @return array<lowercase-string, 'class'|'interface'|'enum'>
+     * @psalm-pure
+     */
+    public static function addDeclaredClassLike(
+        array $declared_classlikes,
+        PhpParser\Node\Stmt $stmt,
+        string $namespace_name,
+    ): array {
+        if (!$stmt instanceof PhpParser\Node\Stmt\ClassLike
+            || $stmt instanceof PhpParser\Node\Stmt\Trait_
+            || $stmt->name === null
+        ) {
+            return $declared_classlikes;
+        }
+
+        $name = $namespace_name === '' ? $stmt->name->name : $namespace_name . '\\' . $stmt->name->name;
+
+        $declared_classlikes[strtolower($name)] = match (true) {
+            $stmt instanceof PhpParser\Node\Stmt\Interface_ => 'interface',
+            $stmt instanceof PhpParser\Node\Stmt\Enum_ => 'enum',
+            default => 'class',
+        };
+
+        return $declared_classlikes;
     }
 }

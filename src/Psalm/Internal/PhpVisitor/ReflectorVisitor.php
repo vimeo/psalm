@@ -44,6 +44,7 @@ use UnexpectedValueException;
 use function array_filter;
 use function array_pop;
 use function array_unshift;
+use function count;
 use function defined;
 use function end;
 use function explode;
@@ -95,6 +96,19 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $undeclared_classlikes = [];
 
     /**
+     * How many statements that may not run (an `if`, a loop, a `switch` or a `try`) enclose the node
+     */
+    private int $conditional_depth = 0;
+
+    /**
+     * The kind (the declaration keyword) of the classes, interfaces and enums the file has declared so far outside
+     * of any statement that may not run, keyed by their lowercase name
+     *
+     * @var array<lowercase-string, 'class'|'interface'|'enum'>
+     */
+    private array $declared_classlikes = [];
+
+    /**
      * @var array<string, TypeAlias>
      */
     private array $type_aliases = [];
@@ -125,6 +139,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
+        if (self::mayNotRun($node)) {
+            $this->conditional_depth++;
+        }
+
         if (self::nestsStatements($node)) {
             $this->nested_statements_depth++;
         }
@@ -197,6 +215,19 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $this->classlike_node_scanners[] = $classlike_node_scanner;
+
+            if ($this->conditional_depth === 0
+                && !$this->functionlike_node_scanners
+                && count($this->classlike_node_scanners) === 1
+                && $classlike_node_scanner->storage
+                && !$node instanceof PhpParser\Node\Stmt\Trait_
+            ) {
+                $this->declared_classlikes[strtolower($classlike_node_scanner->storage->name)] = match (true) {
+                    $node instanceof PhpParser\Node\Stmt\Interface_ => 'interface',
+                    $node instanceof PhpParser\Node\Stmt\Enum_ => 'enum',
+                    default => 'class',
+                };
+            }
 
             $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
         } elseif ($node instanceof PhpParser\Node\Stmt\TryCatch) {
@@ -466,6 +497,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     $this->codebase,
                     $this->file_path,
                     $this->exists_cond_expr,
+                    $this->declared_classlikes,
                 ) === false
                 ) {
                     // the else node should terminate the agreement
@@ -482,6 +514,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                         $this->codebase,
                         $this->file_path,
                         $this->exists_cond_expr,
+                        $this->declared_classlikes,
                     ) === true
                 ) {
                     $this->skip_if_descendants = $node->getLine();
@@ -902,11 +935,29 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function mayNotRun(PhpParser\Node $node): bool
+    {
+        return $node instanceof PhpParser\Node\Stmt\If_
+            || $node instanceof PhpParser\Node\Stmt\While_
+            || $node instanceof PhpParser\Node\Stmt\Do_
+            || $node instanceof PhpParser\Node\Stmt\For_
+            || $node instanceof PhpParser\Node\Stmt\Foreach_
+            || $node instanceof PhpParser\Node\Stmt\Switch_
+            || $node instanceof PhpParser\Node\Stmt\TryCatch;
+    }
+
+    /**
      * @return null
      */
     #[Override]
     public function leaveNode(PhpParser\Node $node)
     {
+        if (self::mayNotRun($node)) {
+            $this->conditional_depth--;
+        }
+
         if (self::nestsStatements($node)) {
             $this->nested_statements_depth--;
 
@@ -914,7 +965,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 && !$this->functionlike_node_scanners
                 && !$this->classlike_node_scanners
                 && $node instanceof PhpParser\Node\Stmt
-                && ExpressionResolver::isTakenFileReturnGuard($this->codebase, $this->file_path, $node)
+                && ExpressionResolver::isTakenFileReturnGuard(
+                    $this->codebase,
+                    $this->file_path,
+                    $node,
+                    $this->declared_classlikes,
+                )
             ) {
                 $this->after_taken_file_return = true;
             }
@@ -1095,13 +1151,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      */
     private static function nestsStatements(PhpParser\Node $node): bool
     {
-        return $node instanceof PhpParser\Node\Stmt\If_
-            || $node instanceof PhpParser\Node\Stmt\For_
-            || $node instanceof PhpParser\Node\Stmt\Foreach_
-            || $node instanceof PhpParser\Node\Stmt\While_
-            || $node instanceof PhpParser\Node\Stmt\Do_
-            || $node instanceof PhpParser\Node\Stmt\Switch_
-            || $node instanceof PhpParser\Node\Stmt\TryCatch
-            || $node instanceof PhpParser\Node\Stmt\Block;
+        return self::mayNotRun($node) || $node instanceof PhpParser\Node\Stmt\Block;
     }
 }
