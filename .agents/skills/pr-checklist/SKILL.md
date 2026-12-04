@@ -14,7 +14,7 @@ that matches the step; every item that applies to the diff gets a test or a prob
 
 - **Never compete with another contributor's PR**, even with a better fix or when theirs is a
   draft or old: only a maintainer hands an issue over. Run
-  `bash .agents/skills/pr-checklist/other-pr.sh <issue>...` before the worktree **and** again
+  `bash .agents/skills/pr-checklist/scripts/other-pr.sh <issue>...` before the worktree **and** again
   right before opening the PR.
   - Exit `1`: an issue is taken (or you already have a PR for it). `2`: not checked, so don't
     open the PR.
@@ -68,18 +68,23 @@ On top of AGENTS.md "Tests":
 ## 4. Before pushing
 
 - `vendor/bin/phpcs` on the changed files, by exit code, and one full self-analysis after the last
-  edit of `src/` or `tests/`. Chain them to the push with `&&`, not `;`.
+  edit of `src/` or `tests/` (`bash .agents/skills/psalm-repro/scripts/self-analysis.sh`). Chain them
+  to the push with `&&`, not `;`.
 - Run every case the PR added or changed, one at a time. A case that runs nothing
   ("No tests executed!") was not checked.
 - **After merging master, read `git diff origin/master -- src tests`:** a textually clean merge can
   duplicate a line or method, drop a test or `use`, or leave a suppression unused.
 - `git status --short` before committing; stage explicit paths, so scratch files stay out.
 - Title and description match the final diff (skill `pr-description`).
+- To open the PR: `bash .agents/skills/pr-checklist/scripts/open-pr.sh <worktree> "<title>"
+  <body-file>`. It runs `other-pr.sh`, pushes to your fork and creates the PR; `DRY_RUN=1` stops
+  before the push. When it fails, show its output to your user instead of doing its steps by hand.
+- **Open it ready for review, not as a draft:** the perf report and Bugbot don't run on drafts.
 
 ## 5. After pushing
 
 - **Account for every added and removed issue of the perf report** of the current head. A removed
-  issue may be a lost detection. The perf workflow skips drafts and starts on `ready_for_review`.
+  issue may be a lost detection.
 - Bugbot: skill `bugbot-review`.
 - **A suggested fix is a hypothesis**, also a maintainer's or Bugbot's: test it before applying.
 

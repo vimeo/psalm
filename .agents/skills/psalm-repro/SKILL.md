@@ -36,6 +36,9 @@ one test case** with phpunit in a base worktree (`--filter 'testValidCode@caseNa
 `tests/Taint --filter '@caseName'` for TaintTest; see CLAUDE.md). Never run the whole
 test file.
 
+To run the PR's cases on the branch and on the base in one go:
+`bash .agents/skills/psalm-repro/scripts/before-after.sh tests/FooTest.php 'testValidCode@name'`.
+
 ## Comparing versions
 
 - Reference points: `origin/master`, `origin/6.x`, and **7.0.0-beta19**, the last release
@@ -54,6 +57,9 @@ test file.
   worktree.
 - For behaviour-preserving refactors, diff full `--monochrome` output (traces included)
   before and after.
+
+- To find the commit that changed a behaviour, in a scratch worktree:
+  `bash <path>/scripts/find-change.sh <old-commit> <project-dir> '<pattern of the output>'`.
 
 ## Measuring time and memory
 
@@ -88,6 +94,8 @@ test file.
 
 ## Before saying "can't reproduce"
 
+- `python3 -I .agents/skills/psalm-repro/scripts/issue-snippets.py <issue> <checkout>` runs the bot's
+  snippets with a default and a strict config and prints then and now.
 - Take the snippets byte for byte (`curl -s https://psalm.dev/r/<id>/raw`), including later ones in
   the thread, not a retyped variant.
 - psalm.dev is stricter than a bare scratch project. Also run with
@@ -106,7 +114,7 @@ test file.
   file offset) only show when offsets move: delete and add lines, don't only replace one with another
   of the same size.
 - **Drive a persistent server** with
-  `php references/lsp-client.php <psalm-language-server> <root> <scenario>`, run on a scratch project
+  `php scripts/lsp-client.php <psalm-language-server> <root> <scenario>`, run on a scratch project
   with the issue's file as `src/A.php`. Scenarios: `replace`, `delete`, `save`; the edits they make
   are at the top of the script. It prints the last `publishDiagnostics` of each step as
   `code@Lstart-end`.

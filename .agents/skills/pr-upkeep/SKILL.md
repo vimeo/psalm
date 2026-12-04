@@ -29,6 +29,9 @@ gh api 'search/issues?q=repo:vimeo/psalm+is:pr+is:open+author:<login>&per_page=1
 
 `gh pr list` silently stops at `--limit`: compare the number of rows with the total and report it.
 
+`bash .agents/skills/pr-upkeep/scripts/status.sh <pr>...` prints state, mergeability, failing and
+pending checks and unresolved threads, one line per PR.
+
 ## 2. Check that master is green
 
 ```sh
@@ -53,8 +56,9 @@ newer than the head commit.
   check `git merge-base --is-ancestor <fetched head> HEAD`.
 - **Merge** `origin/master` (no force push, review history stays). **Rebase** only if a maintainer
   asked, then push with `--force-with-lease=<branch>:<fetched sha>`.
-- Resolve by understanding both sides. Provider files: AGENTS.md "Tests". Duplicate keys in a
-  provider fail the `build` job.
+- Resolve by understanding both sides. Provider files: AGENTS.md "Tests";
+  `python3 .agents/skills/pr-upkeep/scripts/resolve-provider-conflict.py <worktree> <file>` handles the
+  "both sides added entries" case. Duplicate keys in a provider fail the `build` job.
 - Then run skill `pr-checklist` section 4, plus a few cases master added to the same test files.
 
 Stop and report when both sides changed the same logic differently, the branch can't be pushed to, or
@@ -76,7 +80,7 @@ the lease is rejected.
 | Windows only | Look for `/` in expected paths, offsets that depend on line endings |
 | Network or runner error | Re-run once, if you may; otherwise report it |
 
-To wait for CI, poll `gh pr checks` in a background loop that ends when nothing is pending.
+To wait for CI, run `status.sh --wait <pr>...` in the background.
 
 ## 5. Review comments
 
