@@ -523,6 +523,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public ?array $template_extended_offsets = null;
 
     /**
+     * The offsets of the `*` arguments in $template_extended_offsets, which stand for the bound of the template
+     *
+     * @internal
+     * @var array<lowercase-string, non-empty-list<int>>
+     */
+    public array $template_extended_star_offsets = [];
+
+    /**
      * A map of which generic classlikes are extended or implemented by this class or interface.
      *
      * The annotation "@extends Traversable<SomeClass, SomeOtherClass>" would generate an entry of
