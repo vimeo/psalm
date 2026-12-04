@@ -830,7 +830,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 ? $this->function
                 : null;
 
-        if ($cli_instance_guard !== null) {
+        $cli_overrides = $this->function instanceof ClassMethod && $storage instanceof MethodStorage
+            ? CliOutput::getOverridesOutsideCli($codebase, $storage, $context)
+            : [];
+
+        if ($cli_instance_guard !== null || $cli_overrides !== []) {
             $statements_analyzer->cli_instance_guard = $function_stmts[0] ?? null;
         }
 
@@ -838,6 +842,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
         if ($cli_instance_guard !== null) {
             CliOutput::checkInstanceGuard($statements_analyzer, $cli_instance_guard);
+        }
+
+        if ($cli_overrides !== [] && $this->function instanceof ClassMethod) {
+            CliOutput::checkGuardedOverride(
+                $statements_analyzer,
+                $this->function,
+                $this->getCorrectlyCasedMethodId($context->self),
+                $cli_overrides,
+            );
         }
 
         // the objects created here that are still held when the function-like ends die with it
