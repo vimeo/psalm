@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
@@ -49,6 +50,7 @@ use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -288,8 +290,6 @@ final class TypeExpander
     /**
      * @param-out Atomic $return_type
      * @return non-empty-list<Atomic>
-     * @psalm-suppress ConflictingReferenceConstraint, ReferenceConstraintViolation The output type is always Atomic
-     * @psalm-suppress ComplexMethod
      */
     public static function expandAtomic(
         Codebase $codebase,
@@ -303,6 +303,55 @@ final class TypeExpander
         bool $expand_generic = false,
         bool $expand_templates = false,
         bool $throw_on_unresolvable_constant = false,
+    ): array {
+        $from_docblock = $return_type->from_docblock;
+
+        $expanded = self::expandAtomicOfAnyOrigin(
+            $codebase,
+            $return_type,
+            $self_class,
+            $static_class_type,
+            $parent_class,
+            $evaluate_class_constants,
+            $evaluate_conditional_types,
+            $final,
+            $expand_generic,
+            $expand_templates,
+            $throw_on_unresolvable_constant,
+        );
+
+        // what a docblock type expands to (constants, masks, key-of...) is declared by the docblock too
+        if ($from_docblock) {
+            foreach ($expanded as $part) {
+                if (!$part->from_docblock) {
+                    (new FromDocblockSetter(true))->traverseArray($expanded);
+
+                    break;
+                }
+            }
+        }
+
+        return $expanded;
+    }
+
+    /**
+     * @param-out Atomic $return_type
+     * @return non-empty-list<Atomic>
+     * @psalm-suppress ConflictingReferenceConstraint, ReferenceConstraintViolation The output type is always Atomic
+     * @psalm-suppress ComplexMethod
+     */
+    private static function expandAtomicOfAnyOrigin(
+        Codebase $codebase,
+        Atomic &$return_type,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+        bool $evaluate_class_constants,
+        bool $evaluate_conditional_types,
+        bool $final,
+        bool $expand_generic,
+        bool $expand_templates,
+        bool $throw_on_unresolvable_constant,
     ): array {
         if ($return_type instanceof TEnumCase) {
             return [$return_type];
@@ -392,6 +441,22 @@ final class TypeExpander
                     $new_as_type->value,
                     $new_as_type,
                 );
+            } elseif ($new_as_type instanceof TTemplateParam
+                && !$return_type instanceof TTemplateParamClass
+                && $new_as_type->as->isSingleAtomic()
+            ) {
+                // `static` of a receiver typed by a template is the template: the class-string is of the template
+                $bound = $new_as_type->as->getSingleAtomic();
+
+                if ($bound instanceof TNamedObject) {
+                    $return_type = new TTemplateParamClass(
+                        $new_as_type->param_name,
+                        $bound->value,
+                        $bound,
+                        $new_as_type->defining_class,
+                        $return_type->from_docblock,
+                    );
+                }
             }
         } elseif ($return_type instanceof TUnknownClassString
             && $return_type->as_unknown_type
@@ -457,6 +522,12 @@ final class TypeExpander
                 $return_type = $return_type->replaceClassLike(
                     'self',
                     $self_class,
+                );
+            }
+            if ($parent_class !== null) {
+                $return_type = $return_type->replaceClassLike(
+                    'parent',
+                    $parent_class,
                 );
             }
             $static_class = $static_class_type instanceof TNamedObject
@@ -1196,6 +1267,17 @@ final class TypeExpander
                 array_merge($return_type->extra_types, $static_class_type->extra_types),
             )->setIsStatic(!$final, true);
             $is_receiver = true;
+        } elseif ($return_type->is_static
+            && !$return_type->is_static_resolved
+            && $return_type::class === TNamedObject::class
+            && $static_class_type instanceof TTemplateParam
+            && self::templateExtends($codebase, $static_class_type, $return_type->value)
+        ) {
+            // the template is the called class, which already includes the declaring class's constraints
+            $return_type = $static_class_type->setIntersectionTypes(
+                array_merge($return_type->extra_types, $static_class_type->extra_types),
+            );
+            $is_receiver = true;
         } elseif ($return_type->is_static && !$return_type->is_static_resolved
             && ($static_class_type instanceof TNamedObject
                 || $static_class_type instanceof TTemplateParam)
@@ -1227,6 +1309,9 @@ final class TypeExpander
         ) {
             $return_type = $return_type->setValueIsStatic($static_class_type, true, true);
         } elseif ($return_type->is_static
+            // a `static` resolved to another class, as the caller's, is not the called class's
+            && (!$return_type->is_static_resolved
+                || strtolower($return_type->value) === strtolower((string) $static_class_type))
             && is_string($static_class_type)
             && $final
             && (
@@ -1243,6 +1328,8 @@ final class TypeExpander
                 false,
             );
         } elseif ($return_type->is_static
+            && (!$return_type->is_static_resolved
+                || strtolower($return_type->value) === strtolower((string) $static_class_type))
             && is_string($static_class_type)
             && $final
             && $self_class !== null
@@ -1262,6 +1349,25 @@ final class TypeExpander
         }
 
         return $return_type;
+    }
+
+    /**
+     * Whether every class the template may be is $class_name or extends or implements it
+     */
+    private static function templateExtends(Codebase $codebase, TTemplateParam $template, string $class_name): bool
+    {
+        foreach ($template->as->getAtomicTypes() as $bound) {
+            if (!$bound instanceof TNamedObject
+                || ($bound::class !== TNamedObject::class && !$bound instanceof TGenericObject)
+                || (strtolower($bound->value) !== strtolower($class_name)
+                    && (!$codebase->classOrInterfaceExists($bound->value)
+                        || !$codebase->classExtendsOrImplements($bound->value, $class_name)))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1762,6 +1868,10 @@ final class TypeExpander
 
             if ($self_class) {
                 $type_param = $type_param->replaceClassLike('self', $self_class);
+            }
+
+            if ($parent_class !== null) {
+                $type_param = $type_param->replaceClassLike('parent', $parent_class);
             }
 
             if ($throw_on_unresolvable_constant

@@ -44,6 +44,7 @@ use UnexpectedValueException;
 use function array_filter;
 use function array_pop;
 use function array_unshift;
+use function count;
 use function defined;
 use function end;
 use function explode;
@@ -86,6 +87,19 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private ?int $skip_if_descendants = null;
 
     /**
+     * How many statements that may not run (an `if`, a loop, a `switch` or a `try`) enclose the node
+     */
+    private int $conditional_depth = 0;
+
+    /**
+     * The kind (the declaration keyword) of the classes, interfaces and enums the file has declared so far outside
+     * of any statement that may not run, keyed by their lowercase name
+     *
+     * @var array<lowercase-string, 'class'|'interface'|'enum'>
+     */
+    private array $declared_classlikes = [];
+
+    /**
      * @var array<string, TypeAlias>
      */
     private array $type_aliases = [];
@@ -116,6 +130,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     #[Override]
     public function enterNode(PhpParser\Node $node): ?int
     {
+        if (self::mayNotRun($node)) {
+            $this->conditional_depth++;
+        }
+
         foreach ($node->getComments() as $comment) {
             if ($comment instanceof PhpParser\Comment\Doc && !$node instanceof PhpParser\Node\Stmt\ClassLike) {
                 try {
@@ -173,6 +191,19 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $this->classlike_node_scanners[] = $classlike_node_scanner;
+
+            if ($this->conditional_depth === 0
+                && !$this->functionlike_node_scanners
+                && count($this->classlike_node_scanners) === 1
+                && $classlike_node_scanner->storage
+                && !$node instanceof PhpParser\Node\Stmt\Trait_
+            ) {
+                $this->declared_classlikes[strtolower($classlike_node_scanner->storage->name)] = match (true) {
+                    $node instanceof PhpParser\Node\Stmt\Interface_ => 'interface',
+                    $node instanceof PhpParser\Node\Stmt\Enum_ => 'enum',
+                    default => 'class',
+                };
+            }
 
             $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
         } elseif ($node instanceof PhpParser\Node\Stmt\TryCatch) {
@@ -442,6 +473,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     $this->codebase,
                     $this->file_path,
                     $this->exists_cond_expr,
+                    $this->declared_classlikes,
                 ) === false
                 ) {
                     // the else node should terminate the agreement
@@ -458,6 +490,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                         $this->codebase,
                         $this->file_path,
                         $this->exists_cond_expr,
+                        $this->declared_classlikes,
                     ) === true
                 ) {
                     $this->skip_if_descendants = $node->getLine();
@@ -706,7 +739,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     /**
      * Records that the method being scanned writes `$this->property` (see MethodStorage::$this_property_mutations),
-     * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations)
+     * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations), and that the
+     * function-like being scanned writes a property of an object a parameter holds (see
+     * FunctionLikeStorage::$param_property_mutations)
      */
     private function recordThisPropertyMutation(PhpParser\Node\Expr $target): void
     {
@@ -746,9 +781,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $storage = end($this->functionlike_node_scanners)->storage;
 
-        if (!$target instanceof PhpParser\Node\Expr\PropertyFetch
+        if ($storage === null
+            || !$target instanceof PhpParser\Node\Expr\PropertyFetch
             || !$target->var instanceof PhpParser\Node\Expr\Variable
-            || $target->var->name !== 'this'
+            || !is_string($target->var->name)
             || !$target->name instanceof PhpParser\Node\Identifier
         ) {
             return;
@@ -756,6 +792,17 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $name = $target->name->name;
         $writes_property = !$path && $writes_last;
+
+        if ($target->var->name !== 'this') {
+            foreach ($storage->params as $param) {
+                if ($param->name === $target->var->name && !$param->is_variadic) {
+                    $storage->param_property_mutations[$param->name][$name] = $writes_property
+                        || ($storage->param_property_mutations[$param->name][$name] ?? false);
+                }
+            }
+
+            return;
+        }
 
         if ($storage instanceof FunctionStorage && $storage->writes_only_this_properties && $writes_property) {
             $storage->this_property_mutations[$name] = true;
@@ -878,11 +925,29 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function mayNotRun(PhpParser\Node $node): bool
+    {
+        return $node instanceof PhpParser\Node\Stmt\If_
+            || $node instanceof PhpParser\Node\Stmt\While_
+            || $node instanceof PhpParser\Node\Stmt\Do_
+            || $node instanceof PhpParser\Node\Stmt\For_
+            || $node instanceof PhpParser\Node\Stmt\Foreach_
+            || $node instanceof PhpParser\Node\Stmt\Switch_
+            || $node instanceof PhpParser\Node\Stmt\TryCatch;
+    }
+
+    /**
      * @return null
      */
     #[Override]
     public function leaveNode(PhpParser\Node $node)
     {
+        if (self::mayNotRun($node)) {
+            $this->conditional_depth--;
+        }
+
         if ($node instanceof PhpParser\Node\Stmt\Namespace_) {
             if (!$this->file_storage->aliases) {
                 throw new UnexpectedValueException('File storage liases should not be null');

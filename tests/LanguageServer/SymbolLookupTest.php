@@ -701,6 +701,36 @@ final class SymbolLookupTest extends TestCase
         $this->assertSame('B\AClass', $reference->symbol);
     }
 
+    public function testGetSymbolPositionOfAClassWhoseStaticCallResultHasAConstantFetched(): void
+    {
+        $config = $this->codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+                class Product {
+                    const C = 1;
+                }
+                class Factory {
+                    public static function make(): Product {
+                        return new Product();
+                    }
+                }
+                echo Factory::make()::C;',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(10, 22));
+        $this->assertNotNull($reference);
+
+        $this->assertSame('B\Factory', $reference->symbol);
+    }
+
     public function testGetSymbolPositionMethodWrongReturnType(): void
     {
         $config = $this->codebase->config;

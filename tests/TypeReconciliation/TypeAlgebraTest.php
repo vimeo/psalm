@@ -3565,6 +3565,25 @@ final class TypeAlgebraTest extends TestCase
                         return $a;
                     }',
             ],
+            'twoVarLogicWithANewObjectOrNullAssignedInBranchesReinforcedInIf' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+
+                    function foo(bool $c, ?A $b): A {
+                        $a = $c ? new B : null;
+                        if ($a) {
+                            $a = new B;
+                        } elseif ($b) {
+                            $a = null;
+                        } else {
+                            return new A;
+                        }
+
+                        if (!$a) return $b;
+                        return $a;
+                    }',
+            ],
             'differentValueChecks' => [
                 'code' => '<?php
                     function foo(string $a): void {
