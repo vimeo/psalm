@@ -2202,6 +2202,37 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return $closure_storage !== null && $closure_storage->is_static;
     }
 
+    /**
+     * `[$object, 'a'|'b']` is the callable array of each of the names
+     *
+     * @return non-empty-list<TKeyedArray>|null
+     * @psalm-pure
+     */
+    private static function splitCallableArrayByMethodName(TKeyedArray $array): ?array
+    {
+        if (count($array->properties) !== 2
+            || !isset($array->properties[0], $array->properties[1])
+            || $array->properties[1]->possibly_undefined
+            || count($method_names = $array->properties[1]->getAtomicTypes()) < 2
+            || !array_all(
+                $method_names,
+                static fn(Atomic $method_name): bool => $method_name instanceof TLiteralString,
+            )
+        ) {
+            return null;
+        }
+
+        $object = $array->properties[0];
+
+        return array_map(
+            static fn(Atomic $method_name): TKeyedArray => $array->setProperties([
+                0 => $object,
+                1 => new Union([$method_name]),
+            ]),
+            array_values($method_names),
+        );
+    }
+
     private static function getAnalyzeNamedExpression(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -2272,27 +2303,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     continue;
                 }
 
-                // `[$object, 'a'|'b']` is the callable array of each of the names
                 if ($var_type_part instanceof TKeyedArray
-                    && count($var_type_part->properties) === 2
-                    && isset($var_type_part->properties[0], $var_type_part->properties[1])
-                    && !$var_type_part->properties[1]->possibly_undefined
-                    && count($method_names = $var_type_part->properties[1]->getAtomicTypes()) > 1
-                    && array_all(
-                        $method_names,
-                        static fn(Atomic $method_name): bool => $method_name instanceof TLiteralString,
-                    )
+                    && ($callable_arrays = self::splitCallableArrayByMethodName($var_type_part)) !== null
                 ) {
-                    $var_atomic_types = [
-                        ...array_map(
-                            static fn(Atomic $method_name): Atomic => $var_type_part->setProperties([
-                                0 => $var_type_part->properties[0],
-                                1 => new Union([$method_name]),
-                            ]),
-                            array_values($method_names),
-                        ),
-                        ...$var_atomic_types,
-                    ];
+                    $var_atomic_types = [...$callable_arrays, ...$var_atomic_types];
                     continue;
                 }
 
