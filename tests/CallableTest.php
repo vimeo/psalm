@@ -186,6 +186,23 @@ final class CallableTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'callableInAShapeNarrowedByIdentityWithAUnionOfANonFinalClassAndAnother' => [
+                'code' => '<?php
+                    class Open {}
+
+                    /** @var array{a: int|callable} $a */
+                    $a = null;
+                    /** @var array{a: Open|callable} $b */
+                    $b = null;
+                    /** @var array{a: Open|int} $c */
+                    $c = null;
+                    $narrowedIntOr = $a === $c ? $a : null;
+                    $narrowedOpenOr = $b === $c ? $b : null;',
+                'assertions' => [
+                    '$narrowedIntOr===' => 'array{a: Open&callable-object|int}|null',
+                    '$narrowedOpenOr===' => 'array{a: Open}|null',
+                ],
+            ],
             'callOfACallableArrayOrMethodStringReturnsWhatTheMethodReturns' => [
                 'code' => '<?php
                     final class A {

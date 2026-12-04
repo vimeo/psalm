@@ -1421,10 +1421,12 @@ final class AssertionReconciler extends Reconciler
         bool $is_identity = false,
     ): ?Union {
         $matching_atomic_types = [];
-        $callable_objects = [];
 
         $existing_types = $existing_type->getAtomicTypes();
         foreach ($new_type->getAtomicTypes() as $new_type_part) {
+            $part_matches = [];
+            $callable_objects = [];
+
             foreach ($existing_types as &$existing_type_part) {
                 $matching_atomic_type = self::filterAtomicWithAnother(
                     $existing_type_part,
@@ -1434,7 +1436,7 @@ final class AssertionReconciler extends Reconciler
                 );
 
                 if ($matching_atomic_type) {
-                    $matching_atomic_types[] = $matching_atomic_type;
+                    $part_matches[] = $matching_atomic_type;
                     continue;
                 }
 
@@ -1446,7 +1448,7 @@ final class AssertionReconciler extends Reconciler
                     $is_identity,
                 );
 
-                $matching_atomic_types = [...$matching_atomic_types, ...$matching_parts];
+                $part_matches = [...$part_matches, ...$matching_parts];
 
                 if (!$matching_parts
                     && ($callable_object = self::getCallableObject($codebase, $existing_type_part, $new_type_part))
@@ -1455,12 +1457,13 @@ final class AssertionReconciler extends Reconciler
                 }
             }
             unset($existing_type_part);
+
+            // a child of a non-final class may declare __invoke(), as an implementation of an interface may; like the
+            // callable part of a union narrowed by `instanceof` of an interface, it counts only if nothing else
+            // matches this part
+            $matching_atomic_types = [...$matching_atomic_types, ...($part_matches ?: $callable_objects)];
         }
         $existing_type = $existing_type->setTypes($existing_types);
-
-        // a child of a non-final class may declare __invoke(), as an implementation of an interface may; like the
-        // callable part of a union narrowed by `instanceof` of an interface, it counts only if nothing else matches
-        $matching_atomic_types = $matching_atomic_types ?: $callable_objects;
 
         if ($matching_atomic_types) {
             return new Union($matching_atomic_types);
