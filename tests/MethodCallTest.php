@@ -551,6 +551,88 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'staticOfTheCallerGivenToATemplateIsNotTheCalledClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    class Foo
+                    {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>|static
+                         */
+                        public static function wrap(mixed $value): Box|static { return new Box(); }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>
+                         */
+                        public static function box(mixed $value): Box { return new Box(); }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return Box<T>|static
+                         */
+                        public function iwrap(mixed $value): Box|static { return new Box(); }
+
+                        public function test(Child $c): void
+                        {
+                            $a = FinalChild::wrap($this);
+                            /** @psalm-check-type-exact $a = Box<Foo&static>|FinalChild */
+                            $b = Child::wrap($this);
+                            /** @psalm-check-type-exact $b = Box<Foo&static>|Child */
+                            $f = $c->iwrap($this);
+                            /** @psalm-check-type-exact $f = Box<Foo&static>|Child */
+                        }
+                    }
+
+                    class Child extends Foo {}
+
+                    final class FinalChild extends Foo {}',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
+            'thisGivenToAnUnboundTemplateOfAFinalReceiverIsNotCoerced' => [
+                'code' => '<?php
+                    class CBase
+                    {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        public function plain($value)
+                        {
+                            return $value;
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (T is static ? "s" : "o")
+                         */
+                        public function cond($value): string
+                        {
+                            return "o";
+                        }
+
+                        public function run(CFinal $final): void
+                        {
+                            $r = $final->plain($this);
+                            /** @psalm-check-type-exact $r = CBase&static */
+                            $final->cond($this);
+                        }
+                    }
+
+                    final class CFinal extends CBase {}',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+            ],
             'argumentAssigningNullToTheReceiverLeavesItNull' => [
                 'code' => '<?php
                     final class Box {
