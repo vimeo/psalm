@@ -102,6 +102,13 @@ class FileAnalyzer extends SourceAnalyzer
 
     public ?Context $context = null;
 
+    /**
+     * The constants a `const` or define() of the file was analysed for, in any branch
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $analysed_constants = [];
+
     public Codebase $codebase;
 
     /** Whether the top-level code of the file, and the closures in it, only run from the command line */
