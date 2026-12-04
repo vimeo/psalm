@@ -2080,6 +2080,7 @@ final class TypeParser
 
     /**
      * @param list<Atomic> $atomic_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getUnionOrNever(array $atomic_types, bool $from_docblock): Union
     {
@@ -2887,6 +2888,14 @@ final class TypeParser
                 if ($i !== count($parse_tree->children) - 1) {
                     throw new TypeParseTreeException(
                         'Unexpected ...',
+                    );
+                }
+
+                // the types of the other keys are given as `...<TKey, TValue>` (`...<TValue>` for a list)
+                if ($property_branch->children !== []) {
+                    throw new TypeParseTreeException(
+                        'Unexpected type after ..., use ...<'
+                            . (strtolower($type) === 'list' ? '' : 'TKey, ') . 'TValue>',
                     );
                 }
 

@@ -89,10 +89,15 @@ final class ConcatAnalyzer
      * redirected to again, so it keeps the shadow of that (see TaintShadows), which one after the host of a URL or the
      * first segment doesn't.
      *
+     * After a prefix fixing the scheme of a URL to one that doesn't run code (see StringContext::fixesUrlScheme()), a
+     * path, a query or `https:`, what follows can't make it a `javascript:` URL either (`url_scheme` taint).
+     *
      * @psalm-pure
      */
     public static function getTaintsRemovedAfterUrlOrigin(string $prefix): int
     {
+        $scheme_removed_taints = StringContext::fixesUrlScheme($prefix) ? TaintKind::INPUT_URL_SCHEME : 0;
+
         if (preg_match('~^/[^/\\\\]~', $prefix) === 1) {
             $removed_taints = strpbrk(substr($prefix, 1), '/?#') === false
                 ? TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT
@@ -108,12 +113,14 @@ final class ConcatAnalyzer
             // from the `/`, `?` or `#` ending the host
             $after_origin = $matches[2] ?? '';
         } else {
-            return 0;
+            return $scheme_removed_taints;
         }
 
-        return strpbrk($after_origin, '?#') === false
-            ? $removed_taints
-            : $removed_taints | TaintKind::INPUT_URL_PATH;
+        return $scheme_removed_taints | (
+            strpbrk($after_origin, '?#') === false
+                ? $removed_taints
+                : $removed_taints | TaintKind::INPUT_URL_PATH
+        );
     }
 
     /**
@@ -273,7 +280,7 @@ final class ConcatAnalyzer
         $graph->addSink($sink);
 
         foreach ($parent_nodes as $parent_node) {
-            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints);
+            $graph->addPath($parent_node, $sink, 'arg', 0, $removed_taints, 0, $context->getPositionRestoredTaints());
         }
     }
 

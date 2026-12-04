@@ -132,6 +132,78 @@ final class ClassConstantMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A::FOO' => 'Ns\B::FOO_BAR',
                 ],
             ],
+            'moveClassConstantFetchedOnACallResultLeavesTheCall' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 15;
+                    }
+
+                    class B {
+                        public function get() : A {
+                            return new A();
+                        }
+
+                        public function bar() : void {
+                            echo $this->get()::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+
+                    }
+
+                    class B {
+                        public function get() : A {
+                            return new A();
+                        }
+
+                        public function bar() : void {
+                            echo $this->get()::FOO;
+                        }
+
+                        const FOO_BAR = 15;
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\B::FOO_BAR',
+                ],
+            ],
+            'renameClassConstantFetchedOnACallResult' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const FOO = 15;
+
+                        public function get() : A {
+                            return new A();
+                        }
+
+                        public function bar() : void {
+                            echo $this->get()::FOO;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        const BAR = 15;
+
+                        public function get() : A {
+                            return new A();
+                        }
+
+                        public function bar() : void {
+                            echo $this->get()::BAR;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A::FOO' => 'Ns\A::BAR',
+                ],
+            ],
             'moveClassConstantFetchedOnAnInstance' => [
                 'input' => '<?php
                     namespace Ns;
