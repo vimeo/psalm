@@ -153,6 +153,11 @@ final class FunctionDocblockComment
     public array $conditional_taint_sources = [];
 
     /**
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it overrides are sources of
+     */
+    public bool $no_taint_source = false;
+
+    /**
      * The taints of the sources under keys of what the function-like returns: `@psalm-taint-source input return['key']`
      *
      * @var list<array{non-empty-list<string>, int}>

@@ -37,6 +37,442 @@ final class CapabilitiesTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writeCachesFunctionWritesGlobalStateCalledWhereGlobalsMayBeWritten' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function remember(string $key, string $value): string {
+                            return self::$values[$key] ??= $value;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-globals|write-globals */
+                    function caller(): string {
+                        return Memo::remember("k", "v");
+                    }',
+            ],
+            'writeCachesMethodWritesPropertiesCalledWhereNoObjectMayBeWritten' => [
+                'code' => '<?php
+                    final class Connection {
+                        public int $queries = 0;
+                    }
+
+                    final class Mapper {
+                        private ?Connection $connection = null;
+
+                        /** @var array<string, string> */
+                        private array $rows = [];
+
+                        /** @psalm-capabilities read-props|write-caches */
+                        public function find(string $id): string {
+                            $this->connection ??= new Connection();
+                            $this->connection->queries++;
+                            return $this->rows[$id] ??= "row " . $id;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-caches */
+                    function caller(Mapper $mapper): string {
+                        return $mapper->find("1");
+                    }',
+            ],
+            'writeCachesOverrideOfWriteGlobalsMethod' => [
+                'code' => '<?php
+                    interface Store {
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public function put(string $value): void;
+                    }
+
+                    final class Cache implements Store {
+                        /** @var list<string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        #[Override]
+                        public function put(string $value): void {
+                            self::$values[] = $value;
+                        }
+                    }',
+            ],
+            'conditionalCapabilitiesOfAParameterWithADocblockType' => [
+                'code' => '<?php
+                    final class Shower {
+                        /**
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         * @param scalar|object|null $value
+                         */
+                        public function show($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @return ($value is scalar|null ? 1 : 2)
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public static function showStatic($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                                return 2;
+                            }
+                            return 1;
+                        }
+                    }
+
+                    final class Shown {
+                        public int $n = 1;
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public function __construct($value = null) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function show($value = null): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function caller(int $i): int {
+                        $shower = new Shower();
+                        $shown = new Shown($i);
+                        return show() + show($i) + show(value: $i) + show(...["value" => $i]) + $shower->show($i)
+                            + Shower::showStatic($i) + $shown->n;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesWithTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $other
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function unrelated($other, $value): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return $other === null ? 1 : 2;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function own($value): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+                    /**
+                     * @template T
+                     * @param list<T> $values
+                     * @psalm-capabilities (T is scalar|null ? pure : io)
+                     */
+                    function inside(array $values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public function show($value): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Box<mixed> $mixed
+                     */
+                    function caller(int $i, Box $mixed): int {
+                        $box = new Box($i);
+                        return unrelated($i, $i) + unrelated(new stdClass(), $i) + own($i) + inside([$i]) + $box->show($i)
+                            + $mixed->show($i);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAVariadicParameter' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null ...$values
+                     * @psalm-capabilities ($values is scalar|null ? pure : io)
+                     */
+                    function show(...$values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+                    final class Shower {
+                        /** @psalm-capabilities ($values is scalar|null ? pure : io) */
+                        public function show(mixed ...$values): int {
+                            foreach ($values as $value) {
+                                if (is_object($value)) {
+                                    echo "object";
+                                }
+                            }
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $ints
+                     */
+                    function caller(array $ints): int {
+                        $shower = new Shower();
+                        return show() + show(1, "a") + show(...$ints) + $shower->show() + $shower->show(1, null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnUnpackedNonEmptyList' => [
+                'code' => '<?php
+                    /** @psalm-capabilities ($seed is null ? io : pure) */
+                    function makeId(?int $seed = null): int {
+                        return $seed ?? random_int(0, 10);
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param non-empty-list<int> $seeds
+                     * @param array{seed: int} $named
+                     */
+                    function caller(array $seeds, array $named): int {
+                        return makeId(...$seeds) + makeId(...$named);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverride' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @psalm-capabilities (T is null ? pure : io)
+                         */
+                        abstract public function showOwn($value): int;
+
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function showNever(mixed $value): int;
+
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function showLess(mixed $value): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        #[Override]
+                        public function show(mixed $value = null): int {
+                            if ($value !== null) {
+                                echo "value";
+                            }
+                            return 1;
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @psalm-capabilities (T is null ? pure : io)
+                         */
+                        #[Override]
+                        public function showOwn($value): int {
+                            if ($value !== null) {
+                                echo "value";
+                            }
+                            return 1;
+                        }
+
+                        /** @psalm-pure */
+                        #[Override]
+                        public function showNever(mixed $value): int {
+                            return $value === null ? 1 : 2;
+                        }
+
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        #[Override]
+                        public function showLess(mixed $value): int {
+                            if (!is_scalar($value) && $value !== null) {
+                                echo "value";
+                            }
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOnAClassTemplateTheOverrideBinds' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Shower {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @psalm-capabilities (T is scalar ? read-props : read-props|io) */
+                        abstract public function show(): int;
+                    }
+
+                    /** @extends Shower<stdClass> */
+                    final class ObjectShower extends Shower {
+                        /** @psalm-capabilities read-props|io */
+                        #[Override]
+                        public function show(): int {
+                            echo $this->value::class;
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends Shower<U>
+                     */
+                    final class AnyShower extends Shower {
+                        /** @psalm-capabilities (U is scalar ? read-props : read-props|io) */
+                        #[Override]
+                        public function show(): int {
+                            if (is_object($this->value)) {
+                                echo $this->value::class;
+                            }
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAClosure' => [
+                'code' => '<?php
+                    function caller(): int {
+                        $show = /**
+                            * @param scalar|object|null $value
+                            * @return ($value is scalar|null ? int : positive-int)
+                            * @psalm-capabilities ($value is scalar|null ? pure : io)
+                            */
+                            function ($value = null): int {
+                                if (is_object($value)) {
+                                    echo "object";
+                                }
+                                return 1;
+                            };
+                        return $show(1) + $show(new stdClass());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'readersOfTheClassicDomClassesOnlyReadTheirObject' => [ // #10281
+                'code' => '<?php
+                    final class D {
+                        public function __construct(
+                            private DOMDocument $doc,
+                            private DOMElement $el,
+                            private DOMNodeList $list,
+                            private DOMNamedNodeMap $map,
+                            private DOMText $text,
+                            private DOMAttr $attr,
+                        ) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function read(): string {
+                            $found = $this->doc->getElementsByTagName("a");
+                            $byId = $this->doc->getElementById("x");
+                            $s = $this->el->getAttribute("x") . $found->length;
+                            $s .= $this->el->hasAttribute("y") ? "y" : "n";
+                            $s .= $this->el->getAttributeNS("ns", "x");
+                            $s .= $this->el->hasChildNodes() ? "1" : "0";
+                            $s .= $this->el->isSameNode($this->el) ? "1" : "0";
+                            $s .= (string) $this->el->getNodePath() . $this->el->getLineNo();
+                            $s .= (string) $this->el->lookupPrefix("ns");
+                            $s .= count($this->list) . ($this->list->item(0)?->nodeName ?? "");
+                            $s .= count($this->map) . ($this->map->getNamedItem("a")?->nodeName ?? "");
+                            $s .= $this->text->isElementContentWhitespace() ? "1" : "0";
+                            $s .= $this->attr->isId() ? "1" : "0";
+                            $s .= $this->text->substringData(0, 1);
+                            $s .= (string) $this->doc->saveXML() . (string) $this->doc->saveHTML();
+
+                            return $s . ($byId?->nodeName ?? "") . $this->el->cloneNode(true)->nodeName;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheBranch' => [
+                'code' => '<?php
+                    final class Ids {
+                        /** @psalm-capabilities ($seed is null ? io : pure) */
+                        public static function make(?int $seed = null): int {
+                            return $seed ?? random_int(0, 10);
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Closure[pure](): int $make
+                     */
+                    function call(Closure $make): int {
+                        return $make();
+                    }
+
+                    /** @psalm-pure */
+                    function caller(): int {
+                        return call(static fn(): int => Ids::make(1));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableArrayOfMethodWritingItsObjectKeepsUnaffectedGetterOfThis' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3793,6 +4229,21 @@ final class CapabilitiesTest extends TestCase
                         return $copy;
                     }',
             ],
+            'aBuiltinMethodMayWriteAnyPropertyOfItsReceiver' => [
+                'code' => '<?php
+                    function appendTo(DOMElement $node, DOMElement $other, DOMText $child): void {
+                        if ($node->textContent !== "" || $other->textContent !== "") {
+                            throw new UnexpectedValueException("not empty");
+                        }
+
+                        $node->appendChild($child);
+
+                        $text = $node->textContent;
+                        /** @psalm-check-type-exact $text = string */;
+                        $otherText = $other->textContent;
+                        /** @psalm-check-type-exact $otherText = "" */;
+                    }',
+            ],
             'anElementOfAnArrayAccessPropertyIsWrittenByItsOffsetMethodsOnly' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, int> */
@@ -4116,6 +4567,640 @@ final class CapabilitiesTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities write-caches */
+                        public static function put(string $key, string $value): void {
+                            self::$values[$key] = $value;
+                        }
+                    }
+
+                    /** @psalm-mutation-free */
+                    function caller(): void {
+                        Memo::put("k", "v");
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'specializedMethodCannotCallAPropertyWriter' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function fill(Box $box): void {
+                        $box->value = "x";
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Query {
+                        private Box $box;
+
+                        public function __construct(Box $box) {
+                            $this->box = $box;
+                        }
+
+                        public function run(): void {
+                            fill($this->box);
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'specializedMethodDeclaringWriteCachesCannotChangeItsInstance' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Query {
+                        private string $city;
+
+                        public function __construct(string $city) {
+                            $this->city = $city;
+                        }
+
+                        /** @psalm-capabilities read-props|write-caches */
+                        public function rename(string $city): void {
+                            $this->city = $city;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'writeGlobalsMethodCannotWriteProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    final class Holder {
+                        /** @psalm-capabilities read-props|write-globals */
+                        public function fill(Box $box): void {
+                            $box->value = "x";
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'functionWithoutWriteCachesCannotWriteProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    final class Holder {
+                        /** @psalm-capabilities read-props|read-globals */
+                        public function fill(Box $box): void {
+                            $box->value = "x";
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'writeGlobalsOverrideOfWriteCachesMethod' => [
+                'code' => '<?php
+                    interface Store {
+                        /** @psalm-capabilities write-caches */
+                        public function put(string $value): void;
+                    }
+
+                    final class Registry implements Store {
+                        /** @psalm-capabilities write-globals */
+                        #[Override]
+                        public function put(string $value): void {}
+                    }',
+                'error_message' => 'Store::put is write-caches, but Registry::put additionally requires write-globals',
+            ],
+            'conditionalCapabilitiesOfAParameterWithADocblockTypeTakingAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function show($value = null): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return show(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfANamedArgument' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function show($value = null): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return show(value: new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAMethodParameterWithADocblockType' => [
+                'code' => '<?php
+                    final class Shower {
+                        /**
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         * @param scalar|object|null $value
+                         */
+                        public function show($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @return ($value is scalar|null ? 1 : 2)
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public static function showStatic($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                                return 2;
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return (new Shower())->show(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but method Shower::show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAStaticMethodWithAConditionalReturnType' => [
+                'code' => '<?php
+                    final class Shower {
+                        /**
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         * @param scalar|object|null $value
+                         */
+                        public function show($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @return ($value is scalar|null ? 1 : 2)
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public static function showStatic($value = null): int {
+                            if (is_object($value)) {
+                                echo "object";
+                                return 2;
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return Shower::showStatic(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but method Shower::showStatic requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAConstructorParameterWithADocblockType' => [
+                'code' => '<?php
+                    final class Shown {
+                        public int $n = 1;
+
+                        /**
+                         * @param scalar|object|null $value
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public function __construct($value = null) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                    }
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return (new Shown(new stdClass()))->n;
+                    }',
+                'error_message' => 'The context is pure but constructor Shown::__construct requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesWithAnUnrelatedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $other
+                     * @param scalar|object|null $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function unrelated($other, $value): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return $other === null ? 1 : 2;
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return unrelated(1, new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on unrelated requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfATemplatedParameter' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @psalm-capabilities ($value is scalar|null ? pure : io)
+                     */
+                    function own($value): int {
+                        if (is_object($value)) {
+                            echo "object";
+                        }
+                        return 1;
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return own(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on own requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfATemplateInsideAParameter' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $values
+                     * @psalm-capabilities (T is scalar|null ? pure : io)
+                     */
+                    function inside(array $values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return inside([1, new stdClass()]);
+                    }',
+                'error_message' => 'The context is pure but function call on inside requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAClassTemplateParameter' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @psalm-capabilities ($value is scalar|null ? pure : io)
+                         */
+                        public function show($value): int {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     * @param Box<mixed> $box
+                     */
+                    function caller(Box $box): int {
+                        return $box->show(new stdClass());
+                    }',
+                'error_message' => 'The context is pure but method Box::show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAVariadicParameterTakingAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null ...$values
+                     * @psalm-capabilities ($values is scalar|null ? pure : io)
+                     */
+                    function show(...$values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+                    final class Shower {
+                        /** @psalm-capabilities ($values is scalar|null ? pure : io) */
+                        public function show(mixed ...$values): int {
+                            foreach ($values as $value) {
+                                if (is_object($value)) {
+                                    echo "object";
+                                }
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return show(1, new stdClass());
+                    }',
+                'error_message' => 'The context is pure but function call on show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAVariadicMethodParameterTakingAnObject' => [
+                'code' => '<?php
+                    /**
+                     * @param scalar|object|null ...$values
+                     * @psalm-capabilities ($values is scalar|null ? pure : io)
+                     */
+                    function show(...$values): int {
+                        foreach ($values as $value) {
+                            if (is_object($value)) {
+                                echo "object";
+                            }
+                        }
+                        return 1;
+                    }
+
+                    final class Shower {
+                        /** @psalm-capabilities ($values is scalar|null ? pure : io) */
+                        public function show(mixed ...$values): int {
+                            foreach ($values as $value) {
+                                if (is_object($value)) {
+                                    echo "object";
+                                }
+                            }
+                            return 1;
+                        }
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return (new Shower())->show(1, new stdClass());
+                    }',
+                'error_message' => 'The context is pure but method Shower::show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfATemplateNoArgumentBinds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-capabilities (T is scalar ? pure : io)
+                     */
+                    function show(): int {
+                        echo "x";
+                        return 1;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function caller(): int {
+                        return show();
+                    }',
+                'error_message' => 'The context is pure but function call on show requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnUnpackedListThatMayBeEmpty' => [
+                'code' => '<?php
+                    /** @psalm-capabilities ($seed is null ? io : pure) */
+                    function makeId(?int $seed = null): int {
+                        return $seed ?? random_int(0, 10);
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     * @param list<int> $seeds
+                     */
+                    function caller(array $seeds): int {
+                        return makeId(...$seeds);
+                    }',
+                'error_message' => 'The context is pure but function call on makeid requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnUnpackedShapeWithAnOptionalKey' => [
+                'code' => '<?php
+                    /** @psalm-capabilities ($seed is null ? io : pure) */
+                    function makeId(?int $seed = null): int {
+                        return $seed ?? random_int(0, 10);
+                    }
+
+
+                    /**
+                     * @psalm-pure
+                     * @param array{seed?: int} $seeds
+                     */
+                    function caller(array $seeds): int {
+                        return makeId(...$seeds);
+                    }',
+                'error_message' => 'The context is pure but function call on makeid requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverrideRequiringThemAlways' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities io */
+                        #[Override]
+                        public function show(mixed $value = null): int {
+                            echo "value";
+                            return $value === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'Shower::show is pure for some arguments, but EchoShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverrideSwappingThem' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities ($value is null ? io : pure) */
+                        #[Override]
+                        public function show(mixed $value = null): int {
+                            echo "value";
+                            return $value === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'Shower::show is pure for some arguments, but EchoShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverrideRequiringThemForMoreArguments' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is scalar|null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        #[Override]
+                        public function show(mixed $value = null): int {
+                            echo "value";
+                            return $value === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'Shower::show is pure for some arguments, but EchoShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOfAnOverrideWithAnotherDefault' => [
+                'code' => '<?php
+                    abstract class Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        abstract public function show(mixed $value = null): int;
+                    }
+
+                    final class EchoShower extends Shower {
+                        /** @psalm-capabilities ($value is null ? pure : io) */
+                        #[Override]
+                        public function show(mixed $value = 1): int {
+                            echo "value";
+                            return $value === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'Shower::show is pure for some arguments, but EchoShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'conditionalCapabilitiesOnAClassTemplateTheOverrideBindsToAnotherType' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Shower {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @psalm-capabilities (T is scalar ? read-props : read-props|io) */
+                        abstract public function show(): int;
+                    }
+
+                    /** @extends Shower<int> */
+                    final class ObjectShower extends Shower {
+                        /** @psalm-capabilities read-props|io */
+                        #[Override]
+                        public function show(): int {
+                            echo $this->value;
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'Shower::show is read-props for some arguments, but ObjectShower::show additionally requires io',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'writersOfTheClassicDomClassesStayImpure' => [ // #10281
+                'code' => '<?php
+                    final class D {
+                        public function __construct(private DOMElement $el) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function write(): void {
+                            $this->el->setAttribute("a", "b");
+                        }
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCallingAStaticMethodWithConditionalCapabilitiesTakesTheOtherBranch' => [
+                'code' => '<?php
+                    final class Ids {
+                        /** @psalm-capabilities ($seed is null ? io : pure) */
+                        public static function make(?int $seed = null): int {
+                            return $seed ?? random_int(0, 10);
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param Closure[pure](): int $make
+                     */
+                    function call(Closure $make): int {
+                        return $make();
+                    }
+
+                    /** @psalm-pure */
+                    function caller(): int {
+                        return call(static fn(): int => Ids::make());
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'parsingTheRequestBodyIsImpure' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -10086,6 +11171,37 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCallToAWriteCachesMethodWithoutBodyForgetsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                }
+                interface Warmer {
+                    /** @psalm-capabilities read-props|write-caches */
+                    public function warm(Owner $owner): void;
+                }
+
+                function afterWarm(Owner $owner, Warmer $warmer): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    $warmer->warm($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testItemOfAnArrayObjectPassedByReferenceForgetsPropertyRefinements(): void
     {
         $this->expectException(CodeException::class);
@@ -10130,6 +11246,58 @@ final class CapabilitiesTest extends TestCase
                     }
                     touchGlobals();
                     return A::$x;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWriteCachesCallForgetsStaticPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A { public static ?int $x = null; }
+
+                /** @psalm-capabilities write-caches */
+                function touchCaches(): void { A::$x = null; }
+
+                function forget(): int {
+                    if (A::$x === null) {
+                        return 0;
+                    }
+                    touchCaches();
+                    return A::$x;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWriteCachesCallForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A { public ?int $x = null; }
+
+                /** @psalm-capabilities write-caches */
+                function touchCaches(A $a): void { $a->x = null; }
+
+                function forget(A $a): int {
+                    if ($a->x === null) {
+                        return 0;
+                    }
+                    touchCaches($a);
+                    return $a->x;
                 }',
         );
 

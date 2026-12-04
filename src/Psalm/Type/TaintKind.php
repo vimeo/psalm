@@ -47,10 +47,30 @@ final class TaintKind
     public const USER_SECRET = (1 << 25);
     public const SYSTEM_SECRET = (1 << 26);
     /**
+     * @internal What a flow had of `ssrf`, `file`, `url_path`, `redirect` and `url_scheme` before the place of a value
+     * in a string removed it (see TaintShadows)
+     */
+    public const SHADOW_SSRF = (1 << 27);
+    /** @internal */
+    public const SHADOW_FILE = (1 << 28);
+    /** @internal */
+    public const SHADOW_URL_PATH = (1 << 29);
+    /** @internal */
+    public const SHADOW_REDIRECT = (1 << 30);
+    /** @internal */
+    public const SHADOW_REDIRECT_HOST = (1 << 31);
+    /**
+     * @internal User input encoded as hexadecimal digits (bin2hex()), which a builtin decoding them gives back (see
+     * DataFlowGraph::HEX_DECODING_PATH_TYPE): never a sink
+     */
+    public const ENCODED_INPUT = (1 << 32);
+    /** @internal */
+    public const SHADOW_URL_SCHEME = (1 << 33);
+    /**
      * A value an attacker must not be able to guess, such as a random token or a hash of data and a secret key:
      * comparing it takes a time that depends on how much of it the other value matches
      */
-    public const SECRET_KEY = (1 << 27);
+    public const SECRET_KEY = (1 << 34);
 
     /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
@@ -79,7 +99,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 28;
+    public const BUILTIN_TAINT_COUNT = 35;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations

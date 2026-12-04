@@ -46,7 +46,7 @@ final class ConditionalTaintSources
 
         if ($storage->conditional_taint_sources !== []) {
             $source_storages = [$storage];
-        } elseif ($method_id !== null && $storage->taint_source_types === 0) {
+        } elseif ($method_id !== null && $storage->taint_source_types === 0 && !$storage->no_taint_source) {
             $source_storages = MethodCallReturnTypeFetcher::getInheritedConditionalTaintSources($codebase, $method_id);
         } else {
             return $type;

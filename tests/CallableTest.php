@@ -2551,6 +2551,85 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'inferConstCallableDeclaredInTheSameNamespace' => [
+                'code' => '<?php
+                    namespace Functions;
+
+                    const id = "Functions\id";
+
+                    /**
+                     * @template A
+                     * @param A $value
+                     * @return A
+                     */
+                    function id(mixed $value): mixed
+                    {
+                        return $value;
+                    }
+
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param callable(A): B $ab
+                     * @return B
+                     */
+                    function pipe1(mixed $a, callable $ab): mixed
+                    {
+                        return $ab($a);
+                    }
+
+                    $const_id = pipe1([42], id);
+                    $fully_qualified_const_id = pipe1([42], \Functions\id);
+                ',
+                'assertions' => [
+                    '$const_id===' => 'list{42}',
+                    '$fully_qualified_const_id===' => 'list{42}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferImportedConstCallable' => [
+                'code' => '<?php
+                    namespace Fns {
+                        const ID = "Fns\id";
+
+                        /**
+                         * @template A
+                         * @param A $value
+                         * @return A
+                         */
+                        function id(mixed $value): mixed
+                        {
+                            return $value;
+                        }
+
+                        /**
+                         * @template A
+                         * @template B
+                         * @param A $a
+                         * @param callable(A): B $ab
+                         * @return B
+                         */
+                        function pipe1(mixed $a, callable $ab): mixed
+                        {
+                            return $ab($a);
+                        }
+                    }
+
+                    namespace UseIt {
+                        use const Fns\ID;
+                        use function Fns\pipe1;
+
+                        $x = pipe1([42], ID);
+                    }
+                ',
+                'assertions' => [
+                    '$x===' => 'list{42}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'inferConstCallableLikeFirstClassCallable' => [
                 'code' => '<?php
                     namespace Functions {
@@ -4599,6 +4678,62 @@ final class CallableTest extends TestCase
 
                     foo("notACallable");',
             ],
+            'arrayAndStringCallablesWithAVariadicParam' => [
+                'code' => '<?php
+                    /** @param callable():string $function */
+                    function withoutArgs(callable $function): string { return $function(); }
+
+                    /**
+                     * @template R
+                     * @param callable(...): R $function
+                     * @return R
+                     */
+                    function withAnyArgs(callable $function) { return $function(); }
+
+                    /** @param callable(int, int...):string $function */
+                    function withOneOrMoreArgs(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function variadic(int ...$_rest): string { return "a"; }
+                        public static function none(): string { return "a"; }
+                        public static function one(int $_a): string { return "a"; }
+                        public function instance(): string { return "a"; }
+                    }
+
+                    function variadic(int ...$_rest): string { return "a"; }
+
+                    withoutArgs([C::class, "variadic"]);
+                    withoutArgs("C::variadic");
+                    withoutArgs("variadic");
+                    $a = withAnyArgs([C::class, "none"]);
+                    $b = withAnyArgs([new C, "instance"]);
+                    $c = withAnyArgs("C::none");
+                    withOneOrMoreArgs([C::class, "one"]);',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'string',
+                    '$c===' => 'string',
+                ],
+            ],
+            'arrayAndStringCallablesWithoutTheOptionalParamsBeforeAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int=, int...):string $function */
+                    function withOptionalThenVariadic(callable $function): string { return $function(); }
+
+                    /** @param callable(int, int=, int...):string $function */
+                    function withRequiredOptionalThenVariadic(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function none(): string { return "a"; }
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    function none(): string { return "a"; }
+
+                    withOptionalThenVariadic([C::class, "none"]);
+                    withOptionalThenVariadic("none");
+                    withRequiredOptionalThenVariadic([C::class, "one"]);',
+            ],
             'callableOptionalOrAdditionalOptional' => [
                 'code' => '<?php
                     /**
@@ -5945,6 +6080,54 @@ final class CallableTest extends TestCase
 
                     foo([Bar::class, "baz", 1231233]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamBeforeTheVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable():string $function */
+                    function withoutArgs(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function oneAndVariadic(int $_a, int ...$_rest): string { return "a"; }
+                    }
+
+                    withoutArgs([C::class, "oneAndVariadic"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'arrayCallableWithoutTheParamBeforeTheVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int, int...):string $function */
+                    function withOneOrMoreArgs(callable $function): string { return $function(1); }
+
+                    final class C {
+                        public static function none(): string { return "a"; }
+                    }
+
+                    withOneOrMoreArgs([C::class, "none"]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamForAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(...):string $function */
+                    function withAnyArgs(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    withAnyArgs([C::class, "one"]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'arrayCallableWithARequiredParamForAnOptionalOneBeforeAVariadicOne' => [
+                'code' => '<?php
+                    /** @param callable(int=, int...):string $function */
+                    function withOptionalThenVariadic(callable $function): string { return $function(); }
+
+                    final class C {
+                        public static function one(int $_a): string { return "a"; }
+                    }
+
+                    withOptionalThenVariadic([C::class, "one"]);',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'callableMissingOptional' => [
                 'code' => '<?php

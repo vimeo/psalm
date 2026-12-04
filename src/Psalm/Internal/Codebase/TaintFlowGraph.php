@@ -62,12 +62,14 @@ use function array_values;
 use function count;
 use function ctype_digit;
 use function end;
+use function explode;
 use function get_object_vars;
 use function implode;
 use function in_array;
 use function ksort;
 use function min;
 use function pack;
+use function preg_match;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
@@ -83,6 +85,13 @@ use const PHP_INT_MAX;
 use const SORT_STRING;
 
 /**
+ * @psalm-type CallSpecializedOverride = array{
+ *     cased_body_method_id: string,
+ *     body_method_id: string,
+ *     storage: MethodStorage,
+ *     offsets: list<int>,
+ *     variadic_offset: ?int,
+ * }
  * @internal
  */
 final class TaintFlowGraph extends DataFlowGraph
@@ -123,6 +132,12 @@ final class TaintFlowGraph extends DataFlowGraph
      * unspecialized base id and specialization key (see DataFlowNode::make()).
      */
     public const SPECIALIZATION_SEPARATOR = ' specialized in ';
+
+    /**
+     * The types of paths made of alternatives of steps taken one after another (see TaintFlowAnnotation)
+     */
+    private const STEPS_REGEX = '/^array(?:key|value)-(?:fetch|assignment)'
+        . '(?:[+|]array(?:key|value)-(?:fetch|assignment))+$/D';
 
     /**
      * How many nested calls the search for the generators what is sent can be sent to matches (see
@@ -325,6 +340,26 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $compared_secrets = [];
 
     /**
+     * The overrides specialized by call that the virtual calls of a method dispatch to through nodes of each call's
+     * own, by the id of the node the calls dispatch to the other overrides through (see
+     * MethodCallReturnTypeFetcher::getReturnDispatchNode()): the ids of the body of each (see
+     * FunctionLikeAnalyzer::getBodyMethodId()), its storage, and for an argument the offsets of the parameters taking
+     * it, with the offset of the variadic parameter of the override taking the arguments after its first. Found once,
+     * only used while analysing, so never serialized nor merged by addGraph().
+     *
+     * @var array<string, list<CallSpecializedOverride>>
+     */
+    private array $call_specialized_dispatches = [];
+
+    /**
+     * The ids of the nodes of the streams that hold what is written to them (see MemoryStreamTaints), by the path of
+     * the file opening them. Only used while analysing, so never serialized nor merged by addGraph().
+     *
+     * @var array<string, list<string>>
+     */
+    private array $memory_streams = [];
+
+    /**
      * Call sites specialized speculatively, before knowing whether the callee is pure:
      * specialization key => (function-like node of the callee => true)
      *
@@ -339,6 +374,13 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $despecialized_calls = [];
+
+    /**
+     * The callees of $despecialized_calls that aren't pure: lowercase function-like id => true
+     *
+     * @var array<string, true>
+     */
+    private array $impure_functions = [];
 
     /**
      * @psalm-capabilities read-props
@@ -551,7 +593,11 @@ final class TaintFlowGraph extends DataFlowGraph
                         & ~(Capabilities::READ_PROPS | Capabilities::READ_GLOBALS | Capabilities::WRITE_REFS)) !== 0
                 ) {
                     $this->despecialized_calls[$specialization_key] = true;
-                    break;
+                    $function_id = CodeUseGraph::getMemberId($function_node_id);
+
+                    if ($function_id !== null) {
+                        $this->impure_functions[$function_id] = true;
+                    }
                 }
             }
         }
@@ -594,6 +640,8 @@ final class TaintFlowGraph extends DataFlowGraph
         string $path_type,
         int $added_taints = 0,
         int $removed_taints = 0,
+        int $position_removed_taints = 0,
+        int $restored_taints = 0,
     ): void {
         if ($removed_taints === TaintKind::ALL
             || $to->id === DataFlowNode::getForVariableUse()->id
@@ -602,7 +650,42 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        parent::addPath($from, $to, $path_type, $added_taints, $removed_taints);
+        // a key or a name in a path type can have a + too
+        if (str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1) {
+            // each step leads to a node of its own, as two nodes have one path
+            foreach (explode('|', $path_type) as $steps) {
+                $step_node = $from;
+
+                foreach (explode('+', $steps) as $step) {
+                    $next_node = DataFlowNode::getForPathVariant($step_node->id, $step_node, $step);
+                    $this->addNode($next_node);
+                    parent::addPath($step_node, $next_node, $step);
+                    $step_node = $next_node;
+                }
+
+                parent::addPath(
+                    $step_node,
+                    $to,
+                    '=',
+                    $added_taints,
+                    $removed_taints,
+                    $position_removed_taints,
+                    $restored_taints,
+                );
+            }
+
+            return;
+        }
+
+        parent::addPath(
+            $from,
+            $to,
+            $path_type,
+            $added_taints,
+            $removed_taints,
+            $position_removed_taints,
+            $restored_taints,
+        );
     }
 
     /**
@@ -612,7 +695,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * a path again to replace it, e.g. with the taints a call escapes: see addPath().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
-     * either adds. Two paths of different types aren't: they handle open assignments differently (see
+     * either adds or gives back. Two paths of different types aren't: they handle open assignments differently (see
      * shouldIgnoreFetch()). The one of the first type stays, and the other goes through a node of its own.
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -633,6 +716,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 min($existing->length, $path->length),
                 ($existing->added_taints & ~$existing->removed_taints) | ($path->added_taints & ~$path->removed_taints),
                 $existing->removed_taints & $path->removed_taints,
+                $existing->restored_taints | $path->restored_taints,
             );
 
             return;
@@ -974,6 +1058,74 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records the overrides specialized by call that the virtual calls dispatching through $node go to with nodes of
+     * their own (see $call_specialized_dispatches)
+     *
+     * @param list<CallSpecializedOverride> $overrides
+     * @psalm-external-mutation-free
+     */
+    public function addCallSpecializedDispatch(DataFlowNode $node, array $overrides): void
+    {
+        $this->call_specialized_dispatches[$node->id] = $overrides;
+    }
+
+    /**
+     * The overrides specialized by call that the virtual calls dispatching through $node go to with nodes of their own,
+     * or null if they weren't looked for yet (see $call_specialized_dispatches)
+     *
+     * @return list<CallSpecializedOverride>|null
+     * @psalm-mutation-free
+     */
+    public function getCallSpecializedDispatch(DataFlowNode $node): ?array
+    {
+        return $this->call_specialized_dispatches[$node->id] ?? null;
+    }
+
+    /**
+     * Records the node of a stream that holds what is written to it
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addMemoryStream(DataFlowNode $node): void
+    {
+        $this->memory_streams[$node->code_location->file_path ?? ''][] = $node->id;
+    }
+
+    /**
+     * Whether a node is of such a stream, opened in the same file: what the variables and properties it is assigned
+     * to hold
+     *
+     * @psalm-mutation-free
+     */
+    public function isOfAMemoryStream(DataFlowNode $node): bool
+    {
+        $ids = $this->memory_streams[$node->code_location->file_path ?? ''] ?? [];
+        $seen = [];
+
+        while ($ids !== []) {
+            $id = array_pop($ids);
+
+            if ($id === $node->id) {
+                return true;
+            }
+
+            if (isset($seen[$id])) {
+                continue;
+            }
+
+            $seen[$id] = true;
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $path) {
+                if ($path->type === '=' || str_starts_with($path->type, 'property-')) {
+                    $ids[] = $to_id;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Forgets what the analysis recorded of the start of the string assigned to the variable whose node $node is
      *
      * @psalm-external-mutation-free
@@ -1014,13 +1166,44 @@ final class TaintFlowGraph extends DataFlowGraph
      * FunctionLikeParameter::$value_sinks): the parameter's node flows into the sink through a fetch of any
      * value, so what the array holds only as a key doesn't reach it.
      */
-    public function addArgumentValuesSink(DataFlowNode $param_node, int $taints): void
-    {
+    public function addArgumentValuesSink(
+        DataFlowNode $param_node,
+        int $taints,
+        int $added_taints = 0,
+        int $removed_taints = 0,
+    ): void {
         $sink = DataFlowNode::getForArgumentValues($param_node, $taints);
         $this->addNode($param_node);
         $this->addNode($sink);
         $this->addSink($sink);
-        $this->addPath($param_node, $sink, 'arrayvalue-fetch');
+        $this->addPath($param_node, $sink, 'arrayvalue-fetch', $added_taints, $removed_taints);
+    }
+
+    /**
+     * Makes the values under the literal keys of $key_sinks of the array given to a parameter sinks of their taints
+     * (see FunctionLikeParameter::$key_sinks): the parameter's node flows into each sink through a fetch of its key,
+     * which a value assigned under another known key doesn't take, while one under a key not known does.
+     *
+     * @param array<array-key, int> $key_sinks
+     */
+    public function addArgumentKeySinks(
+        DataFlowNode $param_node,
+        array $key_sinks,
+        int $added_taints = 0,
+        int $removed_taints = 0,
+    ): void {
+        if ($key_sinks === []) {
+            return;
+        }
+
+        $this->addNode($param_node);
+
+        foreach ($key_sinks as $key => $taints) {
+            $sink = DataFlowNode::getForArgumentKey($param_node, (string) $key, $taints);
+            $this->addNode($sink);
+            $this->addSink($sink);
+            $this->addPath($param_node, $sink, "arrayvalue-fetch-'" . $key . "'", $added_taints, $removed_taints);
+        }
     }
 
     /**
@@ -1038,7 +1221,15 @@ final class TaintFlowGraph extends DataFlowGraph
     public function __serialize(): array
     {
         $data = get_object_vars($this);
-        unset($data['table'], $data['nodes'], $data['sources'], $data['sinks'], $data['forward_edges']);
+        unset(
+            $data['table'],
+            $data['nodes'],
+            $data['sources'],
+            $data['sinks'],
+            $data['forward_edges'],
+            $data['call_specialized_dispatches'],
+            $data['memory_streams'],
+        );
 
         $ids = [];
         $node_rows = [];
@@ -1073,7 +1264,13 @@ final class TaintFlowGraph extends DataFlowGraph
                 if ($path_index === null) {
                     $path_index = count($path_indexes);
                     $path_indexes[spl_object_id($path)] = $path_index;
-                    $paths[] = [$path->type, $path->length, $path->added_taints, $path->removed_taints];
+                    $paths[] = [
+                        $path->type,
+                        $path->length,
+                        $path->added_taints,
+                        $path->removed_taints,
+                        $path->restored_taints,
+                    ];
                 }
 
                 $ints[] = $path_index;
@@ -1141,7 +1338,7 @@ final class TaintFlowGraph extends DataFlowGraph
      *     sources: array{string, list<string|DataFlowNode|null>},
      *     sinks: array{string, list<string|DataFlowNode|null>},
      *     edges: string,
-     *     paths: list<array{string, int, int, int}>,
+     *     paths: list<array{string, int, int, int, int}>,
      *     strings: list<string>,
      *     file_paths: list<string>,
      *     file_names: list<string>,
@@ -1166,8 +1363,8 @@ final class TaintFlowGraph extends DataFlowGraph
         unset($nodes);
 
         $paths = [];
-        foreach ($data['paths'] as [$type, $length, $added_taints, $removed_taints]) {
-            $paths[] = $this->getPath($type, $length, $added_taints, $removed_taints);
+        foreach ($data['paths'] as [$type, $length, $added_taints, $removed_taints, $restored_taints]) {
+            $paths[] = $this->getPath($type, $length, $added_taints, $removed_taints, $restored_taints);
         }
 
         $forward_edges = [];
@@ -1491,6 +1688,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->specializations,
             $this->specialized_calls,
             $this->despecialized_calls,
+            $this->impure_functions,
             $this->shared_state,
             $this->table,
             Config::getInstance(),
@@ -2424,12 +2622,13 @@ final class TaintFlowGraph extends DataFlowGraph
         } elseif ($predecessor->code_location !== null) {
             $issue_location = $predecessor->code_location;
 
-            // the values of an argument (see addArgumentValuesSink()) are reported like a sink on the argument
-            // itself: where the argument comes from, when its parameter is declared where issues aren't
-            // reported (a stub)
+            // the values of an argument (see addArgumentValuesSink() and addArgumentKeySinks()) are reported like a
+            // sink on the argument itself: where the argument comes from, when its parameter is declared where
+            // issues aren't reported (a stub)
             $argument_location = $predecessor->taintSource?->code_location;
+            $argument_id = $predecessor->unspecialized_id ?? $predecessor->id;
             if ($argument_location !== null
-                && $sink->id === ($predecessor->unspecialized_id ?? $predecessor->id) . '[*]'
+                && ($sink->id === $argument_id . '[*]' || str_starts_with($sink->id, $argument_id . "['"))
                 && !$config->reportIssueInFile('TaintedInput', $issue_location->file_path)
             ) {
                 $issue_location = $argument_location;

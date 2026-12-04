@@ -7,10 +7,10 @@ declare(strict_types=1);
  * their parameters: the taints of these parameters flow into the return value, as with `@psalm-flow`. The builtins
  * declared by stubs carry `@psalm-flow` annotations in the stubs instead. A parameter given as a key flows through
  * the path its value names, as `@psalm-flow ($array) -(arrayvalue-fetch)-> return` does: what returns one of the
- * values (or keys) of an array takes only its taints, and what encodes all of a value in a string, or decodes it back,
- * goes through `serialization` and `unserialization` (see DataFlowGraph::SERIALIZATION_PATH_TYPE). What builds an
- * array or an object out of a string, such as parse_ini_string(), goes through `unserialization` too: decoded user
- * input can be a NoSQL query.
+ * values (or keys) of an array takes only its taints, what moves them takes the steps of the move (see
+ * TaintFlowAnnotation), and what encodes all of a value in a string, or decodes it back, goes through `serialization`
+ * and `unserialization` (see DataFlowGraph::SERIALIZATION_PATH_TYPE). What builds an array or an object out of a
+ * string, such as parse_ini_string(), goes through `unserialization` too: decoded user input can be a NoSQL query.
  *
  * @var array<lowercase-string, array<int|non-empty-string, non-empty-string>>
  */
@@ -23,7 +23,10 @@ return [
     'utf8_decode' => ['string'],
     'utf8_encode' => ['string'],
     // standard: arrays
-    'array_chunk' => ['array'],
+    'array_chunk' => [
+        // without the keys kept, the elements are under other keys
+        'array' => 'arrayvalue-assignment|arrayvalue-fetch+arrayvalue-assignment+arrayvalue-assignment',
+    ],
     'array_column' => ['array'],
     'array_diff_uassoc' => ['array'],
     'array_diff_ukey' => ['array'],
@@ -183,6 +186,8 @@ return [
     'openssl_digest' => ['data'],
     'sha1' => ['string'],
     'sodium_crypto_generichash' => ['message'],
+    // xml
+    'xmlreader::xml' => ['source'],
     // random
     'random\randomizer::getbytesfromstring' => ['string'],
     'random\randomizer::pickarraykeys' => ['array'],

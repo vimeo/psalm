@@ -41,8 +41,10 @@ use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
+use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TypeScanner;
 use Psalm\Issue\ConstantDeclarationInTrait;
 use Psalm\Issue\DuplicateClass;
@@ -82,6 +84,7 @@ use function array_column;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_pop;
@@ -562,7 +565,20 @@ final class ClassLikeNodeScanner
                 foreach ($docblock_info->templates as $i => $template_map) {
                     $template_name = $template_map[0];
 
+                    $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
+
+                    if ($template_map[3] === TemplateVariance::Contravariant) {
+                        $storage->template_contravariants[$i] = true;
+                    }
+
                     if ($template_map[1] !== null && $template_map[2] !== null) {
+                        // an invalid bound is reported, and the template stays declared with its default bound
+                        $storage->template_types[$template_name] = [
+                            $fq_classlike_name => in_array($template_name, $purity_templates, true)
+                                ? Type::parseString('impure')
+                                : Type::getMixed(),
+                        ];
+
                         if (trim($template_map[2])) {
                             $type_string = $template_map[2];
                             try {
@@ -596,6 +612,8 @@ final class ClassLikeNodeScanner
                                 continue;
                             }
 
+                            $template_type = FromDocblockSetter::markResources($template_type);
+
                             $other_templates = array_map(
                                 preg_quote(...),
                                 array_diff(array_column($docblock_info->templates, 0), [$template_name]),
@@ -627,12 +645,6 @@ final class ClassLikeNodeScanner
                     } else {
                         $storage->template_types[$template_name][$fq_classlike_name] = Type::getMixed();
                     }
-
-                    $storage->template_covariants[$i] = $template_map[3] === TemplateVariance::Covariant;
-
-                    if ($template_map[3] === TemplateVariance::Contravariant) {
-                        $storage->template_contravariants[$i] = true;
-                    }
                 }
 
                 // a bound read another template before that template's own bound was final
@@ -657,6 +669,8 @@ final class ClassLikeNodeScanner
                         } catch (TypeParseTreeException) {
                             continue;
                         }
+
+                        $bound = FromDocblockSetter::markResources($bound);
 
                         if ($bound->getId() !== $storage->template_types[$template_name][$fq_classlike_name]->getId()) {
                             $storage->template_types[$template_name] = [$fq_classlike_name => $bound];
@@ -1590,9 +1604,8 @@ final class ClassLikeNodeScanner
 
             $generic_class_lc = strtolower($atomic_type->value);
 
-            if ($this->reportStarArgument($storage, $node, $atomic_type, $tag)) {
-                continue;
-            }
+            // the argument is still the one the author gave, so the template is not missing
+            $this->reportStarArgument($storage, $node, $atomic_type, $tag);
 
             $type_parameters = [];
 
@@ -1601,6 +1614,15 @@ final class ClassLikeNodeScanner
             }
 
             $storage->template_extended_offsets[$generic_class_lc] = $type_parameters;
+
+            $star_offsets = array_keys($atomic_type->getProjections(), TypeArgumentProjection::Star, true);
+
+            if ($star_offsets !== []) {
+                $storage->template_extended_star_offsets[$generic_class_lc] = $star_offsets;
+            } else {
+                unset($storage->template_extended_star_offsets[$generic_class_lc]);
+            }
+
             $counts[$generic_class_lc] = count($atomic_type->type_params);
         }
 
@@ -1616,9 +1638,9 @@ final class ClassLikeNodeScanner
         PhpParser\Node $node,
         TGenericObject $atomic_type,
         string $tag,
-    ): bool {
+    ): void {
         if (!$atomic_type->hasUnknownArgument()) {
-            return false;
+            return;
         }
 
         $storage->docblock_issues[] = new InvalidDocblock(
@@ -1626,8 +1648,6 @@ final class ClassLikeNodeScanner
                 . ' of ' . $atomic_type->getId() . ' is not allowed in ' . $tag,
             new CodeLocation($this->file_scanner, $node, null, true),
         );
-
-        return true;
     }
 
     private static function registerEmptyConstructor(ClassLikeStorage $class_storage): void
@@ -1949,10 +1969,12 @@ final class ClassLikeNodeScanner
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
             );
 
+            // a docblock type is declared too: an override is checked against it
             if ($this->codebase->analysis_php_version_id >= 8_03_00
                 && !$storage->final
                 && !$stmt->isFinal()
                 && $stmt->type === null
+                && !($var_comment && $var_comment->type !== null)
             ) {
                 $missing_type_issue = new MissingClassConstType(
                     sprintf(
@@ -2258,6 +2280,7 @@ final class ClassLikeNodeScanner
                 $property_storage->internal = [NamespaceAnalyzer::getNameSpaceRoot($fq_classlike_name)];
             }
             $property_storage->native_readonly = $storage->readonly || $stmt->isReadonly();
+            $property_storage->is_abstract = $stmt->isAbstract();
             $property_storage->readonly = $property_storage->native_readonly
                 || ($var_comment && $var_comment->readonly);
             $property_storage->readonly_default = $property_storage->native_readonly

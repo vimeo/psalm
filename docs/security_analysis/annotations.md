@@ -6,6 +6,11 @@ See [Custom taint sources](custom_taint_sources.md#taint-source-annotation),
 [Conditional sources](custom_taint_sources.md#conditional-sources) and
 [Class constants](custom_taint_sources.md#class-constants).
 
+## `@psalm-taint-source none`
+
+An override that isn't a source of what the method it overrides is a source of. See
+[Custom taint sources](custom_taint_sources.md#taint-source-annotation).
+
 ## `@psalm-taint-sink <taint-type #conditional> <param-name>`
 
 See [Custom taint sinks](custom_taint_sinks.md) and [Conditional sinks](custom_taint_sinks.md#conditional-sinks).
