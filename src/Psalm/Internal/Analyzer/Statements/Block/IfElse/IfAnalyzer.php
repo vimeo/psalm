@@ -656,10 +656,14 @@ final class IfAnalyzer
                         $codebase,
                     );
 
-                    if (isset($outer_context->vars_in_scope[$redefined_var])
-                        && $if_scope->redefined_vars[$redefined_var]->equals(
-                            $outer_context->vars_in_scope[$redefined_var],
-                        )
+                    $outer_type = $outer_context->vars_in_scope[$redefined_var] ?? null;
+
+                    // a value that is fresh in every branch but not before, like `new B` and a null, isn't redefined:
+                    // the type from before is kept, without the freshness
+                    if ($outer_type !== null
+                        && $if_scope->redefined_vars[$redefined_var]
+                            ->setProperties(['reference_free' => $outer_type->reference_free])
+                            ->equals($outer_type)
                     ) {
                         unset($if_scope->redefined_vars[$redefined_var]);
                     }
