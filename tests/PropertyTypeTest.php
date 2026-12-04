@@ -1732,6 +1732,37 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'definedStaticPropertyAssignedByReference' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $p = 1;
+                    }
+
+                    function f(int &$v): void {
+                        A::$p = &$v;
+                    }',
+            ],
+            'rebindingAStaticPropertyByReferenceKeepsTheVariablesThatShareIt' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $p = 1;
+                    }
+
+                    function rebind(): int {
+                        $x = 1;
+                        $y = 2;
+                        A::$p = &$x;
+                        A::$p = &$y;
+                        return $x;
+                    }
+
+                    function keep(): int {
+                        $y = 2;
+                        $z = &A::$p;
+                        A::$p = &$y;
+                        return $z;
+                    }',
+            ],
             'staticPropertyOfATraitIsOnePropertyPerUsingClass' => [
                 'code' => '<?php
                     trait Holder {
@@ -6883,6 +6914,15 @@ final class PropertyTypeTest extends TestCase
                         $a::$p = 2;
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Static property A::$p is not defined',
+            ],
+            'undefinedStaticPropertyAssignedByReference' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(int $v): void {
+                        A::$p = &$v;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25 - Static property A::$p is not defined',
             ],
             'undefinedStaticPropertyFetchViaUnionOfObjects' => [
                 'code' => '<?php
