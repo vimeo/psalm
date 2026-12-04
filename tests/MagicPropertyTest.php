@@ -612,6 +612,37 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyAnnotationWithATemplateIsWrittenAndReadThroughAGenericObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @property T $item
+                     * @property-write T $out
+                     */
+                    final class Box {
+                        public function __get(string $name): mixed {
+                            return null;
+                        }
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    /** @param Box<stdClass> $box */
+                    function fill(Box $box): stdClass {
+                        $box->item = new stdClass();
+                        $box->out = new stdClass();
+                        $box->__set("item", new stdClass());
+                        return $box->item;
+                    }
+
+                    /** @var Box<stdClass> $box */
+                    $box = new Box();
+                    $read = $box->__get("item");',
+                'assertions' => [
+                    '$read===' => 'stdClass',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertyAnnotationWithATemplateOfTheParentIsLocalizedInTheChild' => [
                 'code' => '<?php
                     /**
@@ -2269,6 +2300,48 @@ final class MagicPropertyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyAnnotationWithATemplateRejectsAnotherTypeThroughAGenericObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @property T $item
+                     */
+                    final class Box {
+                        public function __get(string $name): mixed {
+                            return null;
+                        }
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    /** @param Box<stdClass> $box */
+                    function fill(Box $box): void {
+                        $box->item = new ArrayObject();
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:38 - $box->item with declared type \'stdClass\' cannot be assigned type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'explicitSetCallWithATemplatePropertyRejectsAnotherTypeThroughAGenericObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @property T $item
+                     */
+                    final class Box {
+                        public function __get(string $name): mixed {
+                            return null;
+                        }
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    /** @param Box<stdClass> $box */
+                    function fill(Box $box): void {
+                        $box->__set("item", new ArrayObject());
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:25 - item with declared type \'stdClass\' cannot be assigned type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'propertyAnnotationWithATemplateOfTheParentRejectsAnotherTypeInTheChild' => [
                 'code' => '<?php
                     /**
