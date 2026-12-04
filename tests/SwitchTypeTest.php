@@ -260,6 +260,25 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'groupedCasesAssigningInTheirLabelsAreComparedOneAfterTheOther' => [
+                'code' => '<?php
+                    final class A {
+                        const L = "a";
+                    }
+
+                    final class B {
+                        const L = "b";
+                    }
+
+                    function f(string $s): void {
+                        switch ($s) {
+                            case ($o = new A)::L:
+                            case ($o = new B)::L:
+                            case "c":
+                                /** @psalm-check-type-exact $o = A|B */;
+                        }
+                    }',
+            ],
             'groupedCasesThatContinueOrBreakALoop' => [
                 'code' => '<?php
                     /** @param list<string> $l */

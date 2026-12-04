@@ -280,14 +280,7 @@ final class SwitchCaseAnalyzer
             $case_or_default_equality_expr = $case_equality_expr;
 
             if (!$case_or_default_equality_expr) {
-                $case_or_default_equality_expr = new VirtualFuncCall(
-                    new VirtualFullyQualified(['rand']),
-                    [
-                        new VirtualArg(new VirtualInt(0)),
-                        new VirtualArg(new VirtualInt(1)),
-                    ],
-                    $case->getAttributes(),
-                );
+                $case_or_default_equality_expr = self::getDefaultCaseCondition($case);
             }
 
             $case_equality_expr = new VirtualBooleanOr(
@@ -718,14 +711,7 @@ final class SwitchCaseAnalyzer
         }
 
         if (!$case_equality_expr) {
-            $case_equality_expr = new VirtualFuncCall(
-                new VirtualFullyQualified(['rand']),
-                [
-                    new VirtualArg(new VirtualInt(0)),
-                    new VirtualArg(new VirtualInt(1)),
-                ],
-                $case->getAttributes(),
-            );
+            $case_equality_expr = self::getDefaultCaseCondition($case);
         }
 
         $switch_scope->leftover_case_equality_expr = $switch_scope->leftover_case_equality_expr
@@ -1056,7 +1042,12 @@ final class SwitchCaseAnalyzer
             $nested_or_options = self::getOptionsFromNestedOr($case_equality_expr, $var);
 
             if ($nested_or_options) {
-                return self::getInArrayCall($var, $nested_or_options, $case_equality_expr->getAttributes(), []);
+                return self::getInArrayCall(
+                    $var,
+                    $nested_or_options,
+                    $case_equality_expr->getAttributes(),
+                    ['switchCaseCondition' => true],
+                );
             }
         }
 
@@ -1156,7 +1147,8 @@ final class SwitchCaseAnalyzer
             if (ExpressionIdentifier::getExtendedVarId($term->left, null, $statements_analyzer) !== $switch_var_id
                 || !($term->right instanceof PhpParser\Node\Scalar
                     || $term->right instanceof PhpParser\Node\Expr\ConstFetch
-                    || $term->right instanceof PhpParser\Node\Expr\ClassConstFetch
+                    || ($term->right instanceof PhpParser\Node\Expr\ClassConstFetch
+                        && $term->right->class instanceof PhpParser\Node\Name)
                     || ($term->right instanceof PhpParser\Node\Expr\UnaryMinus
                         && $term->right->expr instanceof PhpParser\Node\Scalar))
             ) {
@@ -1207,7 +1199,12 @@ final class SwitchCaseAnalyzer
             }
 
             $attributes = $if->cond->getAttributes();
-            $in_array_call = self::getInArrayCall($needle, $options, $attributes, $attributes);
+            $in_array_call = self::getInArrayCall(
+                $needle,
+                $options,
+                $attributes,
+                [...$attributes, 'switchCaseCondition' => true],
+            );
 
             $if->cond = $default_term
                 ? new VirtualBooleanOr($in_array_call, $default_term, $attributes)
@@ -1235,11 +1232,24 @@ final class SwitchCaseAnalyzer
     }
 
     /**
-     * The condition {@see addFallThroughCase()} gives a `default` label
+     * The condition of a `default` label, which may or may not hold where it falls through
      */
+    private static function getDefaultCaseCondition(PhpParser\Node\Stmt\Case_ $case): VirtualFuncCall
+    {
+        return new VirtualFuncCall(
+            new VirtualFullyQualified(['rand']),
+            [
+                new VirtualArg(new VirtualInt(0)),
+                new VirtualArg(new VirtualInt(1)),
+            ],
+            [...$case->getAttributes(), 'switchCaseCondition' => true],
+        );
+    }
+
     private static function isDefaultPlaceholder(PhpParser\Node\Expr $expr): bool
     {
         return $expr instanceof VirtualFuncCall
+            && $expr->getAttribute('switchCaseCondition')
             && $expr->name instanceof PhpParser\Node\Name
             && $expr->name->toLowerString() === 'rand';
     }
