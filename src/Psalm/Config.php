@@ -2927,6 +2927,18 @@ final class Config
         return $suppressions;
     }
 
+    /**
+     * Forgets how many issues each `issueHandlers` suppression suppressed, before a run that analyses the code again
+     */
+    public function clearIssueHandlerSuppressions(): void
+    {
+        foreach ($this->issue_handlers as $handler) {
+            foreach ($handler->getFilters() as $filter) {
+                $filter->suppressions = 0;
+            }
+        }
+    }
+
     /** @param array{type: string, index: int, count: int}[] $filters */
     public function combineIssueHandlerSuppressions(array $filters): void
     {
