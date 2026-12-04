@@ -647,6 +647,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $storage,
             $storage->suppressed_issues + $this->getSuppressedIssues(),
         );
+        CliOutput::checkCliOnlyOverrides(
+            $codebase,
+            $storage,
+            $storage->suppressed_issues + $this->getSuppressedIssues(),
+        );
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
 

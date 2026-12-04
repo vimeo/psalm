@@ -402,6 +402,62 @@ final class CliOutput
     }
 
     /**
+     * Reports the methods of the class only running from the command line that override or implement a method that
+     * may run outside of it: a call of that method can run them, and checkMethodCall() only sees the method it names.
+     * Those of a method only running on an instance of a class with `@psalm-cli-only-instances`, or requiring one,
+     * are fine, as their callers hold one.
+     *
+     * @param array<string> $suppressed_issues
+     * @psalm-capabilities read-props
+     */
+    public static function checkCliOnlyOverrides(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        array $suppressed_issues,
+    ): void {
+        foreach ($storage->methods as $method_name => $method_storage) {
+            $method_id = new MethodIdentifier($storage->name, $method_name);
+            if (!isset($storage->overridden_method_ids[$method_name])
+                || !self::isCliOnlyMethod($codebase, $method_id)
+                || self::requiresCliOnlyInstance($codebase, $method_storage)
+                || self::runsOnCliOnlyInstance($codebase, $method_storage, $storage->name)
+            ) {
+                continue;
+            }
+
+            foreach ($storage->overridden_method_ids[$method_name] as $overridden_method_id) {
+                $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+                if (self::isCliOnlyMethod($codebase, $overridden_method_id)
+                    || self::requiresCliOnlyInstance($codebase, $overridden_storage)
+                    || self::runsOnCliOnlyInstance(
+                        $codebase,
+                        $overridden_storage,
+                        $overridden_method_id->fq_class_name,
+                    )
+                ) {
+                    continue;
+                }
+
+                $location = $method_storage->location ?? $storage->location ?? $storage->stmt_location;
+                if ($location === null) {
+                    continue;
+                }
+
+                IssueBuffer::maybeAdd(
+                    new CliOnlyCall(
+                        'The method ' . $codebase->methods->getCasedMethodId($method_id) . '() only runs from the'
+                            . ' command line (@psalm-cli-only), but overrides '
+                            . $codebase->methods->getCasedMethodId($overridden_method_id) . '(), whose calls may'
+                            . ' run it outside of it: mark that one @psalm-cli-only too',
+                        $location,
+                    ),
+                    $method_storage->suppressed_issues + $suppressed_issues,
+                );
+            }
+        }
+    }
+
+    /**
      * Reports a class with `@psalm-cli-only-instances` whose instances could exist outside of the command line. The
      * guards are the constructor and the method unserialize() calls (`__unserialize()`, or `__wakeup()` without it),
      * which checkInstanceGuard() checks: the class has to declare them, and be final, or a subclass could add a
