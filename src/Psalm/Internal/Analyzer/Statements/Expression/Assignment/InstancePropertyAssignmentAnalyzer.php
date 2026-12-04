@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -25,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -48,6 +50,7 @@ use Psalm\Issue\PossiblyNullPropertyAssignment;
 use Psalm\Issue\PropertyTypeCoercion;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
@@ -64,6 +67,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
@@ -559,6 +563,13 @@ final class InstancePropertyAssignmentAnalyzer
                 ExpressionAnalyzer::analyze($statements_analyzer, $prop->default, $context);
 
                 if ($prop_default_type = $statements_analyzer->node_data->getType($prop->default)) {
+                    self::taintPropertyDefault(
+                        $statements_analyzer,
+                        $context->self . '::$' . $prop->name->name,
+                        $prop_default_type,
+                        $stmt->isStatic(),
+                    );
+
                     self::analyze(
                         $statements_analyzer,
                         $prop,
@@ -569,6 +580,33 @@ final class InstancePropertyAssignmentAnalyzer
                     );
                 }
             }
+        }
+    }
+
+    /**
+     * The default value of a property holds the taints of the constants it is made of
+     */
+    private static function taintPropertyDefault(
+        StatementsAnalyzer $statements_analyzer,
+        string $property_id,
+        Union $default_type,
+        bool $is_static,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || $default_type->parent_nodes === []) {
+            return;
+        }
+
+        $property_node = DataFlowNode::getForPropertyFetch($property_id);
+        $graph->addNode($property_node);
+
+        if ($is_static) {
+            $graph->addSharedState($property_node);
+        }
+
+        foreach ($default_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $property_node, 'property-assignment');
         }
     }
 
@@ -698,6 +736,13 @@ final class InstancePropertyAssignmentAnalyzer
                 $context,
                 $var_property_id,
             );
+            NativeClassTaintAnalyzer::taintPropertyAssignment(
+                $statements_analyzer,
+                $stmt,
+                $class_storage,
+                $assignment_value_type,
+                $context,
+            );
         }
     }
 
@@ -711,6 +756,17 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
         ?string $var_property_id,
     ): void {
+        if ($statements_analyzer->taint_flow_graph
+            && $stmt instanceof PropertyFetch
+            && NativeClassTaintAnalyzer::hasProperties($class_storage)
+        ) {
+            if (!$statements_analyzer->variable_use_graph) {
+                return;
+            }
+
+            $graph = $statements_analyzer->variable_use_graph;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
 
         $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
@@ -1196,8 +1252,10 @@ final class InstancePropertyAssignmentAnalyzer
             || $codebase->classlikes->isUniversalObjectCrate($lhs_type_part->value, $prop_name)
         ) {
             if ($var_id) {
-                if ($lhs_type_part instanceof TNamedObject &&
-                    strtolower($lhs_type_part->value) === 'stdclass'
+                if (($lhs_type_part instanceof TNamedObject
+                        && strtolower($lhs_type_part->value) === 'stdclass')
+                    || ($lhs_type_part instanceof TObjectWithProperties
+                        && isset($lhs_type_part->properties[$prop_name]))
                 ) {
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
@@ -1436,6 +1494,26 @@ final class InstancePropertyAssignmentAnalyzer
                         $class_storage->parent_class,
                     );
 
+                    $localizing_type_part = self::getLocalizingTypePart(
+                        $statements_analyzer,
+                        $codebase,
+                        $context,
+                        $lhs_var_id,
+                        $lhs_type_part,
+                        $fq_class_name,
+                    );
+
+                    if ($localizing_type_part !== null) {
+                        $class_property_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
+                            $codebase,
+                            $class_property_type,
+                            $localizing_type_part,
+                            $class_storage,
+                            $class_storage,
+                            true,
+                        );
+                    }
+
                     $has_regular_setter = true;
 
                     if (!$context->collect_initializations) {
@@ -1467,7 +1545,21 @@ final class InstancePropertyAssignmentAnalyzer
                     $stmt,
                     $lhs_type_part,
                     $prop_name,
-                    $assignment_value,
+                    // a foreach assigns an item of the expression, not its value
+                    $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
+                        ? $assignment_value
+                        : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
+                );
+            } elseif ($assignment_value === null
+                && isset($class_storage->declaring_method_ids['__set'])
+            ) {
+                DynamicPropertyTaints::taintMagicAssignment(
+                    $statements_analyzer,
+                    $stmt,
+                    $lhs_type_part,
+                    $prop_name,
+                    $assignment_value_type,
+                    $context,
                 );
             }
 
