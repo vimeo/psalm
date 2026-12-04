@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -45,6 +46,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -379,6 +381,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt_name,
                 $context,
                 $fq_class_name,
+                $lhs_type_part,
             );
 
             if ($getter_return_type) {
@@ -602,6 +605,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Identifier $stmt_name,
         Context $context,
         string $fq_class_name,
+        TNamedObject $lhs_type_part,
     ): ?Union {
         $method_name = strtolower($stmt_name->name);
         if (!in_array($method_name, ['__get', '__set'], true)) {
@@ -620,6 +624,18 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $property_id = $fq_class_name . '::$' . $prop_name;
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+
+        // a template of the class is what the object's type arguments say
+        $localize = static fn(Union $type, bool $star_input): Union => $lhs_type_part instanceof TGenericObject
+            ? AtomicPropertyFetchAnalyzer::localizePropertyType(
+                $codebase,
+                $type,
+                $lhs_type_part,
+                $class_storage,
+                $class_storage,
+                $star_input,
+            )
+            : $type;
 
         $codebase->propertyExists(
             $property_id,
@@ -653,12 +669,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     : null;
 
                 if (isset($class_storage->pseudo_property_set_types['$' . $prop_name]) && $second_arg_type) {
-                    $pseudo_set_type = TypeExpander::expandUnion(
-                        $codebase,
-                        $class_storage->pseudo_property_set_types['$' . $prop_name],
-                        $fq_class_name,
-                        new TNamedObject($fq_class_name),
-                        $class_storage->parent_class,
+                    $pseudo_set_type = $localize(
+                        TypeExpander::expandUnion(
+                            $codebase,
+                            $class_storage->pseudo_property_set_types['$' . $prop_name],
+                            $fq_class_name,
+                            new TNamedObject($fq_class_name),
+                            $class_storage->parent_class,
+                        ),
+                        true,
                     );
 
                     $union_comparison_results = new TypeComparisonResult();
@@ -748,7 +767,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
 
                 if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
-                    return $class_storage->pseudo_property_get_types['$' . $prop_name];
+                    return $localize($class_storage->pseudo_property_get_types['$' . $prop_name], false);
                 }
 
                 break;
