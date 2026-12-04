@@ -461,6 +461,33 @@ final class AnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'nonEmptyMixedValueIsAValidNonEmptyMixedReturn' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @return non-empty-mixed
+                     */
+                    function f($x) {
+                        if (!$x) {
+                            throw new RuntimeException();
+                        }
+
+                        return $x;
+                    }
+
+                    /** @return non-empty-mixed */
+                    function g() {
+                        return f(1);
+                    }
+
+                    /**
+                     * @param mixed $x
+                     * @return non-empty-mixed
+                     */
+                    function h($x) {
+                        return f($x);
+                    }',
+            ],
             'invalidInlineDocblockIsSuppressedByTheFunction' => [
                 'code' => '<?php
                     /** @psalm-suppress InvalidDocblock */

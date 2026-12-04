@@ -539,7 +539,14 @@ final class ReturnAnalyzer
                         }
                     }
 
-                    if ($stmt_type->hasMixed()) {
+                    // a non-empty-mixed value for a non-empty-mixed return type is not a mixed one
+                    $non_empty_mixed_fits = $stmt_type->hasMixed()
+                        && $local_return_type->hasMixed()
+                        && !$stmt_type->hasUnconstrainedMixed()
+                        && !$local_return_type->hasUnconstrainedMixed()
+                        && UnionTypeComparator::isContainedBy($codebase, $stmt_type, $local_return_type);
+
+                    if ($stmt_type->hasMixed() && !$non_empty_mixed_fits) {
                         if ($local_return_type->isVoid() || $local_return_type->isNever()) {
                             if (IssueBuffer::accepts(
                                 new InvalidReturnStatement(
