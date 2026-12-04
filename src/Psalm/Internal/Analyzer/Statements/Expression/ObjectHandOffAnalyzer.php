@@ -22,13 +22,6 @@ use Psalm\Internal\TypeVisitor\FreshnessForgetter;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
-use Psalm\Type\Atomic\Scalar;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TEnumCase;
-use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNever;
-use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -215,7 +208,7 @@ final class ObjectHandOffAnalyzer
     ): void {
         $source = $statements_analyzer->getSource();
 
-        if (!$source instanceof FunctionLikeAnalyzer || ($type !== null && self::holdsNoObject($type))) {
+        if (!$source instanceof FunctionLikeAnalyzer || ($type !== null && $type->holdsNoObject())) {
             return;
         }
 
@@ -262,7 +255,7 @@ final class ObjectHandOffAnalyzer
         if ($node instanceof Expr) {
             $type = $statements_analyzer->node_data->getType($node);
 
-            if ($type !== null && self::holdsNoObject($type)) {
+            if ($type !== null && $type->holdsNoObject()) {
                 return;
             }
         }
@@ -411,7 +404,7 @@ final class ObjectHandOffAnalyzer
     {
         $type = $statements_analyzer->node_data->getType($expr);
 
-        return $type === null || self::holdsNoObject($type);
+        return $type === null || $type->holdsNoObject();
     }
 
     /**
@@ -434,34 +427,5 @@ final class ObjectHandOffAnalyzer
         }
 
         return $sub_nodes;
-    }
-
-    /**
-     * Only scalars and arrays of them: not even a closure or an iterator, which may hold an object
-     *
-     * @psalm-pure
-     */
-    private static function holdsNoObject(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TArray) {
-                if (!self::holdsNoObject($atomic_type->type_params[1])) {
-                    return false;
-                }
-            } elseif ($atomic_type instanceof TKeyedArray) {
-                if (!self::holdsNoObject($atomic_type->getGenericValueType())) {
-                    return false;
-                }
-            } elseif (!$atomic_type instanceof Scalar
-                && !$atomic_type instanceof TEnumCase
-                && !$atomic_type instanceof TNull
-                && !$atomic_type instanceof TVoid
-                && !$atomic_type instanceof TNever
-            ) {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

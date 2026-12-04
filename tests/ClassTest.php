@@ -192,6 +192,168 @@ final class ClassTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'parentConstructorOfAClassDeclaredInAnIfInANamespaceSetsTheProperty' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    } else {
+                        abstract class Q {
+                            protected int $y;
+
+                            public function __construct() {
+                                $this->y = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+
+                    final class D extends Q {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'parentConstructorOfAClassDeclaredInBothBranchesOfAnIfInANamespaceIsTheScannedOne' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (class_exists(\ArrayObject::class)) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    } else {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (class_exists(Missing::class)) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    } else {
+                        throw new \LogicException("no");
+                    }',
+            ],
+            'classDeclaredInAnIfAfterAReturnIsNotAnalysed' => [
+                'code' => '<?php
+                    return;
+
+                    if (function_exists("foo_x")) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    }',
+            ],
+            'classDeclaredInAnIfOfANamespaceAfterAReturnIsNotAnalysed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    return;
+
+                    if (function_exists("foo_x")) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    }',
+            ],
+            'parentConstructorOfAClassDeclaredInAnIfOfTheGlobalNamespaceSetsTheProperty' => [
+                'code' => '<?php
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'classUnderAGuardThatIsFalseForWhatTheFileDeclaredIsNotAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    final class Known {}
+                    interface KnownInterface {}
+
+                    if (!class_exists(Known::class)) {
+                        final class NeverDeclared {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }
+
+                    if (class_exists(KnownInterface::class)) {
+                        final class NotAClass {
+                            public function f(): string {
+                                return 2;
+                            }
+                        }
+                    }
+
+                    if (enum_exists(Known::class)) {
+                        final class NotAnEnum {
+                            public function f(): string {
+                                return 3;
+                            }
+                        }
+                    }
+
+                    if (class_exists(Known::class)) {
+                        final class Declared {}
+                    } else {
+                        final class Fallback {
+                            public function f(): string {
+                                return 4;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'classDeclaredUnderADefinedCheckOfAClassConstantIsTheOneItSelects' => [
                 'code' => '<?php
                     namespace App;
@@ -2162,6 +2324,80 @@ final class ClassTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'parentConstructorOfAClassDeclaredInAnIfInANamespaceDoesNotSetThePropertyOfTheChild' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        protected int $other;
+
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+                'error_message' => 'Property Foo\\C::$other is not defined in constructor',
+            ],
+            'classUnderAGuardOfAClassDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    final class Known {}
+
+                    if (class_exists(Known::class)) {
+                        final class C {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\C::f',
+            ],
+            'functionUnderAGuardOfAnInterfaceDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    interface Known {}
+
+                    if (interface_exists(Known::class)) {
+                        function guarded(): string {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for'
+                    . ' App\guarded',
+            ],
+            'classUnderAGuardOfAnEnumDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    enum Known {
+                        case A;
+                    }
+
+                    if (class_exists(Known::class)) {
+                        final class C {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\C::f',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'classExistsProvedOnlyInAnElseThatFallsThroughIsNotKeptAfterTheIf' => [
                 'code' => '<?php
                     function f(bool $f): void {

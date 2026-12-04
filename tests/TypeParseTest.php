@@ -371,6 +371,27 @@ final class TypeParseTest extends TestCase
         $this->assertSame('list{int, ...<string>}', Type::parseString('list{int, ...<string>}')->getId());
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerTypeAfterTheEllipsisOfAShape(): iterable
+    {
+        yield 'generic array' => ['array{a: int, ...array<string, string>}'];
+        yield 'scalar' => ['array{a: int, ...int}'];
+        yield 'list in an array shape' => ['array{a: int, ...list<int>}'];
+        yield 'list in a list shape' => ['list{int, ...list<string>}'];
+    }
+
+    #[DataProvider('providerTypeAfterTheEllipsisOfAShape')]
+    public function testTypeAfterTheEllipsisOfAShapeIsRejected(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unexpected type after ...');
+
+        Type::parseString($type);
+    }
+
     public function testUnsealedListComplex(): void
     {
         $this->assertSame('list{array{a: 123}, ...<123>}', Type::parseString('list{0: array{a: 123}, ...<123>}')->getId());
@@ -2449,9 +2470,6 @@ final class TypeParseTest extends TestCase
         yield 'class-string' => ['class-string<B<covariant int>>', 'class-string<B<covariant int>>'];
         yield 'padded key' => ['Traversable<covariant int>', 'Traversable<mixed, covariant int>'];
         yield 'padded arguments' => ['Generator<int, covariant string>', 'Generator<int, covariant string, mixed, mixed>'];
-        yield 'array, dropped' => ['array<covariant int>', 'array<array-key, int>'];
-        yield 'list, dropped' => ['list<contravariant int>', 'list<int>'];
-        yield 'iterable, dropped' => ['iterable<covariant int>', 'iterable<mixed, int>'];
     }
 
     #[DataProvider('starProjectionProvider')]
@@ -2592,6 +2610,45 @@ final class TypeParseTest extends TestCase
             'The * type argument is only for the type arguments of a class, not of ' . $generic,
         );
         Type::parseString($string);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function misplacedVarianceProvider(): iterable
+    {
+        yield 'list' => ['list<contravariant Leaf>'];
+        yield 'iterable' => ['iterable<int, contravariant Dog>'];
+        yield 'array' => ['array<int, covariant Dog>'];
+        yield 'class-string' => ['class-string<covariant Dog>'];
+        yield 'key-of' => ['key-of<covariant T>'];
+        yield 'iterable with purity' => ['iterable[pure]<int, covariant Dog>'];
+        yield 'union member' => ['Box<int|covariant Dog>'];
+        yield 'parenthesised' => ['Box<(covariant Dog)>'];
+        yield 'repeated' => ['Box<covariant covariant int>'];
+        yield 'both' => ['Box<covariant contravariant int>'];
+        yield 'after the argument' => ['Box<int covariant>'];
+        yield 'without an argument' => ['Box<int, covariant>'];
+        yield 'before a star' => ['Box<covariant *>'];
+        yield 'outside a generic' => ['covariant Dog'];
+        yield 'callable parameter' => ['callable(covariant Dog): void'];
+        yield 'keyed array value' => ['array{a: covariant Dog}'];
+    }
+
+    #[DataProvider('misplacedVarianceProvider')]
+    public function testMisplacedVarianceIsRejected(string $string): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString($string);
+    }
+
+    public function testVarianceOfAClassArgumentWithPurityArgumentsIsKept(): void
+    {
+        $this->assertSame(
+            'Traversable[pure]<int, covariant Dog>',
+            (string) Type::parseString('Traversable[pure]<int, covariant Dog>'),
+        );
     }
 
     public function testShapesKeepTheirTypesInNamespacedString(): void

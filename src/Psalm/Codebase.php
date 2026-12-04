@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -769,6 +770,11 @@ final class Codebase
             $excluded_taints |= $taint;
         }
 
+        // what goes with system secrets (see TaintFlowGraph::withSecretKeys())
+        if (($excluded_taints & TaintKind::SYSTEM_SECRET) !== 0) {
+            $excluded_taints |= TaintKind::SECRET_KEY;
+        }
+
         // a kind left out isn't given back by its shadow either, and the shadow of one that isn't stays with it
         return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints));
     }
@@ -935,6 +941,7 @@ final class Codebase
 
         FunctionLikeAnalyzer::clearCache();
         GlobalAnalyzer::clearCache();
+        ParamPropertyMutationResolver::clearCache();
         $project_analyzer->clearStatementsForMutations();
 
         if ($force || !$this->statements_provider->parser_cache_provider) {

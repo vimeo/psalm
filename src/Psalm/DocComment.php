@@ -36,7 +36,7 @@ final class DocComment
         'mutation-free', 'external-mutation-free', 'immutable', 'readonly', 'purity-from-template',
         'purity-template', 'capabilities',
         'allow-private-mutation', 'readonly-allow-private-mutation',
-        'yield', 'trace', 'import-type', 'flow', 'taint-specialize', 'taint-escape',
+        'yield', 'trace', 'import-type', 'flow', 'taint-specialize', 'taint-escape', 'return-fresh',
         'database-query', 'database-prepare', 'database-execute', 'database-bind', 'database-insert',
         'database-update', 'database-select', 'database-fetch',
         'taint-unescape', 'self-out', 'consistent-constructor', 'stub-override',

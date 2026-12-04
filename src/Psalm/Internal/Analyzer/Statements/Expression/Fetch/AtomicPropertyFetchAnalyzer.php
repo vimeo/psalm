@@ -1271,17 +1271,30 @@ final class AtomicPropertyFetchAnalyzer
             : array_intersect_key($class_storage->enum_cases, array_flip($relevant_enum_case_names));
 
         $case_values = [];
+        $taints = 0;
 
         foreach ($enum_cases as $enum_case) {
             $case_value = $enum_case->getValue($statements_analyzer->getCodebase()->classlikes);
             $case_values[] = $case_value ?? new TMixed();
+            $taints |= $enum_case->taint_source_types;
         }
 
         /** @psalm-suppress ArgumentTypeCoercion */
-        $statements_analyzer->node_data->setType(
-            $stmt,
-            self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, new Union($case_values)),
-        );
+        $type = self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, new Union($case_values));
+
+        $graph = $taints === 0 ? null : $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph !== null) {
+            $source = DataFlowNode::getForTaint(
+                $class_storage->name . '::value',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $taints,
+            );
+            $graph->addSource($source);
+            $type = $type->addParentNodes([$source->id => $source]);
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $type);
     }
 
     /**

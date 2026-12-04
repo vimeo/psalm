@@ -182,6 +182,43 @@ final class CallableTest extends TestCase
                     '$stringCall===' => 'int',
                 ],
             ],
+            'callOfACallableArrayOfSeveralKnownMethodNamesIsTheUnionOfTheirReturnTypes' => [
+                'code' => '<?php
+                    final class A {
+                        public function a(): int {
+                            return 1;
+                        }
+                        public function b(): string {
+                            return "";
+                        }
+                        public static function s(): float {
+                            return 1.0;
+                        }
+                        public static function t(): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @param "a"|"b" $name */
+                    function instanceCall(A $a, string $name): int|string {
+                        return [$a, $name]();
+                    }
+
+                    $a = new A();
+                    $name = random_int(0, 1) ? "a" : "b";
+                    $instance = [$a, $name]();
+                    $static = random_int(0, 1) ? "s" : "t";
+                    $classString = [A::class, $static]();
+                    $single = "a";
+                    $singleCall = [$a, $single]();',
+                'assertions' => [
+                    '$instance===' => 'int|string',
+                    '$classString===' => 'bool|float',
+                    '$singleCall===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callOfACallableArrayResolvesTheTemplatesAndStaticOfItsMethod' => [
                 'code' => '<?php
                     /** @template T */
@@ -5251,6 +5288,28 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callOfACallableArrayOfSeveralKnownMethodNamesChargesEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-pure */
+                        public function a(): int {
+                            return 1;
+                        }
+                        public function b(): void {
+                            echo "b";
+                        }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param "a"|"b" $name
+                     */
+                    function f(A $a, string $name): int {
+                        [$a, $name]();
+                        return 1;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - The context is pure but method A::b requires impure',
+            ],
             'untypedFunctionParamNamedLikeACallableParam' => [
                 'code' => '<?php
                     /**

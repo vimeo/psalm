@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -41,6 +42,7 @@ use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -242,6 +244,7 @@ final class NamedFunctionCallHandler
         }
 
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
+        TimingComparisonAnalyzer::analyzeFunctionCall($statements_analyzer, $stmt, $function_id, $stmt->getArgs());
 
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
@@ -390,6 +393,14 @@ final class NamedFunctionCallHandler
                         if (!$context->inside_negation) {
                             $context->check_consts = false;
                         }
+                    } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
+                            ->declared_constants[strtolower($fq_const_name = ltrim($fq_const_name, '\\'))])
+                        && !$context->hasVariable($fq_const_name)
+                    ) {
+                        // a constant the file declares further down is known with its type once it is checked,
+                        // in this context only: setConstType() would count it as declared for the whole file
+                        $context->vars_in_scope[$fq_const_name] = $const_type;
+                        $context->constants[$fq_const_name] = $const_type;
                     }
                 } else {
                     $context->check_consts = false;
@@ -934,11 +945,23 @@ final class NamedFunctionCallHandler
                 if (isset($context->vars_in_scope[$var_id])) {
                     if (!$context->vars_in_scope[$var_id]->hasTemplate()) {
                         if ($function_id === 'get_class') {
+                            $class_type = $context->vars_in_scope[$var_id]->hasMixed()
+                                ? Type::getObject()
+                                : $context->vars_in_scope[$var_id];
+
+                            // the class of an enum case is the enum
+                            $class_type_builder = null;
+                            foreach ($class_type->getAtomicTypes() as $key => $class_atomic_type) {
+                                if ($class_atomic_type instanceof TEnumCase) {
+                                    $class_type_builder ??= $class_type->getBuilder();
+                                    $class_type_builder->removeType($key);
+                                    $class_type_builder->addType(new TNamedObject($class_atomic_type->value));
+                                }
+                            }
+
                             $atomic_type = new TDependentGetClass(
                                 $var_id,
-                                $context->vars_in_scope[$var_id]->hasMixed()
-                                    ? Type::getObject()
-                                    : $context->vars_in_scope[$var_id],
+                                $class_type_builder?->freeze() ?? $class_type,
                             );
                         } elseif ($function_id === 'gettype') {
                             $atomic_type = new TDependentGetType($var_id);

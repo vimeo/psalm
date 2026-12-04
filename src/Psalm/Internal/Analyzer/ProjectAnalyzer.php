@@ -141,8 +141,6 @@ final class ProjectAnalyzer
 
     public ?int $onchange_line_limit = null;
 
-    public bool $provide_completion = false;
-
     /**
      * @var list<string>
      */
@@ -263,7 +261,7 @@ final class ProjectAnalyzer
 
         $this->config->processPluginFileExtensions($this);
 
-        if ($this->config::INIT_PROJECT_FILES_NOW) {
+        if ($this->config->initProjectFilesNow()) {
             $this->initExtraFiles();
             $this->initProjectFiles();
         }
@@ -1631,6 +1629,7 @@ final class ProjectAnalyzer
         } finally {
             $file_analyzer->class_analyzers_to_analyze = [];
             $file_analyzer->interface_analyzers_to_analyze = [];
+            $file_analyzer->conditional_class_analyzers = [];
             $file_analyzer->clearSourceBeforeDestruction();
         }
     }
@@ -1655,6 +1654,7 @@ final class ProjectAnalyzer
 
         $file_analyzer->class_analyzers_to_analyze = [];
         $file_analyzer->interface_analyzers_to_analyze = [];
+        $file_analyzer->conditional_class_analyzers = [];
 
         return $function_analyzer;
     }

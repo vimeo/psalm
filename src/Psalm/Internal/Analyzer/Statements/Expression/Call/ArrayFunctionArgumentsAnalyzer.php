@@ -949,6 +949,25 @@ final class ArrayFunctionArgumentsAnalyzer
 
         if (!$closure_type instanceof TClosure) {
             if ($method_id === 'array_map') {
+                // array_map() has no callable type the callback is compared with: a callable type and an invokable
+                // object are checked as a closure is (a function name or a method array is called with the elements)
+                if ($closure_type instanceof TCallable || $closure_type instanceof TNamedObject) {
+                    $callable = self::getArrayWalkCallable($statements_analyzer, $context, $closure_type);
+
+                    if ($callable !== null && $callable->params !== null) {
+                        self::checkClosureTypeArgs(
+                            $statements_analyzer,
+                            $context,
+                            $method_id,
+                            $callable,
+                            $closure_arg,
+                            $min_closure_param_count,
+                            $max_closure_param_count,
+                            $array_arg_types,
+                        );
+                    }
+                }
+
                 return;
             }
 
@@ -1331,7 +1350,7 @@ final class ArrayFunctionArgumentsAnalyzer
      *
      * @return array{Union, Union}|null
      */
-    private static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
+    public static function getArrayWalkElementTypes(Union $array_type, Codebase $codebase, bool $recursive): ?array
     {
         $element_types = self::collectArrayWalkElementTypes($array_type, $recursive);
 
