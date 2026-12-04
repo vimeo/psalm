@@ -748,6 +748,37 @@ final class ArgumentsAnalyzer
                     $function_like_params,
                 ),
             ]);
+        } elseif ($argument_offset === 1
+            && ($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
+            && isset($args[0])
+            && !$args[0]->unpack
+            && $args[0]->name === null
+            && ($array_type = $statements_analyzer->node_data->getType($args[0]->value))
+            && ($element_types = ArrayFunctionArgumentsAnalyzer::getArrayWalkElementTypes(
+                $array_type,
+                $codebase,
+                $method_id === 'array_walk_recursive',
+            ))
+        ) {
+            // the callback receives the value, then the key; a value it takes by reference may be given any type
+            $callback_params = $arg->value instanceof PhpParser\Node\FunctionLike ? $arg->value->getParams() : [];
+            $by_ref_value = isset($callback_params[0]) && $callback_params[0]->byRef;
+            $value_type = $by_ref_value ? Type::getMixed() : $element_types[1];
+
+            $element_params = [
+                new FunctionLikeParameter('value', $by_ref_value, $value_type, $value_type),
+                new FunctionLikeParameter('key', false, $element_types[0], $element_types[0]),
+            ];
+
+            // a variadic parameter also takes the extra argument: give no type from it on
+            foreach (array_values($callback_params) as $offset => $callback_param) {
+                if ($callback_param->variadic) {
+                    $element_params = array_slice($element_params, 0, $offset);
+                    break;
+                }
+            }
+
+            $replaced_type = $element_params ? new Union([new TCallable($element_params)]) : $param->type;
         } else {
             $replaced_type = $param->type;
         }

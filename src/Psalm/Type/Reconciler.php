@@ -3135,6 +3135,7 @@ class Reconciler
         array &$changed_var_ids,
         Union $result_type,
     ): void {
+        $original_key_parts = $key_parts;
         array_pop($key_parts);
         $array_key = array_pop($key_parts);
         array_pop($key_parts);
@@ -3194,6 +3195,41 @@ class Reconciler
         foreach ($array_key_offsets as $array_key_offset) {
             if (isset($existing_types[$base_key])) {
                 foreach ($existing_types[$base_key]->getAtomicTypes() as $base_atomic_type) {
+                    // the array that has the offset is the one the template is bound by
+                    if ($base_atomic_type instanceof TTemplateParam && !$base_atomic_type->as->isMixed()) {
+                        $bound_types = [$base_key => $base_atomic_type->as];
+                        $bound_changed_var_ids = [];
+
+                        self::adjustTKeyedArrayType(
+                            $original_key_parts,
+                            $bound_types,
+                            $bound_changed_var_ids,
+                            $result_type,
+                        );
+
+                        if ($bound_changed_var_ids === []) {
+                            continue;
+                        }
+
+                        $new_base_type = $existing_types[$base_key]->getBuilder()
+                            ->addType($base_atomic_type->replaceAs($bound_types[$base_key]))
+                            ->freeze();
+
+                        $changed_var_ids[$base_key . '[' . $array_key . ']'] = true;
+
+                        if ($key_parts[count($key_parts) - 1] === ']') {
+                            self::adjustTKeyedArrayType(
+                                $key_parts,
+                                $existing_types,
+                                $changed_var_ids,
+                                $new_base_type,
+                            );
+                        }
+
+                        $existing_types[$base_key] = $new_base_type;
+                        break;
+                    }
+
                     if ($base_atomic_type instanceof TKeyedArray
                     || ($base_atomic_type instanceof TArray
                         && !$base_atomic_type->isEmptyArray())

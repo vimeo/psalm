@@ -41,6 +41,7 @@ use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -934,11 +935,23 @@ final class NamedFunctionCallHandler
                 if (isset($context->vars_in_scope[$var_id])) {
                     if (!$context->vars_in_scope[$var_id]->hasTemplate()) {
                         if ($function_id === 'get_class') {
+                            $class_type = $context->vars_in_scope[$var_id]->hasMixed()
+                                ? Type::getObject()
+                                : $context->vars_in_scope[$var_id];
+
+                            // the class of an enum case is the enum
+                            $class_type_builder = null;
+                            foreach ($class_type->getAtomicTypes() as $key => $class_atomic_type) {
+                                if ($class_atomic_type instanceof TEnumCase) {
+                                    $class_type_builder ??= $class_type->getBuilder();
+                                    $class_type_builder->removeType($key);
+                                    $class_type_builder->addType(new TNamedObject($class_atomic_type->value));
+                                }
+                            }
+
                             $atomic_type = new TDependentGetClass(
                                 $var_id,
-                                $context->vars_in_scope[$var_id]->hasMixed()
-                                    ? Type::getObject()
-                                    : $context->vars_in_scope[$var_id],
+                                $class_type_builder?->freeze() ?? $class_type,
                             );
                         } elseif ($function_id === 'gettype') {
                             $atomic_type = new TDependentGetType($var_id);

@@ -31,6 +31,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\CallerStaticResolver;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
@@ -1467,12 +1468,51 @@ final class MethodCallReturnTypeFetcher
 
             $return_type_candidate = TemplateInferredTypeReplacer::replace(
                 $return_type_candidate,
-                $template_result,
+                self::withCallerStaticResolved($template_result),
                 $codebase,
             );
         }
 
         return $return_type_candidate;
+    }
+
+    /**
+     * The bounds the arguments give, with the caller's `static` resolved: expanding the return type with the class
+     * the call is made on leaves it alone
+     */
+    private static function withCallerStaticResolved(TemplateResult $template_result): TemplateResult
+    {
+        $resolved_template_result = null;
+
+        foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                $resolved_bounds = [];
+                $changed = false;
+
+                foreach ($bounds as $bound) {
+                    $resolved_type = $bound->type;
+
+                    if ($bound->arg_offset !== null) {
+                        (new CallerStaticResolver())->traverse($resolved_type);
+                    }
+
+                    if ($resolved_type !== $bound->type) {
+                        $bound = clone $bound;
+                        $bound->type = $resolved_type;
+                        $changed = true;
+                    }
+
+                    $resolved_bounds[] = $bound;
+                }
+
+                if ($changed) {
+                    $resolved_template_result ??= clone $template_result;
+                    $resolved_template_result->lower_bounds[$template_name][$defining_class] = $resolved_bounds;
+                }
+            }
+        }
+
+        return $resolved_template_result ?? $template_result;
     }
 
     /**

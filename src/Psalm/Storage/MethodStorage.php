@@ -32,6 +32,11 @@ final class MethodStorage extends FunctionLikeStorage
 
     public bool $abstract = false;
 
+    /**
+     * Whether the method is declared with a body that has no statement (comments aside)
+     */
+    public bool $has_empty_body = false;
+
     public bool $overridden_downstream = false;
 
     public bool $overridden_somewhere = false;

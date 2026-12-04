@@ -37,6 +37,41 @@ final class CapabilitiesTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'writeCachesFunctionWritesGlobalStateCalledWhereGlobalsMayBeWritten' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function remember(string $key, string $value): string {
+                            return self::$values[$key] ??= $value;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-globals|write-globals */
+                    function caller(): string {
+                        return Memo::remember("k", "v");
+                    }',
+            ],
+            'writeCachesOverrideOfWriteGlobalsMethod' => [
+                'code' => '<?php
+                    interface Store {
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public function put(string $value): void;
+                    }
+
+                    final class Cache implements Store {
+                        /** @var list<string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        #[Override]
+                        public function put(string $value): void {
+                            self::$values[] = $value;
+                        }
+                    }',
+            ],
             'conditionalCapabilitiesOfAParameterWithADocblockType' => [
                 'code' => '<?php
                     final class Shower {
@@ -4507,6 +4542,38 @@ final class CapabilitiesTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'mutationFreeFunctionCannotCallAWriteCachesFunction' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities write-caches */
+                        public static function put(string $key, string $value): void {
+                            self::$values[$key] = $value;
+                        }
+                    }
+
+                    /** @psalm-mutation-free */
+                    function caller(): void {
+                        Memo::put("k", "v");
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'writeGlobalsOverrideOfWriteCachesMethod' => [
+                'code' => '<?php
+                    interface Store {
+                        /** @psalm-capabilities write-caches */
+                        public function put(string $value): void;
+                    }
+
+                    final class Registry implements Store {
+                        /** @psalm-capabilities write-globals */
+                        #[Override]
+                        public function put(string $value): void {}
+                    }',
+                'error_message' => 'Store::put is write-caches, but Registry::put additionally requires write-globals',
+            ],
             'conditionalCapabilitiesOfAParameterWithADocblockTypeTakingAnObject' => [
                 'code' => '<?php
                     /**
@@ -11052,6 +11119,32 @@ final class CapabilitiesTest extends TestCase
                         return 0;
                     }
                     touchGlobals();
+                    return A::$x;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWriteCachesCallForgetsStaticPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A { public static ?int $x = null; }
+
+                /** @psalm-capabilities write-caches */
+                function touchCaches(): void { A::$x = null; }
+
+                function forget(): int {
+                    if (A::$x === null) {
+                        return 0;
+                    }
+                    touchCaches();
                     return A::$x;
                 }',
         );

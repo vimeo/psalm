@@ -29,11 +29,9 @@ use function Amp\async;
 use function array_diff;
 use function bin2hex;
 use function count;
-use function file_get_contents;
 use function hash;
 use function implode;
 use function is_array;
-use function is_file;
 use function is_string;
 use function json_decode;
 use function json_encode;
@@ -99,19 +97,18 @@ final class WorkerTools implements Tools
     private readonly Mutex $worker_mutex;
 
     /**
-     * Held while `psalm` checks the whole project, so that two runs don't share its cache and memory
+     * Held while `psalm` changes files or shows what it would change, and while the worker analyses the whole project,
+     * so that none of them reads files that another one writes
      */
     private readonly Mutex $project_mutex;
 
     /**
      * @param list<string> $worker_command
-     * @param list<string> $psalm_command the `psalm` run that checks the whole project
      * @param list<string> $fix_command the `psalm --alter` run
      * @param list<string> $refactor_command the `psalm --refactor` run
      */
     public function __construct(
         private readonly array $worker_command,
-        private readonly array $psalm_command,
         private readonly array $fix_command,
         private readonly array $refactor_command,
         private readonly string $base_dir,
@@ -130,19 +127,20 @@ final class WorkerTools implements Tools
                 . ' `vendor/bin/psalm --init`.');
         }
 
-        if ($name === 'psalm_check' && Arguments::getPaths($arguments) === []) {
-            $show_info = Arguments::getBool($arguments, 'show_info') ?? false;
-            $types = Arguments::getStrings($arguments, 'types');
-
+        if (($name === 'psalm_check' && Arguments::getPaths($arguments) === []) || $name === 'psalm_trace') {
+            // not while `psalm` writes files, and not in a language server, which it would block for long
             return self::exclusive(
                 $this->project_mutex,
                 $cancellation,
-                fn(): string => $this->checkProject($show_info, $types, $cancellation),
+                fn(): string => self::exclusive(
+                    $this->worker_mutex,
+                    $cancellation,
+                    fn(): string => $this->callWorker($name, $arguments, $cancellation),
+                ),
             );
         }
 
         $command_tool = match ($name) {
-            'psalm_trace' => fn(): string => $this->trace($arguments, $cancellation),
             'psalm_fix' => fn(): string => $this->fix($arguments, $cancellation),
             'psalm_rename' => fn(): string => $this->rename($arguments, $cancellation),
             'psalm_move' => fn(): string => $this->move($arguments, $cancellation),
@@ -276,8 +274,10 @@ final class WorkerTools implements Tools
 
     /**
      * @param array<array-key, mixed> $arguments
+     * @param Cancellation|null $cancellation stops the worker, which keeps the call's analysis to itself until it is
+     *                                        done: null if the call is short, and the codebase worth keeping
      */
-    private function callWorker(string $name, array $arguments): string
+    private function callWorker(string $name, array $arguments, ?Cancellation $cancellation = null): string
     {
         $request = $this->getRequest($name, $arguments);
 
@@ -287,7 +287,13 @@ final class WorkerTools implements Tools
                 $this->startWorker();
             }
 
-            $answer = $this->ask($request);
+            try {
+                $answer = $this->ask($request, $cancellation);
+            } catch (CancelledException $e) {
+                $this->stopWorker();
+
+                throw $e;
+            }
 
             if ($answer === null) {
                 $this->stderr_read?->await();
@@ -352,7 +358,7 @@ final class WorkerTools implements Tools
      *
      * @return array{string, string}|null
      */
-    private function ask(string $request): ?array
+    private function ask(string $request, ?Cancellation $cancellation): ?array
     {
         if ($this->worker === null || $this->worker_output === null) {
             return null;
@@ -362,7 +368,7 @@ final class WorkerTools implements Tools
             $this->worker->getStdin()->write($request . "\n");
 
             do {
-                $line = $this->worker_output->readUntil("\n");
+                $line = $this->worker_output->readUntil("\n", $cancellation);
             } while (!str_starts_with($line, Worker::ANSWER));
         } catch (StreamException | BufferException) {
             return null;
@@ -394,41 +400,6 @@ final class WorkerTools implements Tools
             && is_string($answer['text'])
             ? [$answer['status'], $answer['text']]
             : null;
-    }
-
-    /**
-     * Runs `psalm` on the whole project, so that the result is the one CI gets: with unused code, taint paths
-     * between files and the project's cache
-     *
-     * @param list<string> $types
-     */
-    private function checkProject(bool $show_info, array $types, Cancellation $cancellation): string
-    {
-        $report_path = $this->getReportPath();
-        CheckReport::createDirectory($report_path);
-
-        $command = $this->psalm_command;
-        $command[] = '--show-info=' . ($show_info ? 'true' : 'false');
-        $command[] = '--report=' . $report_path;
-        $command[] = '--report-show-info=' . ($show_info ? 'true' : 'false');
-
-        [$exit_code, $output] = $this->runPsalm($command, $cancellation);
-
-        if (self::isFailure($exit_code)) {
-            throw self::getFailure($exit_code, $output);
-        }
-
-        $summary = "\n\n" . 'Exit code ' . $exit_code . ($exit_code === 0 ? ': no issues.' : ': issues found.');
-
-        if (strlen($output) <= CheckReport::MAX_LENGTH && $types === []) {
-            @unlink($report_path);
-
-            return ($output === '' ? 'No issues found.' : $output) . $summary;
-        }
-
-        $json = is_file($report_path) ? (string) file_get_contents($report_path) : '[]';
-
-        return CheckReport::create($output, $json, $types, $report_path) . $summary;
     }
 
     /**
@@ -469,51 +440,6 @@ final class WorkerTools implements Tools
     private static function isFailure(int $exit_code): bool
     {
         return $exit_code !== 0 && $exit_code !== 2;
-    }
-
-    /** @psalm-pure */
-    private static function getFailure(int $exit_code, string $output): ToolError
-    {
-        return new ToolError('Psalm failed (exit code ' . $exit_code . '), this says nothing about the code:' . "\n"
-            . $output);
-    }
-
-    /**
-     * The steps of the taint issues of the project, which a check of its files alone does not find
-     *
-     * @param array<array-key, mixed> $arguments
-     */
-    private function trace(array $arguments, Cancellation $cancellation): string
-    {
-        $file = Arguments::getString($arguments, 'file');
-        $line = Arguments::getInt($arguments, 'line');
-        $types = Arguments::getStrings($arguments, 'types');
-
-        if ($file !== null) {
-            $file = $this->resolvePaths([$file], $cancellation)[0] ?? null;
-        }
-
-        $report_path = $this->getReportPath();
-        CheckReport::createDirectory($report_path);
-
-        try {
-            [$exit_code, $output] = $this->runPsalm([
-                ...$this->psalm_command,
-                '--taint-analysis',
-                '--report=' . $report_path,
-                '--report-show-info=true',
-            ], $cancellation);
-
-            if (self::isFailure($exit_code)) {
-                throw self::getFailure($exit_code, $output);
-            }
-
-            $json = is_file($report_path) ? (string) file_get_contents($report_path) : '[]';
-        } finally {
-            @unlink($report_path);
-        }
-
-        return TaintReport::create($json, $file, $line, $types);
     }
 
     /**
