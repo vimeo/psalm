@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
@@ -231,22 +232,40 @@ final class StarProjection
     }
 
     /**
-     * Whether the template is in a parameter of a callable of the type
+     * Whether a callable of the type takes values of the template: it is in a parameter of the callable, not in a
+     * parameter of a parameter (`callable(callable(T): void): void` passes them out)
      *
      * @psalm-capabilities read-props
      */
-    private static function isInACallableParam(Union $type, string $template_name): bool
+    private static function isInACallableParam(Union $type, string $template_name, bool $in_param = false): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TCallable && !$atomic_type instanceof TClosure) {
+            if ($atomic_type instanceof TCallable || $atomic_type instanceof TClosure) {
+                foreach ($atomic_type->params ?? [] as $param) {
+                    if ($param->type && self::isInACallableParam($param->type, $template_name, !$in_param)) {
+                        return true;
+                    }
+                }
+
+                if ($atomic_type->return_type
+                    && self::isInACallableParam($atomic_type->return_type, $template_name, $in_param)
+                ) {
+                    return true;
+                }
+
                 continue;
             }
 
-            foreach ($atomic_type->params ?? [] as $param) {
-                foreach ($param->type?->getTemplateTypes() ?? [] as $template) {
-                    if ($template->param_name === $template_name) {
-                        return true;
-                    }
+            if (!$in_param) {
+                continue;
+            }
+
+            $template_type_collector = new TemplateTypeCollector(with_bounds: false);
+            $template_type_collector->traverse($atomic_type);
+
+            foreach ($template_type_collector->getTemplateTypes() as $template) {
+                if ($template->param_name === $template_name) {
+                    return true;
                 }
             }
         }
