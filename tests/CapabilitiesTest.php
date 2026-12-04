@@ -54,6 +54,31 @@ final class CapabilitiesTest extends TestCase
                         return Memo::remember("k", "v");
                     }',
             ],
+            'writeCachesMethodWritesPropertiesCalledWhereNoObjectMayBeWritten' => [
+                'code' => '<?php
+                    final class Connection {
+                        public int $queries = 0;
+                    }
+
+                    final class Mapper {
+                        private ?Connection $connection = null;
+
+                        /** @var array<string, string> */
+                        private array $rows = [];
+
+                        /** @psalm-capabilities read-props|write-caches */
+                        public function find(string $id): string {
+                            $this->connection ??= new Connection();
+                            $this->connection->queries++;
+                            return $this->rows[$id] ??= "row " . $id;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-caches */
+                    function caller(Mapper $mapper): string {
+                        return $mapper->find("1");
+                    }',
+            ],
             'writeCachesOverrideOfWriteGlobalsMethod' => [
                 'code' => '<?php
                     interface Store {
@@ -4559,6 +4584,76 @@ final class CapabilitiesTest extends TestCase
                         Memo::put("k", "v");
                     }',
                 'error_message' => 'ImpureMethodCall',
+            ],
+            'specializedMethodCannotCallAPropertyWriter' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    /** @psalm-capabilities write-props */
+                    function fill(Box $box): void {
+                        $box->value = "x";
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Query {
+                        private Box $box;
+
+                        public function __construct(Box $box) {
+                            $this->box = $box;
+                        }
+
+                        public function run(): void {
+                            fill($this->box);
+                        }
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+            ],
+            'specializedMethodDeclaringWriteCachesCannotChangeItsInstance' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Query {
+                        private string $city;
+
+                        public function __construct(string $city) {
+                            $this->city = $city;
+                        }
+
+                        /** @psalm-capabilities read-props|write-caches */
+                        public function rename(string $city): void {
+                            $this->city = $city;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'writeGlobalsMethodCannotWriteProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    final class Holder {
+                        /** @psalm-capabilities read-props|write-globals */
+                        public function fill(Box $box): void {
+                            $box->value = "x";
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'functionWithoutWriteCachesCannotWriteProperties' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "";
+                    }
+
+                    final class Holder {
+                        /** @psalm-capabilities read-props|read-globals */
+                        public function fill(Box $box): void {
+                            $box->value = "x";
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
             ],
             'writeGlobalsOverrideOfWriteCachesMethod' => [
                 'code' => '<?php
@@ -11076,6 +11171,37 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCallToAWriteCachesMethodWithoutBodyForgetsGetters(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Child {}
+                final class Owner {
+                    public ?Child $child = null;
+                    /** @psalm-mutation-free */
+                    public function getChild(): ?Child { return $this->child; }
+                }
+                interface Warmer {
+                    /** @psalm-capabilities read-props|write-caches */
+                    public function warm(Owner $owner): void;
+                }
+
+                function afterWarm(Owner $owner, Warmer $warmer): Child {
+                    if ($owner->getChild() === null) {
+                        return new Child();
+                    }
+                    $warmer->warm($owner);
+                    return $owner->getChild();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testItemOfAnArrayObjectPassedByReferenceForgetsPropertyRefinements(): void
     {
         $this->expectException(CodeException::class);
@@ -11146,6 +11272,32 @@ final class CapabilitiesTest extends TestCase
                     }
                     touchCaches();
                     return A::$x;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testWriteCachesCallForgetsPropertyRefinements(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('NullableReturnStatement');
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A { public ?int $x = null; }
+
+                /** @psalm-capabilities write-caches */
+                function touchCaches(A $a): void { $a->x = null; }
+
+                function forget(A $a): int {
+                    if ($a->x === null) {
+                        return 0;
+                    }
+                    touchCaches($a);
+                    return $a->x;
                 }',
         );
 

@@ -30352,6 +30352,41 @@ final class TaintTest extends TestCase
                     echo (new Child("safe"))->recall();',
                 'error_message' => 'TaintedHtml',
             ],
+            'specializedInstanceWritesACachePropertyReadBackByAnotherInstance' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private array $values = [];
+
+                        /** @psalm-capabilities read-props|write-caches */
+                        public function put(string $key, string $value): void {
+                            $this->values[$key] = $value;
+                        }
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $key): string {
+                            return $this->values[$key];
+                        }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class Child {
+                        public function __construct(private Memo $memo, private string $s) {}
+
+                        public function remember(): void {
+                            $this->memo->put("k", $this->s);
+                        }
+
+                        public function recall(): string {
+                            return $this->memo->get("k");
+                        }
+                    }
+
+                    $memo = new Memo();
+                    (new Child($memo, (string) $_GET["x"]))->remember();
+                    echo (new Child($memo, "safe"))->recall();',
+                'error_message' => 'TaintedHtml',
+            ],
             'specializedInstanceWritesItsOwnCacheReadBackByAnotherInstance' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
