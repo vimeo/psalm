@@ -531,7 +531,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method ($other is null ? int : string) compare(static|null $other = null)
                      */
                     class Magic {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             throw new RuntimeException();
                         }
 
@@ -544,14 +544,14 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method ($other is null ? int : string) compare(static|null $other = null)
                      */
                     final class FinalMagic {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             throw new RuntimeException();
                         }
                     }
 
                     /** @mixin FinalMagic */
                     final class Holder {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             throw new RuntimeException();
                         }
                     }
@@ -574,14 +574,14 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method ($other is null ? $this : int) pick(static|null $other = null)
                      */
                     final class MixedIn {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             throw new RuntimeException();
                         }
                     }
 
                     /** @mixin MixedIn */
                     final class Caller {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             throw new RuntimeException();
                         }
                     }
@@ -682,7 +682,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method static string spick(int $o)
                      */
                     final class OBox {
-                        public function __call(string $name, array $args) { throw new RuntimeException(); }
+                        public function __call(string $name, array $args): mixed { throw new RuntimeException(); }
                         public static function __callStatic(string $name, array $args): mixed {
                             throw new RuntimeException();
                         }
@@ -703,7 +703,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method ($callback is null ? int : string) tap((callable(static): mixed)|null $callback = null)
                      */
                     final class MagicBox {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             throw new RuntimeException();
                         }
                     }
@@ -892,7 +892,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method float pick(int $a, int $b, int $c, int ...$more)
                      */
                     final class Many {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             return null;
                         }
                     }
@@ -939,7 +939,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @psalm-method string pick(int $a)
                      */
                     final class Many {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             return null;
                         }
                     }
@@ -962,7 +962,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method string pick(int $id)
                      */
                     final class Many {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             return null;
                         }
                     }
@@ -985,7 +985,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method string pick(string $name)
                      */
                     final class Many {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             return null;
                         }
                     }
@@ -1014,7 +1014,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method string pick(int $a)
                      */
                     final class Many {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             return null;
                         }
                     }
@@ -2798,7 +2798,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method ($callback is null ? int : string) tap((callable(static): mixed)|null $callback = null)
                      */
                     final class MagicBox {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             throw new RuntimeException();
                         }
                     }
@@ -2992,7 +2992,7 @@ final class MagicMethodAnnotationTest extends TestCase
                      * @method float pick(bool $a)
                      */
                     final class Many {
-                        public function __call(string $name, array $args) {
+                        public function __call(string $name, array $args): mixed {
                             return null;
                         }
                     }
