@@ -405,9 +405,9 @@ final class CliOutput
      * The methods the method overrides or implements that may run outside of the command line, when it only runs from
      * it: a call of one of them can run it, and checkMethodCall() only sees the method a call names. It has to start
      * with a check that it runs from the command line then (see checkGuardedOverride()). Methods only running on an
-     * instance of a class with `@psalm-cli-only-instances`, or requiring one, need none: their callers hold one. Neither
-     * do the methods of traits: a trait is no type to call them through, and its own calls are analysed in the class
-     * using it, where they reach this method.
+     * instance of a class with `@psalm-cli-only-instances`, or requiring one, need none: their callers hold one.
+     * Neither do the methods of traits: a trait is no type to call them through, and its own calls are analysed in the
+     * class using it, where they reach this method.
      *
      * @return list<MethodIdentifier>
      * @psalm-capabilities read-props
