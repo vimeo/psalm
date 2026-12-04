@@ -162,6 +162,57 @@ final class ClassMoveTest extends DeferredAnalyzerTestCase
                     'Ns\A' => 'Ns\B',
                 ],
             ],
+            'renameClassInTheParamTypeOfAParameterOfAConditionalReturnType' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {}
+
+                    /**
+                     * @param A|null $a
+                     * @return ($a is null ? string : A)
+                     */
+                    function f($a) {
+                        return $a === null ? "" : $a;
+                    }
+
+                    class C {
+                        /**
+                         * @param list<A> $list
+                         * @param A|null $a
+                         * @return ($a is null ? string : list<A>)
+                         */
+                        public function g(array $list, $a) {
+                            return $a === null ? "" : $list;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns;
+
+                    class B {}
+
+                    /**
+                     * @param B|null $a
+                     * @return ($a is null ? string : B)
+                     */
+                    function f($a) {
+                        return $a === null ? "" : $a;
+                    }
+
+                    class C {
+                        /**
+                         * @param list<B> $list
+                         * @param B|null $a
+                         * @return ($a is null ? string : list<B>)
+                         */
+                        public function g(array $list, $a) {
+                            return $a === null ? "" : $list;
+                        }
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Ns\B',
+                ],
+            ],
             'renameEmptyClass' => [
                 'input' => '<?php
                     namespace Ns;
