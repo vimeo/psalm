@@ -15313,6 +15313,21 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
             ],
+            'taintThroughTheThisOfAFirstClassCallablePassedToArrayFilter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Checker {
+                        public function __construct(private string $label) {}
+                        public function accepts(string $value): bool {
+                            echo $this->label;
+                            return $value !== "";
+                        }
+                    }
+
+                    array_filter(["item"], (new Checker((string) $_GET["label"]))->accepts(...));',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'taintTheMethodNameOfACallableArrayOfATaintSpecializedObject' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
