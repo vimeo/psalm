@@ -73,7 +73,8 @@ function array_intersect_assoc(array $array, array ...$arrays)
  * )
  * @psalm-ignore-falsable-return
  * @psalm-pure
- * @psalm-flow ($keys, $values) -> return
+ * @psalm-flow ($keys) -(arrayvalue-fetch+arraykey-assignment)-> return
+ * @psalm-flow ($values) -(arrayvalue-fetch+arrayvalue-assignment)-> return
  */
 function array_combine(array $keys, array $values)
 {
@@ -132,7 +133,7 @@ function array_diff_assoc(array $array, array ...$arrays)
  *
  * @return ($array is non-empty-array ? non-empty-array<TValue, TKey> : array<TValue, TKey>)
  * @psalm-pure
- * @psalm-flow ($array) -(arrayvalue-fetch)-> return
+ * @psalm-flow ($array) -(arrayvalue-fetch+arraykey-assignment|arraykey-fetch+arrayvalue-assignment)-> return
  */
 function array_flip(array $array)
 {
@@ -305,6 +306,10 @@ function rsort(array &$array, int $flags = SORT_REGULAR): bool
  * @param array<TValue> $array
  * @param callable(mixed, TValue): mixed $callback
  * @param mixed $initial
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($array) -(arrayvalue-fetch)-> $callback()
+ * @psalm-flow ($initial, $callback()) -> $callback()
  */
 function array_reduce(array $array, callable $callback, mixed $initial = null): mixed {}
 
@@ -320,6 +325,9 @@ function array_reduce(array $array, callable $callback, mixed $initial = null): 
  *
  * @psalm-capabilities write-refs
  * @psalm-purity-from-template P
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($array) -(arrayvalue-fetch)-> $callback()
  */
 function usort(array &$array, callable $callback): bool
 {
@@ -338,6 +346,9 @@ function usort(array &$array, callable $callback): bool
  *
  * @psalm-capabilities write-refs
  * @psalm-purity-from-template P
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($array) -(arrayvalue-fetch)-> $callback()
  */
 function uasort(array &$array, callable $callback): bool
 {
@@ -356,6 +367,9 @@ function uasort(array &$array, callable $callback): bool
  *
  * @psalm-capabilities write-refs
  * @psalm-purity-from-template P
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($array) -(arraykey-fetch)-> $callback()
  */
 function uksort(array &$array, callable $callback): bool
 {
@@ -370,7 +384,7 @@ function uksort(array &$array, callable $callback): bool
  * @param array<K,T> $array
  *
  * @return array<K,T>
- * @psalm-flow ($array) -> return
+ * @psalm-flow ($array) -(arrayvalue-fetch+arrayvalue-assignment|arraykey-fetch+arraykey-assignment)-> return
  */
 function array_change_key_case(array $array, int $case = CASE_LOWER)
 {
@@ -434,7 +448,8 @@ function array_merge(array ...$arrays)
  * @param TValue $value
  *
  * @return array<TKey, TValue>
- * @psalm-flow ($keys, $value) -> return
+ * @psalm-flow ($keys) -(arrayvalue-fetch+arraykey-assignment)-> return
+ * @psalm-flow ($value) -(arrayvalue-assignment)-> return
  */
 function array_fill_keys(array $keys, $value): array
 {
@@ -474,6 +489,7 @@ function sodium_bin2base64(string $string, int $id): string {}
 
 /**
  * @psalm-pure
+ * @psalm-flow ($string) -> return
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)
@@ -987,6 +1003,18 @@ function array_product(array $array) {}
  * 520 is FILTER_SANITIZE_NUMBER_FLOAT
  * @psalm-taint-escape ($filter is 520 ? 'input_except_sleep' : null)
  *
+ * 513 is FILTER_SANITIZE_STRING, 515 FILTER_SANITIZE_SPECIAL_CHARS, 522 FILTER_SANITIZE_FULL_SPECIAL_CHARS, which
+ * encode quotes unless told not to, but for 515
+ * @psalm-taint-escape ($filter is 513|515|522 ? 'html' : null)
+ * @psalm-taint-escape ($filter is 515 ? 'has_quotes' : null)
+ * @psalm-taint-escape ($filter is 513|522 ? ($options is 0 ? 'has_quotes' : null) : null)
+ *
+ * 514 is FILTER_SANITIZE_ENCODED, as rawurlencode()
+ * @psalm-taint-escape ($filter is 514 ? 'html'|'has_quotes'|'url_component'|'header'|'html_attribute'|'url_scheme' : null)
+ *
+ * 275 is FILTER_VALIDATE_IP, 276 FILTER_VALIDATE_MAC
+ * @psalm-taint-escape ($filter is 275|276 ? 'html'|'has_quotes'|'header'|'shell' : null)
+ *
  * @psalm-flow ($value, $filter, $options) -> return
  */
 function filter_var(mixed $value, int $filter = FILTER_DEFAULT, array|int $options = 0): mixed {}
@@ -1431,6 +1459,9 @@ function iterator_count(Traversable $iterator): int {}
  * @psalm-pure
  * @psalm-purity-from-template P
  * @psalm-purity-from-template Q
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($args) -(arrayvalue-fetch)-> $callback()
  */
 function iterator_apply(Traversable $iterator, callable $callback, ?array $args = null): int {}
 
@@ -1636,7 +1667,7 @@ function str_getcsv(string $string, string $separator = ',', string $enclosure =
  * @return (TArray is non-empty-array ? non-empty-array<TKey, int<1, max>> : array<TKey, int<1, max>>)
  *
  * @psalm-pure
- * @psalm-flow ($array) -> return
+ * @psalm-flow ($array) -(arrayvalue-fetch+arraykey-assignment)-> return
  */
 function array_count_values(array $array): array {}
 
@@ -1771,7 +1802,7 @@ function ldap_escape(string $value, string $ignore = "", int $flags = 0) : strin
  * @return mixed
  *
  * A JSON string can hold any character as an escape sequence: the taints escapes of the JSON text removed are given
- * back in a plugin
+ * back (see DecodingCalls)
  *
  * @psalm-flow ($json) -(unserialization)-> return
  */
@@ -1856,7 +1887,51 @@ function base64_decode(string $string, bool $strict = false) {}
 function base64_encode(string $string) : string {}
 
 /**
+ * Raw digests are bytes the input chooses by trial and error: the one of `ffifdyop` holds `'or'`
+ *
  * @psalm-pure
+ * @psalm-flow ($string) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-falsy-string
+ */
+function md5(string $string, bool $binary = false): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($string) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ */
+function sha1(string $string, bool $binary = false): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($data) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-empty-string
+ */
+function hash(string $algo, string $data, bool $binary = false): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($data) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @param array{seed: scalar} $options
+ * @return non-empty-string
+ * @php-from 8.1
+ */
+function hash(string $algo, string $data, bool $binary = false, array $options = []): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($data, $key) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-empty-string
+ */
+function hash_hmac(string $algo, string $data, string $key, bool $binary = false): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($string) -> return
  *
  * @template T as string
  * @param T $string
@@ -2133,6 +2208,10 @@ function get_browser(?string $user_agent = null, bool $return_array = false): ob
  * @psalm-taint-sink callable $callback
  * @psalm-pure
  * @psalm-purity-from-template P
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($args) -> $callback()
+ * @psalm-flow ($callback()) -> return
  */
 function forward_static_call(callable $callback, mixed ...$args): mixed {}
 
@@ -2142,11 +2221,18 @@ function forward_static_call(callable $callback, mixed ...$args): mixed {}
  * @psalm-taint-sink callable $callback
  * @psalm-pure
  * @psalm-purity-from-template P
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($args) -(arrayvalue-fetch)-> $callback()
+ * @psalm-flow ($callback()) -> return
  */
 function forward_static_call_array(callable $callback, array $args): mixed {}
 
 /**
  * @psalm-taint-sink callable $callback
+ *
+ * @psalm-taint-specialize
+ * @psalm-flow ($args) -> $callback()
  */
 function register_shutdown_function(callable $callback, mixed ...$args): void {}
 

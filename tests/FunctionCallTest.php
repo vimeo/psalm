@@ -2711,6 +2711,22 @@ final class FunctionCallTest extends TestCase
                     '$d' => 'string',
                 ],
             ],
+            'filterWithUnpackedArguments' => [
+                'code' => '<?php
+                    $input = filter_input(...[INPUT_GET, "a", FILTER_VALIDATE_INT]);
+                    $input_filter = filter_input(INPUT_GET, "a", ...[FILTER_VALIDATE_INT]);
+                    $var = filter_var(...["1", FILTER_VALIDATE_INT]);
+                    $var_filter = filter_var("1", ...[FILTER_VALIDATE_INT]);
+                    $reached = 1;',
+                'assertions' => [
+                    '$input===' => 'false|int|null',
+                    '$input_filter===' => 'false|int|null',
+                    '$var===' => '1',
+                    '$var_filter===' => '1',
+                    '$reached===' => '1',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'filterInput' => [
                 'code' => '<?php
                     $a = filter_input(INPUT_GET, "foo", options: FILTER_FORCE_ARRAY);
@@ -3958,7 +3974,7 @@ final class FunctionCallTest extends TestCase
                     '$c===' => 'lowercase-string',
                     '$d===' => 'lowercase-string',
                     '$e===' => 'lowercase-string',
-                    '$f===' => 'lowercase-string',
+                    '$f===' => '\'abc\'',
                 ],
                 'ignored_issues' => ['TooManyArguments'],
             ],
@@ -7401,7 +7417,7 @@ final class FunctionCallTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'RedundantFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:12 - Call to is_a always return false',
-                'error_levels' => [],
+                'error_levels' => ['DeprecatedFunction'],
                 'php_version' => '8.0',
             ],
             'is_a_withAUnionOfStringsAndNoThirdArg' => [

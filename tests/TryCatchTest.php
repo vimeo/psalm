@@ -104,6 +104,63 @@ final class TryCatchTest extends TestCase
                         }
                     }',
             ],
+            'conditionOfTheTryBodyIsReachableThroughACatchThatContinues' => [
+                'code' => '<?php
+                    function f(string $o): void {
+                        try {
+                            if ($o === "a") {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        if ($o === "a") {
+                            echo 1;
+                        }
+                    }
+
+                    function g(string $o, bool $z): void {
+                        try {
+                            if ($o === "a" || $z) {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        if ($o === "a") {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'conditionOfTheTryBodyHoldsAfterTheTryWhenEveryCatchLeaves' => [
+                'code' => '<?php
+                    function f(?string $o): int {
+                        try {
+                            if ($o === null) {
+                                throw new Exception();
+                            }
+                        } catch (Exception $e) {
+                            return 0;
+                        }
+
+                        return strlen($o);
+                    }',
+            ],
+            'conditionBeforeTheTryHoldsAfterACatchThatContinues' => [
+                'code' => '<?php
+                    function f(?string $o): int {
+                        if ($o === null) {
+                            return 0;
+                        }
+
+                        try {
+                            echo 1;
+                        } catch (Exception $e) {
+                        }
+
+                        return strlen($o);
+                    }',
+            ],
             'variableAssignedBeforeEveryBreakOfAWhileTrueInATryIsDefinedAfterIt' => [
                 'code' => '<?php
                     function withFinally(): int {

@@ -330,6 +330,8 @@ final class LoopAnalyzer
             $feeding_var_ids = $assignment_mapper->getFeedingVarIds();
             $max_propagation_passes = count($feeding_var_ids);
             $previously_changed_feeding_var_ids = [];
+            $bitwise_var_ids = $assignment_mapper->getBitwiseVarIds();
+            $bitwise_passes = 0;
             $widening_bounds = null;
             $force_pass = false;
 
@@ -666,7 +668,7 @@ final class LoopAnalyzer
                 // the same ones changing again keep changing on their own (`$e[$k] = [$e[$k] ?? null]`) and would
                 // never settle.
                 if ($i + 1 === $max_passes && $propagation_passes < $max_propagation_passes) {
-                    $changed_feeding_var_ids = self::getChangedFeedingVarIds(
+                    $changed_feeding_var_ids = self::getChangedVarIds(
                         $feeding_var_ids,
                         $vars_at_iteration_start,
                         self::getVarsStartingNextIteration($continue_context, $loop_scope, $post_expressions),
@@ -680,6 +682,20 @@ final class LoopAnalyzer
                     }
 
                     $previously_changed_feeding_var_ids = $changed_feeding_var_ids;
+                }
+
+                // each pass of `$flags |= $flag` can combine one more literal into the others. Eight more passes
+                // are enough for independent flags to outgrow the literals a union keeps and become an int
+                if ($i + 1 === $max_passes
+                    && $bitwise_passes < 8
+                    && self::getChangedVarIds(
+                        $bitwise_var_ids,
+                        $vars_at_iteration_start,
+                        self::getVarsStartingNextIteration($continue_context, $loop_scope, $post_expressions),
+                    )
+                ) {
+                    ++$max_passes;
+                    ++$bitwise_passes;
                 }
 
                 if ($i + 1 === $max_passes
@@ -2425,7 +2441,8 @@ final class LoopAnalyzer
             $max = $max === null || $bounds === null ? null : self::getBoundBeyond($bounds, $max, true);
         }
 
-        $types[] = $min === null && $max === null ? new TInt() : new TIntRange($min, $max);
+        $types[] = ($min === null && $max === null ? new TInt() : new TIntRange($min, $max))
+            ->setFromTypeVariable($end_type->isFromTypeVariable());
 
         return $end_type->setTypes($types);
     }
@@ -2578,20 +2595,22 @@ final class LoopAnalyzer
     }
 
     /**
-     * @param array<string, true> $feeding_var_ids
+     * The given variables whose type at the end of an iteration isn't covered by the one it started with
+     *
+     * @param array<string, true> $var_ids
      * @param array<string, Union> $vars_at_start
      * @param array<string, Union> $vars_at_end
      * @return array<string, true>
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getChangedFeedingVarIds(
-        array $feeding_var_ids,
+    private static function getChangedVarIds(
+        array $var_ids,
         array $vars_at_start,
         array $vars_at_end,
     ): array {
         $changed_var_ids = [];
 
-        foreach ($feeding_var_ids as $var_id => $_) {
+        foreach ($var_ids as $var_id => $_) {
             if (!isset($vars_at_end[$var_id])) {
                 continue;
             }
@@ -2647,8 +2666,8 @@ final class LoopAnalyzer
     }
 
     /**
-     * Types that read the same may still differ: closures made from different functions or methods do, and so does
-     * an empty array an unanalyzed include may have filled
+     * Types that read the same may still differ: closures made from different functions or methods do, and so do
+     * an empty array an unanalyzed include may have filled and what comes from a type variable
      *
      * @psalm-pure
      */
@@ -2657,6 +2676,9 @@ final class LoopAnalyzer
         return $type->getId() !== $other_type->getId()
             || $type->possibly_undefined !== $other_type->possibly_undefined
             || $type->possibly_filled_by_include !== $other_type->possibly_filled_by_include
+            || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
+            || $type->reference_free !== $other_type->reference_free
+            || $type->closure_state !== $other_type->closure_state
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== [];
     }
