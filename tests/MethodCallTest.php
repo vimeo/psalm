@@ -34,6 +34,42 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testAMethodOfAClassWithAMissingParentIsAMissingDependencyAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class T extends \Missing\Base {}
+
+                final class P {
+                    public function __construct(public T $test) {}
+
+                    /** @param array<string, array{strict: bool}> $choices */
+                    public function loopNamed(array $choices): void {
+                        $this->test->assertEquals(1, 2);
+
+                        foreach ($choices as $q => $_answers) {
+                            $this->test->assertEquals(1, 2, $q);
+                        }
+                    }
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // the method may come from the missing parent, in the loop as before it
+        self::assertSame(
+            ['UndefinedClass', 'MissingDependency', 'MissingDependency', 'MissingDependency'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testConstructorOverloadReportsBothIssuesOfTheLastDeclaredSignature(): void
     {
         $this->testConfig->throw_exception = false;

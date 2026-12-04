@@ -115,7 +115,7 @@ final class InternalCallMapHandler
     private static ?array $taint_callable_flow_map = null;
 
     /**
-     * @var array<lowercase-string, non-empty-list<key-of<TaintKind::TAINT_NAMES>>>|null
+     * @var array<lowercase-string, non-empty-list<non-empty-string>>|null
      */
     private static ?array $taint_escape_map = null;
 
@@ -898,13 +898,24 @@ final class InternalCallMapHandler
     public static function getReturnRemovedTaints(string $function_id): int
     {
         if (self::$taint_escape_map === null) {
-            /** @var array<lowercase-string, non-empty-list<key-of<TaintKind::TAINT_NAMES>>> */
+            /** @var array<lowercase-string, non-empty-list<non-empty-string>> */
             self::$taint_escape_map = require(dirname(__DIR__, 4) . '/dictionaries/InternalTaintEscapeMap.php');
         }
 
         $removed_taints = 0;
         foreach (self::$taint_escape_map[strtolower($function_id)] ?? [] as $taint) {
-            $removed_taints |= TaintKind::TAINT_NAMES[$taint];
+            if ($taint[0] !== '~') {
+                $removed_taints |= TaintKind::TAINT_NAMES[$taint];
+
+                continue;
+            }
+
+            $kept_taints = 0;
+            foreach (explode('|', substr($taint, 1)) as $kept_taint) {
+                $kept_taints |= TaintKind::TAINT_NAMES[$kept_taint];
+            }
+
+            $removed_taints |= TaintKind::ALL & ~$kept_taints;
         }
 
         return $removed_taints;
