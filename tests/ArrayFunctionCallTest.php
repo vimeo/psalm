@@ -211,6 +211,42 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'keyOfAListStaysAKeyOfTheListAssignedToItself' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function write(array $a): array {
+                        $k = array_key_last($a);
+                        $a = $a;
+                        $a[$k] = 5;
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'keyOfAListTakenInABranchStaysAKeyOfTheListAssignedToItself' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $a
+                     * @return list<int>
+                     */
+                    function write(array $a): array {
+                        if (rand(0, 1)) {
+                            $k = array_key_last($a);
+                        } else {
+                            return [];
+                        }
+                        $a = $a;
+                        $a[$k] = 5;
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'namedAndUnpackedArguments' => [
                 'code' => '<?php
                     /** @param list<int> $ints */
