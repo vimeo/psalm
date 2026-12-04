@@ -115,6 +115,11 @@ final class NonComparisonOpAnalyzer
                         );
             }
 
+            // such as an array added to another one
+            if ($stmt_left_type->isFromTypeVariable() || $stmt_right_type->isFromTypeVariable()) {
+                $result_type = $result_type->setFromTypeVariable(true, false);
+            }
+
             $statements_analyzer->node_data->setType($stmt, $result_type);
 
             BinaryOpAnalyzer::addDataFlow(

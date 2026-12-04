@@ -21,6 +21,49 @@ final class FunctionClassStringTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'getClassOfAUnionFitsWhatEveryMemberFits' => [
+                'code' => '<?php
+                    class P {}
+                    final class C extends P {}
+                    final class D {}
+
+                    /** @param class-string<P> $c */
+                    function takesP(string $c): void {}
+                    /** @param class-string<P|D> $c */
+                    function takesPD(string $c): void {}
+                    /** @param class-string $c */
+                    function takesAny(string $c): void {}
+                    function takesString(string $c): void {}
+
+                    /** @param P|C $x */
+                    function ofSubtypes(object $x): void {
+                        takesP(get_class($x));
+                        takesPD(get_class($x));
+                        takesAny(get_class($x));
+                        takesString(get_class($x));
+                    }
+
+                    /** @param D|P $x */
+                    function ofBoth(object $x): void {
+                        takesPD(get_class($x));
+                        takesAny(get_class($x));
+                    }',
+            ],
+            'getClassNotIdenticalToATemplateClassStringNarrowsAfterTheEarlyReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $t
+                     * @return T
+                     */
+                    function cast(object $o, string $t): object {
+                        if (get_class($o) !== $t) {
+                            throw new InvalidArgumentException();
+                        }
+
+                        return $o;
+                    }',
+            ],
             'templateBoundFromGetClassOfAnObjectOfAKnownClass' => [
                 'code' => '<?php
                     /**
@@ -867,6 +910,48 @@ final class FunctionClassStringTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'getClassOfAUnionOfTheFirstClassIsPossiblyInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param class-string<A> $c */
+                    function takesA(string $c): void {}
+
+                    /** @param A|B $x */
+                    function f(object $x): void {
+                        takesA(get_class($x));
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'getClassOfAUnionOfTheLastClassIsPossiblyInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param class-string<B> $c */
+                    function takesB(string $c): void {}
+
+                    /** @param A|B $x */
+                    function f(object $x): void {
+                        takesB(get_class($x));
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'getClassOfAUnionInTheOppositeOrderIsPossiblyInvalid' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @param class-string<A> $c */
+                    function takesA(string $c): void {}
+
+                    /** @param B|A $x */
+                    function f(object $x): void {
+                        takesA(get_class($x));
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
             'copyScopedClassInFunction' => [
                 'code' => '<?php
                     /**

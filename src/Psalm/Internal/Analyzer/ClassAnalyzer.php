@@ -833,6 +833,24 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
+            // without a docblock type either, or in a readonly class, the property is reported as missing a type
+            // already
+            if ($property_storage->native_readonly
+                && !$property_storage->signature_type
+                && $property_storage->type
+                && !$property_class_storage->readonly
+                && $property_storage->location
+            ) {
+                IssueBuffer::maybeAdd(
+                    new MissingPropertyType(
+                        'Readonly property ' . $property_class_name . '::$' . $property_name . ' must have a type',
+                        $property_storage->location,
+                        $property_class_name . '::$' . $property_name,
+                    ),
+                    $property_storage->suppressed_issues,
+                );
+            }
+
             // PHP 8.5: a property that overrides a property of a parent class needs #[\Override]
             if ($property_class_name === $fq_class_name
                 && $codebase->analysis_php_version_id >= 8_05_00
@@ -908,6 +926,25 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     . ' than ' . $guide_class_name . '::$' . $property_name . ' (public(set))',
                                 $property_storage->location,
                             ),
+                        );
+                    }
+
+                    // a readonly property may implement an abstract (get-only hooked) one
+                    if ($property_storage->native_readonly !== $guide_property_storage->native_readonly
+                        && !$guide_property_storage->is_abstract
+                        && $property_class_name === $fq_class_name
+                        && $guide_class_storage->user_defined
+                        && $property_storage->location
+                    ) {
+                        IssueBuffer::maybeAdd(
+                            new OverriddenPropertyAccess(
+                                'Property ' . $fq_class_name . '::$' . $property_name . ' cannot redeclare the '
+                                    . ($guide_property_storage->native_readonly ? 'readonly' : 'non-readonly')
+                                    . ' property ' . $guide_class_name . '::$' . $property_name . ' as '
+                                    . ($property_storage->native_readonly ? 'readonly' : 'non-readonly'),
+                                $property_storage->location,
+                            ),
+                            $property_storage->suppressed_issues,
                         );
                     }
 
@@ -1555,10 +1592,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         )],
                     ];
 
+                // The declaring class can be a trait, which isn't an ancestor of this class.
                 $fake_constructor_stmts = [
                     new VirtualExpression(
                         new VirtualStaticCall(
-                            new VirtualFullyQualified($constructor_declaring_fqcln),
+                            new VirtualFullyQualified($constructor_appearing_fqcln),
                             new VirtualIdentifier('__construct', $fake_constructor_attributes),
                             $fake_constructor_stmt_args,
                             $fake_call_attributes,
@@ -2439,7 +2477,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
     /**
      * The position of the type of a property of a class with contravariant templates: one that only the class
-     * writes hands its value out (an output position), any other one also takes values (an invariant one). A
+     * writes hands its value out (an output position), one that can only be written (a virtual property with
+     * only a set hook) takes values (an input position), any other one does both (an invariant one). A
      * private property is in neither, as a constructor's parameters.
      *
      * @psalm-mutation-free
@@ -2452,6 +2491,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             || $property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
         ) {
             return null;
+        }
+
+        // a set hook is all there is to such a property: it can only be written
+        if ($property_storage->is_virtual
+            && $property_storage->hook_set !== null
+            && $property_storage->hook_get === null
+        ) {
+            return TemplateVariance::Contravariant;
         }
 
         return $property_storage->readonly
