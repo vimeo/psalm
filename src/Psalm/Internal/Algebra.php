@@ -285,18 +285,9 @@ final class Algebra
         if ($clause_count > 2 && $clause_count < 256) {
             $clauses = array_values($simplified_clauses);
 
-            // the resolvent of two clauses on one variable has no possibilities: it can only remove a clause without
-            // possibilities
-            $resolves_one_variable_clauses = false;
-
-            foreach ($clauses as $clause) {
-                if (!$clause->possibilities && $clause->reconcilable && !$clause->wedge) {
-                    $resolves_one_variable_clauses = true;
-                    break;
-                }
-            }
-
-            // for each index, the first index from there of a clause on several variables
+            // two clauses on one variable resolve to a clause without possibilities, which would have made both
+            // redundant above: only a pair with a clause on several variables can remove a resolvent.
+            // From each index, the index of the next clause on several variables:
             $next_several_variables_index = [$clause_count => $clause_count];
 
             for ($k = $clause_count - 1; $k >= 0; $k--) {
@@ -312,8 +303,7 @@ final class Algebra
                     continue;
                 }
 
-                $skips_one_variable_clauses = !$resolves_one_variable_clauses
-                    && count($clause_a->possibilities) <= 1;
+                $skips_one_variable_clauses = count($clause_a->possibilities) <= 1;
 
                 for ($k = $i + 1; $k < $clause_count; $k++) {
                     if ($skips_one_variable_clauses) {
