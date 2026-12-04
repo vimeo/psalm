@@ -30,7 +30,6 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_any;
-use function array_combine;
 use function array_diff;
 use function array_diff_key;
 use function array_filter;
@@ -41,7 +40,6 @@ use function array_key_first;
 use function array_key_last;
 use function array_keys;
 use function array_merge;
-use function array_reduce;
 use function count;
 use function in_array;
 use function preg_match;
@@ -81,18 +79,14 @@ final class IfAnalyzer
             $outer_context->clauses,
             static fn(Clause $clause): bool => (bool) $clause->possibilities,
         )) {
-            $omit_keys = array_reduce(
-                $outer_context->clauses,
-                /**
-                 * @param array<string> $carry
-                 * @return array<string>
-                 */
-                static fn(array $carry, Clause $clause): array
-                    => array_merge($carry, array_keys($clause->possibilities)),
-                [],
-            );
+            $omit_keys = [];
 
-            $omit_keys = array_combine($omit_keys, $omit_keys);
+            foreach ($outer_context->clauses as $clause) {
+                foreach ($clause->possibilities as $key => $_) {
+                    $omit_keys[$key] = $key;
+                }
+            }
+
             $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($outer_context->clauses));
 
             // the outer clauses only get in the way when they assert something of the variable the condition doesn't,

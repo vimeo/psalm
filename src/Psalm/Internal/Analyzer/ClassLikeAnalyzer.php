@@ -1276,6 +1276,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             null,
                         );
 
+                        // `static` in the bound is the class extending it: exactly that class, when it is final
+                        $template_type_copy = TypeExpander::expandUnion(
+                            $codebase,
+                            $template_type_copy,
+                            $parent_storage->name,
+                            $storage->name,
+                            $parent_storage->parent_class,
+                            true,
+                            false,
+                            $storage->final,
+                        );
+
                         $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;
 
                         if (!UnionTypeComparator::isContainedBy($codebase, $extended_type, $template_type_copy)) {

@@ -713,13 +713,13 @@ final class TaintFlowGraphTest extends TestCase
         }
 
         $code = "<?php\n"
-            . "/** @psalm-taint-unescape input */\n"
-            . "function unescape(string \$s): string { return \$s; }\n"
+            . "/** @psalm-taint-source input */\n"
+            . "function source(string \$s): string { return \$s; }\n"
             . "/** @psalm-taint-sink input \$s */\n"
             . "function sink(string \$s): void {}\n"
             . "/** @psalm-taint-specialize */\n"
             . "function f(string \$p): void {\n"
-            . "    \$x0 = unescape(\$p);\n"
+            . "    \$x0 = source(\$p);\n"
             . $body
             . "    sink(\$x$steps);\n"
             . "}\n"
@@ -763,7 +763,7 @@ final class TaintFlowGraphTest extends TestCase
             }
         }
 
-        // the flows of the unescaped taints and of those the calls keep, whatever the number of calls
+        // the flows of the source's taints and of those the calls keep, whatever the number of calls
         $this->assertSame([$sink_line, $sink_line], $html_lines);
         $this->assertSame(2 * 21, $taint_issues);
         $this->assertLessThan(2_000_000_000, $nanoseconds);

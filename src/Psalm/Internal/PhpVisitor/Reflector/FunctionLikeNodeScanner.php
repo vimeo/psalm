@@ -568,7 +568,12 @@ final class FunctionLikeNodeScanner
                 || (($this->codebase->all_functions_global
                         || ($this->codebase->register_autoload_files
                             && !$this->codebase->functions->hasStubbedFunction($function_id)))
-                    && !InternalCallMapHandler::isNativeFunction($function_id))
+                    && !InternalCallMapHandler::isNativeFunction($function_id)
+                    && !$this->codebase->functions->isDeclaredInAnotherCodeFile(
+                        $function_id,
+                        $this->file_path,
+                        $this->codebase->scanner,
+                    ))
             ) {
                 $this->codebase->functions->addGlobalFunction($function_id, $storage);
             }

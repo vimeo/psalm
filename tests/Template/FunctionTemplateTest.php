@@ -366,6 +366,27 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrListOfTemplateIsBoundByEachArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|list<T> $a
+                     * @param T|list<T> $b
+                     * @return list<T>
+                     */
+                    function h($a, $b): array { return []; }
+
+                    $listFirst = h([1], "x");
+                    $listSecond = h("x", [1]);
+                    $bothLists = h([1], ["x"]);
+                    $noList = h(1, "x");',
+                'assertions' => [
+                    '$listFirst===' => 'list<\'x\'|1>',
+                    '$listSecond===' => 'list<\'x\'|1>',
+                    '$bothLists===' => 'list<\'x\'|1>',
+                    '$noList===' => 'list<\'x\'|1>',
+                ],
+            ],
             'classStringOrObjectTemplateKeepsTheObjectOfTheArgument' => [
                 'code' => '<?php
                     final class Foo {}

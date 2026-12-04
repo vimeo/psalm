@@ -2734,12 +2734,18 @@ final class ArrayFetchAnalyzer
                     $expected_offset_types[] = $generic_key_type->getId();
                 }
 
-                // an offset range that only partly lies within the keys is possibly valid
+                // an offset range that only partly lies within the keys is possibly valid, and reads a value of the
+                // array where it is
                 if (self::offsetRangeOverlapsKeys($offset_type->freeze(), $key_type)) {
                     $has_valid_offset = true;
-                }
 
-                $array_access_type = Type::getMixed();
+                    $array_access_type = Type::combineUnionTypes(
+                        $array_access_type,
+                        $type->getGenericValueType(),
+                    );
+                } else {
+                    $array_access_type = Type::getMixed();
+                }
             }
         }
     }

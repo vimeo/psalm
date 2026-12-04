@@ -2721,6 +2721,29 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertiesTheParentConstructorSetsAreReadAfterIt' => [
+                'code' => '<?php
+                    class P {
+                        public string $title;
+
+                        public function __construct(public string $name) {
+                            $this->title = $name;
+                        }
+                    }
+
+                    final class Q extends P {
+                        public int $count;
+
+                        public function __construct(string $n) {
+                            $this->count = 1;
+                            parent::__construct($n . $this->count);
+                            echo $this->name, $this->title;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'promotedPropertyReadInTheBodyOfAParentConstructor' => [
                 'code' => '<?php
                     class A
@@ -6142,6 +6165,39 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'promotedPropertyOfTheParentReadInAnArgumentOfItsConstructor' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(public string $name) {}
+                    }
+
+                    final class B extends A {
+                        public function __construct() {
+                            parent::__construct($this->name);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:49',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyTheParentConstructorSetsReadInAnArgumentOfIt' => [
+                'code' => '<?php
+                    class A {
+                        public string $title;
+
+                        public function __construct(string $title) {
+                            $this->title = $title;
+                        }
+                    }
+
+                    final class B extends A {
+                        public function __construct() {
+                            parent::__construct($this->title);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:49',
+                'error_levels' => [],
+            ],
             'nullOfAValueDoesNotMakeItPossiblyValidForANullableTemplateProperty' => [
                 'code' => '<?php
                     final class Foo {}
