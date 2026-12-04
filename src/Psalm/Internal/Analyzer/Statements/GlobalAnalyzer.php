@@ -367,29 +367,45 @@ final class GlobalAnalyzer
             return $memoized;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-        $global_variables = [];
-        $seen = new WeakMap();
-        $seen[$storage] = true;
-        $queue = [$storage];
+        $global_variables = $storage->global_variables;
 
-        while ($queue) {
-            $function_like_storage = array_pop($queue);
-            $global_variables += $function_like_storage->global_variables;
-
-            foreach ($function_like_storage->called_function_like_ids as $function_like_id => $_) {
-                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
-
-                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
-                    $seen[$callee_storage] = true;
-                    $queue[] = $callee_storage;
-                }
-            }
+        foreach (self::getFunctionLikesCalledBy($statements_analyzer, $storage) as $callee_storage) {
+            $global_variables += $callee_storage->global_variables;
         }
 
         self::$globals_written_by[$storage] = $global_variables;
 
         return $global_variables;
+    }
+
+    /**
+     * The other function-likes that the function-like of $storage calls by name, and those that they do
+     *
+     * @return list<FunctionLikeStorage>
+     */
+    public static function getFunctionLikesCalledBy(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $callee_storages = [];
+        $seen = new WeakMap();
+        $seen[$storage] = true;
+        $queue = [$storage];
+
+        while ($queue) {
+            foreach (array_pop($queue)->called_function_like_ids as $function_like_id => $_) {
+                $callee_storage = self::getCalleeStorage($codebase, $statements_analyzer, $function_like_id);
+
+                if ($callee_storage !== null && !isset($seen[$callee_storage])) {
+                    $seen[$callee_storage] = true;
+                    $callee_storages[] = $callee_storage;
+                    $queue[] = $callee_storage;
+                }
+            }
+        }
+
+        return $callee_storages;
     }
 
     /**

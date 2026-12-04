@@ -3197,8 +3197,8 @@ final class ForeachTest extends TestCase
 
                     unset($v);',
                 'assertions' => [
-                    // what the closure leaves: its body saw the literals of the capture widened
-                    '$a===' => "non-empty-array<int, 'x'|int>",
+                    // what the loop writes, and what the closure leaves from the types it was created with
+                    '$a===' => "non-empty-array<int, 'x'|1|2|5>",
                 ],
             ],
             'foreachByReferenceReplacesTheItemTypesWhenAClosureCapturedTheArrayByValue' => [

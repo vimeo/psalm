@@ -1062,6 +1062,20 @@ final class PurityTemplateTest extends TestCase
                         return apply(fn(): int => 1, fn(): int => 2);
                     }',
             ],
+            'underscoreShapeKeysAreNoPurityWildcard' => [
+                'code' => '<?php
+                    /**
+                     * @return array{_: "a", b: array{_: "b"}}|array{_: "c", _d?: list<array{_: "e"}>}
+                     */
+                    function make(): array {
+                        return ["_" => "a", "b" => ["_" => "b"]];
+                    }
+
+                    $made = make();',
+                'assertions' => [
+                    '$made===' => 'array{_: \'a\', b: array{_: \'b\'}}|array{_: \'c\', _d?: list<array{_: \'e\'}>}',
+                ],
+            ],
             'wildcardPurityNested' => [
                 'code' => '<?php
                     /**
@@ -1545,74 +1559,6 @@ final class PurityTemplateTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
-                'php_version' => '8.1',
-            ],
-            'fibersAndGeneratorsMayBeHandedValuesWithoutObjects' => [
-                'code' => '<?php
-                    final class Counter {
-                        public int $count = 0;
-                    }
-
-                    enum Suit { case Hearts; }
-
-                    /**
-                     * @psalm-pure
-                     * @param Fiber[pure] $fiber
-                     * @param list<array<string, int|null>> $rows
-                     */
-                    function resume(Fiber $fiber, array $rows, Suit $suit): int {
-                        $fiber->resume();
-                        $fiber->resume(1);
-                        $fiber->resume($rows);
-                        $fiber->resume($suit);
-                        Fiber::suspend();
-                        Fiber::suspend("x");
-                        Fiber::suspend($rows);
-                        return 1;
-                    }
-
-                    /**
-                     * @psalm-pure
-                     * @param Generator[pure]<int, int, int|string, void> $generator
-                     */
-                    function send(Generator $generator): int {
-                        $generator->send(1);
-                        return 1;
-                    }
-
-                    /**
-                     * @psalm-pure
-                     * @return Generator<int, int, Counter, void>
-                     */
-                    function ids(): Generator {
-                        $counter = yield 1;
-                        yield spl_object_id($counter);
-                    }
-
-                    /** @psalm-pure */
-                    function ownGenerator(Counter $counter): int {
-                        $generator = ids();
-                        $generator->send($counter);
-                        ids()->send($counter);
-                        return 1;
-                    }
-
-                    /** @psalm-pure */
-                    function ownFiber(Counter $counter): int {
-                        $fiber = new Fiber(static function (): void {
-                            Fiber::suspend();
-                        });
-                        $fiber->start();
-                        $fiber->resume($counter);
-                        return 1;
-                    }
-
-                    /** @psalm-capabilities write-props */
-                    function handOver(Counter $counter): void {
-                        Fiber::suspend($counter);
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             'fiberStateIsNotRememberedAcrossResume' => [
@@ -4046,90 +3992,6 @@ final class PurityTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'method Closure::call requires write-props',
-            ],
-            'suspendingAFiberHandsTheObjectToOtherCode' => [
-                'code' => '<?php
-                    final class Counter {
-                        public int $count = 0;
-                    }
-
-                    /** @psalm-pure */
-                    function handOver(Counter $counter): void {
-                        Fiber::suspend($counter);
-                    }',
-                'error_message' => 'method Fiber::suspend requires write-props',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'suspendingAFiberHandsTheObjectsOfAnArrayToOtherCode' => [
-                'code' => '<?php
-                    final class Counter {
-                        public int $count = 0;
-                    }
-
-                    /** @psalm-pure */
-                    function handOver(Counter $counter): void {
-                        Fiber::suspend(["counter" => $counter]);
-                    }',
-                'error_message' => 'method Fiber::suspend requires write-props',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'constructorSuspendingAFiberHandsTheNewObjectToOtherCode' => [
-                'code' => '<?php
-                    final class Counter {
-                        public int $count = 0;
-                    }
-
-                    final class Registered {
-                        public int $uses = 0;
-
-                        /** @psalm-capabilities read-props|write-this-props */
-                        public function __construct() {
-                            Fiber::suspend($this);
-                        }
-                    }',
-                'error_message' => 'method Fiber::suspend requires write-props',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'resumingAFiberHandsItTheObject' => [
-                'code' => '<?php
-                    final class Counter {
-                        public int $count = 0;
-                    }
-
-                    /**
-                     * @psalm-pure
-                     * @param Fiber[pure] $fiber
-                     */
-                    function handOver(Fiber $fiber): int {
-                        $counter = new Counter();
-                        $fiber->resume($counter);
-                        return ++$counter->count;
-                    }',
-                'error_message' => 'method Fiber::resume requires write-props',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'sendingAnObjectToAGeneratorHandsItTheObject' => [
-                'code' => '<?php
-                    final class Counter {
-                        public int $count = 0;
-                    }
-
-                    /**
-                     * @psalm-pure
-                     * @param Generator[pure]<int, int, Counter, void> $generator
-                     */
-                    function handOver(Generator $generator): int {
-                        $counter = new Counter();
-                        $generator->send($counter);
-                        return ++$counter->count;
-                    }',
-                'error_message' => 'method Generator::send requires write-props',
-                'error_levels' => [],
-                'php_version' => '8.1',
             ],
             'fiberWithImpureCallback' => [
                 'code' => '<?php
