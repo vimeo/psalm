@@ -47,6 +47,27 @@ final class GeneratorTest extends TestCase
                 ],
                 'ignored_issues' => ['MissingReturnType', 'MissingClosureReturnType', 'MixedAssignment'],
             ],
+            'theValueOfAYieldInATraitMethodIsWhatIsSentToTheGenerator' => [
+                'code' => '<?php
+                    trait T1 {
+                        /** @return Generator<int, int, string, void> */
+                        public function a(): Generator {
+                            $x = yield 1;
+                            if ($x === "sent") {}
+                        }
+
+                        public function b() {
+                            $x = yield 1;
+                            if ($x === null) {}
+                        }
+                    }
+
+                    final class C {
+                        use T1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType', 'MixedAssignment'],
+            ],
             'writingAnObjectAClosureOnlyRead' => [
                 'code' => '<?php
                     final class Counter {
@@ -2210,6 +2231,20 @@ final class GeneratorTest extends TestCase
                         return yield "value";
                     }',
                 'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The declared return type \'string\' for test is not nullable, but the function returns \'null',
+            ],
+            'returningTheValueOfAYieldOfAGeneratorWithAVoidSendTypeInATrait' => [
+                'code' => '<?php
+                    trait T1 {
+                        /** @return Generator<int, string, void, string> */
+                        public function test(): Generator {
+                            return yield "value";
+                        }
+                    }
+
+                    final class C {
+                        use T1;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:37 - The declared return type \'Generator<int, string, void, string>\' for T1::test is incorrect, got \'Generator<int, \'value\', mixed, null',
             ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneExpectingInt' => [
                 'code' => '<?php

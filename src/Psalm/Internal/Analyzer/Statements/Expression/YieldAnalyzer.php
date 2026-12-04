@@ -265,10 +265,10 @@ final class YieldAnalyzer
 
         $source = $statements_analyzer->getSource();
 
-        if ($source instanceof FunctionLikeAnalyzer
-            && !($source->getSource() instanceof TraitAnalyzer)
-        ) {
-            $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
+        if ($source instanceof FunctionLikeAnalyzer) {
+            if (!$source->getSource() instanceof TraitAnalyzer) {
+                $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
+            }
 
             $storage = $source->getFunctionLikeStorage($statements_analyzer);
 
