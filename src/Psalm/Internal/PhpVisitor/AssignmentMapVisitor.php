@@ -60,6 +60,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private array $written_var_ids = [];
 
     /**
+     * The variables assigned the result of `|`, `&` or `^` (`$a |= $b`, `$a = $a | $b`)
+     *
+     * @var array<string, true>
+     */
+    private array $bitwise_var_ids = [];
+
+    /**
      * The variables given to a call, which may write them through a by-reference parameter
      *
      * @var array<string, true>
@@ -173,6 +180,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             foreach ($left_var_ids as $left_var_id) {
                 $this->assignment_map[$left_var_id][$right_var_id ?? 'isset'] = true;
                 $this->addWrittenVarId($left_var_id);
+
+                if ($node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+                    || $node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+                    || $node->expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+                ) {
+                    $this->bitwise_var_ids[$left_var_id] = true;
+                }
             }
 
             // what the sides change themselves (`$x = $counts['one']++`, `$a[$i++] = 1`) is in the map too
@@ -217,6 +231,13 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             if ($var_id !== null) {
                 $this->assignment_map[$var_id][$var_id] = true;
                 $this->addWrittenVarId($var_id);
+
+                if ($node instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr
+                    || $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd
+                    || $node instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor
+                ) {
+                    $this->bitwise_var_ids[$var_id] = true;
+                }
             }
 
             return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
@@ -338,6 +359,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         $this->defined_var_ids += $inner_visitor->defined_var_ids;
         $this->feeding_var_ids += $inner_visitor->feeding_var_ids;
         $this->written_var_ids += $inner_visitor->written_var_ids;
+        $this->bitwise_var_ids += $inner_visitor->bitwise_var_ids;
         $this->loop_written_var_ids += $inner_visitor->loop_written_var_ids;
         $this->by_ref_arg_var_ids += $inner_visitor->by_ref_arg_var_ids;
     }
@@ -488,6 +510,15 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     public function getWrittenVarIds(): array
     {
         return $this->loop_written_var_ids;
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-mutation-free
+     */
+    public function getBitwiseVarIds(): array
+    {
+        return $this->bitwise_var_ids;
     }
 
     /**
