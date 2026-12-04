@@ -22,6 +22,36 @@ final class DeprecatedAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'firstClassCallableOfAMethodHiddenByCallStaticIsNotDeprecated' => [
+                'code' => '<?php
+                    final class Magic {
+                        /** @deprecated */
+                        private static function hidden(): void {}
+
+                        public static function __callStatic(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }
+
+                    Magic::hidden();
+                    $f = Magic::hidden(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfADeprecatedMethodUnderSuppress' => [
+                'code' => '<?php
+                    final class M {
+                        /** @deprecated */
+                        public static function d(): void {}
+                    }
+
+                    /** @psalm-suppress DeprecatedMethod */
+                    $f = M::d(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'deprecatedClassUsingATraitWithSelfAndStaticReturnTypes' => [
                 'code' => '<?php
                     trait MyTrait {
