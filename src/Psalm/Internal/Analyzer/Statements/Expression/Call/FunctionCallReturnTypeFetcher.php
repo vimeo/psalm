@@ -10,6 +10,7 @@ use PhpParser\BuilderFactory;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -23,6 +24,7 @@ use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ConditionalTaintSources;
+use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -45,6 +47,9 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
+use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
@@ -1399,56 +1404,75 @@ final class FunctionCallReturnTypeFetcher
         ?DataFlowNode $return_node,
         Context $context,
     ): void {
-        foreach ($function_storage->proxy_calls ?? [] as $proxy_call) {
+        if ($function_storage->proxy_calls === null || $function_storage->proxy_calls === []) {
+            return;
+        }
+
+        $fake_call_factory = new BuilderFactory();
+        $attributes = $stmt->getAttributes();
+
+        foreach ($function_storage->proxy_calls as $proxy_call) {
             $fake_call_arguments = self::proxyCallArguments(
+                $statements_analyzer,
                 $function_storage->params,
                 $stmt->getArgs(),
                 $proxy_call['params'],
+                $attributes,
             );
 
-            if ($fake_call_arguments === null) {
+            // An input-only proxy has no flow when all of its mapped parameters are omitted.
+            if ($fake_call_arguments === null
+                || ($fake_call_arguments === [] && $proxy_call['params'] !== [] && !$proxy_call['return'])
+            ) {
                 continue;
             }
-
-            $fake_call_factory = new BuilderFactory();
 
             if (str_contains($proxy_call['fqn'], '::')) {
                 [$fqcn, $method] = explode('::', $proxy_call['fqn']);
                 $fake_call = $fake_call_factory->staticCall($fqcn, $method, $fake_call_arguments);
+                $fake_call->setAttributes($attributes);
+                $fake_call = self::bindProxyReceiver($statements_analyzer, $fake_call);
             } else {
                 $fake_call = $fake_call_factory->funcCall($proxy_call['fqn'], $fake_call_arguments);
+                $fake_call->setAttributes($attributes);
             }
 
-            ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context);
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_call, $context) === false) {
+                continue;
+            }
 
             $graph = $statements_analyzer->data_flow_graph;
+            if ($graph === null || $return_node === null || !$proxy_call['return']) {
+                continue;
+            }
 
-            if ($graph && $return_node && $proxy_call['return']) {
-                $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
-                if (null !== $fake_call_type) {
-                    foreach ($fake_call_type->parent_nodes as $fake_call_node) {
-                        $graph->addPath($fake_call_node, $return_node, 'return');
-                    }
+            $fake_call_type = $statements_analyzer->node_data->getType($fake_call);
+            if ($fake_call_type !== null) {
+                foreach ($fake_call_type->parent_nodes as $fake_call_node) {
+                    $graph->addPath($fake_call_node, $return_node, 'return');
                 }
             }
         }
     }
 
     /**
-     * The arguments of the call to a `@psalm-flow proxy` target: the one the call gives to each proxied parameter,
-     * without its name. Null if a proxied parameter is omitted while a later one is given, as the target would read
-     * the later argument at the position of the omitted one.
+     * Forwards arguments in the annotation's order, filling gaps before supplied arguments from their defaults.
      *
      * @param array<int, FunctionLikeParameter> $params
      * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int> $proxied_offsets
+     * @param array<string, mixed> $attributes
      * @return list<PhpParser\Node\Arg>|null
-     * @psalm-mutation-free
      */
-    private static function proxyCallArguments(array $params, array $args, array $proxied_offsets): ?array
-    {
+    private static function proxyCallArguments(
+        StatementsAnalyzer $statements_analyzer,
+        array $params,
+        array $args,
+        array $proxied_offsets,
+        array $attributes,
+    ): ?array {
         $fake_call_arguments = [];
-        $omitted = false;
+        $omitted_parameters = [];
 
         foreach ($proxied_offsets as $offset) {
             $arg_index = null;
@@ -1463,14 +1487,36 @@ final class FunctionCallReturnTypeFetcher
             }
 
             if ($arg_index === null) {
-                $omitted = true;
+                $param = $params[$offset];
+                if ($param->is_variadic) {
+                    continue;
+                }
+                if (!$param->is_optional) {
+                    // The original call reports the missing argument.
+                    return null;
+                }
+
+                $omitted_parameters[] = $param;
                 continue;
             }
 
-            if ($omitted) {
-                return null;
+            foreach ($omitted_parameters as $param) {
+                $type = $param->default_type;
+                if ($type !== null && !$type instanceof Union) {
+                    $type = new Union([
+                        ConstantTypeResolver::resolve(
+                            $statements_analyzer->getCodebase()->classlikes,
+                            $type,
+                            $statements_analyzer,
+                        ),
+                    ]);
+                }
+                $fake_call_arguments[] = new VirtualArg(
+                    new VirtualPipeValue($type ?? $param->type ?? Type::getMixed(), $attributes),
+                    attributes: $attributes,
+                );
             }
-
+            $omitted_parameters = [];
             $fake_call_argument = clone $args[$arg_index];
             $fake_call_argument->name = null;
             $fake_call_arguments[] = $fake_call_argument;
@@ -1528,6 +1574,38 @@ final class FunctionCallReturnTypeFetcher
         }
 
         return false;
+    }
+
+    /**
+     * An annotation naming an instance method models a call on an object of the named class.
+     */
+    private static function bindProxyReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $call,
+    ): PhpParser\Node\Expr\StaticCall|VirtualMethodCall {
+        if (!$call->class instanceof PhpParser\Node\Name || !$call->name instanceof PhpParser\Node\Identifier) {
+            return $call;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $class = ClassLikeAnalyzer::getFQCLNFromNameObject($call->class, $statements_analyzer->getAliases());
+        $class = $codebase->classlikes->getUnAliasedName($class);
+        if (!$codebase->classlike_storage_provider->has($class)) {
+            return $call;
+        }
+
+        $method = $codebase->methods->getDeclaringMethodId(new MethodIdentifier($class, $call->name->toLowerString()));
+        if ($method === null || $codebase->methods->getStorage($method)->is_static) {
+            return $call;
+        }
+
+        $attributes = $call->getAttributes();
+        return new VirtualMethodCall(
+            new VirtualPipeValue(new Union([new TNamedObject($class, definite_class: true)]), $attributes),
+            $call->name,
+            $call->getArgs(),
+            $attributes,
+        );
     }
 
     /**
