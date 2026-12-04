@@ -3508,6 +3508,7 @@ final class TaintTest extends TestCase
                 echo $token;
                 echo md5($token);
                 echo md5(apiKey());
+                echo md5(apiKey(), true);
                 echo bin2hex(apiKey()); // TaintedSystemSecret
                 echo base_convert(apiKey(), 16, 36); // TaintedSystemSecret
                 echo base_convert($given, 16, 36);
