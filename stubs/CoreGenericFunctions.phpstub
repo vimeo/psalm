@@ -1891,7 +1891,7 @@ function base64_encode(string $string) : string {}
  *
  * @psalm-pure
  * @psalm-flow ($string) -> return
- * @psalm-taint-escape ($binary is true ? null : 'input')
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
  * @return non-falsy-string
  */
 function md5(string $string, bool $binary = false): string {}
@@ -1899,14 +1899,14 @@ function md5(string $string, bool $binary = false): string {}
 /**
  * @psalm-pure
  * @psalm-flow ($string) -> return
- * @psalm-taint-escape ($binary is true ? null : 'input')
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
  */
 function sha1(string $string, bool $binary = false): string {}
 
 /**
  * @psalm-pure
  * @psalm-flow ($data) -> return
- * @psalm-taint-escape ($binary is true ? null : 'input')
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
  * @return non-empty-string
  */
 function hash(string $algo, string $data, bool $binary = false): string {}
@@ -1914,7 +1914,7 @@ function hash(string $algo, string $data, bool $binary = false): string {}
 /**
  * @psalm-pure
  * @psalm-flow ($data) -> return
- * @psalm-taint-escape ($binary is true ? null : 'input')
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
  * @param array{seed: scalar} $options
  * @return non-empty-string
  * @php-from 8.1
@@ -1924,7 +1924,7 @@ function hash(string $algo, string $data, bool $binary = false, array $options =
 /**
  * @psalm-pure
  * @psalm-flow ($data, $key) -> return
- * @psalm-taint-escape ($binary is true ? null : 'input')
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
  * @return non-empty-string
  */
 function hash_hmac(string $algo, string $data, string $key, bool $binary = false): string {}

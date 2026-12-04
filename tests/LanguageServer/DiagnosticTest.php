@@ -542,19 +542,21 @@ final class DiagnosticTest extends AsyncTestCase
 
     public function testASaveReanalyzesTheOpenSubclassesOfTheSavedClass(): void
     {
-        $published = $this->publishedDiagnostics([
-            $this->didOpen('a.php', 1, "\nclass A { public function m(): void {} }"),
-            $this->didOpen('b.php', 1, "\nclass B extends A {}\n(new B)->m();"),
-            $this->didSave('a.php', 2, "\nclass A {}"),
-        ], Snapshot::isSupported() ? 2 : 4, null, $times, issue_types: $issue_types);
-
-        // the save comes during the analysis of the first file if that does not block
-        $this->assertSame(
-            Snapshot::isSupported()
-                ? [['b.php', 1], ['a.php', null]]
-                : [['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]],
-            $published,
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, "\nclass A { public function m(): void {} }"),
+                $this->didOpen('b.php', 1, "\nclass B extends A {}\n(new B)->m();"),
+            ],
+            4,
+            null,
+            $times,
+            issue_types: $issue_types,
+            // after the first analysis, which would otherwise read the saved class along with the opened files
+            after_published: [$this->didSave('a.php', 2, "\nclass A {}")],
+            published_before: 2,
         );
+
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
         $this->assertSame(['UndefinedMethod'], $issue_types['b.php'] ?? null);
     }
 
@@ -617,12 +619,21 @@ final class DiagnosticTest extends AsyncTestCase
         string $child,
         array $expected_issue_types,
     ): void {
-        $this->publishedDiagnostics([
-            $this->didOpen('a.php', 1, $parent_before),
-            $this->didOpen('b.php', 1, $child),
-            $this->didSave('a.php', 2, $parent_after),
-        ], 4, null, $times, issue_types: $issue_types);
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $parent_before),
+                $this->didOpen('b.php', 1, $child),
+            ],
+            4,
+            null,
+            $times,
+            issue_types: $issue_types,
+            // after the first analysis, which would otherwise read the saved parent along with the opened files
+            after_published: [$this->didSave('a.php', 2, $parent_after)],
+            published_before: 2,
+        );
 
+        $this->assertSame([['a.php', 1], ['b.php', 1], ['a.php', null], ['b.php', null]], $published);
         $this->assertSame($expected_issue_types, $issue_types['b.php'] ?? null);
     }
 
@@ -1702,10 +1713,16 @@ final class DiagnosticTest extends AsyncTestCase
             },
         );
 
-        // a referenced timer, so that missing publications fail the assertion instead of ending the event loop
+        // a referenced timer, so that missing publications fail the test instead of ending the event loop
         $timeout = EventLoop::delay(30, static fn() => $all_published->complete(null));
         $all_published->getFuture()->await();
         EventLoop::cancel($timeout);
+        if (count($published) < $expected) {
+            $this->fail(
+                "Expected $expected diagnostics publications, got " . count($published) . ': '
+                . json_encode($published, JSON_THROW_ON_ERROR),
+            );
+        }
         delay(0.5);
 
         return $published;
