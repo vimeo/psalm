@@ -2205,7 +2205,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /**
      * `[$object, 'a'|'b']` is the callable array of each of the names
      *
-     * @return non-empty-list<TKeyedArray>|null
+     * @return non-empty-list<Atomic>|null
      * @psalm-pure
      */
     private static function splitCallableArrayByMethodName(TKeyedArray $array): ?array
@@ -2225,7 +2225,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $object = $array->properties[0];
 
         return array_map(
-            static fn(Atomic $method_name): TKeyedArray => $array->setProperties([
+            static fn(Atomic $method_name): Atomic => $array->setProperties([
                 0 => $object,
                 1 => new Union([$method_name]),
             ]),
