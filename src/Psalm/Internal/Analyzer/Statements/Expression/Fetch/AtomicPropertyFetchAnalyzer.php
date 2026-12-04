@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -125,12 +126,21 @@ final class AtomicPropertyFetchAnalyzer
 
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
+            // an optional property reads as its type or null, the flag must not leak into the read value
+            $shape_property_type = $lhs_type_part->properties[$prop_name];
+            if ($shape_property_type->possibly_undefined) {
+                $shape_property_type = $shape_property_type->getBuilder()
+                    ->addType(new TNull())
+                    ->freeze()
+                    ->setPossiblyUndefined(false);
+            }
+
             $statements_analyzer->node_data->setType(
                 $stmt,
                 Type::combineUnionTypes(
                     TypeExpander::expandUnion(
                         $statements_analyzer->getCodebase(),
-                        $lhs_type_part->properties[$prop_name],
+                        $shape_property_type,
                         null,
                         null,
                         null,
@@ -1021,15 +1031,29 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$class_storage->specialize_instance) {
-            self::processUnspecialTaints(
-                $statements_analyzer,
-                $stmt,
-                $type,
-                $property_id,
-                $in_assignment,
-                $added_taints,
-                $removed_taints,
-            );
+            if (!$statements_analyzer->taint_flow_graph || !NativeClassTaintAnalyzer::hasProperties($class_storage)) {
+                self::processUnspecialTaints(
+                    $statements_analyzer,
+                    $stmt,
+                    $type,
+                    $property_id,
+                    $in_assignment,
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
+
+            if (!$in_assignment) {
+                $type = NativeClassTaintAnalyzer::taintPropertyFetch(
+                    $statements_analyzer,
+                    $stmt,
+                    $class_storage,
+                    $type,
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
+
             return;
         }
 
@@ -1247,17 +1271,30 @@ final class AtomicPropertyFetchAnalyzer
             : array_intersect_key($class_storage->enum_cases, array_flip($relevant_enum_case_names));
 
         $case_values = [];
+        $taints = 0;
 
         foreach ($enum_cases as $enum_case) {
             $case_value = $enum_case->getValue($statements_analyzer->getCodebase()->classlikes);
             $case_values[] = $case_value ?? new TMixed();
+            $taints |= $enum_case->taint_source_types;
         }
 
         /** @psalm-suppress ArgumentTypeCoercion */
-        $statements_analyzer->node_data->setType(
-            $stmt,
-            self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, new Union($case_values)),
-        );
+        $type = self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, new Union($case_values));
+
+        $graph = $taints === 0 ? null : $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph !== null) {
+            $source = DataFlowNode::getForTaint(
+                $class_storage->name . '::value',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $taints,
+            );
+            $graph->addSource($source);
+            $type = $type->addParentNodes([$source->id => $source]);
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $type);
     }
 
     /**
@@ -1366,9 +1403,10 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
         );
 
-        // the read still calls __get(): what it returns flows on (see propertyFetchCanBeAnalyzed())
+        // what the property of an earlier part of the type of the object holds flows on, and so does what a call of
+        // __get() returns (see propertyFetchCanBeAnalyzed())
         $stmt_type = Type::getMixed()->setParentNodes(
-            $has_magic_getter ? $statements_analyzer->node_data->getType($stmt)?->parent_nodes ?? [] : [],
+            $statements_analyzer->node_data->getType($stmt)?->parent_nodes ?? [],
         );
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);

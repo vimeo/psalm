@@ -15,7 +15,6 @@ use Amp\Cancellation;
 interface Tools
 {
     /**
-     * @param 'psalm_check'|'psalm_inspect'|'psalm_references' $name
      * @param array<array-key, mixed> $arguments
      * @throws ToolError
      */

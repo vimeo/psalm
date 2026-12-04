@@ -16,6 +16,7 @@ use Psalm\IssueBuffer;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 
+use function array_keys;
 use function ksort;
 use function microtime;
 use function ob_get_clean;
@@ -139,6 +140,24 @@ final class IssueBufferTest extends TestCase
         $output = (string) ob_get_clean();
         $this->assertStringContainsString('No errors found!', $output, 'all issues baselined');
         IssueBuffer::clear();
+    }
+
+    public function testTheUnusedBaselineEntriesAreKeyedByTheirFile(): void
+    {
+        $entries = IssueBuffer::getUnusedBaselineEntries([
+            'src/one.php' => [
+                'MissingPropertyType' => ['o' => 2, 's' => []],
+                'InvalidReturnType' => ['o' => 0, 's' => []],
+            ],
+        ]);
+
+        $this->assertSame(['src/one.php'], array_keys($entries));
+        $this->assertCount(1, $entries['src/one.php']);
+        $this->assertSame('src/one.php', $entries['src/one.php'][0]->file_name);
+        $this->assertSame(
+            'Baseline for issue "MissingPropertyType" has 2 extra entries.',
+            $entries['src/one.php'][0]->message,
+        );
     }
 
     public function testPrintSuccessMessageWorks(): void

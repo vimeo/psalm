@@ -795,6 +795,43 @@ final class ClassLikeStringTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'classStringOfStaticOnATemplateReceiverIsOfTheTemplate' => [
+                'code' => '<?php
+                    class P {
+                        /** @return class-string<static> */
+                        public function cls(): string { return static::class; }
+                    }
+
+                    final class F {
+                        /** @return class-string<static> */
+                        public function cls(): string { return static::class; }
+                    }
+
+                    /**
+                     * @template T of P
+                     * @template U of F
+                     */
+                    final class Box {
+                        /**
+                         * @param T $t
+                         * @param U $u
+                         */
+                        public function __construct(private P $t, private F $u) {}
+
+                        /** @return class-string<T> */
+                        public function cls(): string {
+                            return $this->t->cls();
+                        }
+
+                        /** @return class-string<U> */
+                        public function finalCls(): string {
+                            return $this->u->cls();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'staticInAStaticCallNamingAClassIsThatClass' => [
                 'code' => '<?php
                     class Foo {

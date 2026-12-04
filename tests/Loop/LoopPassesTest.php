@@ -115,5 +115,42 @@ final class LoopPassesTest extends TestCase
                 }',
             6,
         ];
+        yield 'bitwiseOrOfOneFlagTakesNoMorePasses' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<int> $list */
+                function f(array $list): int {
+                    $flags = 0;
+                    foreach ($list as $_) {
+                        counted();
+                        $flags |= 1;
+                    }
+                    return $flags;
+                }',
+            2,
+        ];
+        yield 'bitwiseOrOfFlagsInNestedLoopsSettles' => [
+            '<?php
+                function counted(): void {}
+
+                function f(): int {
+                    $flags = 0;
+                    while (rand(0, 1)) {
+                        while (rand(0, 1)) {
+                            counted();
+                            if (rand(0, 1)) {
+                                $flags |= 1;
+                            } elseif (rand(0, 1)) {
+                                $flags |= 2;
+                            } else {
+                                $flags |= 4;
+                            }
+                        }
+                    }
+                    return $flags;
+                }',
+            6,
+        ];
     }
 }

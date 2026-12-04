@@ -35,9 +35,10 @@ final class IntMask
     private const MAX_LITERAL_PAIRS = 256;
 
     /**
-     * Above this many bits, the sets of a mask's bits are not listed one by one.
+     * Above this many bits, the sets of a mask's bits are not listed one by one: enough for the
+     * 9 bits of capability sets.
      */
-    private const MAX_LITERAL_BITS = 8;
+    private const MAX_LITERAL_BITS = 9;
 
     /**
      * Whether an atomic type may be an int that is not known literally.

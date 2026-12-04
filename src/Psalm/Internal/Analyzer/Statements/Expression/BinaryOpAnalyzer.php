@@ -197,6 +197,8 @@ final class BinaryOpAnalyzer
             return true;
         }
 
+        TimingComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
+
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
 
@@ -516,12 +518,15 @@ final class BinaryOpAnalyzer
             return;
         }
 
-        // among BinaryOp, only Concat and Coalesce can pass tainted value to the result. Also Plus on arrays only
+        // a comparison gives a bool decided by the code; any other operation gives what its result can hold: a number
+        // still carries what a number can (the time it makes the code wait, what it decodes to), and the bitwise
+        // operators of strings and the + of arrays give what they are given
         $removed_taints = $stmt instanceof PhpParser\Node\Expr\BinaryOp
             && !$stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat
             && !$stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            && (!$stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus || !$result_type->hasArray())
-            ? TaintKind::ALL
+            ? (self::isArithmetic($stmt)
+                ? $result_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints())
+                : TaintKind::ALL)
             : 0;
 
             $stmt_left_type = $statements_analyzer->node_data->getType($left);
@@ -576,6 +581,24 @@ final class BinaryOpAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isArithmetic(PhpParser\Node\Expr\BinaryOp $stmt): bool
+    {
+        return $stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Minus
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mul
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Div
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mod
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Pow
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight;
     }
 
     private static function checkForImpureEqualityComparison(

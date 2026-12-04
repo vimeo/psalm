@@ -16,6 +16,8 @@ use Psalm\Internal\Provider\FileReferenceProvider;
 use function array_filter;
 use function array_map;
 use function in_array;
+use function is_array;
+use function is_object;
 use function realpath;
 
 /**
@@ -83,6 +85,11 @@ final class Workspace
 
             $this->codebase->file_provider->forgetContents($file_path);
 
+            if ($this->server->reloadBaselineIfItIs($file_path)) {
+                $reanalyze = true;
+                continue;
+            }
+
             if ($change->type === FileChangeType::DELETED) {
                 $this->codebase->invalidateInformationForFile($file_path);
                 $reanalyze = true;
@@ -109,19 +116,25 @@ final class Workspace
         }
     }
 
-    // @codingStandardsIgnoreStart
     /**
-     * A notification sent from the client to the server to signal the change of configuration settings.
+     * A notification sent from the client to the server to signal the change of configuration settings. Clients that
+     * push settings send their psalm section along, the others are asked for it.
      *
-     * @psalm-suppress PossiblyUnusedMethod, UnusedParam, MissingParamType
+     * @psalm-suppress PossiblyUnusedMethod
      */
-    public function didChangeConfiguration($settings): void
+    public function didChangeConfiguration(mixed $settings = null): void
     {
-        // @codingStandardsIgnoreEnd
         $this->server->logDebug(
             'workspace/didChangeConfiguration',
         );
-        $this->server->client->refreshConfiguration();
+
+        if (is_object($settings) && isset($settings->psalm)) {
+            $this->server->client->applySettings($settings->psalm);
+        } elseif (is_array($settings) && isset($settings['psalm'])) {
+            $this->server->client->applySettings($settings['psalm']);
+        } else {
+            $this->server->client->refreshConfiguration();
+        }
     }
 
     // @codingStandardsIgnoreStart
@@ -147,18 +160,7 @@ final class Workspace
                 /** @var array{uri: string} */
                 $arguments = (array) $arguments;
                 $file = $this->server->uriToPath($arguments['uri']);
-                $this->codebase->reloadFiles(
-                    $this->project_analyzer,
-                    [$file],
-                    true,
-                );
-
-                $this->codebase->analyzer->addFilesToAnalyze(
-                    [$file => $file],
-                );
-                $this->codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
-
-                $this->server->emitVersionedIssues([$file => $arguments['uri']]);
+                $this->server->analyzeAgain($file, $arguments['uri']);
                 break;
         }
     }
