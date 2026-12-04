@@ -365,7 +365,7 @@ final class NamespaceAnalyzer extends SourceAnalyzer
     /**
      * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes
      * @return array<lowercase-string, 'class'|'interface'|'enum'>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     public static function addDeclaredClassLike(
         array $declared_classlikes,
