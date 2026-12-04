@@ -5113,6 +5113,37 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callableObjectIsAcceptedForACallableOfTheSameSignature' => [
+                'code' => '<?php
+                    /** @param callable(int): string $c */
+                    function takesIntToString(callable $c): void {}
+
+                    /** @param pure-callable(int): string $c */
+                    function takesPureIntToString(callable $c): void {}
+
+                    /** @param callable $c */
+                    function takesAny(callable $c): void {}
+
+                    /** @param object&callable(int): string $c */
+                    function f(object $c): void {
+                        takesIntToString($c);
+                        takesAny($c);
+                    }
+
+                    /** @param object&pure-callable(int): string $c */
+                    function g(object $c): void {
+                        takesIntToString($c);
+                        takesPureIntToString($c);
+                    }
+
+                    /** @param callable-object $c */
+                    function h(object $c): void {
+                        takesAny($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callableParamInReturnNamedLikeFunctionParam' => [
                 'code' => '<?php
                     /**
@@ -7376,6 +7407,28 @@ final class CallableTest extends TestCase
                         takesIntToString($c);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'callableObjectWithAnotherSignatureIsNotAcceptedForACallable' => [
+                'code' => '<?php
+                    /** @param callable(string): string $c */
+                    function takesStringToString(callable $c): void {}
+
+                    /** @param object&callable(int): string $c */
+                    function f(object $c): void {
+                        takesStringToString($c);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'impureCallableObjectIsNotAcceptedForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPureCallable(callable $c): void {}
+
+                    /** @param object&callable $c */
+                    function f(object $c): void {
+                        takesPureCallable($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'callableObjectOfUnknownSignatureIsOnlyCoercedToOneWithASignature' => [
                 'code' => '<?php
