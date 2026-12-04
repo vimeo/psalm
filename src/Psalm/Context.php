@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -396,6 +397,13 @@ final class Context
     public ?ConstructorExits $constructor_exits = null;
 
     /**
+     * The assertions of the call on one of several receiver types being analysed
+     *
+     * @internal
+     */
+    public ?UnionReceiverAssertions $union_receiver_assertions = null;
+
+    /**
      * Stored to prevent re-analysing methods when checking for initialised properties
      *
      * @var array<string, bool>
@@ -425,14 +433,6 @@ final class Context
      * @var array<string, ReferenceConstraint>
      */
     public array $byref_constraints = [];
-
-    /**
-     * Variables a branch of the if/else being analysed rebinds: their constraints are merged by
-     * mergeConstraintsOfReferencesReboundIn(), not by the merge of the constraints the branches add
-     *
-     * @var array<string, true>
-     */
-    public array $references_rebound_in_blocks = [];
 
     /**
      * A list of vars that have been assigned to
@@ -465,14 +465,6 @@ final class Context
      * @var array<string, bool>
      */
     public array $possibly_assigned_var_ids = [];
-
-    /**
-     * The variables (and properties) that were assigned as a whole in this context, not only an offset of them and
-     * not by the union of an array into them (`$a += [...]`, which keeps every offset the array had)
-     *
-     * @var array<string, bool>
-     */
-    public array $fully_assigned_var_ids = [];
 
     /**
      * A list of classes or interfaces that may have been thrown
@@ -1333,7 +1325,7 @@ final class Context
 
     /**
      * @param Clause[]             $clauses
-     * @param array<string, bool>  $changed_var_ids
+     * @param array<string, mixed> $changed_var_ids
      * @return array{list<Clause>, list<Clause>}
      * @psalm-pure
      */
@@ -2003,7 +1995,7 @@ final class Context
 
     /**
      * Forgets what is known about property, static property and superglobal expressions after a call, since
-     * the callee may have changed them: property expressions when the callee may write properties, static
+     * the callee may have changed them: property expressions when the callee may write properties or caches, static
      * property and superglobal expressions when it may write globals. A callee that may do neither, e.g. a
      * pure or read-globals function, leaves every refinement in place.
      *
@@ -2017,8 +2009,7 @@ final class Context
         array $preserved_methods = [],
         ?string $object_var_id = null,
     ): void {
-        $forget_properties
-            = ($callee_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0;
+        $forget_properties = Capabilities::mayWriteProperties($callee_capabilities);
         $forget_statics = ($callee_capabilities & Capabilities::WRITE_GLOBALS) !== 0;
 
         if (!$forget_properties && !$forget_statics) {
@@ -2053,6 +2044,11 @@ final class Context
             // forgotten, not unset: Context::update() tells the two apart
             $this->vars_possibly_in_scope[$var_id] = true;
             $this->parent_remove_vars[$var_id] = ++self::$clause_removal_count;
+
+            // the rest of the condition tests what the call left, not what it tested before
+            if ($this->inside_conditional) {
+                $this->assigned_var_ids[$var_id] ??= 0;
+            }
         }
 
         $clauses_to_keep = [];
@@ -2163,6 +2159,18 @@ final class Context
         $this->forgetPropertyBoundByReference($var_id, false);
         $this->vars_possibly_in_scope[$var_id] = true;
         $this->parent_remove_vars[$var_id] = ++self::$clause_removal_count;
+    }
+
+    /**
+     * Forgets what is known of a property (`$a->p`), and of what it holds, after a call assigned it
+     */
+    public function forgetAssignedProperty(string $property_id): void
+    {
+        $this->forgetPropertyDescendents($property_id);
+
+        if (isset($this->vars_in_scope[$property_id])) {
+            $this->forgetWrittenVar($property_id);
+        }
     }
 
     /**
