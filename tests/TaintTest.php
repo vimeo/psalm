@@ -12419,6 +12419,28 @@ final class TaintTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'taintedValueSetByAnInheritedMethodOfAClassDeclaredInAnIfOfANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            public string $name = "";
+
+                            public function setName(string $name): void {
+                                $this->name = $name;
+                            }
+                        }
+                    }
+
+                    final class C extends P {}
+
+                    $c = new C();
+                    /** @psalm-suppress MixedArgument */
+                    $c->setName($_GET["x"]);
+                    echo $c->name;',
+                'error_message' => 'TaintedHtml',
+            ],
             'keysOfAnArrayWithKeysAssignedInTheCaller' => [
                 'code' => '<?php
                     /** @param array<string, string> $a */

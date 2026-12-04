@@ -1629,6 +1629,7 @@ final class ProjectAnalyzer
         } finally {
             $file_analyzer->class_analyzers_to_analyze = [];
             $file_analyzer->interface_analyzers_to_analyze = [];
+            $file_analyzer->conditional_class_analyzers = [];
             $file_analyzer->clearSourceBeforeDestruction();
         }
     }
@@ -1653,6 +1654,7 @@ final class ProjectAnalyzer
 
         $file_analyzer->class_analyzers_to_analyze = [];
         $file_analyzer->interface_analyzers_to_analyze = [];
+        $file_analyzer->conditional_class_analyzers = [];
 
         return $function_analyzer;
     }
