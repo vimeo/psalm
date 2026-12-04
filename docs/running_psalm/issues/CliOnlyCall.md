@@ -97,8 +97,8 @@ requireCli();
 import(); // no issue
 ```
 
-A method marked `@psalm-cli-only`, or one of a class marked so, can't override or implement a method that isn't: a call
-of that one may run it outside of the command line.
+A method marked `@psalm-cli-only`, or one of a class marked so, that overrides or implements a method that isn't has to
+start with a check that it runs from the command line: a call of that one may run it outside of it.
 
 ```php
 <?php
@@ -114,6 +114,20 @@ final class ImportCommand implements Command
      * @psalm-cli-only
      */
     public function run(): void {} // CliOnlyCall: mark Command::run() @psalm-cli-only too
+}
+
+final class ExportCommand implements Command
+{
+    /**
+     * @psalm-cli-only
+     */
+    public function run(): void
+    {
+        if (PHP_SAPI !== 'cli') {
+            throw new LogicException('Run it from the command line');
+        }
+        // no issue
+    }
 }
 ```
 

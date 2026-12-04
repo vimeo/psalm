@@ -111,6 +111,28 @@ final class CliOnlyCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
+            'cliOnlyMethodOverridingAMethodStartingWithASapiCheck' => [
+                'code' => '<?php
+                    interface Command {
+                        public function run(): void;
+                    }
+
+                    final class ImportCommand implements Command {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    final class ExportCommand implements Command {
+                        public function run(): void {
+                            throw new LogicException("Not implemented");
+                        }
+                    }',
+            ],
             'calledFromATraitMethodOfACliOnlyClass' => [
                 'code' => '<?php
                     /** @psalm-cli-only */
@@ -672,6 +694,23 @@ final class CliOnlyCallTest extends TestCase
                         public function run(): void {}
                     }',
                 'error_message' => 'The method ImportCommand::run() only runs from the command line',
+            ],
+            'cliOnlyMethodOverridingAMethodWithASapiCheckAfterItsFirstStatement' => [
+                'code' => '<?php
+                    interface Command {
+                        public function run(): void;
+                    }
+
+                    final class ImportCommand implements Command {
+                        /** @psalm-cli-only */
+                        public function run(): void {
+                            echo "Importing";
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+                    }',
+                'error_message' => 'overrides Command::run',
             ],
             'cliOnlyInterfaceMethod' => [
                 'code' => '<?php

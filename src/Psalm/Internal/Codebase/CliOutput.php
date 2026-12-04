@@ -402,58 +402,80 @@ final class CliOutput
     }
 
     /**
-     * Reports the methods of the class only running from the command line that override or implement a method that
-     * may run outside of it: a call of that method can run them, and checkMethodCall() only sees the method it names.
-     * Those of a method only running on an instance of a class with `@psalm-cli-only-instances`, or requiring one,
-     * are fine, as their callers hold one.
+     * The methods the method overrides or implements that may run outside of the command line, when it only runs from
+     * it: a call of one of them can run it, and checkMethodCall() only sees the method a call names. It has to start
+     * with a check that it runs from the command line then (see checkGuardedOverride()). Methods only running on an
+     * instance of a class with `@psalm-cli-only-instances`, or requiring one, need none: their callers hold one.
      *
-     * @param array<string> $suppressed_issues
+     * @return list<MethodIdentifier>
      * @psalm-capabilities read-props
      */
-    public static function checkCliOnlyOverrides(
-        Codebase $codebase,
-        ClassLikeStorage $storage,
-        array $suppressed_issues,
-    ): void {
-        foreach ($storage->methods as $method_name => $method_storage) {
-            $method_id = new MethodIdentifier($storage->name, $method_name);
-            if (!isset($storage->overridden_method_ids[$method_name])
-                || !self::isCliOnlyMethod($codebase, $method_id)
-                || self::requiresCliOnlyInstance($codebase, $method_storage)
-                || self::runsOnCliOnlyInstance($codebase, $method_storage, $storage->name)
+    public static function getOverridesOutsideCli(Codebase $codebase, MethodStorage $storage, Context $context): array
+    {
+        if ($context->self === null
+            || $storage->cased_name === null
+            || !$codebase->classlike_storage_provider->has($context->self)
+        ) {
+            return [];
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($context->self);
+        $method_name = strtolower($storage->cased_name);
+        if (!isset($class_storage->overridden_method_ids[$method_name])
+            || !self::isCliOnlyMethod($codebase, new MethodIdentifier($class_storage->name, $method_name))
+            || self::requiresCliOnlyInstance($codebase, $storage)
+            || self::runsOnCliOnlyInstance($codebase, $storage, $class_storage->name)
+        ) {
+            return [];
+        }
+
+        $overrides = [];
+        foreach ($class_storage->overridden_method_ids[$method_name] as $overridden_method_id) {
+            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+            if (!self::isCliOnlyMethod($codebase, $overridden_method_id)
+                && !self::requiresCliOnlyInstance($codebase, $overridden_storage)
+                && !self::runsOnCliOnlyInstance($codebase, $overridden_storage, $overridden_method_id->fq_class_name)
             ) {
-                continue;
+                $overrides[] = $overridden_method_id;
             }
+        }
 
-            foreach ($storage->overridden_method_ids[$method_name] as $overridden_method_id) {
-                $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
-                if (self::isCliOnlyMethod($codebase, $overridden_method_id)
-                    || self::requiresCliOnlyInstance($codebase, $overridden_storage)
-                    || self::runsOnCliOnlyInstance(
-                        $codebase,
-                        $overridden_storage,
-                        $overridden_method_id->fq_class_name,
-                    )
-                ) {
-                    continue;
-                }
+        return $overrides;
+    }
 
-                $location = $method_storage->location ?? $storage->location ?? $storage->stmt_location;
-                if ($location === null) {
-                    continue;
-                }
+    /**
+     * Reports a method only running from the command line that overrides methods that may not (see
+     * getOverridesOutsideCli()) without starting with a check that it runs from the command line: its first statement
+     * has to throw, or leave the SAPI narrowed to the command line, like `if (PHP_SAPI !== 'cli') { throw ...; }`
+     *
+     * @param non-empty-list<MethodIdentifier> $overrides
+     */
+    public static function checkGuardedOverride(
+        StatementsAnalyzer $statements_analyzer,
+        ClassMethod $method,
+        string $cased_method_id,
+        array $overrides,
+    ): void {
+        $guard = $method->stmts[0] ?? null;
+        if ($guard !== null
+            && (($guard instanceof Expression && $guard->expr instanceof Throw_)
+                || $statements_analyzer->cli_instance_guarded)
+        ) {
+            return;
+        }
 
-                IssueBuffer::maybeAdd(
-                    new CliOnlyCall(
-                        'The method ' . $codebase->methods->getCasedMethodId($method_id) . '() only runs from the'
-                            . ' command line (@psalm-cli-only), but overrides '
-                            . $codebase->methods->getCasedMethodId($overridden_method_id) . '(), whose calls may'
-                            . ' run it outside of it: mark that one @psalm-cli-only too',
-                        $location,
-                    ),
-                    $method_storage->suppressed_issues + $suppressed_issues,
-                );
-            }
+        $codebase = $statements_analyzer->getCodebase();
+        foreach ($overrides as $overridden_method_id) {
+            IssueBuffer::maybeAdd(
+                new CliOnlyCall(
+                    'The method ' . $cased_method_id . '() only runs from the command line (@psalm-cli-only), but'
+                        . ' overrides ' . $codebase->methods->getCasedMethodId($overridden_method_id) . '(), whose'
+                        . ' calls may run it outside of it: mark that one @psalm-cli-only too, or start this one with'
+                        . ' a check that it runs from the command line, like if (PHP_SAPI !== \'cli\') { throw ...; }',
+                    new CodeLocation($statements_analyzer, $method->name),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
         }
     }
 
