@@ -734,6 +734,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\OutputStreamTaintAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector::class,
+        \Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\PartialApplicationAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer::class,
