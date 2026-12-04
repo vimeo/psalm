@@ -110,6 +110,36 @@ final class StubsGeneratorTest extends TestCase
         self::assertStringContainsString('function f(string|int|float|bool|null $x)', $stub);
     }
 
+    public function testTheGeneratedStubKeepsAClassDeclaredOnItsOwnBesideAnIntersectionOfIt(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+
+                /**
+                 * @throws Marker
+                 * @throws Marker&\\Throwable
+                 * @psalm-suppress InvalidThrow
+                 */
+                function f(): void {}',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertSame(2, substr_count($stub, '@throws'));
+        self::assertSame(1, substr_count($stub, '@throws Marker&Throwable'));
+        self::assertSame(1, substr_count($stub, '@throws Marker' . "\n"));
+    }
+
     public function testTheGeneratedStubLeavesOutTheConstantsOfPsalmsOwnStubs(): void
     {
         $codebase = $this->project_analyzer->getCodebase();

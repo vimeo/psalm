@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -36,6 +37,7 @@ use RuntimeException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -396,6 +398,13 @@ final class Context
     public ?ConstructorExits $constructor_exits = null;
 
     /**
+     * The assertions of the call on one of several receiver types being analysed
+     *
+     * @internal
+     */
+    public ?UnionReceiverAssertions $union_receiver_assertions = null;
+
+    /**
      * Stored to prevent re-analysing methods when checking for initialised properties
      *
      * @var array<string, bool>
@@ -425,14 +434,6 @@ final class Context
      * @var array<string, ReferenceConstraint>
      */
     public array $byref_constraints = [];
-
-    /**
-     * Variables a branch of the if/else being analysed rebinds: their constraints are merged by
-     * mergeConstraintsOfReferencesReboundIn(), not by the merge of the constraints the branches add
-     *
-     * @var array<string, true>
-     */
-    public array $references_rebound_in_blocks = [];
 
     /**
      * A list of vars that have been assigned to
@@ -465,14 +466,6 @@ final class Context
      * @var array<string, bool>
      */
     public array $possibly_assigned_var_ids = [];
-
-    /**
-     * The variables (and properties) that were assigned as a whole in this context, not only an offset of them and
-     * not by the union of an array into them (`$a += [...]`, which keeps every offset the array had)
-     *
-     * @var array<string, bool>
-     */
-    public array $fully_assigned_var_ids = [];
 
     /**
      * A list of classes or interfaces that may have been thrown
@@ -1333,7 +1326,7 @@ final class Context
 
     /**
      * @param Clause[]             $clauses
-     * @param array<string, bool>  $changed_var_ids
+     * @param array<string, mixed> $changed_var_ids
      * @return array{list<Clause>, list<Clause>}
      * @psalm-pure
      */
@@ -1528,8 +1521,54 @@ final class Context
     }
 
     /**
-     * `$o->{$p}` is one of the properties `$p` names: a change of a property of `$o` changes it, and a change of it
-     * changes the properties `$p` names (any property of `$o` when those are unknown)
+     * Whether two property-name sets may intersect, with an empty set meaning unknown names
+     *
+     * @param list<string> $names
+     * @param list<string> $written_names
+     * @psalm-pure
+     */
+    private static function propertyNamesMayIntersect(array $names, array $written_names): bool
+    {
+        return $names === [] || $written_names === [] || array_intersect($written_names, $names) !== [];
+    }
+
+    /**
+     * Whether the dynamic member access may name one of the properties being forgotten
+     *
+     * @param list<string> $written_names
+     * @psalm-capabilities read-props
+     */
+    private function dynamicPropertyMayBeOneOf(string $member, array $written_names): bool
+    {
+        if (!str_ends_with($member, '}') || $written_names === []) {
+            return true;
+        }
+
+        $selector = substr($member, 1, -1);
+
+        if (isset($this->references_in_scope[$selector])
+            || ($this->referenced_counts[$selector] ?? 0) > 0
+            || isset($this->references_possibly_bound_to[$selector])
+        ) {
+            return true;
+        }
+
+        $name_type = $this->vars_in_scope[$selector] ?? null;
+
+        if ($name_type === null) {
+            return true;
+        }
+
+        return self::propertyNamesMayIntersect(
+            ExpressionIdentifier::getLiteralPropertyNames($name_type),
+            $written_names,
+        );
+    }
+
+    /**
+     * `$o->{$p}` is one of the properties `$p` names: a change of one of those properties of `$o` changes it (of any
+     * property when the names are unknown), and a change of it changes the properties `$p` names (any property of
+     * `$o` when those are unknown)
      *
      * @param Union|null $assigned_type what `$o->{$p}` was set to, null when it was unset: each property `$p` names
      *     may now hold it
@@ -1590,7 +1629,9 @@ final class Context
             if ($member !== ''
                 && $member !== $property_name
                 && !str_ends_with($member, '()')
-                && (($is_dynamic && $named === []) || str_starts_with($member, '{'))
+                && (($is_dynamic && $named === [])
+                    || (str_starts_with($member, '{')
+                        && $this->dynamicPropertyMayBeOneOf($member, $is_dynamic ? $named : [$property_name])))
             ) {
                 $aliased_ids[$prefix . $member] = true;
             }
@@ -2003,7 +2044,7 @@ final class Context
 
     /**
      * Forgets what is known about property, static property and superglobal expressions after a call, since
-     * the callee may have changed them: property expressions when the callee may write properties, static
+     * the callee may have changed them: property expressions when the callee may write properties or caches, static
      * property and superglobal expressions when it may write globals. A callee that may do neither, e.g. a
      * pure or read-globals function, leaves every refinement in place.
      *
@@ -2017,8 +2058,7 @@ final class Context
         array $preserved_methods = [],
         ?string $object_var_id = null,
     ): void {
-        $forget_properties
-            = ($callee_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0;
+        $forget_properties = Capabilities::mayWriteProperties($callee_capabilities);
         $forget_statics = ($callee_capabilities & Capabilities::WRITE_GLOBALS) !== 0;
 
         if (!$forget_properties && !$forget_statics) {
@@ -2053,6 +2093,11 @@ final class Context
             // forgotten, not unset: Context::update() tells the two apart
             $this->vars_possibly_in_scope[$var_id] = true;
             $this->parent_remove_vars[$var_id] = ++self::$clause_removal_count;
+
+            // the rest of the condition tests what the call left, not what it tested before
+            if ($this->inside_conditional) {
+                $this->assigned_var_ids[$var_id] ??= 0;
+            }
         }
 
         $clauses_to_keep = [];
@@ -2163,6 +2208,18 @@ final class Context
         $this->forgetPropertyBoundByReference($var_id, false);
         $this->vars_possibly_in_scope[$var_id] = true;
         $this->parent_remove_vars[$var_id] = ++self::$clause_removal_count;
+    }
+
+    /**
+     * Forgets what is known of a property (`$a->p`), and of what it holds, after a call assigned it
+     */
+    public function forgetAssignedProperty(string $property_id): void
+    {
+        $this->forgetPropertyDescendents($property_id);
+
+        if (isset($this->vars_in_scope[$property_id])) {
+            $this->forgetWrittenVar($property_id);
+        }
     }
 
     /**
@@ -2409,6 +2466,7 @@ final class Context
             // a thrown value of `A&Throwable` is caught or declared as the Throwable it is, not as `A`
             if ($codebase
                 && isset($function_storage->throw_intersections[$possibly_thrown_exception])
+                && !isset($function_storage->throws_alone[$possibly_thrown_exception])
                 && !self::isThrowable($codebase, $possibly_thrown_exception)
                 && array_any(
                     $function_storage->throw_intersections[$possibly_thrown_exception],
