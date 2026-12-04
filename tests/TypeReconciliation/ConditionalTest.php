@@ -196,6 +196,42 @@ final class ConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isScalarOfACallableKeepsItsCallableString' => [
+                'code' => '<?php
+                    /** @var callable|int $c */
+                    $c = rand(0, 1) ? "strlen" : 5;
+
+                    $scalar = null;
+                    $other = null;
+
+                    if (is_scalar($c)) {
+                        $scalar = $c;
+                    } else {
+                        $other = $c;
+                    }',
+                'assertions' => [
+                    '$scalar===' => 'callable-string|int|null',
+                    '$other===' => 'callable-array{0: class-string|object, 1: non-empty-string}|callable-object|null',
+                ],
+            ],
+            'isScalarOfATemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $c
+                     */
+                    function takesTemplate($c): void {
+                        if (is_scalar($c)) {
+                            echo $c;
+                        }
+                    }
+
+                    function negated(callable $c): void {
+                        if (!is_scalar($c)) {
+                            echo "not a string";
+                        }
+                    }',
+            ],
             'strictFalseComparisonOfACoalesceWithNullIsReachableAfterATruthyCoalesce' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $context */
@@ -5659,7 +5695,7 @@ final class ConditionalTest extends TestCase
                     }
                     ',
             ],
-            'SKIPPED-ctypeDigitNarrowsIntToARange' => [ // #13913
+            'ctypeDigitNarrowsIntToARange' => [
                 'code' => '<?php
                     $int = rand(-1000, 1000);
 
@@ -5669,6 +5705,108 @@ final class ConditionalTest extends TestCase
                     ',
                 'assertions' => [
                     '$int' => 'int<48, 1000>',
+                ],
+            ],
+            'ctypeDigitKeepsTheIntsOfAUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param int|string $id
+                     * @return int<48, max>|numeric-string
+                     */
+                    function ofIntOrString($id) {
+                        if (ctype_digit($id)) {
+                            return $id;
+                        }
+
+                        return 256;
+                    }
+
+                    /**
+                     * @param array-key $key
+                     * @return int<48, max>|numeric-string
+                     */
+                    function ofArrayKey($key) {
+                        if (ctype_digit($key)) {
+                            return $key;
+                        }
+
+                        return 256;
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @param T $id
+                     * @return T|null
+                     */
+                    function ofTemplate($id) {
+                        if (ctype_digit($id)) {
+                            return $id;
+                        }
+
+                        return null;
+                    }
+
+                    /** @return int<48, max> */
+                    function ofNullableInt(?int $id): int {
+                        if ($id !== null && ctype_digit($id)) {
+                            return $id;
+                        }
+
+                        return 256;
+                    }
+
+                    /** @return int<300, 1000> */
+                    function ofProperty(stdClass $o): int {
+                        /** @var int<-1000, 1000> */
+                        $o->id = 0;
+
+                        if (ctype_digit($o->id) && !ctype_lower($o->id) && $o->id >= 300) {
+                            return $o->id;
+                        }
+
+                        return 300;
+                    }
+                    ',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'ctypeDigitNarrowsLiteralIntsToTheCharacterCodesAndTheDecimalDigits' => [
+                'code' => '<?php
+                    /** @var -5|5|48|57|58|255|256 */
+                    $int = 48;
+
+                    if (!ctype_digit($int)) {
+                        die;
+                    }
+
+                    /** @var int<-200, 300> */
+                    $range = 50;
+
+                    if (!ctype_digit($range)) {
+                        die;
+                    }
+                    ',
+                'assertions' => [
+                    '$int===' => '48|57|256',
+                    '$range===' => 'int<48, 300>',
+                ],
+            ],
+            'ctypeDigitOfAnIntDoesNotNarrowWhereItFails' => [
+                'code' => '<?php
+                    $int = rand(-1000, 1000);
+                    $digit = null;
+
+                    if (ctype_digit($int)) {
+                        $digit = $int;
+                    } elseif (ctype_lower($int)) {
+                        $digit = $int;
+                    } else {
+                        $int = $int + 1;
+                    }
+                    ',
+                'assertions' => [
+                    '$int' => 'int<-999, 1001>',
+                    '$digit' => 'int<48, 1000>|null',
                 ],
             ],
             'ctypeLowerMakesStringLowercase' => [
@@ -5751,7 +5889,7 @@ final class ConditionalTest extends TestCase
                     }
                     PHP,
             ],
-            'SKIPPED-ctypeLowerNarrowsIntToARange' => [ // #13913
+            'ctypeLowerNarrowsIntToARange' => [
                 'code' => '<?php
                     $int = rand(-1000, 1000);
 
@@ -7596,6 +7734,52 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'postStepComparedWithAnIntLiteralAssertsTheShiftedValue' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function drain(): void {
+                            if ($this->n-- === 2) {
+                                /** @psalm-check-type-exact $this->n = 1 */
+                            } else {
+                                /** @psalm-check-type-exact $this->n = int */
+                            }
+                        }
+                    }
+
+                    function up(int $x): void {
+                        if ($x++ == 0) {
+                            /** @psalm-check-type-exact $x = 1 */
+                        }
+                    }
+
+                    function notFinished(int $x): void {
+                        if ($x-- !== 0) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $x = -1 */
+                    }
+
+                    function float(float $f): void {
+                        if ($f-- === 0.0) {
+                            /** @psalm-check-type-exact $f = float */
+                        }
+                    }
+
+                    function atTheLimit(int $x): void {
+                        if ($x++ === 9223372036854775807) {
+                            /** @psalm-check-type-exact $x = int */
+                        }
+                    }
+
+                    function writtenByTheOtherOperand(int $i): void {
+                        if ($i++ !== ($i = 0)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $i = 0 */
+                    }',
+            ],
             'typeChecksOfAnEmptyOrNonEmptyScalarGiveTheExactPartsOfEachKind' => [
                 'code' => '<?php
                     /** @param non-empty-scalar $v */
@@ -8107,6 +8291,40 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'comparisonWithAConstantThatIsTrueOrFalseNarrowsLikeTheLiteral' => [
+                'code' => '<?php
+                    const YES = true;
+
+                    final class Flag {
+                        public const OFF = false;
+                    }
+
+                    /** @param int<1, max> $times */
+                    function sayHi(int $times): void {
+                        echo str_repeat("hi", $times);
+                    }
+
+                    function viaGlobalConstant(int $times): void {
+                        if (($times > 0) === YES) {
+                            sayHi($times);
+                        }
+                    }
+
+                    function viaClassConstant(?string $s): string {
+                        if (Flag::OFF !== is_string($s)) {
+                            return $s;
+                        }
+
+                        return "";
+                    }
+
+                    function viaLooseComparison(?string $s): string {
+                        return ($s === null) == Flag::OFF ? $s : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
@@ -8117,6 +8335,48 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isScalarOfAClosureIsNeverTrue' => [
+                'code' => '<?php
+                    function f(Closure $c): void {
+                        if (is_scalar($c)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'ctypeDigitDoesNotMakeAnIntAString' => [
+                'code' => '<?php
+                    /** @param int|string $id */
+                    function f($id): string {
+                        if (ctype_digit($id)) {
+                            return $id;
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'ctypeDigitOfAnIntThatIsNoDigitIsNeverTrue' => [
+                'code' => '<?php
+                    /** @param int<0, 9> $digit */
+                    function f(int $digit): void {
+                        if (ctype_digit($digit)) {
+                            echo "digit";
+                        }
+                    }',
+                'error_message' => 'is never int<48, 57>|int<256, max>|numeric-string',
+            ],
+            'isStringOfACallableThatIsNotAScalarIsNeverTrue' => [
+                'code' => '<?php
+                    function f(callable $c): void {
+                        if (!is_scalar($c)) {
+                            if (is_string($c)) {
+                                echo "never";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'coalesceWithFalseInADisjunctionDoesNotEstablishTheKey' => [
                 'code' => '<?php
                     /** @param array{k?: string} $a */
@@ -9447,6 +9707,27 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'comparisonWithAConstantThatIsFalseNarrowsTheElseBranch' => [
+                'code' => '<?php
+                    const NO = false;
+
+                    function f(?string $s): string {
+                        if (is_string($s) === NO) {
+                            return "";
+                        }
+
+                        return $s ?? "";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'comparisonOfABoolConstantWithTheLiteralKeepsTheConstantAsTheSubject' => [
+                'code' => '<?php
+                    const NO = false;
+
+                    if (NO === true) {}',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - false does not contain true',
             ],
         ];
     }

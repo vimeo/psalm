@@ -294,6 +294,103 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'assertionOfAUnionWithAReceiverThatNeverReturns' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert string $x */
+                        public static function checkStatically(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true string $x */
+                        public function isString(mixed $x): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    final class B {
+                        /** @return never */
+                        public function check(mixed $x): void {
+                            throw new Exception();
+                        }
+
+                        /** @return never */
+                        public static function checkStatically(mixed $x): void {
+                            throw new Exception();
+                        }
+
+                        /** @return never */
+                        public function isString(mixed $x): bool {
+                            throw new Exception();
+                        }
+                    }
+
+                    function check(A|B $o, mixed $x): string {
+                        $o->check($x);
+                        return $x;
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function checkStatically(string $class, mixed $x): string {
+                        $class::checkStatically($x);
+                        return $x;
+                    }
+
+                    function isString(A|B $o, mixed $x): string {
+                        return $o->isString($x) ? $x : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOnAUnionWithACallableObject' => [
+                'code' => '<?php
+                    final class A {
+                        public function __invoke(): void {}
+                    }
+
+                    final class B {
+                        /** @return never */
+                        public function __invoke() {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param callable-object|A $o */
+                    function callAUnion(object $o): void {
+                        $o->__invoke();
+                    }
+
+                    /** @param callable-object|B $o */
+                    function callAReceiverThatNeverReturns(object $o): void {
+                        $o->__invoke();
+                    }
+
+                    /** @param callable|Closure|null $o */
+                    function callAnObject($o): void {
+                        if (is_object($o)) {
+                            $o->__invoke();
+                        }
+                    }
+
+                    function callAMethodThatExists(stdClass|A $o): void {
+                        if (method_exists($o, "run")) {
+                            $o->run();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertIfTrueOfAMethodNotReturningABoolComparedWithFalseKeepsTheMethodNarrowing' => [
                 'code' => '<?php
                     final class Box {
@@ -6169,6 +6266,199 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodCallOnSeveralTypesAssertsOnTheVariablesAsTheyWereBeforeTheCall' => [
+                'code' => '<?php
+                    class Model {
+                        public ?int $id = null;
+
+                        /** @psalm-assert !null $this->id */
+                        public function assertId(): void {
+                            if ($this->id === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+                    }
+
+                    final class A extends Model {}
+                    final class B extends Model {}
+
+                    function f(A|B $model): void {
+                        $model->assertId();
+                        /** @psalm-check-type-exact $model->id = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnANullableTypeAssertsWhatItAsserts' => [
+                'code' => '<?php
+                    class Model {
+                        public ?int $id = null;
+                        public ?string $name = null;
+
+                        /** @psalm-assert !null $this->id */
+                        public function assertId(): void {
+                            if ($this->id === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        /**
+                         * @psalm-assert !null $this->id
+                         * @psalm-assert !null $this->name
+                         */
+                        public function assertIdAndName(): void {
+                            if ($this->id === null || $this->name === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        public function forget(): void {
+                            $this->id = null;
+                        }
+                    }
+
+                    final class A extends Model {}
+                    final class B extends Model {}
+
+                    function f(?A $model): int {
+                        $model->assertId();
+                        return $model->id;
+                    }
+
+                    function g(A|B|null $model): int {
+                        $model->assertId();
+                        return $model->id;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnSeveralTypesAssertsOnlyWhatEachOfThemAsserts' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $id = null;
+
+                        /** @psalm-assert !null $this->id */
+                        public function check(): void {
+                            if ($this->id === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+
+                        /** @psalm-assert int $x */
+                        public function checkInt(mixed $x): void {
+                            if (!is_int($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+                    }
+
+                    final class B {
+                        public ?int $id = null;
+
+                        public function check(): void {}
+
+                        public function checkInt(mixed $_x): void {}
+                    }
+
+                    function f(A|B $model, B|A $other, ?int $x): void {
+                        $model->check();
+                        $id = $model->id;
+                        /** @psalm-check-type-exact $id = int|null */;
+                        $other->check();
+                        $id = $other->id;
+                        /** @psalm-check-type-exact $id = int|null */;
+                        $model->checkInt($x);
+                        /** @psalm-check-type-exact $x = int|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnSeveralTypesAssertsIfTrueOnlyWhatEachOfThemAsserts' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $id = null;
+
+                        /** @psalm-assert-if-true !null $this->id */
+                        public function hasId(): bool {
+                            return $this->id !== null;
+                        }
+                    }
+
+                    final class B {
+                        public ?int $id = null;
+
+                        public function hasId(): bool {
+                            return true;
+                        }
+                    }
+
+                    final class C {
+                        public ?int $id = null;
+
+                        /** @psalm-assert-if-true !null $this->id */
+                        public function hasId(): bool {
+                            return $this->id !== null;
+                        }
+                    }
+
+                    function f(A|B $model, B|A $other, A|C $asserting): void {
+                        if ($model->hasId()) {
+                            $id = $model->id;
+                        /** @psalm-check-type-exact $id = int|null */;
+                        }
+                        if ($other->hasId()) {
+                            $id = $other->id;
+                        /** @psalm-check-type-exact $id = int|null */;
+                        }
+                        if ($asserting->hasId()) {
+                            /** @psalm-check-type-exact $asserting->id = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnSeveralClassesAssertsOnTheVariablesAsTheyWereBeforeTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert int $x */
+                        public static function checkInt(mixed $x): void {
+                            if (!is_int($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+                    }
+
+                    final class B {
+                        /** @psalm-assert int $x */
+                        public static function checkInt(mixed $x): void {
+                            if (!is_int($x)) {
+                                throw new RuntimeException();
+                            }
+                        }
+                    }
+
+                    final class C {
+                        public static function checkInt(mixed $_x): void {}
+                    }
+
+                    /**
+                     * @param class-string<A>|class-string<B> $asserting
+                     * @param class-string<A>|class-string<C> $class
+                     */
+                    function f(string $asserting, string $class, ?int $x, ?int $y): void {
+                        $asserting::checkInt($x);
+                        /** @psalm-check-type-exact $x = int */;
+                        $class::checkInt($y);
+                        /** @psalm-check-type-exact $y = int|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -6179,6 +6469,73 @@ final class AssertAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'assertionOfAUnionWithAReceiverThatAssertsNothing' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    final class B {
+                        public function check(mixed $x): void {}
+                    }
+
+                    function check(A|B $o, mixed $x): string {
+                        $o->check($x);
+                        return $x;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAUnionWithACallableObject' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-assert string $x */
+                        public function __invoke(mixed $x): void {
+                            if (!is_string($x)) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    /** @param callable-object|A $o */
+                    function check(object $o, mixed $x): string {
+                        $o->__invoke($x);
+                        return $x;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['TooManyArguments'],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnSeveralTypesRedundantForEachOfThem' => [
+                'code' => '<?php
+                    class Model {
+                        public ?int $id = null;
+
+                        /** @psalm-assert !null $this->id */
+                        public function assertId(): void {
+                            if ($this->id === null) {
+                                throw new RuntimeException();
+                            }
+                        }
+                    }
+
+                    final class A extends Model {}
+                    final class B extends Model {}
+
+                    function f(A|B $model): void {
+                        $model->assertId();
+                        $model->assertId();
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:33',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assertNonEmptyArrayOnAnEmptyArray' => [
                 'code' => '<?php
                     /**

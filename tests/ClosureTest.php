@@ -806,6 +806,32 @@ final class ClosureTest extends TestCase
                         $callback();
                     }',
             ],
+            'byRefCapturedDocblockBoolOfAShapeIsNotItsCaptureTimeLiteral' => [
+                'code' => '<?php
+                    /** @param array{a: false} $flags */
+                    function f(array $flags): void {
+                        $callback = function () use (&$flags): void {
+                            if ($flags["a"]) {
+                                echo "set";
+                            }
+                        };
+                        $flags["a"] = true;
+                        $callback();
+                    }',
+            ],
+            'byRefCapturedDocblockFalseOfAGenericArrayIsNotItsCaptureTimeLiteral' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function f(array $env): void {
+                        $callback = function () use (&$env): void {
+                            if (($env["k"] ?? null) === true) {
+                                echo "set";
+                            }
+                        };
+                        $env["k"] = true;
+                        $callback();
+                    }',
+            ],
             'byRefCapturedArrayShapeKeepsItsLiteralsInTheEnclosingScope' => [
                 'code' => '<?php
                     $state = ["k" => "idle"];
@@ -845,6 +871,105 @@ final class ClosureTest extends TestCase
                 'assertions' => [
                     '$total===' => '0',
                 ],
+            ],
+            'calledClosureKeepsTheFalseOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["k"] = "x";
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, false|string> */
+                    }',
+            ],
+            'calledClosureKeepsTheTrueAndFalseOfADeclaredShapeItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array{a: false, b: true, c: string} $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["c"] = "x";
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $env = array{a: false, b: true, c: string} */
+                    }',
+            ],
+            'calledClosureWidensTheFalseOfAnArrayLiteralItWritesAnElementOf' => [
+                'code' => '<?php
+                    $env = ["a" => false];
+                    $f = static function () use (&$env): void {
+                        $env["b"] = "x";
+                    };
+                    $env["a"] = true;
+                    $f();
+                    /** @psalm-check-type $env = array{a: bool, b: string}|array{a: true, b?: string} */',
+            ],
+            'calledClosureKeepsTheStringLiteralsOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, "a"|"b"> $env */
+                    function run(array $env): void {
+                        $f = static function () use (&$env): void {
+                            $env["k"] = "a";
+                        };
+                        $f();
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, "a"|"b"> */
+                    }',
+            ],
+            'calledClosureKeepsTheFalseOfADeclaredUnionItWritesOnSomePaths' => [
+                'code' => '<?php
+                    /** @param false|string $x */
+                    function run($x): void {
+                        $f = static function () use (&$x): void {
+                            if (rand(0, 1)) {
+                                $x = "y";
+                            }
+                        };
+                        $f();
+                        /** @psalm-check-type-exact $x = false|string */
+                    }',
+            ],
+            'closurePassedAsACallableKeepsTheFalseOfADeclaredArrayItWritesAnElementOf' => [
+                'code' => '<?php
+                    /** @param array<string, string|false> $env */
+                    function run(array $env): void {
+                        $f = static function (int $i) use (&$env): void {
+                            $env["k"] = (string) $i;
+                        };
+                        array_map($f, [1, 2]);
+                        /** @psalm-check-type-exact $env = array<string, false|string> */
+                    }',
+            ],
+            'calledClosureWidensItsWritesWhenAnotherByRefCaptureWasAssignedSinceItWasCreated' => [
+                'code' => '<?php
+                    /** @param array<string, "a"|"b"> $env */
+                    function run(array $env, string $source): void {
+                        $value = "a";
+                        $f = static function () use (&$env, &$value): void {
+                            $env["k"] = $value;
+                        };
+                        $value = $source;
+                        $f();
+                        /** @psalm-check-type-exact $env = array<string, string> */
+                    }',
+            ],
+            'calledClosureWidensItsWritesWhenAPropertyOfACaptureWasNarrowedWhereItWasCreated' => [
+                'code' => '<?php
+                    final class State {
+                        public int $code = 0;
+                    }
+
+                    function run(State $state): void {
+                        $out = 0;
+                        if ($state->code === 5) {
+                            $f = static function () use (&$state, &$out): void {
+                                $out = $state->code;
+                            };
+                            $state->code = 7;
+                            $f();
+                            /** @psalm-check-type-exact $out = int */
+                        }
+                    }',
             ],
             'closureByRefWriteInABranchBeforeAReturnIsKept' => [
                 'code' => '<?php
@@ -3335,7 +3460,7 @@ final class ClosureTest extends TestCase
 
                         $fromCallable = Closure::fromCallable([$c, 'm']);
                         $viaFromCallable = $fromCallable('a');
-                        /** @psalm-check-type-exact $viaFromCallable = bool|int */
+                        /** @psalm-check-type-exact $viaFromCallable = int */
                     }
                     PHP,
                 'assertions' => [],
@@ -3371,7 +3496,7 @@ final class ClosureTest extends TestCase
                     function check(C $c): void {
                         $string = Closure::fromCallable('C::s');
                         $viaString = $string('a');
-                        /** @psalm-check-type-exact $viaString = bool|int */
+                        /** @psalm-check-type-exact $viaString = int */
 
                         $viaArray = run([$c, 'm'], 'a');
                         /** @psalm-check-type-exact $viaArray = bool|int */
