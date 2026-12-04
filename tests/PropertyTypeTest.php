@@ -6098,6 +6098,40 @@ final class PropertyTypeTest extends TestCase
                         echo $x;
                     }',
             ],
+            'objectShapePropertyReadAfterAssignmentHasTheAssignedType' => [
+                'code' => '<?php
+                    /** @return object{p: bool, q?: bool, s: string} */
+                    function make(): object {
+                        return (object) ["p" => false, "s" => ""];
+                    }
+
+                    $o = make();
+                    $o->p = true;
+                    $p = $o->p;
+                    $o->q = false;
+                    $q = $o->q;
+                    $o->s .= "x";
+                    $s = $o->s;',
+                'assertions' => [
+                    '$p===' => 'true',
+                    '$q===' => 'false',
+                    '$s===' => 'non-falsy-string',
+                ],
+            ],
+            'objectShapeOrStdClassPropertyReadAfterAssignmentHasTheAssignedType' => [
+                'code' => '<?php
+                    /** @return object{p: int}|stdClass */
+                    function make(): object {
+                        return new stdClass();
+                    }
+
+                    $o = make();
+                    $o->p = 1;
+                    $p = $o->p;',
+                'assertions' => [
+                    '$p===' => '1',
+                ],
+            ],
         ];
     }
 
