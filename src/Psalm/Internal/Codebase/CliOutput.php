@@ -405,7 +405,9 @@ final class CliOutput
      * The methods the method overrides or implements that may run outside of the command line, when it only runs from
      * it: a call of one of them can run it, and checkMethodCall() only sees the method a call names. It has to start
      * with a check that it runs from the command line then (see checkGuardedOverride()). Methods only running on an
-     * instance of a class with `@psalm-cli-only-instances`, or requiring one, need none: their callers hold one.
+     * instance of a class with `@psalm-cli-only-instances`, or requiring one, need none: their callers hold one. Neither
+     * do the methods of traits: a trait is no type to call them through, and its own calls are analysed in the class
+     * using it, where they reach this method.
      *
      * @return list<MethodIdentifier>
      * @psalm-capabilities read-props
@@ -432,7 +434,8 @@ final class CliOutput
         $overrides = [];
         foreach ($class_storage->overridden_method_ids[$method_name] as $overridden_method_id) {
             $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
-            if (!self::isCliOnlyMethod($codebase, $overridden_method_id)
+            if (!$codebase->classlike_storage_provider->get($overridden_method_id->fq_class_name)->is_trait
+                && !self::isCliOnlyMethod($codebase, $overridden_method_id)
                 && !self::requiresCliOnlyInstance($codebase, $overridden_storage)
                 && !self::runsOnCliOnlyInstance($codebase, $overridden_storage, $overridden_method_id->fq_class_name)
             ) {

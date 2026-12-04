@@ -133,6 +133,23 @@ final class CliOnlyCallTest extends TestCase
                         }
                     }',
             ],
+            'cliOnlyMethodImplementingATraitMethod' => [
+                'code' => '<?php
+                    trait Runs {
+                        abstract public function run(): void;
+
+                        public function start(): void {
+                            $this->run();
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    final class ImportCommand {
+                        use Runs;
+
+                        public function run(): void {}
+                    }',
+            ],
             'calledFromATraitMethodOfACliOnlyClass' => [
                 'code' => '<?php
                     /** @psalm-cli-only */
