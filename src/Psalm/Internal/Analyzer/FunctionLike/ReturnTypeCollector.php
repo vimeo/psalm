@@ -251,7 +251,7 @@ final class ReturnTypeCollector
                     $yield_types,
                     in_array(
                         ScopeAnalyzer::ACTION_NONE,
-                        ScopeAnalyzer::getControlActions($stmts, $nodes, []),
+                        ScopeAnalyzer::getControlActions($stmts, $nodes, [], true, true),
                         true,
                     ),
                 );
