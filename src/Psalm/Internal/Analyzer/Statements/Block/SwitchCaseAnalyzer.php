@@ -1216,6 +1216,7 @@ final class SwitchCaseAnalyzer
      * The terms of a left-nested `||` chain, from the last one to the first
      *
      * @return non-empty-list<PhpParser\Node\Expr>
+     * @psalm-capabilities read-props
      */
     private static function getOredTerms(PhpParser\Node\Expr $expr): array
     {
