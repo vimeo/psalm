@@ -2051,7 +2051,7 @@ final class TypeCombiner
             $combination->value_types['string'] = new TNonEmptyString();
         } elseif ($type::class === TNonEmptyNonspecificLiteralString::class
             && (
-                $kept instanceof TNonEmptyString
+                $kept::class === TNonEmptyString::class
                 || $kept instanceof TNonspecificLiteralString
             )
         ) {
