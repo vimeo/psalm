@@ -58,6 +58,7 @@ use Psalm\Issue\FunctionIssue;
 use Psalm\Issue\MethodIssue;
 use Psalm\Issue\PluginIssue;
 use Psalm\Issue\PropertyIssue;
+use Psalm\Issue\PropertyNotSetInConstructor;
 use Psalm\Issue\VariableIssue;
 use Psalm\Plugin\PluginEntryPointInterface;
 use Psalm\Plugin\PluginFileExtensionsInterface;
@@ -2763,7 +2764,12 @@ final class Config
         } elseif ($e instanceof FunctionIssue) {
             $reporting_level = $this->getReportingLevelForFunction($issue_type, $e->function_id);
         } elseif ($e instanceof PropertyIssue) {
-            $reporting_level = $this->getReportingLevelForProperty($issue_type, $e->property_id);
+            // a handler may name the property the message names, which a parent class or a trait declares
+            if ($e instanceof PropertyNotSetInConstructor && $e->class_property_id !== null) {
+                $reporting_level = $this->getReportingLevelForProperty($issue_type, $e->class_property_id);
+            }
+
+            $reporting_level ??= $this->getReportingLevelForProperty($issue_type, $e->property_id);
         } elseif ($e instanceof ClassConstantIssue) {
             $reporting_level = $this->getReportingLevelForClassConstant($issue_type, $e->const_id);
         } elseif ($e instanceof ArgumentIssue && $e->function_id) {
