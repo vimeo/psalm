@@ -2504,6 +2504,46 @@ final class TypeCombiner
     }
 
     /**
+     * Arrays that each hold some key, but no key that all of them hold, are still never empty:
+     * no shape says that, so a generic non-empty array does.
+     */
+    private static function getFilledArrayOfOptionalEntries(
+        TypeCombination $combination,
+        ?Union $fallback_key_type,
+        ?Union $fallback_value_type,
+        bool $from_docblock,
+    ): ?Atomic {
+        if (!$combination->array_always_filled
+            || $fallback_key_type === null
+            || $fallback_value_type === null
+        ) {
+            return null;
+        }
+
+        $key_type = $fallback_key_type;
+        $value_type = $fallback_value_type;
+        foreach ($combination->objectlike_entries as $property_name => $property_type) {
+            if (!$property_type->possibly_undefined) {
+                return null;
+            }
+
+            $key_type = Type::combineUnionTypes(
+                $key_type,
+                new Union([
+                    is_int($property_name)
+                        ? new TLiteralInt($property_name, $from_docblock)
+                        : Type::getAtomicStringFromLiteral($property_name, $from_docblock),
+                ]),
+            );
+            $value_type = Type::combineUnionTypes($value_type, $property_type->setPossiblyUndefined(false));
+        }
+
+        return $combination->all_arrays_lists
+            ? Type::getNonEmptyListAtomic($value_type, $from_docblock)
+            : new TNonEmptyArray([$key_type, $value_type], null, null, 'non-empty-array', $from_docblock);
+    }
+
+    /**
      * @return list<Atomic>
      */
     private static function handleKeyedArrayEntries(
@@ -2584,7 +2624,18 @@ final class TypeCombiner
 
                 $sealed = $combination->objectlike_sealed;
 
-                if ($combination->all_arrays_callable) {
+                $filled_array = !$sealed && !$combination->all_arrays_callable
+                    ? self::getFilledArrayOfOptionalEntries(
+                        $combination,
+                        $fallback_key_type,
+                        $fallback_value_type,
+                        $from_docblock,
+                    )
+                    : null;
+
+                if ($filled_array !== null) {
+                    $objectlike = $filled_array;
+                } elseif ($combination->all_arrays_callable) {
                     $objectlike = TKeyedArray::makeCallable(
                         $combination->objectlike_entries,
                         null,
