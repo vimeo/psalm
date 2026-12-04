@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -16,6 +17,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -152,6 +154,13 @@ final class TypeCombination
      * @var array<string, TNamedObject|TTemplateParam|TIterable|TObject>
      */
     public array $extra_types = [];
+
+    /**
+     * What the generic objects and the iterables combined under a key are intersected with: only what all of them are
+     *
+     * @var array<string, array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>>
+     */
+    public array $extra_types_by_key = [];
 
     public ?bool $all_arrays_lists = null;
 

@@ -24,7 +24,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnanalyzedFileException;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\LanguageServer\DocumentSymbol;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Storage\ClassLikeStorage;
@@ -36,7 +35,6 @@ use function count;
 use function in_array;
 use function preg_match;
 use function str_contains;
-use function substr_count;
 use function usort;
 
 /**
@@ -52,7 +50,6 @@ final class TextDocument
     public function __construct(
         protected LanguageServer $server,
         protected Codebase $codebase,
-        protected ProjectAnalyzer $project_analyzer,
     ) {
     }
 
@@ -139,14 +136,7 @@ final class TextDocument
             throw new UnexpectedValueException('Not expecting partial diff');
         }
 
-        if ($this->project_analyzer->onchange_line_limit !== null) {
-            if (substr_count($new_content, "\n") > $this->project_analyzer->onchange_line_limit) {
-                return;
-            }
-        }
-
-        $this->codebase->addTemporaryFileChanges($file_path, $new_content, $textDocument->version);
-        $this->server->queueChangeFileAnalysis($file_path, $textDocument->uri, $textDocument->version);
+        $this->server->changeDocument($file_path, $textDocument->uri, $new_content, $textDocument->version);
     }
 
     /**
