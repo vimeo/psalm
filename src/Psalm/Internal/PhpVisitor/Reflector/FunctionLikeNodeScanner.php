@@ -63,6 +63,7 @@ use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_fill_keys;
+use function array_filter;
 use function array_keys;
 use function array_pop;
 use function array_search;
@@ -567,7 +568,12 @@ final class FunctionLikeNodeScanner
                 || (($this->codebase->all_functions_global
                         || ($this->codebase->register_autoload_files
                             && !$this->codebase->functions->hasStubbedFunction($function_id)))
-                    && !InternalCallMapHandler::isNativeFunction($function_id))
+                    && !InternalCallMapHandler::isNativeFunction($function_id)
+                    && !$this->codebase->functions->isDeclaredInAnotherCodeFile(
+                        $function_id,
+                        $this->file_path,
+                        $this->codebase->scanner,
+                    ))
             ) {
                 $this->codebase->functions->addGlobalFunction($function_id, $storage);
             }
@@ -1543,6 +1549,10 @@ final class FunctionLikeNodeScanner
 
             $storage->is_static = $stmt->isStatic();
             $storage->abstract = $stmt->isAbstract();
+            $storage->has_empty_body = $stmt->stmts !== null && array_filter(
+                $stmt->stmts,
+                static fn(PhpParser\Node\Stmt $s): bool => !$s instanceof PhpParser\Node\Stmt\Nop,
+            ) === [];
 
             if ($stmt->isPrivate() && $stmt->isFinal() && $method_name_lc !== '__construct') {
                 $this->file_storage->scan_issues[] = new PrivateFinalMethod(

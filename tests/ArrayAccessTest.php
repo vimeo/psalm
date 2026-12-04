@@ -1750,6 +1750,37 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAssignment'],
             ],
+            'listReadByARangeOnlyPartlyWithinItsKeysGivesItsValues' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ranked
+                     * @param int<-4, max> $i
+                     */
+                    function read(array $ranked, int $i): int {
+                        /** @psalm-suppress PossiblyInvalidArrayOffset */
+                        return $ranked[$i];
+                    }
+
+                    /**
+                     * @param array<int, bool> $kept
+                     * @param list<int> $ranked
+                     * @return array<int, bool>
+                     */
+                    function keep(array $kept, array $ranked, int $count, int $limit): array {
+                        while ($limit > 1) {
+                            $next = max(1, $limit - $count);
+                            for ($i = $limit - 1; $i >= $next; --$i) {
+                                $kept[$ranked[$i]] = false;
+                                if ($count > 5) {
+                                    --$count;
+                                }
+                            }
+                            $limit = $next;
+                        }
+
+                        return $kept;
+                    }',
+            ],
             'stringOffsetCombinedWithOtherNonEmptyStrings' => [
                 'code' => '<?php
                     /**
