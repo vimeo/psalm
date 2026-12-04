@@ -731,7 +731,8 @@ final class GeneratorTest extends TestCase
                      * @return \Generator<int, string, void, string>
                      */
                     function test(): \Generator {
-                        return yield "value";
+                        yield "value";
+                        return "value";
                     }
 
                     function load(string $rsa_key): \Generator {
@@ -2201,6 +2202,14 @@ final class GeneratorTest extends TestCase
                         return 5;
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - The declared return type \'Generator<int, string, string, int>\' for gen is incorrect, got \'Generator<int, 1, mixed, 5',
+            ],
+            'returningTheValueOfAYieldOfAGeneratorWithAVoidSendType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, void, string> */
+                    function test(): Generator {
+                        return yield "value";
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The declared return type \'string\' for test is not nullable, but the function returns \'null',
             ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneExpectingInt' => [
                 'code' => '<?php
