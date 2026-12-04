@@ -743,6 +743,8 @@ final class FunctionLikeDocblockScanner
         ) {
             $storage->specialize_call = true;
         }
+
+        $storage->returns_fresh = $docblock_info->returns_fresh;
     }
 
     /**

@@ -514,8 +514,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
             );
 
-            if ($function_call_info->function_storage?->has_yield) {
-                // a generator function always returns a new generator: nothing else holds it
+            if ($function_call_info->function_storage?->has_yield
+                || $function_call_info->function_storage?->returns_fresh
+            ) {
+                // a generator function always returns a new generator, and `@psalm-return-fresh` a new object:
+                // nothing else holds it
                 $stmt_type = $stmt_type->setProperties(['reference_free' => true]);
             }
 
