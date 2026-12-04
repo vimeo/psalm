@@ -1115,7 +1115,6 @@ final class ParseTreeCreator
      * an unclosed generic, shape or parenthesis, as in `array{a: int, ...}` or the malformed `m(array<int &$x>)`
      *
      * @return array{ParseTree, MethodTree|CallableTree}|null
-     *
      * @psalm-capabilities read-props
      */
     private static function findParamOf(ParseTree $leaf): ?array
