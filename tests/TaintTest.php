@@ -1870,7 +1870,7 @@ final class TaintTest extends TestCase
                 }
 
                 // the first read is tainted for HTML, the echoed one for SQL only
-                return $expr->getStartLine() === 2 ? TaintKind::INPUT_HTML : TaintKind::INPUT_SQL;
+                return ($expr->getAttributes()['startLine'] ?? 0) === 2 ? TaintKind::INPUT_HTML : TaintKind::INPUT_SQL;
             }
         };
 
