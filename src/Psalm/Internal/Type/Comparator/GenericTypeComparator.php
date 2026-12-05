@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
@@ -14,6 +17,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TVoid;
+use Psalm\Type\Union;
 
 use function count;
 
@@ -143,6 +147,11 @@ final class GenericTypeComparator
                     // a `*` is one unknown type, compared as for an invariant param, but whatever it is fits `never`
                     continue;
                 }
+            } elseif (isset($container_type_params_contravariant[$i])
+                && !$input_is_star
+                && self::fitsForEveryUnboundTemplate($codebase, $input_type_part, $input_param, $container_param)
+            ) {
+                continue;
             }
 
             // a param standing for `never` (an empty construction's type
@@ -334,5 +343,45 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * Whether a param of an input without type arguments (`Impl` for `@implements Sink<T|int>`) fits a contravariant
+     * param for every type of the input's own templates: it does when it fits with them `never`
+     */
+    private static function fitsForEveryUnboundTemplate(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        Union $input_param,
+        Union $container_param,
+    ): bool {
+        if (!$input_type_part instanceof TNamedObject
+            || !$codebase->classlike_storage_provider->has($input_type_part->value)
+        ) {
+            return false;
+        }
+
+        $never_bounds = [];
+
+        foreach ($input_param->getTemplateTypes() as $template_type) {
+            if (isset($codebase->classlike_storage_provider->get($input_type_part->value)
+                ->template_types[$template_type->param_name][$template_type->defining_class])
+            ) {
+                $never_bounds[$template_type->param_name][$template_type->defining_class] = Type::getNever();
+            }
+        }
+
+        if ($never_bounds === []) {
+            return false;
+        }
+
+        $input_param_of_never = TemplateInferredTypeReplacer::replace(
+            $input_param,
+            new TemplateResult([], $never_bounds),
+            $codebase,
+        );
+
+        return !$input_param_of_never->isNever()
+            && UnionTypeComparator::isContainedBy($codebase, $container_param, $input_param_of_never);
     }
 }
