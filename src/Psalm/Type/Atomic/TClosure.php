@@ -84,7 +84,7 @@ final class TClosure extends TNamedObject
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        $key = $this->getPurityString() . $this->getParamString() . $this->getReturnTypeString();
+        $key = $this->getPurityString() . $this->getSignatureId();
 
         return $this->callable_id === null ? $key : $key . '#' . $this->callable_id;
     }

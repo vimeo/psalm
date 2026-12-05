@@ -9,6 +9,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\NotSerialized;
 use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -33,6 +34,37 @@ use function substr;
  */
 trait GenericTrait
 {
+    /**
+     * Memoized getTypeParamsId(true)
+     */
+    #[NotSerialized]
+    protected ?string $type_params_exact_id = null;
+
+    /**
+     * Memoized getTypeParamsId(false)
+     */
+    #[NotSerialized]
+    protected ?string $type_params_id = null;
+
+    /**
+     * The type arguments' part of TGenericObject::getKey(), memoized
+     */
+    #[NotSerialized]
+    protected ?string $type_params_key = null;
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    protected function __clone()
+    {
+        parent::__clone();
+
+        $this->type_params_exact_id = null;
+        $this->type_params_id = null;
+        $this->type_params_key = null;
+    }
+
     /**
      * @param TTypeParams $type_params
      * @return static
@@ -108,14 +140,30 @@ trait GenericTrait
 
     private function getTypeParamsId(bool $exact): string
     {
+        $id = $exact ? $this->type_params_exact_id : $this->type_params_id;
+
+        if ($id !== null) {
+            return $id;
+        }
+
         [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
 
-        return self::formatTypeParams(
+        $id = self::formatTypeParams(
             $type_params,
             $purity_args,
             static fn(Union $type_param): string => $type_param->getId($exact),
             $this instanceof TGenericObject ? $this : null,
         );
+
+        if ($exact) {
+            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+            $this->type_params_exact_id = $id;
+        } else {
+            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+            $this->type_params_id = $id;
+        }
+
+        return $id;
     }
 
     /**

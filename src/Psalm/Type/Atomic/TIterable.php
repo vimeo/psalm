@@ -131,17 +131,7 @@ final class TIterable extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
-        [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
-
-        $extra_types = $this->getIntersectionTypesId($exact);
-
-        return $this->value
-            . self::formatTypeParams(
-                $type_params,
-                $purity_args,
-                static fn(Union $type_param): string => $type_param->getId($exact),
-            )
-            . $extra_types;
+        return $this->value . $this->getTypeParamsId($exact) . $this->getIntersectionTypesId($exact);
     }
 
     /**

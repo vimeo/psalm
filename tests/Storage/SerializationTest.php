@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests\Storage;
 
 use Closure;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\NotSerialized;
 use Psalm\Internal\Scanner\UnresolvedConstant\ClassConstant;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
@@ -24,9 +26,18 @@ use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
+use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Tests\TestCase;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TString;
@@ -175,6 +186,80 @@ final class SerializationTest extends TestCase
         $this->assertContains("\0*\0protected", $fixture_keys);
         $this->assertContains('negative_zero', $fixture_keys);
         $this->assertNotContains('unchanged_default', $fixture_keys);
+    }
+
+    public function testSerializeLeavesOutNotSerializedProperties(): void
+    {
+        $fixture = new SerializationFixtureNotSerialized('a');
+        $fixture->fill();
+
+        $this->assertSame(['kept'], array_keys($fixture->__serialize()));
+
+        $unserialized = unserialize(serialize($fixture));
+        $this->assertInstanceOf(SerializationFixtureNotSerialized::class, $unserialized);
+        $this->assertSame('a', $unserialized->kept);
+        $this->assertSame([null, null], $unserialized->getMemos());
+    }
+
+    public function testNotSerializedPropertyNeedsADefault(): void
+    {
+        $object = new class {
+            use UnserializeMemoryUsageSuppressionTrait;
+
+            #[NotSerialized]
+            public string $memo = 'a';
+
+            #[NotSerialized]
+            public string $without_default;
+        };
+
+        $this->expectException(LogicException::class);
+        $object->__serialize();
+    }
+
+    /**
+     * Compound types memoize their ids, which the cache doesn't need to hold
+     *
+     * @param Closure(): Atomic $factory
+     */
+    #[DataProvider('providerCompoundTypes')]
+    public function testSerializeLeavesOutMemoizedIds(Closure $factory): void
+    {
+        $atomic = $factory();
+        $keys = array_keys($atomic->__serialize());
+
+        $ids = self::getIds($atomic);
+
+        $this->assertSame($keys, array_keys($atomic->__serialize()));
+
+        $unserialized = unserialize(serialize($atomic));
+        $this->assertInstanceOf(Atomic::class, $unserialized);
+        $this->assertSame($ids, self::getIds($unserialized));
+    }
+
+    /**
+     * @return iterable<string, array{Closure(): Atomic}>
+     * @psalm-pure
+     */
+    public static function providerCompoundTypes(): iterable
+    {
+        $five = new Union([new TLiteralInt(5)]);
+        $param = new FunctionLikeParameter('a', false, Type::getInt());
+
+        yield 'generic object' => [static fn(): Atomic => new TGenericObject('Foo', [$five, Type::getString()])];
+        yield 'array' => [static fn(): Atomic => new TArray([Type::getInt(), $five])];
+        yield 'iterable' => [static fn(): Atomic => new TIterable([Type::getInt(), $five])];
+        yield 'array shape' => [static fn(): Atomic => TKeyedArray::make(['a' => $five, 'b' => Type::getString()])];
+        yield 'callable' => [static fn(): Atomic => new TCallable([$param], $five)];
+        yield 'closure' => [static fn(): Atomic => new TClosure([$param], $five)];
+    }
+
+    /**
+     * @return array{string, string, string, string}
+     */
+    private static function getIds(Atomic $atomic): array
+    {
+        return [$atomic->getId(), $atomic->getId(false), $atomic->getKey(), $atomic->getKey(false)];
     }
 
     /**

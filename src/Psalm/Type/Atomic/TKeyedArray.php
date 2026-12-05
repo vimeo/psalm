@@ -9,6 +9,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\NotSerialized;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -96,6 +97,30 @@ final class TKeyedArray extends Atomic
      * @internal
      */
     public bool $refines_native_array = false;
+
+    /**
+     * Memoized getId(true)
+     */
+    #[NotSerialized]
+    private ?string $exact_id = null;
+
+    /**
+     * Memoized getId(false)
+     */
+    #[NotSerialized]
+    private ?string $id = null;
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    protected function __clone()
+    {
+        parent::__clone();
+
+        $this->exact_id = null;
+        $this->id = null;
+    }
 
     /**
      * @internal
@@ -332,19 +357,35 @@ final class TKeyedArray extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
+        $id = $exact ? $this->exact_id : $this->id;
+
+        if ($id !== null) {
+            return $id;
+        }
+
         if ($this->disjoint_shapes !== null) {
             $ids = array_map(
                 static fn(TKeyedArray $shape): string => $shape->getId($exact),
                 $this->disjoint_shapes,
             );
             sort($ids);
-            return implode('|', $ids);
+            $id = implode('|', $ids);
+        } else {
+            $id = $this->format(
+                static fn(Union $type): string => $type->getId($exact),
+                true,
+            );
         }
 
-        return $this->format(
-            static fn(Union $type): string => $type->getId($exact),
-            true,
-        );
+        if ($exact) {
+            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+            $this->exact_id = $id;
+        } else {
+            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+            $this->id = $id;
+        }
+
+        return $id;
     }
 
     /**

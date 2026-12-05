@@ -7,6 +7,7 @@ namespace Psalm\Type\Atomic;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\NotSerialized;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -39,6 +40,29 @@ trait CallableTrait
      */
     public Union $purity;
 
+    /**
+     * Memoized getSignatureId(true)
+     */
+    #[NotSerialized]
+    protected ?string $signature_exact_id = null;
+
+    /**
+     * Memoized getSignatureId(false)
+     */
+    #[NotSerialized]
+    protected ?string $signature_id = null;
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    protected function __clone()
+    {
+        parent::__clone();
+
+        $this->signature_exact_id = null;
+        $this->signature_id = null;
+    }
 
     /**
      * @param list<FunctionLikeParameter>|null $params
@@ -169,13 +193,44 @@ trait CallableTrait
         return $return_type_string;
     }
 
+    /**
+     * The parameters and the return type: getParamString() . getReturnTypeString(), with the return type's id not
+     * exact unless $exact
+     *
+     * @internal
+     */
+    public function getSignatureId(bool $exact = true): string
+    {
+        $id = $exact ? $this->signature_exact_id : $this->signature_id;
+
+        if ($id !== null) {
+            return $id;
+        }
+
+        $id = $this->getParamString();
+
+        if ($this->return_type !== null) {
+            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
+                || $this->return_type->hasDisjointShapes();
+            $id .= ':' . ($return_type_multiple ? '(' : '')
+                . $this->return_type->getId($exact) . ($return_type_multiple ? ')' : '');
+        }
+
+        if ($exact) {
+            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+            $this->signature_exact_id = $id;
+        } else {
+            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+            $this->signature_id = $id;
+        }
+
+        return $id;
+    }
+
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        $param_string = $this->getParamString();
-        $return_type_string = $this->getReturnTypeString();
-
-        return $this->getPurityString() . $param_string . $return_type_string;
+        return $this->getPurityString() . $this->getSignatureId();
     }
 
     /**
@@ -253,30 +308,7 @@ trait CallableTrait
     #[Override]
     public function getId(bool $exact = true): string
     {
-        $param_string = '';
-        $return_type_string = '';
-
-        if ($this->params !== null) {
-            $param_string .= '(';
-            foreach ($this->params as $i => $param) {
-                if ($i) {
-                    $param_string .= ', ';
-                }
-
-                $param_string .= self::getParamId($param);
-            }
-
-            $param_string .= ')';
-        }
-
-        if ($this->return_type !== null) {
-            $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
-                || $this->return_type->hasDisjointShapes();
-            $return_type_string = ':' . ($return_type_multiple ? '(' : '')
-                . $this->return_type->getId($exact) . ($return_type_multiple ? ')' : '');
-        }
-
-        return $this->getPurityString() . $param_string . $return_type_string;
+        return $this->getPurityString() . $this->getSignatureId($exact);
     }
 
     /**

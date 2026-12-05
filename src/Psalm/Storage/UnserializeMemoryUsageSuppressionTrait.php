@@ -22,7 +22,7 @@ use function is_string;
 trait UnserializeMemoryUsageSuppressionTrait
 {
     /**
-     * The initialized properties that don't hold their default value
+     * The initialized properties that don't hold their default value, without the #[NotSerialized] ones
      *
      * @psalm-mutation-free
      */
@@ -39,6 +39,14 @@ trait UnserializeMemoryUsageSuppressionTrait
             if (($properties[$key] ?? null) === $default) {
                 unset($properties[$key]);
             }
+        }
+
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        $not_serialized = SerializedProperties::$not_serialized[static::class]
+            ??= SerializedProperties::findNotSerialized(static::class);
+
+        foreach ($not_serialized as $key) {
+            unset($properties[$key]);
         }
 
         return $properties;

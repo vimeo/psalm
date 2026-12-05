@@ -7,10 +7,13 @@ namespace Psalm\Tests\Type;
 use LogicException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Tests\TestCase;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
@@ -19,14 +22,19 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosedResource;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
@@ -144,6 +152,103 @@ final class AtomicIdTest extends TestCase
             'value-of<T:Foo as object>',
         ];
         yield 'void' => [new TVoid(), 'void', 'void'];
+    }
+
+    /**
+     * Compound types memoize their ids: a copy changed after its original's ids were read has its own
+     */
+    #[DataProvider('providerChangedCopies')]
+    public function testChangedCopyHasItsOwnIds(Atomic $original, Atomic $changed, Atomic $expected): void
+    {
+        $this->assertNotSame(self::getIds($original), self::getIds($changed));
+        $this->assertSame(self::getIds($expected), self::getIds($changed));
+    }
+
+    /**
+     * @return iterable<string, array{Atomic, Atomic, Atomic}>
+     */
+    public static function providerChangedCopies(): iterable
+    {
+        $five = new Union([new TLiteralInt(5)]);
+        $param = new FunctionLikeParameter('a', false, Type::getInt());
+
+        $generic = self::withIds(new TGenericObject('Foo', [$five]));
+        yield 'generic object type arguments' => [
+            $generic,
+            $generic->setTypeParams([Type::getString()]),
+            new TGenericObject('Foo', [Type::getString()]),
+        ];
+        yield 'generic object projections' => [
+            $generic,
+            $generic->setProjections([TypeArgumentProjection::Contravariant]),
+            (new TGenericObject('Foo', [$five]))->setProjections([TypeArgumentProjection::Contravariant]),
+        ];
+
+        $array = self::withIds(new TArray([Type::getInt(), $five]));
+        yield 'array' => [
+            $array,
+            $array->setTypeParams([Type::getInt(), Type::getString()]),
+            new TArray([Type::getInt(), Type::getString()]),
+        ];
+
+        $pure = new Union([new TCapabilities(Capabilities::MUTATION_FREE)]);
+        $iterable = self::withIds(new TIterable([Type::getInt(), $five]));
+        yield 'iterable' => [
+            $iterable,
+            $iterable->setPurity($pure),
+            new TIterable([Type::getInt(), $five], [], false, $pure),
+        ];
+
+        $shape = self::withIds(TKeyedArray::make(['a' => $five], null, [Type::getString(), Type::getInt()]));
+        yield 'keyed array properties' => [
+            $shape,
+            $shape->setProperties(['a' => Type::getString()]),
+            TKeyedArray::make(['a' => Type::getString()], null, [Type::getString(), Type::getInt()]),
+        ];
+        yield 'keyed array sealed' => [
+            $shape,
+            $shape->makeSealed(),
+            TKeyedArray::make(['a' => $five]),
+        ];
+
+        $callable = self::withIds(new TCallable([$param], $five));
+        yield 'callable return type' => [
+            $callable,
+            $callable->replace([$param], Type::getString()),
+            new TCallable([$param], Type::getString()),
+        ];
+
+        $closure = self::withIds(new TClosure([$param], $five));
+        yield 'closure params' => [
+            $closure,
+            $closure->replace([], $five),
+            new TClosure([], $five),
+        ];
+        yield 'closure purity' => [
+            $closure,
+            $closure->setPurity(Capabilities::MUTATION_FREE),
+            new TClosure([$param], $five, Capabilities::MUTATION_FREE),
+        ];
+    }
+
+    /**
+     * @template T of Atomic
+     * @param T $atomic
+     * @return T
+     */
+    private static function withIds(Atomic $atomic): Atomic
+    {
+        self::getIds($atomic);
+
+        return $atomic;
+    }
+
+    /**
+     * @return array{string, string, string, string}
+     */
+    private static function getIds(Atomic $atomic): array
+    {
+        return [$atomic->getId(), $atomic->getId(false), $atomic->getKey(), $atomic->getKey(false)];
     }
 
     public function testIdMustBeWrittenByADirectSubclass(): void

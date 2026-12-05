@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use LogicException;
 use ReflectionClass;
 use ReflectionProperty;
 
@@ -12,7 +13,8 @@ use function is_float;
 
 /**
  * What UnserializeMemoryUsageSuppressionTrait needs to know about the properties of a class: the keys
- * __unserialize() can't write as `$this->$key`, and the defaults __serialize() leaves out.
+ * __unserialize() can't write as `$this->$key`, and the defaults and #[NotSerialized] properties __serialize()
+ * leaves out.
  *
  * @internal
  * @psalm-immutable
@@ -34,6 +36,13 @@ final class SerializedProperties
      * @var array<string, array<string, mixed>>
      */
     public static array $defaults = [];
+
+    /**
+     * The class of an object => the keys of its #[NotSerialized] properties (see findNotSerialized())
+     *
+     * @var array<string, list<string>>
+     */
+    public static array $not_serialized = [];
 
     /**
      * Key in `(array) $object` => the name of the property when $scope can write it, else the property
@@ -92,6 +101,34 @@ final class SerializedProperties
         }
 
         return $defaults;
+    }
+
+    /**
+     * The keys in `(array) $object` of the #[NotSerialized] properties
+     *
+     * @param class-string $class
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public static function findNotSerialized(string $class): array
+    {
+        $keys = [];
+
+        foreach (self::findProperties($class) as $key => $property) {
+            if (!$property->getAttributes(NotSerialized::class)) {
+                continue;
+            }
+
+            if (!$property->hasDefaultValue()) {
+                throw new LogicException(
+                    $class . '::$' . $property->name . ' needs a default value to be left out of serialization',
+                );
+            }
+
+            $keys[] = $key;
+        }
+
+        return $keys;
     }
 
     /**

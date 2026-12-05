@@ -215,16 +215,21 @@ final class TGenericObject extends TNamedObject
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
+        if ($this->type_params_key === null) {
+            [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
 
-        // the types a `contravariant` argument fits are not those of the union of what the arguments hold, so only
-        // equal ones are merged
-        $to_string = in_array(TypeArgumentProjection::Contravariant, $this->projections, true)
-            ? static fn(Union $type_param): string => $type_param->getId()
-            : self::getTypeParamKey(...);
+            // the types a `contravariant` argument fits are not those of the union of what the arguments hold, so
+            // only equal ones are merged
+            $to_string = in_array(TypeArgumentProjection::Contravariant, $this->projections, true)
+                ? static fn(Union $type_param): string => $type_param->getId()
+                : self::getTypeParamKey(...);
+
+            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+            $this->type_params_key = self::formatTypeParams($type_params, $purity_args, $to_string, $this);
+        }
 
         return $this->value
-            . self::formatTypeParams($type_params, $purity_args, $to_string, $this)
+            . $this->type_params_key
             . ($include_extra ? $this->getIntersectionTypesId(true) : '');
     }
 

@@ -947,6 +947,7 @@ final class PreloaderList {
         \Psalm\Internal\Mcp\Worker::class,
         \Psalm\Internal\Mcp\WorkerTools::class,
         \Psalm\Internal\MethodIdentifier::class,
+        \Psalm\Internal\NotSerialized::class,
         \Psalm\Internal\Perf\Collector::class,
         \Psalm\Internal\Perf\DumpWriter::class,
         \Psalm\Internal\PhpTraverser\CustomTraverser::class,
