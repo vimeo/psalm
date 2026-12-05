@@ -1268,9 +1268,7 @@ final class ProjectAnalyzer
      */
     public function persistCustomTaints(): void
     {
-        if ($this->project_cache_provider) {
-            $this->project_cache_provider->saveCustomTaints($this->codebase->exportCustomTaints());
-        }
+        $this->codebase->persistCustomTaints();
     }
 
     public function getConfig(): Config

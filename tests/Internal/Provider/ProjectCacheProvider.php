@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal\Provider;
 
+use Closure;
 use Override;
 use Psalm\Internal\Provider\ProjectCacheProvider as PsalmProjectCacheProvider;
 
@@ -34,14 +35,10 @@ final class ProjectCacheProvider extends PsalmProjectCacheProvider
         return $this->custom_taints;
     }
 
-    /**
-     * @param array{count: int, custom: array<int, string>, map: array<string, int>} $data
-     * @psalm-external-mutation-free
-     */
     #[Override]
-    public function saveCustomTaints(array $data): void
+    public function updateCustomTaints(Closure $update): void
     {
-        $this->custom_taints = $data;
+        $this->custom_taints = $update($this->custom_taints);
     }
 
     /**

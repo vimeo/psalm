@@ -2813,7 +2813,7 @@ final class TaintFlowGraph extends DataFlowGraph
                     $path,
                 ),
                 default => new TaintedCustom(
-                    'Detected tainted ' . $codebase->custom_taints[$t],
+                    'Detected tainted ' . $codebase->getCustomTaintName($t),
                     $issue_location,
                     $issue_trace,
                     $path,

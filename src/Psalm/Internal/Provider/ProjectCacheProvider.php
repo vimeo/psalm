@@ -4,18 +4,29 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use Closure;
 use Psalm\Config;
 use Psalm\Internal\CacheMode;
+use RuntimeException;
 
+use function bin2hex;
+use function fclose;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function flock;
+use function fopen;
 use function is_array;
+use function random_bytes;
+use function rename;
 use function serialize;
 use function touch;
 use function unserialize;
 
 use const DIRECTORY_SEPARATOR;
+use const LOCK_EX;
+use const LOCK_SH;
+use const LOCK_UN;
 
 /**
  * Used to determine which files reference other files, necessary for using the --diff
@@ -51,6 +62,100 @@ class ProjectCacheProvider
             return null;
         }
 
+        $lock = $this->lockCustomTaints($cache_directory, LOCK_SH);
+
+        try {
+            return self::readCustomTaints($cache_directory);
+        } finally {
+            self::unlock($lock);
+        }
+    }
+
+    /**
+     * Gives $update the custom taint mapping of the cache, as the runs sharing it left it, and stores the mapping
+     * $update returns. Runs that overlap take turns, so that two of them never give one bit to two taint names:
+     * their file and classlike storages land in the same cache.
+     *
+     * @param Closure(
+     *     array{count: int, custom: array<int, string>, map: array<string, int>}|null
+     * ): array{count: int, custom: array<int, string>, map: array<string, int>} $update
+     */
+    public function updateCustomTaints(Closure $update): void
+    {
+        $cache_directory = $this->mode->getDirectory(Config::getInstance());
+
+        if ($cache_directory === null) {
+            $update(null);
+
+            return;
+        }
+
+        $persistent = $this->mode === CacheMode::Persistent;
+        $lock = $this->lockCustomTaints($cache_directory, $persistent ? LOCK_EX : LOCK_SH);
+
+        try {
+            $data = self::readCustomTaints($cache_directory);
+            $updated = $update($data);
+
+            if ($persistent && $updated !== $data) {
+                $path = $cache_directory . DIRECTORY_SEPARATOR . self::CUSTOM_TAINTS_NAME;
+                // a run that dies while writing leaves the previous mapping
+                $temp = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
+                if (file_put_contents($temp, serialize($updated)) === false || !rename($temp, $path)) {
+                    throw new RuntimeException("Could not write $path");
+                }
+            }
+        } finally {
+            self::unlock($lock);
+        }
+    }
+
+    /**
+     * Readers and writers of the mapping hold the lock: then no process has the mapping open while it is replaced,
+     * which Windows refuses. A read-only cache creates no lock.
+     *
+     * @param LOCK_SH|LOCK_EX $operation
+     * @return resource|null
+     */
+    private function lockCustomTaints(string $cache_directory, int $operation): mixed
+    {
+        $lock_path = $cache_directory . DIRECTORY_SEPARATOR . self::CUSTOM_TAINTS_NAME . '.lock';
+
+        if ($this->mode !== CacheMode::Persistent && !file_exists($lock_path)) {
+            return null;
+        }
+
+        $lock = @fopen($lock_path, $this->mode === CacheMode::Persistent ? 'c' : 'r');
+
+        if ($lock === false) {
+            if ($this->mode === CacheMode::Persistent) {
+                throw new RuntimeException("Could not open $lock_path");
+            }
+
+            return null;
+        }
+
+        flock($lock, $operation);
+
+        return $lock;
+    }
+
+    /**
+     * @param resource|null $lock
+     */
+    private static function unlock(mixed $lock): void
+    {
+        if ($lock !== null) {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * @return array{count: int, custom: array<int, string>, map: array<string, int>}|null
+     */
+    private static function readCustomTaints(string $cache_directory): ?array
+    {
         $taints_location = $cache_directory . DIRECTORY_SEPARATOR . self::CUSTOM_TAINTS_NAME;
 
         if (!file_exists($taints_location)) {
@@ -76,27 +181,6 @@ class ProjectCacheProvider
 
         /** @var array{count: int, custom: array<int, string>, map: array<string, int>} */
         return $data;
-    }
-
-    /**
-     * @param array{count: int, custom: array<int, string>, map: array<string, int>} $data
-     */
-    public function saveCustomTaints(array $data): void
-    {
-        if ($this->mode !== CacheMode::Persistent) {
-            return;
-        }
-
-        $cache_directory = Config::getInstance()->getCacheDirectory();
-
-        if ($cache_directory === null) {
-            return;
-        }
-
-        file_put_contents(
-            $cache_directory . DIRECTORY_SEPARATOR . self::CUSTOM_TAINTS_NAME,
-            serialize($data),
-        );
     }
 
     public function canDiffFiles(): bool
