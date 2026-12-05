@@ -31,6 +31,9 @@ use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -606,6 +609,14 @@ final class TemplateStandinTypeReplacer
         bool $was_single,
         bool &$had_template,
     ): array {
+        // a literal has no template, and only the same literal matches it
+        if ($atomic_type instanceof TLiteralInt
+            || $atomic_type instanceof TLiteralFloat
+            || $atomic_type instanceof TLiteralString
+        ) {
+            return [$atomic_type];
+        }
+
         $matching_atomic_types = [];
 
         if ($input_type && !$input_type->hasMixed()) {

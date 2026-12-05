@@ -77,6 +77,7 @@ use function count;
 use function explode;
 use function implode;
 use function is_int;
+use function ksort;
 use function preg_quote;
 use function preg_replace;
 use function str_contains;
@@ -998,8 +999,34 @@ abstract class Type
                 $intersection_performed = true;
             } else {
                 $combined_type = null;
+
+                // a literal only intersects the same literal and the types that aren't literals
+                $type_2_atomics = array_values($type_2->getAtomicTypes());
+                $type_2_non_literals = [];
+                $type_2_literal_offsets = [];
+
+                foreach ($type_2_atomics as $offset => $type_2_atomic) {
+                    if (self::isExactLiteral($type_2_atomic)) {
+                        $type_2_literal_offsets[$type_2_atomic->getKey()] = $offset;
+                    } else {
+                        $type_2_non_literals[$offset] = $type_2_atomic;
+                    }
+                }
+
                 foreach ($type_1->getAtomicTypes() as $type_1_atomic) {
-                    foreach ($type_2->getAtomicTypes() as $type_2_atomic) {
+                    if (!self::isExactLiteral($type_1_atomic)) {
+                        $type_2_candidates = $type_2_atomics;
+                    } else {
+                        $type_2_candidates = $type_2_non_literals;
+                        $same_literal_offset = $type_2_literal_offsets[$type_1_atomic->getKey()] ?? null;
+
+                        if ($same_literal_offset !== null) {
+                            $type_2_candidates[$same_literal_offset] = $type_2_atomics[$same_literal_offset];
+                            ksort($type_2_candidates);
+                        }
+                    }
+
+                    foreach ($type_2_candidates as $type_2_atomic) {
                         foreach (self::intersectAtomicTypesOrParts(
                             $type_1_atomic,
                             $type_2_atomic,
@@ -1091,6 +1118,19 @@ abstract class Type
         }
 
         return $combined_type;
+    }
+
+    /**
+     * A literal int, float or string, which has no value in common with another literal
+     *
+     * @psalm-assert-if-true TLiteralInt|TLiteralFloat|TLiteralString $type
+     * @psalm-pure
+     */
+    private static function isExactLiteral(Atomic $type): bool
+    {
+        return $type::class === TLiteralInt::class
+            || $type::class === TLiteralFloat::class
+            || $type::class === TLiteralString::class;
     }
 
     /**
