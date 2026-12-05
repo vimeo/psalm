@@ -49,15 +49,6 @@ final class FakeParserCacheProvider extends ParserCacheProvider
         return [$stmts, self::$stub_statements[$key][1]];
     }
 
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function loadPreviousStatements(string $file_path): ?array
-    {
-        return null;
-    }
-
     #[Override]
     public function saveStatementsToCache(
         string $file_path,

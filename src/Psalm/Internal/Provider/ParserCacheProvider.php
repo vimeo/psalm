@@ -73,7 +73,8 @@ final class ParserCacheProvider
      */
     public function loadPreviousStatements(string $file_path): ?array
     {
-        $item = $this->stmtCache->getItem($file_path, null);
+        $hash = $this->getHash($file_path);
+        $item = $hash === null ? null : $this->stmtCache->getItem($file_path, $hash);
 
         if ($item === null) {
             return null;
