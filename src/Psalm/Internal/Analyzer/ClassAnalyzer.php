@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use LogicException;
 use PhpParser;
 use PhpParser\Node\Stmt\Class_;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
@@ -1620,6 +1621,25 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
         }
 
+        if ($constructor_analyzer
+            && self::constructorInitializesFirst(
+                $constructor_analyzer->getFunctionNode(),
+                $uninitialized_properties,
+                $storage,
+                $fq_class_name,
+            )
+        ) {
+            if (!IssueBuffer::isRecording()) {
+                $codebase->analyzer->setAnalyzedMethod(
+                    $included_file_path,
+                    $fq_class_name_lc . '::__construct',
+                    true,
+                );
+            }
+
+            return;
+        }
+
         if ($constructor_analyzer) {
             $method_context = clone $class_context;
             $method_context->collect_initializations = true;
@@ -1809,6 +1829,81 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the constructor starts by assigning every property it has to initialise, from expressions that neither
+     * use `$this` nor call a method that gets it: nothing can read those properties before, so the pass that
+     * collects initialisations is not needed
+     *
+     * @param array<string, PropertyStorage> $uninitialized_properties
+     */
+    private static function constructorInitializesFirst(
+        PhpParser\Node\FunctionLike $constructor,
+        array $uninitialized_properties,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+    ): bool {
+        $fq_class_name_lc = strtolower($fq_class_name);
+        $unassigned = [];
+
+        foreach (array_keys($uninitialized_properties) as $property_id) {
+            $unassigned[explode('::$', $property_id)[1]] = true;
+        }
+
+        $stmts = $constructor->getStmts() ?? [];
+
+        $reaches_this = static function (PhpParser\Node $node) use ($storage, $fq_class_name_lc): bool {
+            if ($node instanceof PhpParser\Node\Expr\Variable) {
+                return !is_string($node->name) || $node->name === 'this';
+            }
+
+            if ($node instanceof PhpParser\Node\Expr\StaticCall) {
+                // a non-static method of the class or of an ancestor called statically gets `$this`
+                $class_name = $node->class instanceof PhpParser\Node\Name
+                    ? $node->class->getAttribute('resolvedName')
+                    : null;
+
+                if (!is_string($class_name)) {
+                    return true;
+                }
+
+                $class_name_lc = strtolower($class_name);
+
+                return in_array($class_name_lc, ['self', 'static', 'parent'], true)
+                    || $class_name_lc === $fq_class_name_lc
+                    || isset($storage->parent_classes[$class_name_lc]);
+            }
+
+
+            return $node instanceof PhpParser\Node\Expr\Include_
+                || $node instanceof PhpParser\Node\Expr\Eval_;
+        };
+
+        $node_finder = new NodeFinder();
+
+        foreach ($stmts as $stmt) {
+            if ($unassigned === []) {
+                break;
+            }
+
+            if (!$stmt instanceof PhpParser\Node\Stmt\Expression
+                || !$stmt->expr instanceof PhpParser\Node\Expr\Assign
+                || !$stmt->expr->var instanceof PhpParser\Node\Expr\PropertyFetch
+                || !$stmt->expr->var->var instanceof PhpParser\Node\Expr\Variable
+                || $stmt->expr->var->var->name !== 'this'
+                || !$stmt->expr->var->name instanceof PhpParser\Node\Identifier
+                || $node_finder->findFirst($stmt->expr->expr, $reaches_this) !== null
+            ) {
+                return false;
+            }
+
+            unset($unassigned[$stmt->expr->var->name->name]);
+        }
+
+        // unset() would make a property uninitialised again
+        return $unassigned === []
+            && $node_finder->findFirstInstanceOf($stmts, PhpParser\Node\Stmt\Unset_::class) === null;
     }
 
     /**

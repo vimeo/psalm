@@ -3279,6 +3279,57 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'constructorAssignsSomePropertiesFirstAndAPrivateMethodTheOthers' => [
+                'code' => '<?php
+                    final class A {
+                        private string $a;
+                        private int $b;
+
+                        public function __construct(string $a) {
+                            $this->a = $a;
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->b = strlen($this->a);
+                        }
+                    }',
+            ],
+            'constructorAssignsAPrivatePropertyOfATraitFirst' => [
+                'code' => '<?php
+                    trait T {
+                        private string $a;
+                    }
+
+                    final class A {
+                        use T;
+
+                        private int $b;
+
+                        public function __construct(string $a, int $b) {
+                            $this->a = $a;
+                            $this->b = $b;
+                        }
+                    }',
+            ],
+            'constructorAssignsPropertiesFromAStaticFactoryFirst' => [
+                'code' => '<?php
+                    final class Factory {
+                        public static function make(): int {
+                            return 5;
+                        }
+                    }
+
+                    final class A {
+                        private int $a;
+                        private int $b;
+
+                        public function __construct() {
+                            $this->a = Factory::make();
+                            $this->b = Factory::make() * 2;
+                        }
+                    }',
+            ],
             'propertySetInNestedPrivateMethod' => [
                 'code' => '<?php
                     class A {
@@ -3386,6 +3437,20 @@ final class PropertyTypeTest extends TestCase
 
                     class A {
                         use T;
+                    }',
+            ],
+            'traitConstructorAssignsThePropertiesOfTheClassFirst' => [
+                'code' => '<?php
+                    trait T {
+                        public function __construct(string $a) {
+                            $this->a = $a;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private string $a;
                     }',
             ],
             'abstractClassWithNoConstructor' => [
@@ -4755,6 +4820,27 @@ final class PropertyTypeTest extends TestCase
 
                     class ChildClass extends ParentClassDefinesVar {
                         public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'childConstructorAssignsItsPropertyFirstThenCallsTheParentConstructor' => [
+                'code' => '<?php
+                    class ParentClass {
+                        private int $p;
+                        protected int $q;
+
+                        public function __construct() {
+                            $this->p = 1;
+                            $this->q = 2;
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        private string $c;
+
+                        public function __construct(string $c) {
+                            $this->c = $c;
                             parent::__construct();
                         }
                     }',
@@ -8405,6 +8491,19 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty',
             ],
+            'uninitializedPropertyReadWhereAnotherIsAssignedFirst' => [
+                'code' => '<?php
+                    final class A {
+                        private int $b;
+                        private string $a;
+
+                        public function __construct(string $a) {
+                            $this->b = strlen($this->a);
+                            $this->a = $a;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
             'possiblyNullArg' => [
                 'code' => '<?php
                     class A {
@@ -8466,6 +8565,37 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyAssignedFirstThenUnsetInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        private bool $foo;
+
+                        public function __construct() {
+                            $this->foo = true;
+                            unset($this->foo);
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'childConstructorAssignsItsPropertyFirstWithoutCallingTheParentConstructor' => [
+                'code' => '<?php
+                    class ParentClass {
+                        protected int $p;
+
+                        public function __construct() {
+                            $this->p = 1;
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        private string $c;
+
+                        public function __construct(string $c) {
+                            $this->c = $c;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
             ],
             'promotedPropertyNotSetInExtendedConstructor' => [
                 'code' => '<?php
