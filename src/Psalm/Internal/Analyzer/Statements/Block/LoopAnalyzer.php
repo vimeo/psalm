@@ -54,6 +54,7 @@ use function is_numeric;
 use function is_string;
 use function max;
 use function min;
+use function reset;
 use function sort;
 use function spl_object_id;
 use function str_contains;
@@ -203,7 +204,8 @@ final class LoopAnalyzer
             $loop_scope->vars_at_breaks = null;
             $loop_scope->vars_at_continues = null;
 
-            $statements_analyzer->analyze($stmts, $continue_context);
+            self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
+            $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
             self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $loop_parent_context);
@@ -333,7 +335,8 @@ final class LoopAnalyzer
             $loop_scope->vars_at_breaks = null;
             $loop_scope->vars_at_continues = null;
 
-            $statements_analyzer->analyze($stmts, $continue_context);
+            self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
+            $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
 
@@ -662,7 +665,8 @@ final class LoopAnalyzer
                 $loop_scope->vars_at_breaks = null;
                 $loop_scope->vars_at_continues = null;
 
-                $statements_analyzer->analyze($stmts, $continue_context);
+                self::forgetBranchAssignmentsInTheLoop($continue_context, $stmts, $loop_scope);
+                $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
                 // the conditions and the next pass don't run right after what the body assigned
                 $loop_scope->pass_assigned_types = [];
 
@@ -1230,6 +1234,26 @@ final class LoopAnalyzer
     }
 
     /**
+     * A pass runs the assignments of the loop again: the assignments that reached a variable after a branch in the
+     * previous pass no longer do once it is assigned at the same place
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    private static function forgetBranchAssignmentsInTheLoop(
+        Context $continue_context,
+        array $stmts,
+        LoopScope $loop_scope,
+    ): void {
+        $loop_start = $loop_scope->body_start ?? ($stmts ? reset($stmts)->getStartFilePos() : 0);
+
+        foreach ($continue_context->branch_assigned_var_offsets as $var_id => [$assignment_after_branches]) {
+            if ($assignment_after_branches >= $loop_start) {
+                unset($continue_context->branch_assigned_var_offsets[$var_id]);
+            }
+        }
+    }
+
+    /**
      * @param array<string, Union> $init_var_types
      * @param array<string, int> $assigned_var_ids
      * @param list<PhpParser\Node\Expr> $pre_conditions
@@ -1268,6 +1292,8 @@ final class LoopAnalyzer
         }
 
         $loop_scope = new LoopScope($for_context, $context);
+        // what the conditions assign runs before every run of the statements
+        $loop_scope->body_start = $pre_conditions && !$while_true ? $pre_conditions[0]->getStartFilePos() : null;
 
         $loop_scope->protected_var_ids = array_merge(
             $assigned_var_ids,

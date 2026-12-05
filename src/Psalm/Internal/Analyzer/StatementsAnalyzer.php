@@ -90,6 +90,7 @@ use function assert;
 use function count;
 use function explode;
 use function fwrite;
+use function in_array;
 use function is_string;
 use function preg_match;
 use function preg_replace;
@@ -186,6 +187,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public array $foreach_var_locations = [];
 
     private int $depth = 0;
+
+    /**
+     * Where the statements being analysed start: the code before them may not run them
+     */
+    private int $block_start = 0;
+
+    /**
+     * The assignments made before the statements being analysed that a check in them typed, by offset
+     *
+     * @var array<int, string>
+     */
+    private array $outer_mixed_assignments = [];
 
     /**
      * The first statement of a method guarding the instances of a class with `@psalm-cli-only-instances`, or of a
@@ -292,17 +305,28 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * Checks an array of statements for validity
      *
      * @param  array<PhpParser\Node\Stmt>   $stmts
+     * @param  ?int $block_start where the code that runs before every run of the statements starts, if before them
      * @return null|false
      */
     public function analyze(
         array $stmts,
         Context $context,
         ?Context $global_context = null,
+        ?int $block_start = null,
     ): ?bool {
         if (!$stmts) {
             return null;
         }
         $this->depth++;
+        $outer_block_start = $this->block_start;
+        $first_stmt_start = reset($stmts)->getStartFilePos();
+
+        if ($block_start !== null) {
+            $this->block_start = $block_start;
+        } elseif ($first_stmt_start >= 0) {
+            $this->block_start = $first_stmt_start;
+        }
+
         try {
             // hoist functions to the top
             $this->hoistFunctions($stmts, $context);
@@ -331,6 +355,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 } catch (Throwable $e) {
                     CrashContext::recordStatement($e, $this, $stmt);
                     throw $e;
+                }
+
+                if ($this->outer_mixed_assignments) {
+                    $this->removeOuterMixedAssignments($context);
                 }
 
                 if ($stmt === $this->cli_instance_guard) {
@@ -366,6 +394,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return null;
         } finally {
             $this->depth--;
+            $this->block_start = $outer_block_start;
+
+            if ($this->depth === 0) {
+                $this->outer_mixed_assignments = [];
+            }
         }
     }
 
@@ -1451,6 +1484,76 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getBranchPoint(string $var_id): ?int
     {
         return $this->var_branch_points[$var_id] ?? null;
+    }
+
+    /**
+     * The offsets of the assignments whose value the variable may hold
+     *
+     * @return list<int>
+     * @psalm-mutation-free
+     */
+    public static function getAssignmentOffsets(Context $context, string $var_id): array
+    {
+        if (!isset($context->assigned_var_ids[$var_id])) {
+            return [];
+        }
+
+        [$assignment_after_branches, $offsets] = $context->branch_assigned_var_offsets[$var_id] ?? [null, []];
+
+        return $assignment_after_branches === $context->assigned_var_ids[$var_id]
+            ? $offsets
+            : [$context->assigned_var_ids[$var_id]];
+    }
+
+    /**
+     * The mixed variable is typed from here on: the assignments whose value it holds are not reported. One made before
+     * the statements being analysed may reach the code after them another way: it is only not reported if it does not
+     * leave the variable mixed after the statement around them
+     */
+    public function removeMixedAssignments(Context $context, string $var_id): void
+    {
+        $first_appearance = $this->getFirstAppearance($var_id);
+
+        if (!$first_appearance) {
+            return;
+        }
+
+        foreach (self::getAssignmentOffsets($context, $var_id) ?: [$first_appearance->raw_file_start] as $offset) {
+            if ($offset >= $this->block_start) {
+                $this->removeMixedAssignment($context, $offset);
+            } else {
+                $this->outer_mixed_assignments[$offset] = $var_id;
+            }
+        }
+    }
+
+    private function removeOuterMixedAssignments(Context $context): void
+    {
+        foreach ($this->outer_mixed_assignments as $offset => $var_id) {
+            if ($offset < $this->block_start) {
+                continue;
+            }
+
+            unset($this->outer_mixed_assignments[$offset]);
+
+            // still reported if it is one of the assignments leaving the variable mixed after the statement
+            if ($context->has_returned
+                || !isset($context->vars_in_scope[$var_id])
+                || !$context->vars_in_scope[$var_id]->hasMixed()
+                || !in_array($offset, self::getAssignmentOffsets($context, $var_id), true)
+            ) {
+                $this->removeMixedAssignment($context, $offset);
+            }
+        }
+    }
+
+    private function removeMixedAssignment(Context $context, int $offset): void
+    {
+        if ($this->shouldCountMixed($context)) {
+            $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
+        }
+
+        IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset);
     }
 
     /**
