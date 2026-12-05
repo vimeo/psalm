@@ -131,6 +131,11 @@ final class TypeCombinationTest extends TestCase
         $node_1 = DataFlowNode::getForAssignment('$a', $location);
         $node_2 = DataFlowNode::getForAssignment('$b', $location);
 
+        $strings = static fn(string $prefix, int $count): array => array_map(
+            static fn(int $i): TLiteralString => new TLiteralString($prefix . $i),
+            range(0, $count - 1),
+        );
+
         $arrays = [];
         foreach (range(0, 599) as $i) {
             $properties = [
@@ -138,9 +143,11 @@ final class TypeCombinationTest extends TestCase
                 'kept' => new Union([new TLiteralString('k' . ($i % 511))]),
                 // 600 literals
                 'widened' => new Union([new TLiteralString('w' . $i)]),
-                // an int combined first is still put after the strings
-                'mixed' => new Union([$i === 0 ? new TLiteralInt(7) : new TLiteralString($i % 2 ? 'a' : 'b')]),
-                'non_literal' => new Union([$i === 300 ? new TNonEmptyString() : new TLiteralString('n' . $i % 3)]),
+                // an int that comes first is put after the strings
+                'mixed' => new Union($i === 0
+                    ? [new TLiteralInt(7), ...$strings('m', 20)]
+                    : [new TLiteralString('m' . ($i % 25))]),
+                'non_literal' => new Union([$i === 300 ? new TNonEmptyString() : new TLiteralString('n' . $i % 20)]),
             ];
 
             if ($i < 512) {
@@ -148,17 +155,17 @@ final class TypeCombinationTest extends TestCase
             }
 
             if ($i % 3 === 0) {
-                $properties['optional'] = new Union([new TLiteralInt($i % 4)]);
+                $properties['optional'] = new Union([new TLiteralInt($i % 60)]);
             }
 
-            if ($i === 10) {
+            if ($i === 100) {
                 $properties['flags'] = new Union([new TLiteralString('f')], ['from_docblock' => true]);
-            } elseif ($i === 20) {
+            } elseif ($i === 200) {
                 $properties['flags'] = new Union([new TLiteralString('f')], ['parent_nodes' => [$node_1->id => $node_1]]);
             } else {
                 $properties['flags'] = new Union(
-                    [new TLiteralString('g')],
-                    $i === 30 ? ['parent_nodes' => [$node_2->id => $node_2]] : [],
+                    [new TLiteralString('g' . $i % 20)],
+                    $i === 300 ? ['parent_nodes' => [$node_2->id => $node_2]] : [],
                 );
             }
 
@@ -185,11 +192,28 @@ final class TypeCombinationTest extends TestCase
         $this->assertTrue($entries[1000]->possibly_undefined);
         $this->assertSame('non-falsy-string', $entries['widened']->getId());
         $this->assertTrue($entries['widened']->possibly_undefined);
-        $this->assertSame("'a'|'b'|'k1'|7", $entries['mixed']->getId());
+        $this->assertSame(
+            [
+                ...array_map(static fn(int $i): string => 'string(m' . $i . ')', range(0, 24)),
+                'string(k1)',
+                'int(7)',
+            ],
+            array_keys($entries['mixed']->getAtomicTypes()),
+        );
         $this->assertSame('non-empty-string', $entries['non_literal']->getId());
-        $this->assertSame("'k1'|0|1|2|3", $entries['optional']->getId());
+        $this->assertSame(
+            ['string(k1)', ...array_map(static fn(int $i): string => 'int(' . $i . ')', range(0, 57, 3))],
+            array_keys($entries['optional']->getAtomicTypes()),
+        );
         $this->assertTrue($entries['optional']->possibly_undefined);
-        $this->assertSame("'f'|'g'|'k1'", $entries['flags']->getId());
+        $this->assertSame(
+            [
+                ...array_map(static fn(int $i): string => 'string(g' . $i . ')', range(0, 19)),
+                'string(f)',
+                'string(k1)',
+            ],
+            array_keys($entries['flags']->getAtomicTypes()),
+        );
         $this->assertTrue($entries['flags']->from_docblock);
         $this->assertSame([$node_1->id, $node_2->id], array_keys($entries['flags']->parent_nodes));
     }

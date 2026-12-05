@@ -100,6 +100,12 @@ final class TypeCombiner
     public const LITERAL_LIMIT = 512;
 
     /**
+     * The number of literals an entry of the keyed arrays holds from which combineObjectlikeEntry() gathers them:
+     * rebuilding fewer costs less than gathering them.
+     */
+    private const GATHERED_ENTRY_MIN_LITERALS = 16;
+
+    /**
      * Combines the parts of a declared type. A type variable that stands for `never` until bound adds no value to a
      * union, but what is passed for a param of that type (`T|null`) still binds it.
      *
@@ -565,9 +571,10 @@ final class TypeCombiner
     /**
      * Combines into an entry of the keyed arrays the type another keyed array gives it.
      *
-     * While both only hold literal strings and ints, the literals are gathered in objectlike_entry_literals and
-     * only the flags are combined: combining the literals once per array would rebuild every literal held each
-     * time. Combining the gathered literals at the end gives what combining them one array at a time gives.
+     * While both only hold literal strings and ints, and the entry holds many, the literals are gathered in
+     * objectlike_entry_literals and only the flags are combined: combining the literals once per array would
+     * rebuild every literal held each time. Combining the gathered literals at the end gives what combining them
+     * one array at a time gives.
      *
      * @psalm-external-mutation-free
      * @psalm-suppress ImpurePropertyAssignment We're not actually mutating any external instance
@@ -591,7 +598,9 @@ final class TypeCombiner
                 $literals = [[], []];
             }
 
-            if (($gathering || self::gatherLiterals($literals, $entry))
+            if (($gathering
+                    || (count($entry->getAtomicTypes()) >= self::GATHERED_ENTRY_MIN_LITERALS
+                        && self::gatherLiterals($literals, $entry)))
                 && self::gatherLiterals($literals, $type)
             ) {
                 if (!$gathering) {
