@@ -2278,10 +2278,12 @@ final class ArrayFetchAnalyzer
         bool $appends = false,
         bool $key_exists = false,
     ): ?TKeyedArray {
-        // a shape that may be empty is no longer once written: only a shape that can't be keeps its items
-        $existing_keys = $appends || !$type->isNonEmpty() ? null : self::getItemKeysOfAWrittenKey($type, $key_type);
+        // a shape that may be empty is no longer once written: only a shape whose keys say it can't be keeps its items
+        $has_an_item = $type->isNonEmpty() && !$type->is_non_empty;
 
-        if ($existing_keys !== null || ($key_exists && !$appends && $type->isNonEmpty())) {
+        $existing_keys = $appends || !$has_an_item ? null : self::getItemKeysOfAWrittenKey($type, $key_type);
+
+        if ($existing_keys !== null || ($key_exists && !$appends && $has_an_item)) {
             [$can_be_int, $can_be_string] = self::getKindsOfAWrittenKey($key_type);
 
             $properties = $type->properties;
@@ -2313,10 +2315,10 @@ final class ArrayFetchAnalyzer
                 $type->from_docblock,
             );
 
-            return $shape instanceof TKeyedArray ? $shape : null;
+            return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
         }
 
-        if ($type->is_list || !$type->isNonEmpty()) {
+        if ($type->is_list || !$has_an_item) {
             return null;
         }
 
@@ -2361,7 +2363,7 @@ final class ArrayFetchAnalyzer
                 ],
         );
 
-        return $shape instanceof TKeyedArray ? $shape : null;
+        return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
     }
 
     /**

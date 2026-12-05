@@ -21,6 +21,7 @@ use SplFixedArray;
 
 use function array_intersect_key;
 use function array_merge;
+use function array_values;
 use function count;
 use function in_array;
 use function str_contains;
@@ -162,10 +163,12 @@ final class SwitchAnalyzer
 
         $all_options_matched = $has_default;
 
-        if (!$has_default && $switch_scope->negated_clauses) {
-            $entry_clauses = Algebra::simplifyCNF(
-                [...$original_context->clauses, ...$switch_scope->negated_clauses],
-            );
+        if (!$has_default && ($switch_scope->negated_clauses || $switch_scope->switch_var_negations)) {
+            $entry_clauses = Algebra::simplifyCNF([
+                ...$original_context->clauses,
+                ...$switch_scope->negated_clauses,
+                ...array_values($switch_scope->switch_var_negations),
+            ]);
 
             $reconcilable_if_types = Algebra::getTruthsFromFormula($entry_clauses);
 
