@@ -111,9 +111,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private readonly EventDispatcher $eventDispatcher;
 
     /**
-     * @var SplObjectStorage<PhpParser\Node\FunctionLike, null>
+     * The docblocks of closures given by the statement, argument or array item they are in
+     *
+     * @var SplObjectStorage<PhpParser\Node\FunctionLike, ?PhpParser\Comment\Doc>
      */
-    private readonly SplObjectStorage $closure_statements;
+    private readonly SplObjectStorage $closure_doc_comments;
 
     public function __construct(
         private readonly Codebase $codebase,
@@ -124,7 +126,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->scan_deep = $file_scanner->will_analyze;
         $this->aliases = $this->file_storage->aliases = new Aliases();
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
-        $this->closure_statements = new SplObjectStorage();
+        $this->closure_doc_comments = new SplObjectStorage();
     }
 
     #[Override]
@@ -249,21 +251,25 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     }
 
                     /** @var PhpParser\Node\FunctionLike */
-                    $node = $node->expr->expr;
+                    $closure = $node->expr->expr;
                 } else {
                     /** @var PhpParser\Node\FunctionLike */
-                    $node = $node->expr;
+                    $closure = $node->expr;
                 }
 
-                $this->closure_statements->offsetSet($node);
-            } elseif ($node instanceof PhpParser\Node\Arg || $node instanceof PhpParser\Node\ArrayItem) {
-                $doc_comment = $node->getDocComment();
-                /** @var PhpParser\Node\FunctionLike */
-                $node = $node->value;
-                $this->closure_statements->offsetSet($node);
-            } elseif ($this->closure_statements->offsetExists($node)) {
-                // This is a closure that was already processed at the statement level.
+                // the closure is scanned when it is reached: the target of the assignment belongs to the enclosing
+                // function-like
+                $this->closure_doc_comments->offsetSet($closure, $doc_comment);
+
                 return null;
+            } elseif ($node instanceof PhpParser\Node\Arg || $node instanceof PhpParser\Node\ArrayItem) {
+                /** @var PhpParser\Node\FunctionLike */
+                $closure = $node->value;
+                $this->closure_doc_comments->offsetSet($closure, $node->getDocComment());
+
+                return null;
+            } elseif ($this->closure_doc_comments->offsetExists($node)) {
+                $doc_comment = $this->closure_doc_comments->offsetGet($node);
             }
 
             $classlike_storage = null;
