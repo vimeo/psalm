@@ -263,6 +263,35 @@ final class AssignmentTest extends TestCase
                         }
                     }
                     return (string) $value;
+                }
+
+                /** @param list $a */
+                function checkedOnEachPass(array $a, bool $b): string {
+                    $s = "";
+                    foreach ($a as $k => $_) {
+                        $value = $a[$k];
+                        if (!is_string($value)) {
+                            continue;
+                        }
+                        $s .= $value;
+                        if ($b) {
+                            $value = $a[0];
+                        }
+                        echo (string) $value;
+                    }
+                    return $s;
+                }
+
+                /** @param list $a */
+                function whileTrueBody(array $a): string {
+                    $value = $a[0];
+                    while (true) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                        break;
+                    }
+                    return $value;
                 }',
         );
 
@@ -277,7 +306,7 @@ final class AssignmentTest extends TestCase
         );
 
         // the variable stays mixed when the code around the if may not run it, or a catch leaves it before the check
-        self::assertSame([4, 15, 26, 65, 74, 119, 143], $lines);
+        self::assertSame([4, 15, 26, 65, 74, 119, 143, 161], $lines);
     }
 
     public function testEveryMixedAssignmentReachingTheIfThatTypesTheVariableIsNotReported(): void
