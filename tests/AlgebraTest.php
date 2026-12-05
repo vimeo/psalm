@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Storage\Assertion;
@@ -41,6 +42,7 @@ use Psalm\Type\Atomic\TString;
 
 use function array_map;
 use function implode;
+use function intdiv;
 use function json_encode;
 use function preg_match;
 use function range;
@@ -363,6 +365,74 @@ final class AlgebraTest extends TestCase
 
         $this->assertCount(1, $simplified_formula);
         $this->assertSame('$b', (string)$simplified_formula[0]);
+    }
+
+    public function testSimplifyCNFKeepsAFormulaOfTheMostCombinations(): void
+    {
+        $this->assertCount(
+            Algebra::MAX_COMBINATIONS,
+            Algebra::simplifyCNF(self::truthyVariables(Algebra::MAX_COMBINATIONS)),
+        );
+    }
+
+    public function testSimplifyCNFGivesUpOnAFormulaOfMoreCombinations(): void
+    {
+        $this->assertCount(0, Algebra::simplifyCNF(self::truthyVariables(Algebra::MAX_COMBINATIONS + 1)));
+    }
+
+    public function testCombinationLimitStaysWhereSimplifyCnfTakesSeconds(): void
+    {
+        $this->assertLessThanOrEqual(
+            65_536,
+            Algebra::MAX_COMBINATIONS,
+            'simplifyCNF() took seconds on the formula of 65,536 clauses of https://psalm.dev/r/216f362ea6, and many'
+                . ' minutes with one more clause',
+        );
+    }
+
+    public function testElseifOfSixteenClassComparisonsReachesNoCap(): void
+    {
+        // https://psalm.dev/r/216f362ea6 used to make a formula of 2^16 clauses
+        $classes = array_map(static fn(int $i): string => 'C' . $i, range(1, 16));
+        $declarations = array_map(static fn(string $class): string => 'class ' . $class . ' {}', $classes);
+        $comparisons = array_map(static fn(string $class): string => '$type === ' . $class . '::class', $classes);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                ' . implode("\n", $declarations) . '
+
+                function f(string $type): void {
+                    if ($type === "1") {
+                    } elseif (' . implode(' || ', $comparisons) . ') {
+                    }
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame([], $result['caps']);
+    }
+
+    /**
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function truthyVariables(int $count): array
+    {
+        return array_map(
+            static fn(int $i): Clause => new Clause(['$v' . $i => ['!falsy' => new Truthy()]], 1, $i),
+            range(1, $count),
+        );
     }
 
     public function testGroupImpossibilities(): void
@@ -824,6 +894,42 @@ final class AlgebraTest extends TestCase
         $this->assertClausesAreKeyedByAssertionString($clauses);
         $this->assertSame(['($a is 5) || ($a is 7)'], self::clauseStrings($clauses));
         $this->assertTrue($clauses[0]->contains(self::clause(['$a' => [new IsType(new TLiteralInt(7))]])));
+    }
+
+    public function testCombineOredClausesGivesUpOnMorePairsThanSimplifyCnfHandles(): void
+    {
+        $clauses = Algebra::combineOredClauses(
+            self::clausesOfVars('$a', 100),
+            self::clausesOfVars('$b', intdiv(Algebra::MAX_COMBINATIONS, 100) + 1),
+            3,
+        );
+
+        $this->assertCount(1, $clauses);
+        $this->assertTrue($clauses[0]->wedge);
+    }
+
+    public function testCombineOredClausesCombinesAsManyPairsAsSimplifyCnfHandles(): void
+    {
+        $clauses = Algebra::combineOredClauses(
+            self::clausesOfVars('$a', 100),
+            self::clausesOfVars('$b', intdiv(Algebra::MAX_COMBINATIONS, 100)),
+            3,
+        );
+
+        $this->assertCount(Algebra::MAX_COMBINATIONS, $clauses);
+        $this->assertFalse($clauses[0]->wedge);
+    }
+
+    /**
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    private static function clausesOfVars(string $prefix, int $count): array
+    {
+        return array_map(
+            static fn(int $i): Clause => self::clause([$prefix . $i => [new IsType(new TInt())]]),
+            range(1, $count),
+        );
     }
 
     #[DataProvider('providerBoundsOredTogether')]

@@ -100,6 +100,28 @@ final class DeprecatedAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'deprecatedClassUsedInsideClassWithOtherCase' => [
+                'code' => '<?php
+                    /**
+                     * @deprecated
+                     */
+                    final class Foo {
+                        public static int $p = 0;
+                        public const C = 1;
+
+                        public static function barBar(): void {
+                            new foo();
+                            foo::bat();
+                            echo foo::C;
+                            echo foo::$p;
+                            echo foo::class;
+                        }
+
+                        public static function bat(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClass'],
+            ],
             'annotationOnStatement' => [
                 'code' => '<?php
                     /** @deprecated */
@@ -644,6 +666,18 @@ final class DeprecatedAnnotationTest extends TestCase
                     echo OLD;
                 ',
                 'error_message' => 'DeprecatedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Constant OLD is deprecated',
+            ],
+            'deprecatedGlobalConstantByDocblockWithUnrecognisedPsalmAnnotation' => [
+                'code' => '<?php
+                    /**
+                     * @deprecated
+                     * @psalm-foo
+                     */
+                    const OLD = 1;
+                    echo OLD;
+                ',
+                'error_message' => 'DeprecatedConstant',
+                'error_levels' => ['InvalidDocblock'],
             ],
             'deprecatedGlobalConstantByAttribute' => [
                 'code' => '<?php
