@@ -7383,6 +7383,20 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:6:118 - Argument 1 of takesInt expects int, but 'd'|'e'|'f'|'g' provided",
             ],
+            'operandAfterALongChainOfOrsOnTwoVariablesSeesTheLiteralsItExcluded' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /**
+                     * @param "a"|"b"|"c"|"d"|"e" $s
+                     * @param "a"|"b"|"c"|"d"|"e" $u
+                     */
+                    function f(string $s, string $u): bool {
+                        return $s === "a" || $u === "a" || $s === "b" || $u === "b" || $s === "c" || $u === "d"
+                            || takesInt($u);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:10:41 - Argument 1 of takesInt expects int, but 'c'|'e' provided",
+            ],
             'deadOperandNextToAnAssignmentOfAnotherVariableIsParadoxical' => [
                 'code' => '<?php
                     function h(): string {

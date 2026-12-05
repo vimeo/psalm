@@ -35,7 +35,6 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_diff_key;
-use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
@@ -500,8 +499,8 @@ final class OrAnalyzer
      * instead of reconciling that assertion again, which would make a chain of n comparisons cost n² reconciliations.
      * The issues those assertions report were reported there, at the same position.
      *
-     * @param array<string, array<array<int, Assertion>>> $negated_type_assertions
-     * @param array<string, array<array<int, Assertion>>> $active_negated_type_assertions
+     * @param array<string, list<list<Assertion>>> $negated_type_assertions
+     * @param array<string, array<int, array<int, Assertion>>> $active_negated_type_assertions
      * @param array<string, bool> $changed_var_ids
      * @param array<string, bool> $left_referenced_var_ids
      */
@@ -535,21 +534,24 @@ final class OrAnalyzer
                 $count = count($assertions);
                 $active_parts = $active_new_types[$var_id] ?? [];
 
-                if (count($parts) <= $count
+                $excluded = self::getExcludedLiterals($var_id, $parts);
+
+                if ($excluded === null
+                    || count($excluded) < $count
                     || !isset($existing_types[$var_id])
-                    || isset($left_referenced_var_ids[$var_id]) !== $referenced
-                    || !self::onlyExcludesLiterals($var_id, $parts)
                     || !self::isSameType($existing_types[$var_id], $type_before)
                 ) {
                     continue;
                 }
 
                 foreach ($assertions as $offset => $assertion) {
-                    $part = $parts[$offset] ?? null;
+                    $excluded_assertion = $excluded[$offset] ?? null;
 
-                    if ($part === null
-                        || !self::isSameAssertion(reset($part), $assertion)
-                        || isset($active_parts[$offset]) !== isset($active_offsets[$offset])
+                    if ($excluded_assertion === null
+                        || !self::isSameAssertion($excluded_assertion, $assertion)
+                        // an assertion reports issues where it is active on a referenced variable
+                        || (isset($left_referenced_var_ids[$var_id], $active_parts[$offset])
+                            && !($referenced && isset($active_offsets[$offset])))
                     ) {
                         continue 2;
                     }
@@ -563,7 +565,14 @@ final class OrAnalyzer
                 }
 
                 $existing_types[$var_id] = $type;
-                $new_types[$var_id] = array_slice($parts, $count);
+                $parts = array_slice($parts, $count);
+
+                // an operand on another variable adds nothing to exclude from this one
+                if ($parts) {
+                    $new_types[$var_id] = $parts;
+                } else {
+                    unset($new_types[$var_id]);
+                }
 
                 $active_parts_left = [];
 
@@ -614,21 +623,26 @@ final class OrAnalyzer
                     || $type_before->isFromTypeVariable()
                     || $type->failed_reconciliation
                     || $type->isNever()
-                    || !self::onlyExcludesLiterals($var_id, $parts)
                 ) {
                     continue;
                 }
 
-                $assertions = [];
+                $excluded = self::getExcludedLiterals($var_id, $parts);
 
-                foreach ($parts as $part) {
-                    $assertions[] = reset($part);
+                if ($excluded === null) {
+                    continue;
+                }
+
+                $active_offsets = [];
+
+                foreach ($active_negated_type_assertions[$var_id] ?? [] as $offset => $_) {
+                    $active_offsets[$offset] = true;
                 }
 
                 $vars[$var_id] = [
                     $type_before,
-                    $assertions,
-                    array_fill_keys(array_keys($active_negated_type_assertions[$var_id] ?? []), true),
+                    $excluded,
+                    $active_offsets,
                     isset($left_referenced_var_ids[$var_id]),
                     $type,
                     isset($changed_var_ids[$var_id]),
@@ -650,10 +664,11 @@ final class OrAnalyzer
      * negated left side already excluded from a type the right side left as it was: excluding them again changes
      * nothing, and they report no issue there
      *
-     * @param array<string, array<array<int, Assertion>>> $new_types
-     * @param array<string, array<array<int, Assertion>>> $active_new_types
+     * @param array<string, list<list<Assertion>>> $new_types
+     * @param array<string, array<int, array<int, Assertion>>> $active_new_types
      * @param array<string, Union> $existing_types
-     * @return array{array<string, array<array<int, Assertion>>>, array<string, array<array<int, Assertion>>>}
+     * @return array{array<string, list<list<Assertion>>>, array<string, array<int, array<int, Assertion>>>}
+     * @psalm-pure
      */
     private static function withoutExcludedLiterals(
         ?NegatedLeftReconciliation $reconciliation,
@@ -675,11 +690,12 @@ final class OrAnalyzer
             }
 
             foreach ($assertions as $offset => $assertion) {
-                $part = $parts[$offset] ?? null;
+                $part = $parts[$offset] ?? [];
+                $part_assertion = reset($part);
 
-                if ($part === null
-                    || count($part) !== 1
-                    || !self::isSameAssertion(reset($part), $assertion)
+                if (count($part) !== 1
+                    || !$part_assertion instanceof IsNotIdentical
+                    || !self::isSameAssertion($part_assertion, $assertion)
                     || isset($active_parts[$offset])
                 ) {
                     continue 2;
@@ -709,17 +725,20 @@ final class OrAnalyzer
     }
 
     /**
-     * Whether the assertions only exclude a literal each from a variable: reconciled one after the other, the result
-     * of the first ones doesn't depend on the others
+     * The literals the assertions exclude from a variable, null unless each assertion excludes one: reconciled one
+     * after the other, the result of the first ones doesn't depend on the others
      *
-     * @param array<array<int, Assertion>> $parts
+     * @param list<list<Assertion>> $parts
+     * @return list<IsNotIdentical>|null
      * @psalm-pure
      */
-    private static function onlyExcludesLiterals(string $var_id, array $parts): bool
+    private static function getExcludedLiterals(string $var_id, array $parts): ?array
     {
         if ($var_id === '$this' || preg_match('/^\$\w+$/D', $var_id) !== 1) {
-            return false;
+            return null;
         }
+
+        $excluded = [];
 
         foreach ($parts as $part) {
             $assertion = reset($part);
@@ -732,26 +751,26 @@ final class OrAnalyzer
                         && $assertion->type->value !== ''
                         && $assertion->type->value !== '0'))
             ) {
-                return false;
+                return null;
             }
+
+            $excluded[] = $assertion;
         }
 
-        return true;
+        return $excluded;
     }
 
     /**
      * @psalm-pure
      */
-    private static function isSameAssertion(Assertion $a, Assertion $b): bool
+    private static function isSameAssertion(IsNotIdentical $a, IsNotIdentical $b): bool
     {
-        return $a === $b
-            || ($a::class === $b::class
-                && $a instanceof IsNotIdentical
-                && $b instanceof IsNotIdentical
-                && $a->of_operands === $b->of_operands
-                && (string) $a === (string) $b);
+        return $a === $b || ($a->of_operands === $b->of_operands && (string) $a === (string) $b);
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function isSameType(Union $a, Union $b): bool
     {
         return $a === $b

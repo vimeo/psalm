@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Type\Union;
 
 /**
@@ -18,7 +18,7 @@ final class NegatedLeftReconciliation
     /**
      * @param array<string, array{
      *     Union,
-     *     list<Assertion>,
+     *     list<IsNotIdentical>,
      *     array<int, true>,
      *     bool,
      *     Union,
