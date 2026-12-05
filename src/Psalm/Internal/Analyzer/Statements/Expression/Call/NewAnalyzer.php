@@ -68,6 +68,7 @@ use Psalm\Type\Atomic\TAnonymousClassInstance;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIntRange;
@@ -189,6 +190,37 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         return $found_bounds;
+    }
+
+    /**
+     * The template of a ReflectionClass stands for the class of the object it is made from, not for the object: the
+     * class of an enum case is its enum.
+     */
+    private static function bindReflectedClassOfEnumCases(TemplateResult $template_result): void
+    {
+        foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $bounds) {
+                $class_bounds = [];
+
+                foreach ($bounds as $bound) {
+                    $atomic_types = [];
+
+                    foreach ($bound->type->getAtomicTypes() as $atomic_type) {
+                        if ($atomic_type instanceof TEnumCase) {
+                            $atomic_type = new TNamedObject($atomic_type->value);
+                        }
+
+                        $atomic_types[$atomic_type->getKey()] = $atomic_type;
+                    }
+
+                    $class_bound = clone $bound;
+                    $class_bound->type = $bound->type->setTypes($atomic_types);
+                    $class_bounds[] = $class_bound;
+                }
+
+                $template_result->lower_bounds[$template_name][$defining_class] = $class_bounds;
+            }
+        }
     }
 
     /**
@@ -2348,6 +2380,11 @@ final class NewAnalyzer extends CallAnalyzer
     ): array {
         $codebase = $statements_analyzer->getCodebase();
         $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
+
+        if ($storage->name === 'ReflectionClass' || isset($storage->parent_classes['reflectionclass'])) {
+            self::bindReflectedClassOfEnumCases($template_result);
+        }
+
         $inferred_lower_bounds = self::getInferredLowerBounds($template_result);
         $generic_param_types = [];
 
