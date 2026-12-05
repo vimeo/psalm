@@ -289,6 +289,71 @@ final class ConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'emptyStringThatSkipsAnIfNarrowingToNonFalsyIsKept' => [
+                'code' => '<?php
+                    function withoutElse(string $m): string {
+                        if ("" !== $m) {
+                            if ($m === "0") {
+                                throw new Exception("zero");
+                            }
+                        }
+                        /** @psalm-check-type-exact $m = string */;
+
+                        return $m ?: "default";
+                    }
+
+                    function withElse(string $m): string {
+                        if ("" !== $m) {
+                            if ($m === "0") {
+                                throw new Exception("zero");
+                            }
+                        } else {
+                            echo "empty";
+                        }
+                        /** @psalm-check-type-exact $m = string */;
+
+                        return $m ?: "default";
+                    }
+
+                    function withElseif(string $m): string {
+                        if ("" !== $m) {
+                            if ($m === "0") {
+                                throw new Exception("zero");
+                            }
+                        } elseif (rand(0, 1)) {
+                            echo "empty";
+                        }
+                        /** @psalm-check-type-exact $m = string */;
+
+                        return $m ?: "default";
+                    }
+
+                    function elseAssigns(string $m): string {
+                        if ("" !== $m) {
+                            if ($m === "0") {
+                                throw new Exception("zero");
+                            }
+                        } else {
+                            $m = "default";
+                        }
+                        /** @psalm-check-type-exact $m = non-falsy-string */;
+
+                        return $m;
+                    }
+
+                    function elseLeaves(string $m): string {
+                        if ("" !== $m) {
+                            if ($m === "0") {
+                                throw new Exception("zero");
+                            }
+                        } else {
+                            return "default";
+                        }
+                        /** @psalm-check-type-exact $m = non-falsy-string */;
+
+                        return $m;
+                    }',
+            ],
             'identicalArraysOfUnrelatedInterfacesIntersectTheirValues' => [
                 'code' => '<?php
                     interface A {}
