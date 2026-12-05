@@ -169,8 +169,11 @@ final class ArgumentsAnalyzer
             $context->inside_assert = $was_inside_assert;
         }
 
-        // the callee may call a closure it is given, which may write what the closure captured by reference
+        // the callee may call a closure it is given, which may write properties of what the closure captured, and what
+        // it captured by reference
         foreach ($args as $arg) {
+            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $arg->value);
+
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
                 $statements_analyzer,
                 $context,
@@ -465,6 +468,8 @@ final class ArgumentsAnalyzer
 
             if (null !== $inferred_arg_type
                 && null !== $template_result
+                // only the callee's templates get bounds: the bindings of the receiver's class are read, not filled
+                && $template_result->template_types !== []
                 && null !== $param
                 && null !== $param->type
                 && !$arg->unpack
