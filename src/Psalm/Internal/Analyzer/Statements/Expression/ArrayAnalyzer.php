@@ -90,14 +90,25 @@ final class ArrayAnalyzer
         $shape_creation_infos = null;
 
         foreach ($stmt->items as $item) {
-            self::analyzeArrayItem(
-                $statements_analyzer,
-                $context,
-                $array_creation_info,
-                $shape_creation_infos,
-                $item,
-                $codebase,
-            );
+            if ($item->unpack) {
+                $shape_creation_infos = self::analyzeUnpackedArrayItem(
+                    $statements_analyzer,
+                    $context,
+                    $array_creation_info,
+                    $shape_creation_infos,
+                    $item,
+                    $codebase,
+                );
+            } else {
+                self::analyzeArrayItem(
+                    $statements_analyzer,
+                    $context,
+                    $array_creation_info,
+                    $shape_creation_infos,
+                    $item,
+                    $codebase,
+                );
+            }
         }
 
         $array_type = self::getAtomicArrayType($statements_analyzer, $array_creation_info, $stmt, $codebase);
@@ -446,56 +457,67 @@ final class ArrayAnalyzer
 
     /**
      * @param non-empty-list<ArrayCreationInfo>|null $shape_creation_infos
+     * @return non-empty-list<ArrayCreationInfo>|null
+     */
+    private static function analyzeUnpackedArrayItem(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ArrayCreationInfo $array_creation_info,
+        ?array $shape_creation_infos,
+        PhpParser\Node\ArrayItem $item,
+        Codebase $codebase,
+    ): ?array {
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) === false) {
+            return $shape_creation_infos;
+        }
+
+        $unpacked_array_type = $statements_analyzer->node_data->getType($item->value);
+
+        if (!$unpacked_array_type) {
+            return $shape_creation_infos;
+        }
+
+        $next_shape_creation_infos = self::addUnpackedArrayToShapes(
+            $statements_analyzer,
+            $array_creation_info,
+            $shape_creation_infos,
+            $item,
+            $unpacked_array_type,
+            $codebase,
+        );
+
+        self::handleUnpackedArray(
+            $statements_analyzer,
+            $array_creation_info,
+            $item,
+            $unpacked_array_type,
+            $codebase,
+        );
+
+        if ($statements_analyzer->data_flow_graph) {
+            $array_creation_info->unpacked_nodes[] = [
+                DataFlowNode::getForAssignment(
+                    'array',
+                    new CodeLocation($statements_analyzer->getSource(), $item->value),
+                ),
+                $unpacked_array_type->parent_nodes,
+            ];
+        }
+
+        return $next_shape_creation_infos;
+    }
+
+    /**
+     * @param non-empty-list<ArrayCreationInfo>|null $shape_creation_infos
      */
     private static function analyzeArrayItem(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         ArrayCreationInfo $array_creation_info,
-        ?array &$shape_creation_infos,
+        ?array $shape_creation_infos,
         PhpParser\Node\ArrayItem $item,
         Codebase $codebase,
     ): void {
-        if ($item->unpack) {
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) === false) {
-                return;
-            }
-
-            $unpacked_array_type = $statements_analyzer->node_data->getType($item->value);
-
-            if (!$unpacked_array_type) {
-                return;
-            }
-
-            $shape_creation_infos = self::addUnpackedArrayToShapes(
-                $statements_analyzer,
-                $array_creation_info,
-                $shape_creation_infos,
-                $item,
-                $unpacked_array_type,
-                $codebase,
-            );
-
-            self::handleUnpackedArray(
-                $statements_analyzer,
-                $array_creation_info,
-                $item,
-                $unpacked_array_type,
-                $codebase,
-            );
-
-            if ($statements_analyzer->data_flow_graph) {
-                $array_creation_info->unpacked_nodes[] = [
-                    DataFlowNode::getForAssignment(
-                        'array',
-                        new CodeLocation($statements_analyzer->getSource(), $item->value),
-                    ),
-                    $unpacked_array_type->parent_nodes,
-                ];
-            }
-
-            return;
-        }
-
         $item_key_info = self::analyzeItemKey($statements_analyzer, $context, $array_creation_info, $item);
 
         if ($item_key_info === null) {
