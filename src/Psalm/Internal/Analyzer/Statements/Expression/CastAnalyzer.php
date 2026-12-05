@@ -96,6 +96,11 @@ final class CastAnalyzer
         'Decimal\Decimal',
     ];
 
+    /**
+     * The widest bounded int range a cast turns into one literal per value
+     */
+    private const MAX_RANGE_LITERALS = 128;
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Cast $stmt,
@@ -551,7 +556,7 @@ final class CastAnalyzer
         if ($atomic_type instanceof TIntRange
             && $atomic_type->min_bound !== null
             && $atomic_type->max_bound !== null
-            && ($atomic_type->max_bound - $atomic_type->min_bound) < TypeCombiner::LITERAL_LIMIT
+            && ($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS
         ) {
             $floats = [];
 
@@ -896,7 +901,7 @@ final class CastAnalyzer
             if ($atomic_type instanceof TIntRange
                 && $atomic_type->min_bound !== null
                 && $atomic_type->max_bound !== null
-                && ($atomic_type->max_bound - $atomic_type->min_bound) < TypeCombiner::LITERAL_LIMIT
+                && ($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS
             ) {
                 $strings = [];
                 foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {

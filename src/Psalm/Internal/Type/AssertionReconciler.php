@@ -2687,11 +2687,14 @@ final class AssertionReconciler extends Reconciler
                     $redundant = false;
                     $existing_var_type->removeType($atomic_key);
                     $existing_var_type->addType(new TEnumCase($fq_enum_name, $case_name));
-                } elseif (AtomicTypeComparator::canBeIdentical(
-                    $statements_analyzer->getCodebase(),
-                    $atomic_type,
-                    $assertion_type,
-                )) {
+                } elseif (($atomic_type::class !== TEnumCase::class || $atomic_type->extra_types !== [])
+                    // two enum cases are identical only when they're the same case: their keys tell
+                    && AtomicTypeComparator::canBeIdentical(
+                        $statements_analyzer->getCodebase(),
+                        $atomic_type,
+                        $assertion_type,
+                    )
+                ) {
                     $can_be_equal = true;
                     $redundant = $atomic_key === $assertion_type->getKey();
                     $existing_var_type->removeType($atomic_key);
