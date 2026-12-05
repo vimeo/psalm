@@ -1557,6 +1557,58 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'classInitialisesThePropertyThroughAPrivateMethodCalledFromTheConstructorOfItsTrait' => [
+                'code' => '<?php
+                    interface H {}
+
+                    trait TCtorPriv {
+                        private H $hc;
+
+                        public function __construct(H $h) {
+                            $this->setHc($h);
+                        }
+
+                        private function setHc(H $h): void {
+                            $this->hc = $h;
+                        }
+
+                        public function getHc(): H {
+                            return $this->hc;
+                        }
+                    }
+
+                    final class CtorInTraitPrivate {
+                        use TCtorPriv;
+                    }',
+            ],
+            'classInitialisesThePropertyThroughPrivateMethodsOfItsTraitCalledOneFromAnother' => [
+                'code' => '<?php
+                    interface H {}
+
+                    trait T2Priv {
+                        private H $h2;
+
+                        private function outer(H $h): void {
+                            $this->inner($h);
+                        }
+
+                        private function inner(H $h): void {
+                            $this->h2 = $h;
+                        }
+
+                        public function getH2(): H {
+                            return $this->h2;
+                        }
+                    }
+
+                    final class NestedPrivate {
+                        use T2Priv;
+
+                        public function __construct(H $h) {
+                            $this->outer($h);
+                        }
+                    }',
+            ],
             'finalClassInitialisesThePropertyThroughATraitMethodItCalls' => [
                 'code' => '<?php
                     interface ViewHandler {}
@@ -6890,6 +6942,67 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'RedundantCondition',
                 'error_levels' => [],
                 'php_version' => '8.6',
+            ],
+            'traitMethodCalledFromTheTraitConstructorThatDoesNotSetThePropertyIsStillReported' => [
+                'code' => '<?php
+                    interface H {}
+
+                    trait T4 {
+                        private H $h4;
+
+                        public function __construct(H $h) {
+                            $this->setNothing($h);
+                        }
+
+                        private function setNothing(H $h): void {}
+                    }
+
+                    final class StillNotSet {
+                        use T4;
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'nonFinalClassDoesNotInitialiseThePropertyThroughAPublicMethodOfItsTraitCalledFromItsTrait' => [
+                'code' => '<?php
+                    interface H {}
+
+                    trait T3 {
+                        private H $h3;
+
+                        public function __construct(H $h) {
+                            $this->init($h);
+                        }
+
+                        public function init(H $h): void {
+                            $this->h3 = $h;
+                        }
+                    }
+
+                    class NotSet {
+                        use T3;
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'nonFinalClassWithoutPrivatePropertiesDoesNotFollowAPublicMethodOfItsTraitCalledFromItsTrait' => [
+                'code' => '<?php
+                    interface H {}
+
+                    trait T4 {
+                        public function __construct(H $h) {
+                            $this->init($h);
+                        }
+
+                        public function init(H $h): void {
+                            $this->h4 = $h;
+                        }
+                    }
+
+                    class NotSetPublic {
+                        use T4;
+
+                        public H $h4;
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
             ],
             'finalClassFollowsItsOwnOverrideOfTheTraitMethod' => [
                 'code' => '<?php
