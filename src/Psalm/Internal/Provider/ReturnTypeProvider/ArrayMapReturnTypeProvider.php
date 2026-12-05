@@ -26,6 +26,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
@@ -300,6 +301,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $call_arg_count,
                 $generic_key_type,
                 $mapping_return_type,
+                $statements_source->getCodebase(),
             )->addParentNodes(self::getElementNodes($statements_source, $event, $mapping_return_type))
                 ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
         }
@@ -863,30 +865,33 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getMappedArrayType(
         ?Atomic $array_arg_atomic_type,
         int $call_arg_count,
         Union $generic_key_type,
         Union $mapping_return_type,
+        Codebase $codebase,
     ): Union {
         if ($array_arg_atomic_type instanceof TKeyedArray && $call_arg_count === 2) {
-            $atomic_type = TKeyedArray::make(
-                array_map(
-                    static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
-                        $in->possibly_undefined,
+            // the keys are kept, so each shape keeps its own
+            return TypeCombiner::combine(array_map(
+                static fn(TKeyedArray $shape): Atomic => TKeyedArray::make(
+                    array_map(
+                        static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
+                            $in->possibly_undefined,
+                        ),
+                        $shape->properties,
                     ),
-                    $array_arg_atomic_type->properties,
+                    null,
+                    $shape->fallback_params === null
+                        ? null
+                        : [$shape->fallback_params[0], $mapping_return_type],
+                    $shape->is_list,
                 ),
-                null,
-                $array_arg_atomic_type->fallback_params === null
-                    ? null
-                    : [$array_arg_atomic_type->fallback_params[0], $mapping_return_type],
-                $array_arg_atomic_type->is_list,
-            );
-
-            return new Union([$atomic_type]);
+                $array_arg_atomic_type->getDisjointShapes(),
+            ), $codebase);
         }
 
         if (($array_arg_atomic_type instanceof TKeyedArray && $array_arg_atomic_type->is_list)

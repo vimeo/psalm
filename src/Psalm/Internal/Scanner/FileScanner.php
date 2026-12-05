@@ -97,6 +97,15 @@ class FileScanner implements FileSource
         );
 
         $file_storage->deep_scan = $this->will_analyze;
+
+        // stubs are never analyzed, so nothing else evicts their statements; the few later reads load them from disk
+        if ($codebase->scanner->isStubFile($file_storage->file_path)
+            && !$codebase->diff_methods
+            && !$codebase->language_server
+            && !$codebase->server_mode
+        ) {
+            $codebase->statements_provider->evictStatements($file_storage->file_path);
+        }
     }
 
     /**
