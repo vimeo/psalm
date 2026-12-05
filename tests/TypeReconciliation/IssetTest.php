@@ -3603,6 +3603,72 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
                 'php_version' => '8.0',
             ],
+            'issetChecksAVariableOnlyWhenTheOnesBeforeItAreSet' => [ // #15688
+                'code' => '<?php
+                    function f(array $a, ?int $b): bool {
+                        return isset($b, $a[$b]);
+                    }',
+            ],
+            'issetOfThreeVariablesChecksEachAfterTheOnesBeforeIt' => [
+                'code' => '<?php
+                    function f(array $a, ?int $b, ?string $c): bool {
+                        return isset($b, $c, $a[$b][$c]);
+                    }',
+            ],
+            'issetOfSeveralVariablesNarrowsThemInTheIfBody' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, ?int $b): string {
+                        if (isset($b, $a[$b])) {
+                            return $a[$b];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'negatedIssetOfSeveralVariablesNarrowsThemAfterwards' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, ?int $b): string {
+                        if (!isset($b, $a[$b])) {
+                            return "";
+                        }
+
+                        return $a[$b];
+                    }',
+            ],
+            'issetOfSeveralVariablesInATernary' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, ?int $b): string {
+                        return isset($b, $a[$b]) ? $a[$b] : "";
+                    }',
+            ],
+            'issetOfSeveralVariablesDoesNotNarrowThemOutsideACondition' => [
+                'code' => '<?php
+                    $b = rand(0, 1) ? 1 : null;
+                    $r = isset($b, $_GET[$b]);',
+                'assertions' => [
+                    '$b===' => '1|null',
+                    '$r===' => 'bool',
+                ],
+            ],
+            'issetOfSeveralPropertiesOfThis' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $i = null;
+                        /** @var array<int, string> */
+                        public array $a = [];
+
+                        public function f(): string {
+                            if (isset($this->i, $this->a[$this->i])) {
+                                return $this->a[$this->i];
+                            }
+
+                            return "";
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -4585,6 +4651,13 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'issetChecksAnOffsetBeforeTheVariablesAfterIt' => [
+                'code' => '<?php
+                    function f(array $a, ?int $b): bool {
+                        return isset($a[$b], $b);
+                    }',
+                'error_message' => 'PossiblyNullArrayOffset',
             ],
         ];
     }

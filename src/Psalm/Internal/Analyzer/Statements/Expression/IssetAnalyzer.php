@@ -12,8 +12,11 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
+use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Type;
 
+use function count;
 use function spl_object_id;
 
 /**
@@ -40,6 +43,23 @@ final class IssetAnalyzer
         PhpParser\Node\Expr\Isset_ $stmt,
         Context $context,
     ): void {
+        if (count($stmt->vars) > 1) {
+            // each variable is only evaluated when the ones before it are set
+            $and = null;
+
+            foreach ($stmt->vars as $isset_var) {
+                $single_isset = new VirtualIsset([$isset_var], $isset_var->getAttributes());
+                $and = $and === null
+                    ? $single_isset
+                    : new VirtualBooleanAnd($and, $single_isset, $stmt->getAttributes());
+            }
+
+            ExpressionAnalyzer::analyze($statements_analyzer, $and, $context);
+            $statements_analyzer->node_data->setType($stmt, Type::getBool());
+
+            return;
+        }
+
         foreach ($stmt->vars as $isset_var) {
             if ($isset_var instanceof PhpParser\Node\Expr\PropertyFetch
                 && $isset_var->var instanceof PhpParser\Node\Expr\Variable
