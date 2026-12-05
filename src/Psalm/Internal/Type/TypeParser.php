@@ -3115,7 +3115,16 @@ final class TypeParser
                 $from_docblock,
             );
 
-        return $non_empty && $keyed_array instanceof TKeyedArray ? $keyed_array->setNonEmpty() : $keyed_array;
+        if (!$non_empty) {
+            return $keyed_array;
+        }
+
+        // a shape whose only key can't be set is the empty array
+        if (!$keyed_array instanceof TKeyedArray) {
+            throw new TypeParseTreeException('A non-empty shape cannot be empty');
+        }
+
+        return $keyed_array->setNonEmpty();
     }
 
     /**

@@ -401,12 +401,25 @@ final class TypeParseTest extends TestCase
         $this->assertSame($id, Type::parseString($type)->getId());
     }
 
-    public function testEmptyNonEmptyShapeIsRejected(): void
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerEmptyNonEmptyShape(): iterable
+    {
+        yield 'array shape without keys' => ['non-empty-array{}'];
+        yield 'list shape without keys' => ['non-empty-list{}'];
+        yield 'shape whose only key is never' => ['non-empty-array{a?: never}'];
+        yield 'unsealed shape whose key and fallback are never' => ['non-empty-array{a?: never, ...<string, never>}'];
+    }
+
+    #[DataProvider('providerEmptyNonEmptyShape')]
+    public function testEmptyNonEmptyShapeIsRejected(string $type): void
     {
         $this->expectException(TypeParseTreeException::class);
         $this->expectExceptionMessage('A non-empty shape cannot be empty');
 
-        Type::parseString('non-empty-array{}');
+        Type::parseString($type);
     }
 
     /**
