@@ -90,6 +90,7 @@ use function assert;
 use function count;
 use function explode;
 use function fwrite;
+use function in_array;
 use function is_string;
 use function preg_match;
 use function preg_replace;
@@ -1506,8 +1507,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * The mixed variable is typed from here on: the assignments whose value it holds are not reported. One made before
-     * the statements being analysed may reach the code after them another way: it is only not reported if the
-     * variable is no longer mixed after the statement around them
+     * the statements being analysed may reach the code after them another way: it is only not reported if it does not
+     * leave the variable mixed after the statement around them
      */
     public function removeMixedAssignments(Context $context, string $var_id): void
     {
@@ -1535,7 +1536,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             unset($this->outer_mixed_assignments[$offset]);
 
-            if (isset($context->vars_in_scope[$var_id]) && !$context->vars_in_scope[$var_id]->hasMixed()) {
+            // still reported if it is one of the assignments leaving the variable mixed after the statement
+            if ($context->has_returned
+                || !isset($context->vars_in_scope[$var_id])
+                || !$context->vars_in_scope[$var_id]->hasMixed()
+                || !in_array($offset, self::getAssignmentOffsets($context, $var_id), true)
+            ) {
                 $this->removeMixedAssignment($context, $offset);
             }
         }

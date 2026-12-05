@@ -318,6 +318,50 @@ final class AssignmentTest extends TestCase
                         }
                     } while (rand(0, 1));
                     return (string) $value;
+                }
+
+                /** @param list $a */
+                function checkedInABranchThatReturns(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                        return $value;
+                    }
+                    return "";
+                }
+
+                /** @param list $a */
+                function checkedInEveryBranchThatReturns(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                        return $value;
+                    } else {
+                        if (!is_string($value)) {
+                            return "";
+                        }
+                        return $value . "!";
+                    }
+                }
+
+                /** @param list $a */
+                function otherBranchReassigns(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } else {
+                        $value = $a[1];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
                 }',
         );
 
@@ -332,7 +376,7 @@ final class AssignmentTest extends TestCase
         );
 
         // the variable stays mixed when the code around the if may not run it, or a catch leaves it before the check
-        self::assertSame([4, 15, 26, 65, 74, 119, 143, 161, 194], $lines);
+        self::assertSame([4, 15, 26, 65, 74, 119, 143, 161, 194, 208], $lines);
     }
 
     public function testEveryMixedAssignmentReachingTheIfThatTypesTheVariableIsNotReported(): void
