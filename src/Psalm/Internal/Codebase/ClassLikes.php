@@ -2592,50 +2592,69 @@ final class ClassLikes
     }
 
     /**
-     * The lines of the statements of the properties that code references, keyed by file path and line number
+     * The statements of the properties that code references, as in `public $a, $b;` for a used `$b`
      *
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    private static function getUsedPropertyLines(Codebase $codebase, ClassLikeStorage $classlike_storage): array
+    private static function getUsedPropertyStatements(Codebase $codebase, ClassLikeStorage $classlike_storage): array
     {
-        $used_property_lines = [];
+        $used_property_statements = [];
 
         foreach ($classlike_storage->properties as $property_name => $property_storage) {
-            $stmt_location = $property_storage->stmt_location;
-
-            if ($stmt_location !== null
+            if ($property_storage->stmt_location !== null
                 && $codebase->code_use_graph->isUsed(
                     CodeUseGraph::propertyNode(strtolower($classlike_storage->name), $property_name),
                 )
             ) {
-                for ($line = $stmt_location->getLineNumber(); $line <= $stmt_location->getEndLineNumber(); $line++) {
-                    $used_property_lines[$stmt_location->file_path . ':' . $line] = true;
-                }
+                $used_property_statements[$property_storage->stmt_location->getHash()] = true;
             }
         }
 
-        return $used_property_lines;
+        return $used_property_statements;
     }
 
     /**
-     * Removing the statement of a property removes its whole lines, so the other properties declared on them,
-     * as in `public $a, $b;` or `public $a; public $b;`: it is only for the properties that nothing references.
-     * The statement of a promoted property is a constructor parameter.
+     * Removing the statement of a property removes the others declared in it, and the statement of a promoted
+     * property is a constructor parameter
      *
-     * @param array<string, true> $used_property_lines
+     * @param array<string, true> $used_property_statements
      * @psalm-capabilities read-props
      */
-    private static function canRemoveStatement(PropertyStorage $property_storage, array $used_property_lines): bool
+    private static function canRemoveStatement(PropertyStorage $property_storage, array $used_property_statements): bool
     {
-        $stmt_location = $property_storage->stmt_location;
+        return $property_storage->stmt_location !== null
+            && !$property_storage->is_promoted
+            && !isset($used_property_statements[$property_storage->stmt_location->getHash()]);
+    }
 
-        if ($stmt_location === null || $property_storage->is_promoted) {
+    /**
+     * psalter removes the whole lines of a statement: whether, around the statement, they hold only whitespace
+     * and comments
+     */
+    private static function isAloneOnItsLines(Codebase $codebase, CodeLocation $stmt_location): bool
+    {
+        $file_contents = $codebase->getFileContents($stmt_location->file_path);
+        [$lines_start, $lines_end] = $stmt_location->getSnippetBounds();
+
+        if ($lines_end <= $stmt_location->raw_file_end
+            || ($lines_end < strlen($file_contents) && $file_contents[$lines_end] !== "\n")
+        ) {
             return false;
         }
 
-        for ($line = $stmt_location->getLineNumber(); $line <= $stmt_location->getEndLineNumber(); $line++) {
-            if (isset($used_property_lines[$stmt_location->file_path . ':' . $line])) {
+        $around = substr($file_contents, $lines_start, $stmt_location->raw_file_start - $lines_start)
+            . "\n"
+            . substr(
+                $file_contents,
+                $stmt_location->raw_file_end + 1,
+                $lines_end - $stmt_location->raw_file_end - 1,
+            );
+
+        foreach (token_get_all('<?php ' . $around) as $i => $token) {
+            if ($i > 0
+                && (!is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true))
+            ) {
                 return false;
             }
         }
@@ -2684,7 +2703,13 @@ final class ClassLikes
         $project_analyzer = ProjectAnalyzer::getInstance();
 
         if (!$project_analyzer->getCodebase()->alter_code) {
-            IssueBuffer::maybeAdd($issue, $suppressed_issues, $removable && $stmt_location !== null);
+            IssueBuffer::maybeAdd(
+                $issue,
+                $suppressed_issues,
+                $removable
+                    && $stmt_location !== null
+                    && self::isAloneOnItsLines($project_analyzer->getCodebase(), $stmt_location),
+            );
 
             return;
         }
@@ -2693,6 +2718,7 @@ final class ClassLikes
             && $stmt_location !== null
             && isset($project_analyzer->getIssuesToFix()[$issue_name])
             && !IssueBuffer::isSuppressed($issue, $suppressed_issues)
+            && self::isAloneOnItsLines($project_analyzer->getCodebase(), $stmt_location)
         ) {
             FileManipulationBuffer::addForCodeLocation($stmt_location, '', true);
         }
@@ -2773,7 +2799,7 @@ final class ClassLikes
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
 
-        $used_property_lines = null;
+        $used_property_statements = null;
 
         foreach ($classlike_storage->properties as $property_name => $property_storage) {
             if ($this->isPublicApiMember(
@@ -2847,7 +2873,10 @@ final class ClassLikes
                             !$has_variable_calls
                                 && self::canRemoveStatement(
                                     $property_storage,
-                                    $used_property_lines ??= self::getUsedPropertyLines($codebase, $classlike_storage),
+                                    $used_property_statements ??= self::getUsedPropertyStatements(
+                                        $codebase,
+                                        $classlike_storage,
+                                    ),
                                 ),
                             'PossiblyUnusedProperty',
                         );
@@ -2871,7 +2900,10 @@ final class ClassLikes
                             && !$has_variable_calls
                             && self::canRemoveStatement(
                                 $property_storage,
-                                $used_property_lines ??= self::getUsedPropertyLines($codebase, $classlike_storage),
+                                $used_property_statements ??= self::getUsedPropertyStatements(
+                                    $codebase,
+                                    $classlike_storage,
+                                ),
                             ),
                         'UnusedProperty',
                     );

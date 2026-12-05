@@ -366,7 +366,11 @@ final class UnusedCodeTest extends TestCase
                     public int $used = 0; public int $same_line = 0;
 
                     public function __construct(public int $promoted = 0) {}
+
+                    public function getUsed(): int { return $this->used; } private function sameLineMethod(): void {}
                 }
+
+                final class D { public int $one_line = 0; }
 
                 final class B {
                     public int $fetched_property = 0;
@@ -378,7 +382,8 @@ final class UnusedCodeTest extends TestCase
                 }
 
                 new A();
-                echo (new C())->used;
+                echo (new C())->used, (new C())->getUsed();
+                new D();
             ',
         );
         $this->analyzeFile($file_path, new Context(), false);
@@ -394,10 +399,12 @@ final class UnusedCodeTest extends TestCase
             [
                 'PossiblyUnusedMethod publicMethod' => true,
                 'PossiblyUnusedProperty $fetched_property' => false,
+                'PossiblyUnusedProperty $one_line' => false,
                 'PossiblyUnusedProperty $promoted' => false,
                 'PossiblyUnusedProperty $public_property' => true,
                 'PossiblyUnusedProperty $same_line' => false,
                 'UnusedMethod privateMethod' => true,
+                'UnusedMethod sameLineMethod' => false,
                 'UnusedProperty $private_property' => true,
             ],
             $fixable,

@@ -227,6 +227,23 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedMethod'],
                 'safe_types' => true,
             ],
+            'dontRemoveUnusedMethodOnTheLineOfAUsedMethod' => [
+                'input' => '<?php
+                    final class A {
+                        public function foo() : void {} private function bar() : void {}
+                    }
+
+                    (new A)->foo();',
+                'output' => '<?php
+                    final class A {
+                        public function foo() : void {} private function bar() : void {}
+                    }
+
+                    (new A)->foo();',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedMethod'],
+                'safe_types' => true,
+            ],
             'removeUnusedMethod' => [
                 'input' => '<?php
                     class A {
@@ -539,6 +556,55 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class A {
                         public int $foo = 0; public int $bar = 0;
+                    }
+
+                    echo (new A)->foo;',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyOnTheLineOfAUsedMethod' => [
+                'input' => '<?php
+                    final class A {
+                        public int $foo = 0; public function bar(): int { return 1; }
+                    }
+
+                    echo (new A)->bar();',
+                'output' => '<?php
+                    final class A {
+                        public int $foo = 0; public function bar(): int { return 1; }
+                    }
+
+                    echo (new A)->bar();',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyOfAOneLineClass' => [
+                'input' => '<?php
+                    final class A { public int $foo = 0; }
+
+                    new A();',
+                'output' => '<?php
+                    final class A { public int $foo = 0; }
+
+                    new A();',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'removePossiblyUnusedPropertyWithATrailingComment' => [
+                'input' => '<?php
+                    final class A {
+                        public int $foo = 0;
+
+                        public int $bar = 0; // unused
+                    }
+
+                    echo (new A)->foo;',
+                'output' => '<?php
+                    final class A {
+                        public int $foo = 0;
                     }
 
                     echo (new A)->foo;',
