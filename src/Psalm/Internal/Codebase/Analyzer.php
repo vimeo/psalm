@@ -342,15 +342,7 @@ final class Analyzer
 
         if ($codebase->taint_flow_graph) {
             Perf\Collector::stage('taint');
-            if ($this->taint_cache !== null) {
-                $recomputed = array_fill_keys(array_keys($this->files_to_analyze), $this->taint_cache_version);
-                $this->taint_file_versions = $recomputed + ($codebase->diff_run ? $this->taint_file_versions : []);
-                ksort($this->taint_file_versions);
-                foreach ($this->taint_file_versions as $file => $version) {
-                    $codebase->taint_flow_graph->addGraph($this->taint_cache->load($file, $version));
-                }
-            }
-            $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
+            $this->resolveTaint($codebase);
         }
 
         Perf\Collector::stage('analysis.finish');
@@ -417,6 +409,53 @@ final class Analyzer
                         . $this->config->shortenFileName($to) . "\n";
                 }
             }
+        }
+    }
+
+    private function resolveTaint(Codebase $codebase): void
+    {
+        $graph = $codebase->taint_flow_graph;
+        if ($graph === null) {
+            return;
+        }
+        if ($this->taint_cache === null) {
+            $graph->connectSinksAndSources($codebase->progress);
+            return;
+        }
+
+        $recomputed = array_fill_keys(array_keys($this->files_to_analyze), $this->taint_cache_version);
+        $this->taint_file_versions = $recomputed + ($codebase->diff_run ? $this->taint_file_versions : []);
+        ksort($this->taint_file_versions);
+
+        Perf\Collector::step('taint.fingerprint');
+        $mutation_levels = $codebase->code_use_graph->getMutationLevels();
+        ksort($mutation_levels);
+        $reportable_files = $codebase->getReportableFiles();
+        ksort($reportable_files);
+        $fingerprint = $this->taint_cache->resolutionFingerprint(
+            $this->taint_file_versions,
+            $graph,
+            $mutation_levels,
+            $reportable_files,
+            $codebase->getInputTaints(),
+            $codebase->custom_taints,
+        );
+        unset($mutation_levels, $reportable_files);
+        if ($fingerprint !== null && $codebase->diff_run
+            && $this->taint_cache->replayResolution($fingerprint, $this->file_provider)
+        ) {
+            Perf\Collector::step('taint.replayed');
+            return;
+        }
+
+        Perf\Collector::step('taint.merge');
+        foreach ($this->taint_file_versions as $file => $version) {
+            $graph->addGraph($this->taint_cache->load($file, $version));
+        }
+        $report = $fingerprint === null ? null : new TaintResolutionReport();
+        $graph->connectSinksAndSources($codebase->progress, $report);
+        if ($fingerprint !== null && $report !== null && $report->captureFiles($this->file_provider)) {
+            $this->taint_cache->saveResolution($fingerprint, $report);
         }
     }
 
