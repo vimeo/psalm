@@ -23,7 +23,6 @@ use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ConditionCloningVisitor;
-use Psalm\Internal\PhpVisitor\TypeMappingVisitor;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\SwitchScope;
 use Psalm\Issue\ContinueOutsideLoop;
@@ -201,8 +200,6 @@ final class SwitchCaseAnalyzer
 
         $case_equality_expr = null;
 
-        $old_node_data = $statements_analyzer->node_data;
-
         $fake_switch_condition = false;
 
         if ($switch_var_id && str_starts_with($switch_var_id, '$__tmp_switch__')) {
@@ -242,8 +239,6 @@ final class SwitchCaseAnalyzer
                 $stmt->cond,
                 $case->cond,
             );
-
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
             $traverser = new PhpParser\NodeTraverser;
             $traverser->addVisitor(
@@ -318,8 +313,6 @@ final class SwitchCaseAnalyzer
 
             unset($case_scope->parent_context);
             unset($case_context->case_scope);
-
-            $statements_analyzer->node_data = $old_node_data;
 
             return null;
         }
@@ -402,18 +395,6 @@ final class SwitchCaseAnalyzer
         }
 
         $statements_analyzer->analyze($case_stmts, $case_context);
-
-        $traverser = new PhpParser\NodeTraverser;
-        $traverser->addVisitor(
-            new TypeMappingVisitor(
-                $statements_analyzer->node_data,
-                $old_node_data,
-            ),
-        );
-
-        $traverser->traverse([$case]);
-
-        $statements_analyzer->node_data = $old_node_data;
 
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
             $context->detachReferencesReboundWhere($references_in_scope_at_break, $statements_analyzer, $case->stmts);

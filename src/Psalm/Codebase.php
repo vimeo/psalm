@@ -1420,6 +1420,26 @@ final class Codebase
     }
 
     /**
+     * @internal
+     * @param array<string, true> $const_ids
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function addDeprecatedGlobalConstants(array $const_ids): void
+    {
+        self::$deprecated_stubbed_constants += $const_ids;
+    }
+
+    /**
+     * @internal
+     * @return array<string, true>
+     * @psalm-capabilities read-globals
+     */
+    public function getAllDeprecatedGlobalConstants(): array
+    {
+        return self::$deprecated_stubbed_constants;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function getStubbedConstantType(string $const_id): ?Union
@@ -1825,6 +1845,20 @@ final class Codebase
         foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
             $this->classlike_storage_provider->remove($fq_classlike_name, $file_path);
             $this->classlikes->removeClassLike($fq_classlike_name);
+        }
+
+        // the scan of the new contents declares again the global constants the file still has, among those it makes
+        // known everywhere (see ReflectorVisitor): a stub may declare one of its other constants
+        foreach ($file_storage->declaring_constants as $const_id => $declaring_file_path) {
+            if ($declaring_file_path === $file_path
+                && ($this->all_constants_global || str_contains($const_id, '\\'))
+            ) {
+                unset(
+                    self::$stubbed_constants[$const_id],
+                    self::$unresolved_stubbed_constants[$const_id],
+                    self::$deprecated_stubbed_constants[$const_id],
+                );
+            }
         }
 
         $this->file_storage_provider->remove($file_path);

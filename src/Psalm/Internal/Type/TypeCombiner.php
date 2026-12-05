@@ -2609,12 +2609,20 @@ final class TypeCombiner
             return false;
         }
 
+        if (($container->is_callable && !$input->is_callable)
+            || ($container->is_non_empty && !$input->isNonEmpty())
+        ) {
+            return false;
+        }
+
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null
                 || ($input_property->possibly_undefined && !$container_property->possibly_undefined)
                 || ($input_property->getId() !== $container_property->getId()
-                    && (!$codebase || !self::propertyHoldsProperty($container_property, $input_property, $codebase)))
+                    && !($codebase
+                        ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
+                        : self::propertyHasTypesOfProperty($container_property, $input_property)))
             ) {
                 return false;
             }
@@ -2630,7 +2638,49 @@ final class TypeCombiner
     }
 
     /**
-     * Whether every value of $input is one of $container.
+     * Whether $container holds $input without looking at classes: it has each of its types, the sealed shapes of $input
+     * held by those of $container
+     */
+    private static function propertyHasTypesOfProperty(Union $container, Union $input): bool
+    {
+        $container_types = $container->getAtomicTypes();
+
+        foreach ($input->getAtomicTypes() as $key => $input_type) {
+            $container_type = $container_types[$key] ?? null;
+
+            if ($container_type === null) {
+                return false;
+            }
+
+            if ($container_type->getId() === $input_type->getId()) {
+                continue;
+            }
+
+            if (!$container_type instanceof TKeyedArray
+                || !$input_type instanceof TKeyedArray
+                || $container_type->fallback_params !== null
+                || $input_type->fallback_params !== null
+            ) {
+                return false;
+            }
+
+            foreach ($input_type->getDisjointShapes() as $input_shape) {
+                foreach ($container_type->getDisjointShapes() as $container_shape) {
+                    if (self::shapeHoldsShape($container_shape, $input_shape, null)) {
+                        continue 2;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether every value of $input is one of $container. Shapes kept apart in $container hold only what one of them
+     * holds, not all their combined properties do.
      */
     private static function propertyHoldsProperty(Union $container, Union $input, Codebase $codebase): bool
     {
