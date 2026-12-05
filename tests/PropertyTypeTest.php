@@ -1003,6 +1003,44 @@ final class PropertyTypeTest extends TestCase
         self::assertSame(['UndefinedDocblockClass src' . DIRECTORY_SEPARATOR . 'parent.php:7'], $issues);
     }
 
+    /**
+     * A parameter type naming a missing class makes the regular analysis of a constructor skip its body, but the pass
+     * that collects the properties it initialises reports the issues of the body.
+     */
+    public function testSkippedBodyOfAConstructorThatAssignsItsPropertiesFirstIsAnalysed(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            abstract class Base {
+                public function __construct(int $level) {}
+            }
+
+            final class Handler extends Base {
+                private string $name;
+
+                public function __construct(Client $client, string $level) {
+                    $this->name = "handler";
+                    parent::__construct($level);
+                }
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ':' . $issue->line_from;
+        }
+
+        sort($issues);
+
+        self::assertSame(['InvalidScalarArgument:11', 'UndefinedClass:9'], $issues);
+    }
+
     public function testCodeAfterAnInvalidStaticPropertyAssignmentIsAnalyzed(): void
     {
         $this->testConfig->throw_exception = false;
@@ -8577,6 +8615,28 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'untypedPropertyAssignedFirstReadInAPrivateMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    final class Logger {
+                        public function log(string $m): void { echo $m; }
+                    }
+
+                    final class Service {
+                        /** @psalm-suppress MissingPropertyType */
+                        private $logger;
+
+                        public function __construct(Logger $logger) {
+                            $this->logger = $logger;
+                            $this->boot();
+                        }
+
+                        private function boot(): void {
+                            $this->logger->log("booted");
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:16',
+                'error_levels' => ['MixedMethodCall'],
             ],
             'childConstructorAssignsItsPropertyFirstWithoutCallingTheParentConstructor' => [
                 'code' => '<?php

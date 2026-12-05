@@ -196,6 +196,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public bool $signalling_by_ref_capture = false;
 
+    /** Whether the regular analysis skipped the body because the signature fails its check */
+    public bool $body_skipped = false;
+
     /**
      * The mutations performed by this function-like itself, excluding those of
      * the unannotated callees in $deferred_callees.
@@ -781,6 +784,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // a signature that fails the check skips the body, but what the body initialises still counts:
         // its regular analysis reports the signature
         if (!$check_stmts && !$context->collect_initializations) {
+            $this->body_skipped = true;
+
             // the body is not analysed, so its uses of the params are unknown
             if ($storage instanceof MethodStorage
                 && $this instanceof MethodAnalyzer

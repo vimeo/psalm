@@ -1426,6 +1426,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $uninitialized_properties = [];
         $uninitialized_typed_properties = [];
         $uninitialized_private_properties = false;
+        $has_untyped_property = false;
 
         foreach ($storage->appearing_property_ids as $property_name => $appearing_property_id) {
             $property_class_name = $codebase->properties->getDeclaringClassForProperty(
@@ -1445,6 +1446,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             if ($property->is_static) {
                 continue;
+            }
+
+            if ($property->type === null) {
+                $has_untyped_property = true;
             }
 
             if ($property->is_promoted
@@ -1621,7 +1626,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
         }
 
+        // the initialisation pass also reports the issues of a body that the regular analysis skips, and
+        // MissingPropertyType where the methods it follows read an untyped property
         if ($constructor_analyzer
+            && !$constructor_analyzer->body_skipped
+            && !$has_untyped_property
             && self::constructorInitializesFirst(
                 $constructor_analyzer->getFunctionNode(),
                 $uninitialized_properties,
@@ -1848,7 +1857,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $unassigned = [];
 
         foreach (array_keys($uninitialized_properties) as $property_id) {
-            $unassigned[explode('::$', $property_id)[1]] = true;
+            [, $property_name] = explode('::$', $property_id);
+            $unassigned[$property_name] = true;
         }
 
         $stmts = $constructor->getStmts() ?? [];
@@ -1874,7 +1884,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     || $class_name_lc === $fq_class_name_lc
                     || isset($storage->parent_classes[$class_name_lc]);
             }
-
 
             return $node instanceof PhpParser\Node\Expr\Include_
                 || $node instanceof PhpParser\Node\Expr\Eval_;

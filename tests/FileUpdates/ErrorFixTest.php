@@ -483,6 +483,39 @@ final class ErrorFixTest extends TestCase
                 ],
                 'error_counts' => [2, 1],
             ],
+            'uninitializedPropertyReadInAnUnchangedConstructorThatAssignsTheOthersFirst' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private string $a;
+                                private string $b;
+
+                                public function __construct(string $a) {
+                                    $this->a = $a;
+                                    echo $this->b;
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private string $a;
+                                private string $b;
+
+                                public function __construct(string $a) {
+                                    $this->a = $a;
+                                    echo $this->b;
+                                }
+
+                                public function getA(): string {
+                                    return $this->a;
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [2, 2],
+            ],
             'missingConstructorForInheritedProperties' => [
                 'files' => [
                     [
