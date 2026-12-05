@@ -611,13 +611,17 @@ final class TaintFlowGraphTest extends TestCase
         $graph->addNode($received);
         $graph->addGenerator($generator, $received);
 
-        // the generator, and what it receives, flow into $target; so does data no generator flows into
+        // the generator flows into $target, and what it receives into $relay; data no generator flows into flows into
+        // $target too
         $edge($generator, $node('target'));
         $edge($received, $node('relay'));
         $edge($node('data'), $node('more data'));
         $edge($node('more data'), $node('target'));
         $edge($node('callee'), $node('callee', 'call'));
         $edge($node('callee', 'call'), $node('target'));
+
+        // what no generator flows into is sent
+        $graph->addGeneratorSend($node('data'), ['gen' => $generator]);
 
         /** @var array<string, array<string, true>> $reverse */
         $reverse = (new ReflectionMethod(TaintFlowGraph::class, 'getReverseEdges'))->invoke($graph);
@@ -629,6 +633,7 @@ final class TaintFlowGraphTest extends TestCase
         sort($ids);
         $this->assertSame(['gen', 'target'], $ids);
 
+        // what a generator flows into is sent
         $graph->addGeneratorSend($node('target'), ['gen' => $generator]);
 
         /** @var array<string, true> $reaching */
