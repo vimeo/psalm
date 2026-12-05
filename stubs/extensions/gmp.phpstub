@@ -1,7 +1,8 @@
 <?php
 
 class GMP implements Serializable {
-    private function __construct() {}
+    /** @since 8.2 */
+    public function __construct(int|string $num = 0, int $base = 0) {}
 
     public function __toString(): string {}
 

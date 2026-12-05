@@ -510,6 +510,10 @@ final class ProjectAnalyzer
 
         $diff_no_files = false;
 
+        if ($diff_files !== null && count($diff_files) > 200) {
+            Perf\Collector::cap('diff.too_many_files');
+        }
+
         if ($diff_files === null
             || $deleted_files === null
             || count($diff_files) > 200
@@ -589,6 +593,13 @@ final class ProjectAnalyzer
     public function trackTaintedInputs(): void
     {
         $this->codebase->taint_flow_graph = new TaintFlowGraph();
+
+        if (!$this->config->run_taint_analysis) {
+            // keyed on the config, the storage caches hold storages scanned without the string starts of the taint
+            // analysis
+            $this->codebase->file_storage_provider->cache = null;
+            $this->codebase->classlike_storage_provider->cache = null;
+        }
     }
 
     public function trackUnusedSuppressions(): void
@@ -1264,9 +1275,7 @@ final class ProjectAnalyzer
      */
     public function persistCustomTaints(): void
     {
-        if ($this->project_cache_provider) {
-            $this->project_cache_provider->saveCustomTaints($this->codebase->exportCustomTaints());
-        }
+        $this->codebase->persistCustomTaints();
     }
 
     public function getConfig(): Config
