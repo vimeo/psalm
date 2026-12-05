@@ -210,6 +210,42 @@ final class CodeUseGraphTest extends TestCase
         );
     }
 
+    public function testReverseFileDependenciesResolveFunctionsClassMembersAndFileNodes(): void
+    {
+        $graph = new CodeUseGraph();
+        $graph->loadCacheData([
+            'edges' => [],
+            'node_files' => [CodeUseGraph::functionLikeNode('free_function') => '/function.php'],
+        ]);
+
+        self::addMethodReference(
+            $graph,
+            'caller::read',
+            CodeUseGraph::functionLikeReturnNode('free_function'),
+            '/caller.php',
+        );
+        self::addMethodReference(
+            $graph,
+            'caller::read',
+            CodeUseGraph::functionLikeReturnNode('settings::read'),
+            '/caller.php',
+        );
+        $graph->addReference(CodeUseGraph::classNode('settings'), null, null, file_path: '/other.php');
+        $graph->addReference(CodeUseGraph::classConstantNode('settings', 'FLAG'), null, null, file_path: '/other.php');
+        $graph->addReference(CodeUseGraph::classConstantNode('settings', 'FLAG'), null, null, file_path: '/settings.php');
+        $graph->addEdge(CodeUseGraph::functionLikeNode('settings::read'), CodeUseGraph::fileNode('/config.php'));
+        $graph->addReference(CodeUseGraph::functionLikeNode('external_function'), null, null, file_path: '/other.php');
+
+        self::assertSame(
+            [
+                '/function.php' => ['/caller.php' => true],
+                '/settings.php' => ['/caller.php' => true, '/other.php' => true],
+                '/config.php' => ['/settings.php' => true],
+            ],
+            $graph->getReverseFileDependencies(['settings' => '/settings.php']),
+        );
+    }
+
     /**
      * @param lowercase-string $method_id
      */

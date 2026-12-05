@@ -13,6 +13,7 @@ use Psalm\Exception\RefactorException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Composer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
@@ -20,7 +21,6 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
-use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
@@ -57,18 +57,20 @@ use Psalm\Report\ReportOptions;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use ReflectionProperty;
+use RuntimeException;
 use UnexpectedValueException;
 
 use function array_combine;
 use function array_diff;
+use function array_diff_assoc;
+use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
 use function array_map;
-use function array_merge;
 use function array_pop;
-use function array_shift;
 use function array_unique;
 use function array_values;
 use function count;
@@ -77,8 +79,12 @@ use function end;
 use function explode;
 use function file_exists;
 use function fwrite;
+use function hash_final;
+use function hash_init;
+use function hash_update;
 use function implode;
 use function in_array;
+use function ksort;
 use function max;
 use function memory_get_usage;
 use function microtime;
@@ -86,6 +92,7 @@ use function mkdir;
 use function number_format;
 use function preg_match;
 use function rename;
+use function serialize;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
@@ -119,11 +126,14 @@ final class ProjectAnalyzer
 
     private readonly ClassLikeStorageProvider $classlike_storage_provider;
 
-    private ?ParserCacheProvider $parser_cache_provider = null;
-
     public ?ProjectCacheProvider $project_cache_provider = null;
 
     private readonly FileReferenceProvider $file_reference_provider;
+
+    /** @var array{project: array<string, string>, external: array<string, string>}|null */
+    private ?array $analysis_start_snapshot = null;
+
+    private ?string $analysis_declarations = null;
 
     public Progress $progress;
 
@@ -236,7 +246,6 @@ final class ProjectAnalyzer
             );
         }
 
-        $this->parser_cache_provider = $providers->parser_cache_provider;
         $this->project_cache_provider = $providers->project_cache_provider;
         $this->file_provider = $providers->file_provider;
         $this->classlike_storage_provider = $providers->classlike_storage_provider;
@@ -485,7 +494,6 @@ final class ProjectAnalyzer
         $this->initExtraFiles();
 
         $diff_files = null;
-        $deleted_files = null;
 
         $this->full_run = true;
 
@@ -497,27 +505,34 @@ final class ProjectAnalyzer
         Perf\Collector::step('reference_cache.load');
         $reference_cache = $this->file_reference_provider->loadReferenceCache(true);
 
-        $this->codebase->diff_methods = $is_diff;
+        $cache = $this->file_reference_provider->cache;
+        $previous = $is_diff ? $cache?->getAnalysisSnapshot() : null;
+        $this->analysis_declarations = $previous['declarations'] ?? null;
+        // The parser and reference caches may be changed even if this run never reaches finish().
+        $cache?->invalidateAnalysisSnapshot();
+        $this->analysis_start_snapshot = $is_diff && $cache !== null
+            ? $this->captureAnalysisInputs(array_keys($previous['external'] ?? []))
+            : null;
 
-        if ($is_diff
-            && $reference_cache
-            && $this->project_cache_provider
-            && $this->project_cache_provider->canDiffFiles()
+        if ($reference_cache && $previous !== null && $this->analysis_start_snapshot !== null
+            && $previous['external'] === $this->analysis_start_snapshot['external']
+            && $this->project_cache_provider?->canDiffFiles()
         ) {
-            $deleted_files = $this->file_reference_provider->getDeletedReferencedFiles();
-            $diff_files = [...$deleted_files, ...$this->getDiffFiles()];
+            $current = $this->analysis_start_snapshot['project'];
+            // With a different inventory, a formerly unresolved reference can become valid.
+            if (array_keys($current) === array_keys($previous['project'])) {
+                $diff_files = array_keys(array_diff_assoc($current, $previous['project']));
+            }
         }
 
         $diff_no_files = false;
+        $this->codebase->diff_methods = false;
 
         if ($diff_files !== null && count($diff_files) > 200) {
             Perf\Collector::cap('diff.too_many_files');
         }
 
-        if ($diff_files === null
-            || $deleted_files === null
-            || count($diff_files) > 200
-        ) {
+        if ($diff_files === null || count($diff_files) > 200) {
             Perf\Collector::step('stubs.preloaded');
             $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
             Perf\Collector::step('plugins.init');
@@ -542,14 +557,14 @@ final class ProjectAnalyzer
             if ($diff_files) {
                 $file_list = $this->getReferencedFilesFromDiff($diff_files);
 
-                // strip out deleted files
-                $file_list = array_diff($file_list, $deleted_files);
-
                 if ($file_list) {
                     $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
                     $this->config->initializePlugins($this);
                     $this->visitAutoloadFiles();
 
+                    // A changed file can start using a symbol from any unchanged project file.
+                    $this->codebase->scanner->addFilesToShallowScan($project_files);
+                    $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
 
                     $this->codebase->scanFiles($this->scanThreads, 'scan.project');
@@ -562,6 +577,23 @@ final class ProjectAnalyzer
         }
 
         if (!$diff_no_files) {
+            if ($this->analysis_start_snapshot !== null) {
+                $previous_declarations = $this->analysis_declarations;
+                $this->analysis_declarations = $this->fingerprintDeclarations($project_files);
+
+                if ($this->codebase->diff_run && ($this->analysis_declarations === null
+                    || $this->analysis_declarations !== $previous_declarations)
+                ) {
+                    // An edited file can introduce a definition that previously had no edge in the dependency graph.
+                    $this->codebase->diff_run = false;
+                    $this->codebase->infer_types_from_usage = true;
+                    $this->codebase->scanner->addFilesToDeepScan($project_files);
+                    $this->codebase->analyzer->addFilesToAnalyze($project_files);
+                    $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+                    $this->analysis_declarations = $this->fingerprintDeclarations($project_files);
+                }
+            }
+
             Perf\Collector::step('stubs');
             $this->config->visitStubFiles($this->codebase, $this->progress);
 
@@ -1118,27 +1150,78 @@ final class ProjectAnalyzer
         $this->codebase->addFilesToAnalyze($files_to_scan);
     }
 
-    /**
-     * @return list<string>
-     */
-    private function getDiffFiles(): array
+    /** @param array<string, string> $files */
+    private function fingerprintDeclarations(array $files): ?string
     {
-        if (!$this->parser_cache_provider || !$this->project_cache_provider) {
-            throw new UnexpectedValueException('Parser cache provider cannot be null here');
-        }
-        $diff_files = [];
-
-        foreach ($this->initProjectFiles() as $file_path) {
-            if ($this->parser_cache_provider->hasChanged(
-                $file_path,
-                $this->file_provider->getContents($file_path),
-                include_uncached: true,
-            )) {
-                $diff_files[] = $file_path;
+        ksort($files);
+        $hash = hash_init('xxh128');
+        foreach ($files as $file) {
+            if (!$this->codebase->file_storage_provider->has($file)) {
+                return null;
             }
+            $storage = $this->codebase->file_storage_provider->get($file);
+            hash_update($hash, serialize([
+                $file,
+                array_keys($storage->classlikes_in_file),
+                array_keys($storage->required_classes),
+                array_keys($storage->required_interfaces),
+                $storage->classlike_aliases,
+                $storage->possible_class_aliases,
+                $storage->declared_constants,
+                array_keys(array_filter(
+                    $storage->declaring_function_ids,
+                    static fn(string $declaring_file): bool => $declaring_file === $file,
+                )),
+            ]));
         }
 
-        return $diff_files;
+        return hash_final($hash);
+    }
+
+    /**
+     * @param list<string> $previous_external_files
+     * @return array{project: array<string, string>, external: array<string, string>}|null
+     */
+    private function captureAnalysisInputs(array $previous_external_files): ?array
+    {
+        $project = $this->initProjectFiles();
+        $external = [
+            ...array_values($this->extra_files),
+            ...array_values($this->config->getStubFiles()),
+            ...array_values($this->config->getPreloadedStubFiles()),
+            Composer::getJsonFilePath($this->config->base_dir),
+            ...$previous_external_files,
+        ];
+        if ($this->config->autoloader !== null) {
+            $external[] = $this->config->autoloader;
+        }
+
+        $project_hashes = $this->getFileHashes($project);
+        $external_hashes = $this->getFileHashes(array_diff_key(array_fill_keys($external, true), $project));
+        return $project_hashes !== null && $external_hashes !== null
+            ? ['project' => $project_hashes, 'external' => $external_hashes]
+            : null;
+    }
+
+    /**
+     * @param array<string, string|true> $files
+     * @return array<string, string>|null
+     */
+    private function getFileHashes(array $files): ?array
+    {
+        $hashes = [];
+        try {
+            foreach ($files as $file => $_) {
+                $hashes[$file] = $this->file_provider->fileExists($file)
+                    ? $this->file_provider->getContentsHash($file)
+                    : '';
+            }
+        } catch (RuntimeException) {
+            return null;
+        }
+
+        ksort($hashes);
+        return $hashes;
     }
 
     /**
@@ -1175,6 +1258,8 @@ final class ProjectAnalyzer
      */
     public function checkPaths(array $paths_to_check): void
     {
+        $this->analysis_start_snapshot = null;
+        $this->file_reference_provider->cache?->invalidateAnalysisSnapshot();
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');
@@ -1264,6 +1349,32 @@ final class ProjectAnalyzer
         if ($this->project_cache_provider) {
             $this->project_cache_provider->processSuccessfulRun($start_time, $psalm_version);
         }
+
+        if ($this->analysis_start_snapshot === null || $this->analysis_declarations === null
+            || $this->codebase->statements_provider->getErrors() !== []
+        ) {
+            return;
+        }
+
+        $initial_external = $this->analysis_start_snapshot['external'];
+        $scanner = $this->codebase->scanner;
+        $scanned = array_keys($scanner->getScannedFiles());
+        $snapshot = $this->captureAnalysisInputs([...array_keys($initial_external), ...$scanned]);
+        if ($snapshot === null || $snapshot['project'] !== $this->analysis_start_snapshot['project']
+            || array_intersect_key($snapshot['external'], $initial_external) !== $initial_external
+        ) {
+            return;
+        }
+
+        foreach ($scanned as $file) {
+            if ($scanner->changedSinceScan($file)) {
+                return;
+            }
+        }
+        $this->file_reference_provider->cache?->setAnalysisSnapshot([
+            ...$snapshot,
+            'declarations' => $this->analysis_declarations,
+        ]);
     }
 
     /**
@@ -1285,33 +1396,33 @@ final class ProjectAnalyzer
     /**
      * @param array<string>  $diff_files
      * @return array<string, string>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|read-globals|write-this-props|write-props|write-refs
      */
     public function getReferencedFilesFromDiff(array $diff_files, bool $include_referencing_files = true): array
     {
-        $all_inherited_files_to_check = $diff_files;
+        $files_to_check = array_combine($diff_files, $diff_files);
+        $queue = array_values($files_to_check);
+        $references = $include_referencing_files ? $this->file_reference_provider->getReverseFileDependencies() : [];
 
-        while ($diff_files) {
-            $diff_file = array_shift($diff_files);
-
-            $dependent_files = $this->file_reference_provider->getFilesInheritingFromFile($diff_file);
-
-            $new_dependent_files = array_diff($dependent_files, $all_inherited_files_to_check);
-
-            $all_inherited_files_to_check = array_merge($all_inherited_files_to_check, $new_dependent_files);
-            $diff_files = array_merge($diff_files, $new_dependent_files);
-        }
-
-        $all_files_to_check = $all_inherited_files_to_check;
-
-        if ($include_referencing_files) {
-            foreach ($all_inherited_files_to_check as $file_name) {
-                $dependent_files = $this->file_reference_provider->getFilesReferencingFile($file_name);
-                $all_files_to_check = array_merge($dependent_files, $all_files_to_check);
+        for ($i = 0; $i < count($queue); ++$i) {
+            $file = $queue[$i];
+            $dependents = $this->file_reference_provider->getFilesInheritingFromFile($file);
+            if ($include_referencing_files) {
+                $dependents = [
+                    ...$dependents,
+                    ...$this->file_reference_provider->getFilesReferencingFile($file),
+                    ...array_keys($references[$file] ?? []),
+                ];
+            }
+            foreach ($dependents as $dependent) {
+                if (!isset($files_to_check[$dependent])) {
+                    $files_to_check[$dependent] = $dependent;
+                    $queue[] = $dependent;
+                }
             }
         }
 
-        return array_combine($all_files_to_check, $all_files_to_check);
+        return $files_to_check;
     }
 
     public function fileExists(string $file_path): bool

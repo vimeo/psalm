@@ -45,6 +45,7 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
@@ -612,10 +613,17 @@ final class Analyzer
         $file_reference_provider = $codebase->file_reference_provider;
 
         // Load cached data from disk
-        if ($codebase->diff_methods) {
+        if ($codebase->diff_methods || $codebase->diff_run) {
             $this->analyzed_methods = $file_reference_provider->getAnalyzedMethods();
             $this->existing_issues = $file_reference_provider->getExistingIssues();
             $file_maps = $file_reference_provider->getFileMaps();
+
+            if (!$codebase->diff_methods) {
+                // A selected file is reanalyzed in full, even if it contains unchanged methods.
+                $this->analyzed_methods = array_diff_key($this->analyzed_methods, $this->files_to_analyze);
+                $this->existing_issues = array_diff_key($this->existing_issues, $this->files_to_analyze);
+                $file_maps = array_diff_key($file_maps, $this->files_to_analyze);
+            }
 
             foreach ($file_maps as $file_path => [$reference_map, $type_map, $argument_map]) {
                 $this->reference_map[$file_path] = $reference_map;

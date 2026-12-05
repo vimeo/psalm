@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -330,14 +331,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $function_storage = $function_call_info->function_storage;
 
         // record the call sites of user functions, as Methods::methodExists() does for methods
-        if ($codebase->collect_locations
+        if ($codebase->code_use_graph->record_edges
             && $function_storage !== null
             && $function_storage->location !== null
             && $function_call_info->function_id !== null
         ) {
+            $function_id = strtolower($function_call_info->function_id);
+            $codebase->code_use_graph->noteNodeFile(
+                CodeUseGraph::functionLikeNode($function_id),
+                $function_storage->location->file_path,
+            );
             $codebase->addReferenceToFunctionLike(
-                strtolower($function_call_info->function_id),
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                $function_id,
+                $codebase->collect_locations
+                    ? new CodeLocation($statements_analyzer->getSource(), $stmt->name)
+                    : null,
                 $context,
                 $context->insideUse(),
                 $statements_analyzer->getFilePath(),

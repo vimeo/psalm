@@ -84,7 +84,7 @@ final class FakeParserCacheProvider extends ParserCacheProvider
      * @psalm-pure
      */
     #[Override]
-    public function hasChanged(string $file_path, string $file_contents): bool
+    public function hasChanged(string $file_path, string $file_contents, bool $include_uncached = false): bool
     {
         return false;
     }
