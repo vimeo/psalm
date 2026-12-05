@@ -127,7 +127,7 @@ trait CallableTrait
      * A by-reference parameter prints as `int &$_` (`int &...$_` for a variadic one) so that it parses back.
      * A variadic parameter is optional already and `int...=` doesn't parse, so it gets no `=`.
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function formatParam(FunctionLikeParameter $param, string $type_string): string
     {
@@ -168,9 +168,9 @@ trait CallableTrait
         return '(' . implode(', ', $params_array) . ')';
     }
 
-    public function getReturnTypeString(bool $exact = true): string
+    public function getReturnTypeString(): string
     {
-        return $this->formatReturnType($this->return_type ? $this->return_type->getId($exact) : '');
+        return $this->formatReturnType($this->return_type ? $this->return_type->getId() : '');
     }
 
     #[Override]
@@ -239,7 +239,8 @@ trait CallableTrait
     #[Override]
     public function getId(bool $exact = true): string
     {
-        return $this->getPurityString() . $this->getParamString() . $this->getReturnTypeString($exact);
+        return $this->getPurityString() . $this->getParamString()
+            . $this->formatReturnType($this->return_type ? $this->return_type->getId($exact) : '');
     }
 
     /**
