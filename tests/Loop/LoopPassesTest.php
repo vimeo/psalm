@@ -34,6 +34,17 @@ final class LoopPassesTest extends TestCase
     }
 
     /**
+     * The data-flow nodes of a type are new at each pass: they don't count as a change
+     */
+    #[DataProvider('providerLoops')]
+    public function testPassesOverTheLoopBodyWithTaintAnalysis(string $code, int $expected_passes): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->testPassesOverTheLoopBody($code, $expected_passes);
+    }
+
+    /**
      * @return iterable<string, array{string, int}>
      * @psalm-pure
      */

@@ -439,7 +439,7 @@ final class LoopAnalyzer
                                 || in_array($var_id, $continue_context->references_in_scope, true)
                                 || count($pre_loop_context->clauses) !== $clause_count
                                 || !isset($pass_start_types[$var_id])
-                                || !$next_type->equals($pass_start_types[$var_id])
+                                || !self::startTheSame($next_type, $pass_start_types[$var_id])
                             ) {
                                 $has_changes = true;
                             }
@@ -448,7 +448,10 @@ final class LoopAnalyzer
                         // the next iteration starts with what this one left in the variable (see below)
                         if (self::isLoopVar($var_id)
                             && (!isset($loop_var_types_at_start[$var_id])
-                                || !$type->setPossiblyUndefined(false)->equals($loop_var_types_at_start[$var_id]))
+                                || !self::startTheSame(
+                                    $type->setPossiblyUndefined(false),
+                                    $loop_var_types_at_start[$var_id],
+                                ))
                         ) {
                             $has_changes = true;
                         }
@@ -514,7 +517,10 @@ final class LoopAnalyzer
                         // only a `continue` defines it
                         if (self::isLoopVar($var_id)
                             && (!isset($loop_var_types_at_start[$var_id])
-                                || !$type->setPossiblyUndefined(false)->equals($loop_var_types_at_start[$var_id]))
+                                || !self::startTheSame(
+                                    $type->setPossiblyUndefined(false),
+                                    $loop_var_types_at_start[$var_id],
+                                ))
                         ) {
                             $has_changes = true;
                         }
@@ -2129,7 +2135,10 @@ final class LoopAnalyzer
             $at_continues = $loop_scope->possibly_defined_loop_vars[$var_id] ?? null;
 
             if ((!$at_end && !$at_continues)
-                || !Type::combineUnionTypes($at_end, $at_continues)->setPossiblyUndefined(false)->equals($start_type)
+                || !self::startTheSame(
+                    Type::combineUnionTypes($at_end, $at_continues)->setPossiblyUndefined(false),
+                    $start_type,
+                )
             ) {
                 return false;
             }
@@ -2798,6 +2807,19 @@ final class LoopAnalyzer
      *
      * @psalm-pure
      */
+    /**
+     * Whether a pass starting with either type goes the same way: each pass makes new data-flow nodes, with the
+     * same ids
+     *
+     * @psalm-mutation-free
+     */
+    private static function startTheSame(Union $type, Union $other_type): bool
+    {
+        return $type->equals($other_type, true, false)
+            && !array_diff_key($type->parent_nodes, $other_type->parent_nodes)
+            && !array_diff_key($other_type->parent_nodes, $type->parent_nodes);
+    }
+
     private static function differ(Union $type, Union $other_type): bool
     {
         return $type->getId() !== $other_type->getId()
