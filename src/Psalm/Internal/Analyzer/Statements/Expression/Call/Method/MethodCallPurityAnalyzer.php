@@ -395,7 +395,7 @@ final class MethodCallPurityAnalyzer
     ): bool {
         $return_type = $storage->return_type;
 
-        if ($return_type === null || !$storage->template_types) {
+        if ($return_type === null || $storage->template_types === null) {
             return false;
         }
 
