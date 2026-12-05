@@ -32,6 +32,7 @@
         "amphp/amp": "^3",
         "amphp/byte-stream": "^2",
         "amphp/parallel": "^2.4.0",
+        "amphp/pipeline": "^1",
         "amphp/process": "^2.1",
         "amphp/sync": "^2.3",
         "composer/semver": "^3.0",
