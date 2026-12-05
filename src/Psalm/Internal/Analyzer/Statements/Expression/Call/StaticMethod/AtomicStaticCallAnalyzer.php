@@ -273,6 +273,11 @@ final class AtomicStaticCallAnalyzer
             ) === false) {
                 return;
             }
+
+            // the name may be that of no method of the class
+            if ($stmt->name instanceof PhpParser\Node\Expr) {
+                self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
+            }
         }
 
         if ($codebase->alter_code
@@ -365,6 +370,16 @@ final class AtomicStaticCallAnalyzer
             false,
             $context->insideUse(),
         );
+
+        if ($naive_method_exists && !$context->collect_initializations) {
+            $codebase->methods->addUseOfRecursiveCallResult(
+                $codebase,
+                $method_id,
+                $context,
+                $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt_name) : null,
+                $statements_analyzer->getFilePath(),
+            );
+        }
 
         $fake_method_exists = false;
 
@@ -855,6 +870,20 @@ final class AtomicStaticCallAnalyzer
                 return true;
             }
 
+            if ($fake_method_exists) {
+                if (!$args_analyzed && ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $args,
+                    null,
+                    null,
+                    $context,
+                ) === false) {
+                    return false;
+                }
+
+                return true;
+            }
+
             if (!$context->check_methods) {
                 if (!$args_analyzed && ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
@@ -883,6 +912,9 @@ final class AtomicStaticCallAnalyzer
                 $context->calling_method_id,
                 $with_pseudo,
                 $context,
+                // at the name, like the check of $naive_method_exists: a reference at the whole call too would list
+                // each call twice
+                new CodeLocation($statements_analyzer, $stmt_name),
             );
         } else {
             $does_method_exist = null;
@@ -1461,10 +1493,6 @@ final class AtomicStaticCallAnalyzer
         string $virtual_var_name = 'this',
         bool $always_set_node_type = false,
     ): bool {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $fake_method_call_expr = new VirtualMethodCall(
             new VirtualVariable($virtual_var_name, $stmt->class->getAttributes()),
             $stmt_name,
@@ -1491,8 +1519,6 @@ final class AtomicStaticCallAnalyzer
         $if_false_assertions = $virtual_var_name === 'this'
             ? $statements_analyzer->node_data->getIfFalseAssertions($fake_method_call_expr)
             : null;
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         if ($if_true_assertions !== null) {
             $statements_analyzer->node_data->setIfTrueAssertions($stmt, $if_true_assertions);

@@ -21,6 +21,7 @@ use Throwable;
 
 use function array_key_first;
 use function array_map;
+use function array_values;
 use function assert;
 use function count;
 use function implode;
@@ -80,6 +81,13 @@ final class TKeyedArray extends Atomic
      * @var non-empty-list<TKeyedArray>|null
      */
     public ?array $disjoint_shapes = null;
+
+    /**
+     * Whether the array has an item though none of its keys is always defined, as in
+     * `non-empty-array{a?: int, ...<string, int>}`. Only set on a shape that is not a list, has no required key, has
+     * no disjoint shapes and, when sealed, has several keys: in the others, the keys say it.
+     */
+    public bool $is_non_empty = false;
 
     /**
      * Whether only a docblock says what the shape or list adds to the native `array` of a signature: an assertion on
@@ -236,7 +244,61 @@ final class TKeyedArray extends Atomic
                 $last_k = $k;
             }
         }
-        return $cloned;
+        return $cloned->normalizeNonEmpty();
+    }
+
+    /**
+     * The array once it is known to have an item
+     */
+    public function setNonEmpty(): self
+    {
+        if ($this->isNonEmpty()) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->disjoint_shapes = null;
+        $cloned->is_non_empty = true;
+        return $cloned->normalizeNonEmpty();
+    }
+
+    /**
+     * Says that the array has an item with its keys when they can say it
+     */
+    private function normalizeNonEmpty(): self
+    {
+        if (!$this->is_non_empty) {
+            return $this;
+        }
+
+        if (!$this->allShapeKeysPossiblyUndefined()) {
+            $cloned = clone $this;
+            $cloned->is_non_empty = false;
+            return $cloned;
+        }
+
+        if ($this->is_list || ($this->fallback_params === null && count($this->properties) === 1)) {
+            $properties = $this->properties;
+            $first_key = array_key_first($properties);
+            $properties[$first_key] = $properties[$first_key]->setPossiblyUndefined(false);
+
+            $cloned = clone $this;
+            $cloned->properties = $properties;
+            $cloned->is_non_empty = false;
+            return $cloned;
+        }
+
+        return $this;
+    }
+
+    private function allShapeKeysPossiblyUndefined(): bool
+    {
+        foreach ($this->properties as $property) {
+            if (!$property->possibly_undefined) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function makeSealed(): self
@@ -247,7 +309,7 @@ final class TKeyedArray extends Atomic
         $cloned = clone $this;
         $cloned->disjoint_shapes = null;
         $cloned->fallback_params = null;
-        return $cloned;
+        return $cloned->normalizeNonEmpty();
     }
 
     public function isSealed(): bool
@@ -379,7 +441,8 @@ final class TKeyedArray extends Atomic
             ) . '>'
             : '';
 
-        return ($this->is_callable ? 'callable-' : '') . ($this->is_list ? 'list' : 'array')
+        return ($this->is_callable ? 'callable-' : '') . ($this->is_non_empty ? 'non-empty-' : '')
+            . ($this->is_list ? 'list' : 'array')
             . '{' . implode(', ', $property_strings) . $params_part . '}';
     }
 
@@ -464,7 +527,7 @@ final class TKeyedArray extends Atomic
             null,
             false,
             true,
-            500,
+            TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         );
     }
@@ -549,6 +612,9 @@ final class TKeyedArray extends Atomic
 
     public function isNonEmpty(): bool
     {
+        if ($this->is_non_empty) {
+            return true;
+        }
         if ($this->disjoint_shapes !== null) {
             foreach ($this->disjoint_shapes as $shape) {
                 if (!$shape->isNonEmpty()) {
@@ -574,6 +640,9 @@ final class TKeyedArray extends Atomic
      */
     public function getMinCount(): int
     {
+        if ($this->is_non_empty) {
+            return 1;
+        }
         if ($this->disjoint_shapes !== null) {
             return min(array_map(
                 static fn(TKeyedArray $shape): int => $shape->getMinCount(),
@@ -768,7 +837,24 @@ final class TKeyedArray extends Atomic
                 $never, $never,
             ], $this->from_docblock);
         }
-        $cloned->disjoint_shapes = null;
+        // the bounds are inferred from the merged properties above: a shape matched against the whole input would
+        // add the types of the other shapes
+        $disjoint_shapes = [];
+        foreach ($this->disjoint_shapes ?? [] as $shape) {
+            $disjoint_shapes[] = $shape->replaceTemplateTypesWithStandins(
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                null,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $depth,
+            );
+        }
+        $cloned->disjoint_shapes = self::getReplacedDisjointShapes($disjoint_shapes);
         $cloned->properties = $properties;
         $cloned->fallback_params = $fallback_params;
         return $cloned;
@@ -808,12 +894,39 @@ final class TKeyedArray extends Atomic
                     $never, $never,
                 ], $this->from_docblock);
             }
-            $cloned->disjoint_shapes = null;
+            $disjoint_shapes = [];
+            foreach ($this->disjoint_shapes ?? [] as $shape) {
+                $disjoint_shapes[] = $shape->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+            }
+            $cloned->disjoint_shapes = self::getReplacedDisjointShapes($disjoint_shapes);
             $cloned->properties = $properties;
             $cloned->fallback_params = $fallback_params;
             return $cloned;
         }
         return $this;
+    }
+
+    /**
+     * The disjoint shapes once their templates are replaced, without the shapes that became the same, or null if one
+     * of them is no longer a shape
+     *
+     * @param list<TKeyedArray|TArray> $shapes
+     * @return non-empty-list<TKeyedArray>|null
+     * @psalm-pure
+     */
+    private static function getReplacedDisjointShapes(array $shapes): ?array
+    {
+        $kept_shapes = [];
+
+        foreach ($shapes as $shape) {
+            if (!$shape instanceof self) {
+                return null;
+            }
+
+            $kept_shapes[$shape->getId()] = $shape;
+        }
+
+        return count($kept_shapes) > 1 ? array_values($kept_shapes) : null;
     }
 
     /**
@@ -832,7 +945,7 @@ final class TKeyedArray extends Atomic
             return false;
         }
 
-        if ($this->is_list !== $other_type->is_list) {
+        if ($this->is_list !== $other_type->is_list || $this->is_non_empty !== $other_type->is_non_empty) {
             return false;
         }
 

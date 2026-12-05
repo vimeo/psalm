@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Perf;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
@@ -52,6 +53,7 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
 
         // the result of a union is the union of the results of each of its types
         if (count($first_atomic_types) * count($second_atomic_types) > self::MAX_COMBINATIONS) {
+            Perf\Collector::cap('pow.combinations');
             $first_atomic_types = [null];
             $second_atomic_types = [null];
         }

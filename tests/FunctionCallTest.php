@@ -24,6 +24,35 @@ final class FunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayIsListOfAnArrayKeyedByATemplateIsAListOfItsValues' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param array<TKey, TValue> $a
+                     * @return list<TValue>
+                     */
+                    function values(array $a): array {
+                        if (array_is_list($a)) {
+                            return $a;
+                        }
+
+                        return array_values($a);
+                    }
+
+                    /**
+                     * @template TI of int
+                     * @template TValue
+                     * @param array<TI, TValue> $a
+                     * @return list<TValue>
+                     */
+                    function intValues(array $a): array {
+                        return array_is_list($a) ? $a : array_values($a);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'strtolowerAndStrtoupperOfLiterals' => [
                 'code' => '<?php
                     $lower = strtolower("Hello");
@@ -3471,7 +3500,7 @@ final class FunctionCallTest extends TestCase
                     $r = preg_match("{foo}", "foo", $matches, PREG_OFFSET_CAPTURE);',
                 'assertions' => [
                     '$r===' => '0|1|false',
-                    '$matches===' => 'array<array-key, list{string, int<-1, max>}>',
+                    '$matches===' => "array<array-key, list{'', -1}|list{string, int<0, max>}>",
                 ],
             ],
             'pregMatchWithFlagUnmatchedAsNull' => [
@@ -3487,7 +3516,7 @@ final class FunctionCallTest extends TestCase
                     $r = preg_match("{foo}", "foo", $matches, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);',
                 'assertions' => [
                     '$r===' => '0|1|false',
-                    '$matches===' => 'array<array-key, list{null|string, int<-1, max>}>',
+                    '$matches===' => 'array<array-key, list{null, -1}|list{string, int<0, max>}>',
                 ],
             ],
             'pregReplaceCallback' => [
@@ -5437,6 +5466,24 @@ final class FunctionCallTest extends TestCase
 
                     pick(1.5);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:26',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'psalmOverloadSelectionKeepsTheIssuesOfTheArguments' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (string $a): int
+                     * @psalm-overload (int $a): string
+                     */
+                    function pick(string|int $a): int|string {
+                        return 0;
+                    }
+
+                    /** @param array<int, string> $arr */
+                    function f(array $arr, mixed $k): void {
+                        pick($arr[$k]);
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:30',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

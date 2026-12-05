@@ -34,6 +34,42 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testAMethodOfAClassWithAMissingParentIsAMissingDependencyAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class T extends \Missing\Base {}
+
+                final class P {
+                    public function __construct(public T $test) {}
+
+                    /** @param array<string, array{strict: bool}> $choices */
+                    public function loopNamed(array $choices): void {
+                        $this->test->assertEquals(1, 2);
+
+                        foreach ($choices as $q => $_answers) {
+                            $this->test->assertEquals(1, 2, $q);
+                        }
+                    }
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // the method may come from the missing parent, in the loop as before it
+        self::assertSame(
+            ['UndefinedClass', 'MissingDependency', 'MissingDependency', 'MissingDependency'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testConstructorOverloadReportsBothIssuesOfTheLastDeclaredSignature(): void
     {
         $this->testConfig->throw_exception = false;
@@ -218,15 +254,14 @@ final class MethodCallTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
+        // what A has from the missing interface is unknown: as outside a loop, each call stops at MissingDependency
         self::assertSame(
             [
                 'UndefinedClass:2',
                 'MissingDependency:5',
                 'MissingDependency:7',
                 'MissingDependency:14',
-                'UndefinedMethod:14',
                 'MissingDependency:16',
-                'UndefinedMethod:16',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
@@ -1217,6 +1252,86 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsComparedToNullNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function notNull(?Holder $h): void {
+                        if ($h?->box?->get() !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->get();
+                        }
+                    }
+
+                    function nullLeaves(?Holder $h): void {
+                        if (null === $h?->box?->get()) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $h = Holder */;
+                        $h->box->get();
+                    }
+
+                    function withAPlainLinkAfter(?Holder $h): void {
+                        if ($h?->box?->get()->get() !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->get();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsAndArgumentsWithoutAnIdNarrowsEveryReceiver' => [
+                'code' => '<?php
+                    final class Box {
+                        public function find(string $_k): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function literal(?Holder $h): void {
+                        if ($h?->box?->find("x") !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->find("y");
+                        }
+                    }
+
+                    function call(?Holder $h, string $k): void {
+                        if ($h?->box?->find(strtolower($k)) !== null) {
+                            /** @psalm-check-type-exact $h = Holder */;
+                            $h->box->find($k);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsEndingInAFirstClassCallableIsAnalysed' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->box?->get(...) !== null) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'nullsafePropertyComparedToNullNarrowsTheReceiverAndTheProperty' => [
                 'code' => '<?php
@@ -5486,6 +5601,67 @@ final class MethodCallTest extends TestCase
                         }
 
                         $b->exec();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsNotIdenticalToNullDoesNotNarrowTheElseBranch' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->box?->get() !== null) {
+                            return;
+                        }
+
+                        echo $h->box === null ? "none" : "box";
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsAndAnArgumentReassigningTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(mixed $_x): self { return $this; }
+                    }
+
+                    final class Holder {
+                        public ?Box $box = null;
+                    }
+
+                    function f(?Holder $h): void {
+                        if ($h?->box?->get($h = null) !== null) {
+                            echo $h->box === null ? "none" : "box";
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeChainWithTwoHopsAndAnInnerArgumentWritingTheRootByReferenceDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public function get(): self { return $this; }
+                        public function foo(mixed $_x): self { return $this; }
+                    }
+
+                    function setNull(?Box &$x): int {
+                        $x = null;
+                        return 1;
+                    }
+
+                    function f(?Box $h): void {
+                        if ($h?->foo(setNull($h))?->get() !== null) {
+                            $h->get();
+                        }
                     }',
                 'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],

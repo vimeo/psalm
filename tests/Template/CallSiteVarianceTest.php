@@ -1328,6 +1328,25 @@ final class CallSiteVarianceTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - The variance of a type argument of Box<covariant stdClass> is not allowed in @template-use',
             ],
+            'projectedArgumentOfAList' => [
+                'code' => '<?php
+                    final class Leaf {}
+
+                    /** @param list<contravariant Leaf> $a */
+                    function f(array $a): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The covariant and contravariant keywords are only for the type arguments of a class, not of list',
+            ],
+            'projectedMemberOfAUnionArgument' => [
+                'code' => '<?php
+                    final class Dog {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @param Box<int|covariant Dog> $c */
+                    function f(Box $c): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Unexpected covariant: it only comes once, before a type argument',
+            ],
         ];
     }
 }

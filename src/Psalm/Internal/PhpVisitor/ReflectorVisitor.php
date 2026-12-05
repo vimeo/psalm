@@ -438,9 +438,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
                 $fq_const_name = Type::getFQCLNFromString($const->name->name, $this->aliases);
 
+                // the constants of a namespace are known in every file, like its classes
                 if (($this->codebase->register_stub_files
                     || $this->codebase->register_autoload_files
                     || $this->codebase->all_constants_global
+                    || str_contains($fq_const_name, '\\')
                     ) && (!defined($fq_const_name) || !$const_type->isMixed())
                 ) {
                     $this->codebase->addGlobalConstantType($fq_const_name, $const_type);
@@ -739,7 +741,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     /**
      * Records that the method being scanned writes `$this->property` (see MethodStorage::$this_property_mutations),
-     * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations)
+     * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations), and that the
+     * function-like being scanned writes a property of an object a parameter or a captured variable holds (see
+     * FunctionLikeStorage::$param_property_mutations)
      */
     private function recordThisPropertyMutation(PhpParser\Node\Expr $target): void
     {
@@ -779,9 +783,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $storage = end($this->functionlike_node_scanners)->storage;
 
-        if (!$target instanceof PhpParser\Node\Expr\PropertyFetch
+        if ($storage === null
+            || !$target instanceof PhpParser\Node\Expr\PropertyFetch
             || !$target->var instanceof PhpParser\Node\Expr\Variable
-            || $target->var->name !== 'this'
+            || !is_string($target->var->name)
             || !$target->name instanceof PhpParser\Node\Identifier
         ) {
             return;
@@ -789,6 +794,17 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $name = $target->name->name;
         $writes_property = !$path && $writes_last;
+
+        if ($target->var->name !== 'this') {
+            $var_name = $target->var->name;
+
+            if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
+                $storage->param_property_mutations[$var_name][$name] = $writes_property
+                    || ($storage->param_property_mutations[$var_name][$name] ?? false);
+            }
+
+            return;
+        }
 
         if ($storage instanceof FunctionStorage && $storage->writes_only_this_properties && $writes_property) {
             $storage->this_property_mutations[$name] = true;

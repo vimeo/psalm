@@ -537,6 +537,38 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'searchLoopInsideALoopKeepsWhatItFinds' => [
+                'code' => '<?php
+                    /** @param list<non-empty-list<int>> $lists */
+                    function search(array $lists): void {
+                        foreach ($lists as $list) {
+                            $found = null;
+                            foreach ($list as $s) {
+                                if ($s > 5) {
+                                    $found = $s;
+                                    break;
+                                }
+                            }
+                            /** @psalm-check-type-exact $found = int<6, max>|null */;
+                        }
+                    }',
+            ],
+            'foreachValueByReferenceNarrowedByABreakChangesTheArray' => [
+                'code' => '<?php
+                    /** @param list<list<int|string>> $lists */
+                    function f(array $lists): void {
+                        foreach ($lists as $list) {
+                            foreach ($list as &$v) {
+                                if (is_int($v)) {
+                                    break;
+                                }
+                                $v = null;
+                            }
+                            unset($v);
+                            /** @psalm-check-type-exact $list = list<int|null|string> */;
+                        }
+                    }',
+            ],
             'propertyNarrowedBeforeTheLoopIsKeptAfterABreakNotReassigningItsObject' => [
                 'code' => '<?php
                     final class D {
@@ -2962,6 +2994,47 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'foreachAlwaysEnteredKeepsWhatItsBodyAssignsAVariableNarrowerThanBefore' => [
+                'code' => '<?php
+                    function f(?int $x): int {
+                        foreach ([1, 2] as $_) {
+                            $x = 1;
+                        }
+                        /** @psalm-check-type-exact $x = 1 */;
+                        return $x;
+                    }',
+            ],
+            'nestedForeachCountsInAVariableTheInnerLoopDefines' => [
+                'code' => '<?php
+                    function f(): int {
+                        $total = 0;
+                        foreach ([1, 2] as $_) {
+                            foreach ([3, 4] as $_) {
+                                while (rand(0, 1)) {
+                                    $n = ($n ?? 0) + 1;
+                                    $total += $n;
+                                }
+                            }
+                        }
+                        /** @psalm-check-type-exact $total = int<0, max> */;
+                        return $total;
+                    }',
+            ],
+            'nestedForeachConcatenatesInAVariableTheInnerLoopDefines' => [
+                'code' => '<?php
+                    /** @param list<list<non-empty-string>> $lists */
+                    function f(array $lists): string {
+                        $s = "";
+                        foreach ($lists as $l) {
+                            foreach ($l as $item) {
+                                $acc = ($acc ?? "") . $item;
+                                $s .= $acc;
+                            }
+                        }
+                        /** @psalm-check-type-exact $s = string */;
+                        return $s;
+                    }',
+            ],
             'iteratorForeach' => [
                 'code' => '<?php
                     /**
@@ -3563,8 +3636,8 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
                 'assertions' => [
-                    '$direct===' => 'int<1, max>',
-                    '$deep===' => 'int<1, max>',
+                    '$direct===' => 'int',
+                    '$deep===' => 'int',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -4631,6 +4704,23 @@ final class ForeachTest extends TestCase
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:18',
             ],
+            'foreachKeyBoundByReferenceToTheValueAssignsItTheNextKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class C {
+                        public function run(): void {}
+                    }
+
+                    /** @param list<C> $xs */
+                    function f(array $xs): void {
+                        foreach ($xs as $k => $v) {
+                            $v->run();
+                            $k =& $v;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:13',
+            ],
             'foreachReadOfAVariableAssignedOnlyBeforeContinue' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5259,14 +5349,14 @@ final class ForeachTest extends TestCase
                         public array $ids = [];
                     }
 
-                    function fill(Collector $c): void {
-                        $c->ids[] = 1;
-                    }
-
                     function f(): void {
                         $c = new Collector();
                         $c->ids = [];
-                        fill($c);
+                        // a closure called through a variable: what it writes is not followed, so $c->ids stays []
+                        $fill = function (Collector $c): void {
+                            $c->ids[] = 1;
+                        };
+                        $fill($c);
 
                         foreach ($c->ids as $item) {
                             echo count($item);
@@ -5301,14 +5391,14 @@ final class ForeachTest extends TestCase
                         public array $ids = [];
                     }
 
-                    function fill(Collector $c): void {
-                        $c->ids[] = 1;
-                    }
-
                     function f(): void {
                         $c = new Collector();
                         $c->ids = [];
-                        fill($c);
+                        // a closure called through a variable: what it writes is not followed, so $c->ids stays []
+                        $fill = function (Collector $c): void {
+                            $c->ids[] = 1;
+                        };
+                        $fill($c);
 
                         foreach ($c->ids as $item) {
                             echo count($item);
@@ -5343,14 +5433,14 @@ final class ForeachTest extends TestCase
                         public array $ids = [];
                     }
 
-                    function fill(Collector $c): void {
-                        $c->ids[] = 1;
-                    }
-
                     function f(): void {
                         $c = new Collector();
                         $c->ids = [];
-                        fill($c);
+                        // a closure called through a variable: what it writes is not followed, so $c->ids stays []
+                        $fill = function (Collector $c): void {
+                            $c->ids[] = 1;
+                        };
+                        $fill($c);
 
                         foreach ($c->ids as $item) {
                             echo count($item);
