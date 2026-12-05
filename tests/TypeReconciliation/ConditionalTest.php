@@ -154,6 +154,58 @@ final class ConditionalTest extends TestCase
         );
     }
 
+    public function testMixedVarNarrowedInANestedForeachIsNotReportedWhereItIsAssigned(): void
+    {
+        self::assertSame(
+            [],
+            $this->getMixedAssignmentLines('<?php
+                /** @param list<callable> $providers */
+                function collect(array $providers): array {
+                    $result = [];
+
+                    foreach ($providers as $provider) {
+                        $data = $provider();
+
+                        if (!is_iterable($data)) {
+                            throw new RuntimeException();
+                        }
+
+                        foreach ($data as $key => $value) {
+                            if (!is_int($key) && !is_string($key)) {
+                                throw new RuntimeException();
+                            }
+
+                            if (!is_array($value)) {
+                                throw new RuntimeException();
+                            }
+
+                            $result[$key] = $value;
+                        }
+                    }
+
+                    return $result;
+                }'),
+        );
+    }
+
+    public function testMixedVarIsStillReportedInANestedForeachWhenTheIfBranchDoesNotLeave(): void
+    {
+        self::assertSame(
+            [5],
+            $this->getMixedAssignmentLines('<?php
+                /** @param list<iterable<mixed>> $lists */
+                function collect(array $lists): void {
+                    foreach ($lists as $list) {
+                        foreach ($list as $value) {
+                            if (!is_int($value)) {
+                                echo "not an int";
+                            }
+                        }
+                    }
+                }'),
+        );
+    }
+
     public function testConditionOfTheMostFormulaClausesKeepsTheirCorrelations(): void
     {
         $this->addFile(

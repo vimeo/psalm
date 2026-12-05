@@ -572,18 +572,20 @@ final class IssueBuffer
      */
     private static function removeRecordedIssue(string $issue_type, int $file_offset): void
     {
-        $recorded_issues = self::$recorded_issues[self::$recording_level];
-        $filtered_issues = [];
+        // the issue may have been recorded by an outer loop: the one the statement removing it is in is a level deeper
+        for ($level = self::$recording_level; $level > 0; --$level) {
+            $filtered_issues = [];
 
-        foreach ($recorded_issues as $issue) {
-            [$from] = $issue->code_location->getSelectionBounds();
+            foreach (self::$recorded_issues[$level] as $issue) {
+                [$from] = $issue->code_location->getSelectionBounds();
 
-            if ($issue::getIssueType() !== $issue_type || $from !== $file_offset) {
-                $filtered_issues[] = $issue;
+                if ($issue::getIssueType() !== $issue_type || $from !== $file_offset) {
+                    $filtered_issues[] = $issue;
+                }
             }
-        }
 
-        self::$recorded_issues[self::$recording_level] = $filtered_issues;
+            self::$recorded_issues[$level] = $filtered_issues;
+        }
     }
 
     /**
