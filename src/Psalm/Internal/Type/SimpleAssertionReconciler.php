@@ -830,6 +830,8 @@ final class SimpleAssertionReconciler extends Reconciler
                         $existing_var_type->removeType('array');
                         $existing_var_type->addType($array_atomic_type);
                     }
+                } elseif ($count <= $prop_min_count) {
+                    $redundant = true;
                 } else {
                     $redundant = false;
                     $existing_var_type->removeType('array');

@@ -1128,6 +1128,48 @@ final class EmptyTest extends TestCase
                     '$y===' => 'array{c: int}',
                 ],
             ],
+            'appendToAShapeWithOnlyOptionalKeysMadeNonEmptyKeepsItNonEmpty' => [
+                'code' => '<?php
+                    /** @return array{a?: int, b?: int, ...<string, string>} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    /** @return array{a?: int, b?: int} */
+                    function g(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $y = g();
+                    if (!$x || !$y) {
+                        exit;
+                    }
+                    $x[] = "z";
+                    $y[] = "z";',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<int|string, int|string>',
+                    '$y===' => "non-empty-array{a?: int, b?: int, ...<int<0, max>, 'z'>}",
+                ],
+            ],
+            'writeUnderTheLoopKeyOfAShapeWithOnlyOptionalKeysLeavesItsOtherKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{imports?: list<string>, services?: array<string, mixed>, ...<string, array{services?: array<string, mixed>}>} $config
+                     * @return array{imports?: list<string>, services?: array<string, mixed>, ...<string, array{services?: array<string, mixed>}>}
+                     */
+                    function f(array $config): array {
+                        foreach ($config as $key => $value) {
+                            if (str_starts_with($key, "when@") && is_array($value["services"] ?? null)) {
+                                $config[$key]["services"] = ["x" => 1];
+                            }
+                        }
+                        return $config;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -1138,6 +1180,27 @@ final class EmptyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'shapeWithOtherKeysThanANonEmptyShapeIsNotOne' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: int, b?: int} $x */
+                    function takesNonEmpty(array $x): void {}
+
+                    /** @param array{c?: int} $x */
+                    function f(array $x): void {
+                        takesNonEmpty($x);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'countOfAShapeWithOnlyOptionalKeysMadeNonEmptyIsRedundant' => [
+                'code' => '<?php
+                    /** @param array{a?: int, ...<string, string>} $x */
+                    function f(array $x): void {
+                        if ($x) {
+                            if (count($x) > 0) {}
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
             'unsealedShapeWithOnlyOptionalKeysIsNotANonEmptyOne' => [
                 'code' => '<?php
                     /** @param non-empty-array{a?: int, ...<string, string>} $x */
