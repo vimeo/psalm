@@ -168,8 +168,8 @@ final class ClassLikes
     private ?UnshippedCode $unshipped_code = null;
 
     /**
-     * The constants resolved since the last population, of a type the file fetching them does not change: without a
-     * global constant, which resolves in the namespace of that file
+     * Constants whose type was resolved since the last population. A constant whose expression reads a global constant
+     * is left out: that constant resolves in the namespace of the file fetching it.
      *
      * @var WeakMap<ClassConstantStorage, true>
      */
