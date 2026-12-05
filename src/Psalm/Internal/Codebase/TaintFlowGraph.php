@@ -609,7 +609,10 @@ final class TaintFlowGraph extends DataFlowGraph
     #[Override]
     public function addNode(DataFlowNode $node): void
     {
-        $this->nodes[$node->id] = $this->table->encode($node);
+        $existing = $this->nodes[$node->id] ?? null;
+        if ($existing === null || $node->code_location !== null || !$this->table->hasLocation($existing)) {
+            $this->nodes[$node->id] = $this->table->encode($node);
+        }
 
         if ($node->unspecialized_id !== null) {
             /** @var string $node->specialization_key */
@@ -1432,20 +1435,33 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Adds the rows of another graph missing from $into, as rows of this table (see NodeTable::importTables())
+     * Imports missing rows and, when requested, fills in a location known to the incoming graph.
+     * A call can register a return node without the location that its body registers for the same id.
      *
      * @param array<string, string|DataFlowNode> $into
      * @param array<string, string|DataFlowNode> $rows
      * @param list<int> $strings
      * @param list<int> $files
      * @param-out array<string, string|DataFlowNode> $into
-     * @psalm-capabilities write-refs
+     * @psalm-capabilities read-props|write-props|write-refs
      */
-    private static function importRows(array &$into, array $rows, array $strings, array $files): void
-    {
+    private static function importRows(
+        array &$into,
+        array $rows,
+        array $strings,
+        array $files,
+        ?NodeTable $prefer_location = null,
+    ): void {
         foreach ($rows as $id => $row) {
             if (!isset($into[$id])) {
                 $into[$id] = NodeTable::import($row, $strings, $files);
+            } elseif ($prefer_location !== null
+                && !$prefer_location->hasLocation($into[$id])
+                && $prefer_location->hasLocation($row)
+            ) {
+                $node = $prefer_location->decode($id, $into[$id]);
+                $located = $prefer_location->decode($id, NodeTable::import($row, $strings, $files));
+                $into[$id] = $prefer_location->encode($node->withKnownLocationFrom($located));
             }
         }
     }
@@ -1502,9 +1518,9 @@ final class TaintFlowGraph extends DataFlowGraph
         } else {
             [$strings, $files] = $this->table->importTables($other->table);
 
-            self::importRows($this->sources, $other->sources, $strings, $files);
+            self::importRows($this->sources, $other->sources, $strings, $files, $this->table);
             self::importRows($this->sinks, $other->sinks, $strings, $files);
-            self::importRows($this->nodes, $other->nodes, $strings, $files);
+            self::importRows($this->nodes, $other->nodes, $strings, $files, $this->table);
         }
 
         $this->addTimingComparisonsOf($other, $strings, $files);

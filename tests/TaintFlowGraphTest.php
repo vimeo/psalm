@@ -7,10 +7,12 @@ namespace Psalm\Tests;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\DataFlow\NodeTable;
 use Psalm\Internal\DataFlow\Path;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
@@ -18,6 +20,7 @@ use Psalm\Type\TaintKind;
 use ReflectionMethod;
 use ReflectionProperty;
 
+use function array_column;
 use function array_diff;
 use function array_keys;
 use function array_reverse;
@@ -176,6 +179,105 @@ final class TaintFlowGraphTest extends TestCase
             $reverse,
             'Taint issues must not depend on the order partial graphs are merged in',
         );
+    }
+
+    public function testTaintReturnRetainsItsKnownLocationInBothMergeOrders(): void
+    {
+        $storage = new FunctionStorage();
+        $call = DataFlowNode::getForMethodReturn('passthroughValue', $storage);
+        $file = self::$src_dir_path . 'definition.php';
+        $storage->location = new Raw('<?php function passthroughValue() {}', $file, 'definition.php', 15, 30);
+        $definition = DataFlowNode::getForMethodReturn('passthroughValue', $storage);
+
+        foreach ([[$call, $definition], [$definition, $call]] as $order) {
+            $one_worker = new TaintFlowGraph();
+            $merged_workers = new TaintFlowGraph();
+            foreach ($order as $node) {
+                $one_worker->addNode($node);
+                $worker = new TaintFlowGraph();
+                $worker->addNode($node);
+                $merged_workers->addGraph($worker);
+            }
+
+            foreach ([$one_worker, $merged_workers] as $graph) {
+                /**
+                 * @var array{
+                 *     strings: list<string>,
+                 *     file_paths: list<string>,
+                 *     file_names: list<string>,
+                 *     ids: list<string>,
+                 *     nodes: non-empty-list<string|DataFlowNode>
+                 * } $data
+                 */
+                $data = $graph->__serialize();
+                $table = NodeTable::fromLists($data['strings'], $data['file_paths'], $data['file_names']);
+                $this->assertSame(['passthroughvalue'], $data['ids']);
+                $this->assertSame($file, $table->getFilePath($data['nodes'][0]));
+            }
+        }
+    }
+
+    public function testTaintSourceRetainsItsKnownLocationInBothMergeOrders(): void
+    {
+        $file = self::$src_dir_path . 'source.php';
+        $contents = "<?php\nsource();\necho \$input;\n";
+        $this->addFile($file, $contents);
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $codebase->addFilesToAnalyze([$file => $file]);
+
+        $storage = new FunctionStorage();
+        $call = DataFlowNode::getForMethodReturn('source', $storage, taints: TaintKind::INPUT_HTML);
+        $storage->location = new Raw($contents, $file, 'source.php', 6, 11);
+        $definition = DataFlowNode::getForMethodReturn(
+            'source',
+            $storage,
+            taints: TaintKind::INPUT_HTML | TaintKind::INPUT_SQL,
+        );
+        $sink = DataFlowNode::getForTaint(
+            'sink',
+            new Raw($contents, $file, 'source.php', 16, 26),
+            TaintKind::INPUT_HTML | TaintKind::INPUT_SQL,
+        );
+
+        $call_graph = new TaintFlowGraph();
+        $call_graph->addNode($call);
+        $call_graph->addSource($call);
+        $call_graph->addSink($sink);
+        $call_graph->addPath($call, $sink, '=');
+
+        foreach ([true, false] as $definition_is_source) {
+            $definition_graph = new TaintFlowGraph();
+            $definition_graph->addNode($definition);
+            if ($definition_is_source) {
+                $definition_graph->addSource($definition);
+            }
+
+            foreach ([[$call_graph, $definition_graph], [$definition_graph, $call_graph]] as $order) {
+                IssueBuffer::clear();
+                $merged = new TaintFlowGraph();
+                foreach ($order as $graph) {
+                    $merged->addGraph($graph);
+                }
+                $codebase->taint_flow_graph = $merged;
+                $merged->connectSinksAndSources($codebase->progress);
+
+                $issues = IssueBuffer::getIssuesData()[$file] ?? [];
+                $expected = $definition_is_source && $order[0] === $definition_graph
+                    ? ['TaintedHtml', 'TaintedSql']
+                    : ['TaintedHtml'];
+                $issue_types = array_column($issues, 'type');
+                sort($issue_types);
+                $this->assertSame($expected, $issue_types);
+                foreach ($issues as $issue) {
+                    $origin = $issue->taint_trace[0] ?? null;
+                    $this->assertInstanceOf(DataFlowNodeData::class, $origin);
+                    $this->assertSame($file, $origin->file_path);
+                    $this->assertSame(2, $origin->line_from);
+                }
+            }
+        }
     }
 
     /**
