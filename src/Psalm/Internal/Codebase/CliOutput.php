@@ -155,9 +155,14 @@ final class CliOutput
             return false;
         }
 
+        if (isset($codebase->inferred_cli_methods[strtolower((string) $source->getMethodId())])) {
+            return true;
+        }
+
         $class_source = $source->getSource();
         $class = $context->self; // For a trait method, this is the class that uses the trait.
-        return ($class_source instanceof ClassAnalyzer
+        return ($codebase->inferred_cli_methods === null
+            && $class_source instanceof ClassAnalyzer
             && $class_source->isInferredCliMethod($source->getMethodId()->method_name))
             || ($class !== null && $codebase->classlike_storage_provider->has($class)
                 && ($codebase->classlike_storage_provider->get($class)->cli_only
@@ -172,7 +177,7 @@ final class CliOutput
      */
     public static function inferPrivateMethods(Codebase $codebase, ClassLikeStorage $storage, Class_ $class): array
     {
-        if (!$storage->final || $storage->used_traits || $storage->cli_only) {
+        if (!self::canInferPrivateMethods($storage)) {
             return [];
         }
 
@@ -192,12 +197,9 @@ final class CliOutput
         $web = ['#unknown' => true];
         $private = [];
         foreach ($storage->methods as $name => $method) {
-            if ($method->cli_only
-                || self::requiresCliOnlyInstance($codebase, $method)
-                || self::runsOnCliOnlyInstance($codebase, $method, $storage->name)
-            ) {
+            if (self::isCliMethod($codebase, $storage, $method)) {
                 $cli[$name] = true;
-            } elseif ($method->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE && !str_starts_with($name, '__')) {
+            } elseif (self::isPrivateMethodInferenceCandidate($method, $name)) {
                 $private[$name] = true;
             } else {
                 $web[$name] = true;
@@ -371,6 +373,27 @@ final class CliOutput
         }
 
         return $reached;
+    }
+
+    /** @psalm-capabilities read-props */
+    public static function canInferPrivateMethods(ClassLikeStorage $class): bool
+    {
+        return $class->final && !$class->used_traits && !$class->cli_only && !$class->public_api;
+    }
+
+    /** @psalm-capabilities read-props */
+    public static function isPrivateMethodInferenceCandidate(MethodStorage $method, string $name): bool
+    {
+        return $method->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+            && !$method->public_api
+            && !str_starts_with($name, '__');
+    }
+
+    /** @psalm-capabilities read-props */
+    public static function isCliMethod(Codebase $codebase, ClassLikeStorage $class, MethodStorage $method): bool
+    {
+        return $class->cli_only || $method->cli_only || self::requiresCliOnlyInstance($codebase, $method)
+            || self::runsOnCliOnlyInstance($codebase, $method, $class->name);
     }
 
     /**

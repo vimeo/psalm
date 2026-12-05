@@ -14,6 +14,7 @@ use Psalm\Exception\RefactorException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Cli\DiffCacheSession;
+use Psalm\Internal\Codebase\CliOutputCallGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Composer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -686,6 +687,10 @@ final class ProjectAnalyzer
         if ($this->codebase->diff_run) {
             $analyzer->cached_issue_handler_uses = $previous['file_issue_handlers'] ?? [];
         }
+
+        $this->codebase->inferred_cli_methods = $this->codebase->taint_flow_graph !== null
+            ? CliOutputCallGraph::infer($this->codebase, $project_files)
+            : null;
 
         $this->progress->startPhase(Phase::ANALYSIS, $this->threads);
 
@@ -1366,6 +1371,7 @@ final class ProjectAnalyzer
      */
     public function checkPaths(array $paths_to_check): void
     {
+        $this->codebase->inferred_cli_methods = null;
         $this->analysis_start_snapshot = null;
         $this->file_reference_provider->cache?->invalidateAnalysisSnapshot();
         $this->progress->write($this->generateAnalysisSetupMessage());

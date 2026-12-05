@@ -606,6 +606,183 @@ final class Bat
         );
     }
 
+    public function testTaintInfersCrossClassCliOutputOnlyForExclusivePaths(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $entry = $root . DIRECTORY_SEPARATOR . 'CliEntry.php';
+        $reporter = $root . DIRECTORY_SEPARATOR . 'CliReporter.php';
+        $this->file_provider->registerFile($entry, <<<'PHP'
+            <?php
+            namespace App;
+
+            final class Command {
+                /** @psalm-cli-only */
+                public static function run(): void {
+                    Reporter::summary();
+                    Reporter::shared();
+                    Reporter::deferred();
+                    Reporter::polymorphic();
+                    Reporter::exported();
+                    Reporter::cliEntry();
+                    Reporter::cliCallback();
+                    (new DynamicReporter())->cliEntry();
+                }
+            }
+
+            /** @psalm-cli-only */
+            function command(): void {
+                (new Reporter())->inline();
+                Reporter::create()->factory();
+            }
+
+            Reporter::shared();
+            Reporter::dispatch();
+            $callback = Reporter::deferred(...);
+            $callback();
+            PHP);
+        $this->file_provider->registerFile($reporter, <<<'PHP'
+            <?php
+            namespace App;
+
+            abstract class BaseReporter {
+                public static function dispatch(): void { static::polymorphic(); }
+                abstract public static function polymorphic(): void;
+            }
+
+            final class Reporter extends BaseReporter {
+                public static function summary(): void { self::printSummary(); }
+                private static function printSummary(): void { echo (string) $_GET['cli']; }
+                public function inline(): void { echo (string) $_GET['inline']; }
+                public static function create(): static { return new static(); }
+                public function factory(): void { echo (string) $_GET['factory']; }
+                public static function shared(): void { self::printShared(); }
+                private static function printShared(): void { echo (string) $_GET['shared']; }
+                public static function deferred(): void { echo (string) $_GET['deferred']; }
+                public static function polymorphic(): void { echo (string) $_GET['override']; }
+                /** @psalm-api */
+                public static function exported(): void { echo (string) $_GET['external']; }
+                /** @psalm-cli-only */
+                public static function cliEntry(): void { (new self())->onlyCli(); }
+                private function onlyCli(): void { echo (string) $_GET['private']; }
+
+                /** @psalm-cli-only */
+                public static function cliCallback(): void { self::maybeWeb(); }
+                private static function maybeWeb(): void { echo (string) $_GET['callback']; }
+                public static function handler(): callable { return \Closure::fromCallable('self::maybeWeb'); }
+            }
+
+            final class DynamicReporter {
+                /** @psalm-cli-only */
+                public function cliEntry(): void { $this->write(); }
+                public function dispatch(string $method): void { call_user_func([$this, $method]); }
+                private function write(): void { echo (string) $_GET['dynamic']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        $project_analyzer->check($root);
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($reporter) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        self::assertEqualsCanonicalizing([11, 12, 14, 16, 17, 18, 20, 27, 35], $tainted_lines);
+    }
+
+    public function testTaintKeepsHtmlDiagnosticsInClassesWithPropertyHooks(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm phpVersion="8.4"><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $file = $root . DIRECTORY_SEPARATOR . 'CliPropertyHooks.php';
+        $this->file_provider->registerFile($file, <<<'PHP'
+            <?php
+            final class DeclaredHookReporter {
+                public string $title { get => 'report'; }
+                /** @psalm-cli-only */
+                public static function run(): void { self::show(); }
+                private static function show(): void { echo (string) $_GET['declared']; DownstreamReporter::run(); }
+            }
+
+            final class PromotedHookReporter {
+                public function __construct(public string $title { set => $value; }) {}
+                /** @psalm-cli-only */
+                public static function run(): void { self::show(); }
+                private static function show(): void { echo (string) $_GET['promoted']; }
+            }
+
+            final class DownstreamReporter {
+                /** @psalm-cli-only */
+                public static function run(): void { self::show(); }
+                private static function show(): void { echo (string) $_GET['downstream']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        $project_analyzer->check($root);
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        self::assertEqualsCanonicalizing([6, 13, 19], $tainted_lines);
+    }
+
+    public function testPathScopedTaintKeepsHtmlDiagnosticsForApiMethods(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $file = $root . DIRECTORY_SEPARATOR . 'ScopedCliApi.php';
+        $this->file_provider->registerFile($file, <<<'PHP'
+            <?php
+            /** @psalm-api */
+            final class ApiReporter {
+                /** @psalm-cli-only */
+                public static function run(): void { self::show(); }
+                private static function show(): void { echo (string) $_GET['class']; }
+            }
+
+            final class ReporterWithApiMethod {
+                /** @psalm-cli-only */
+                public static function run(): void { self::showApi(); self::showPrivate(); }
+
+                /** @psalm-api */
+                private static function showApi(): void { echo (string) $_GET['method']; }
+                private static function showPrivate(): void { echo (string) $_GET['private']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        $project_analyzer->checkPaths([$file]);
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        self::assertEqualsCanonicalizing([6, 14], $tainted_lines);
+    }
+
     public function testCheckFileReportsIssueWithoutInitialisedProjectFiles(): void
     {
         // Regression test: checkFile() is a single-file entry point that may run
