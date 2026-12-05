@@ -1424,6 +1424,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $uninitialized_variables = [];
         $uninitialized_properties = [];
+        $uninitialized_property_names = [];
         $uninitialized_typed_properties = [];
         $uninitialized_private_properties = false;
         $has_untyped_property = false;
@@ -1507,6 +1508,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $uninitialized_variables[] = '$this->' . $property_name;
             $uninitialized_properties[$property_class_name . '::$' . $property_name] = $property;
+            $uninitialized_property_names[$property_name] = true;
 
             if ($property->type && !$property->hook_get) {
                 // Complain about all natively typed properties and all non-mixed docblock typed properties
@@ -1518,6 +1520,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         if (!$uninitialized_properties) {
             return;
+        }
+
+        // the private properties of an ancestor don't appear in the class, but the methods the initialisation pass
+        // follows can read them
+        foreach ($storage->parent_classes as $parent_class) {
+            foreach ($classlike_storage_provider->get($parent_class)->properties as $parent_property) {
+                if (!$parent_property->is_static && $parent_property->type === null) {
+                    $has_untyped_property = true;
+                }
+            }
         }
 
         if (!$storage->abstract
@@ -1633,7 +1645,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && !$has_untyped_property
             && self::constructorInitializesFirst(
                 $constructor_analyzer->getFunctionNode(),
-                $uninitialized_properties,
+                $uninitialized_property_names,
                 $storage,
                 $fq_class_name,
             )
@@ -1845,21 +1857,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      * use `$this` nor call a method that gets it: nothing can read those properties before, so the pass that
      * collects initialisations is not needed
      *
-     * @param array<string, PropertyStorage> $uninitialized_properties
+     * @param array<string, true> $unassigned the names of the properties to initialise
      */
     private static function constructorInitializesFirst(
         PhpParser\Node\FunctionLike $constructor,
-        array $uninitialized_properties,
+        array $unassigned,
         ClassLikeStorage $storage,
         string $fq_class_name,
     ): bool {
         $fq_class_name_lc = strtolower($fq_class_name);
-        $unassigned = [];
-
-        foreach (array_keys($uninitialized_properties) as $property_id) {
-            [, $property_name] = explode('::$', $property_id);
-            $unassigned[$property_name] = true;
-        }
 
         $stmts = $constructor->getStmts() ?? [];
 
