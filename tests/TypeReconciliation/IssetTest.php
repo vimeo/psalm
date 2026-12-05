@@ -791,7 +791,40 @@ final class IssetTest extends TestCase
                     }
                     $value = is_null($a ?? null) ? 0 : $a;',
                 'assertions' => [
-                    '$value' => 'int|string',
+                    '$value===' => 'int|string',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToNullOfValuesOfTheTypeIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function offset(array $a): string {
+                        return is_string($a["k"] ?? null) ? $a["k"] : "";
+                    }
+
+                    /** @param array{k?: string} $a */
+                    function shapeOffset(array $a): string {
+                        return is_string($a["k"] ?? null) ? $a["k"] : "";
+                    }
+
+                    final class A {
+                        public ?string $s = null;
+
+                        public function property(): string {
+                            return is_string($this->s ?? null) ? $this->s : "";
+                        }
+                    }
+
+                    /** @param list<int>|null $l */
+                    function nullable(?array $l): int {
+                        return is_array($l ?? null) ? count($l) : 0;
+                    }
+
+                    if (rand(0, 1)) {
+                        $b = "x";
+                    }
+                    $string = is_string($b ?? null) ? $b : "";',
+                'assertions' => [
+                    '$string===' => '\'\'|\'x\'',
                 ],
             ],
             'coalesceOfASetNonNullVariableIsTheVariable' => [

@@ -2702,11 +2702,31 @@ final class AssertionFinder
         ) {
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[$assertion_type]];
-            } elseif ($coalesced_var_name !== null) {
+            } elseif ($coalesced_var_name !== null
+                // a `$a ?? null` that is never null is `$a`, already set
+                && ($first_var_type === null || $first_var_type->isNullable() || $first_var_type->hasMixed())
+            ) {
                 // `is_string($a ?? null)` is `isset($a) && is_string($a)`, and `is_null($a ?? null)` is `!isset($a)`
-                $if_types[$coalesced_var_name] = $function_id === 'is_null'
-                    ? [[new IsNotIsset()]]
-                    : [[new IsIsset()], [$assertion_type]];
+                if ($function_id === 'is_null') {
+                    $if_types[$coalesced_var_name] = [[new IsNotIsset()]];
+                } else {
+                    $set_type = $first_var_type !== null && !$first_var_type->isNull()
+                        ? $first_var_type->getBuilder()
+                        : null;
+                    $set_type?->removeType('null');
+
+                    // where every set value passes the check, it is `isset($a)`
+                    $if_types[$coalesced_var_name] = $set_type !== null
+                        && $codebase !== null
+                        && $assertion_type instanceof IsType
+                        && UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $set_type->freeze(),
+                            new Union([$assertion_type->type]),
+                        )
+                        ? [[new IsIsset()]]
+                        : [[new IsIsset()], [$assertion_type]];
+                }
             } elseif ($first_var_type
                 && $codebase
                 && $assertion_type instanceof IsType
