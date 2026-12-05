@@ -124,7 +124,7 @@ function diffProfiles(array $base, array $head): array
  *     projects: array<string, array{
  *         stages: list<array<string, mixed>>, files: list<array<string, mixed>>, delta_us: int
  *     }>,
- *     caps: array<string, array{base: array<string, int>, head: array<string, int>}>
+ *     caps: array<string, array{base: ?array<string, int>, head: ?array<string, int>}>
  * }
  */
 function collectHotFiles(array $plan, string $inDir, array $projects): array
@@ -183,15 +183,19 @@ function collectHotFiles(array $plan, string $inDir, array $projects): array
 
 /**
  * How many times each threshold that cuts an analysis short was reached (`caps` of the profile, absent before it
- * existed), by name.
+ * existed), by name; null when the profile has no `caps`, so they were not counted.
  *
  * @param array<mixed> $profile
- * @return array<string, int>
+ * @return ?array<string, int>
  */
-function profileCaps(array $profile): array
+function profileCaps(array $profile): ?array
 {
+    if (!is_array($profile['caps'] ?? null)) {
+        return null;
+    }
+
     $caps = [];
-    foreach (is_array($profile['caps'] ?? null) ? $profile['caps'] : [] as $cap) {
+    foreach ($profile['caps'] as $cap) {
         if (is_array($cap) && is_string($cap['name'] ?? null)) {
             $caps[$cap['name']] = (int) ($cap['count'] ?? 0);
         }
@@ -202,16 +206,17 @@ function profileCaps(array $profile): array
 
 /**
  * Informational "caps" block: a collapsed table of the thresholds reached on some project, with the counts of each
- * project (`base → head` when they differ), the cap reached most on head first.
+ * project (`base → head` when they differ, the head count alone when base did not count them), the cap reached
+ * most on head first.
  *
- * @param array<string, array{base: array<string, int>, head: array<string, int>}> $caps by project
+ * @param array<string, array{base: ?array<string, int>, head: ?array<string, int>}> $caps by project
  */
 function renderCaps(array $caps): string
 {
     $rows = [];
     foreach ($caps as $project => $sides) {
-        foreach (array_keys($sides['base'] + $sides['head']) as $name) {
-            $base = $sides['base'][$name] ?? 0;
+        foreach (array_keys(($sides['base'] ?? []) + ($sides['head'] ?? [])) as $name) {
+            $base = $sides['base'] === null ? null : $sides['base'][$name] ?? 0;
             $head = $sides['head'][$name] ?? 0;
             $rows[$name]['head'] = ($rows[$name]['head'] ?? 0) + $head;
             $rows[$name]['projects'][$project] = [$base, $head];
@@ -231,10 +236,15 @@ function renderCaps(array $caps): string
     $size = 0;
     $omitted = 0;
     foreach ($rows as $name => $row) {
-        uasort($row['projects'], static fn(array $a, array $b): int => max($b) <=> max($a));
+        uasort(
+            $row['projects'],
+            static fn(array $a, array $b): int => max($b[0] ?? 0, $b[1]) <=> max($a[0] ?? 0, $a[1]),
+        );
         $cells = [];
         foreach (array_slice($row['projects'], 0, CAPS_PROJECTS_PER_ROW, true) as $project => [$base, $head]) {
-            $cells[] = $project . ' ' . ($base === $head ? fmtInt($head) : fmtInt($base) . ' → ' . fmtInt($head));
+            $cells[] = $project . ' ' . ($base === null || $base === $head
+                ? fmtInt($head)
+                : fmtInt($base) . ' → ' . fmtInt($head));
         }
 
         $more = count($row['projects']) - count($cells);

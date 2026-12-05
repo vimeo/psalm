@@ -422,7 +422,6 @@ final class ArithmeticOpAnalyzer
 
                 // the result keeps no more literals than the literal limit of the combination
                 if (count($literal_results) >= 500) {
-                    Perf\Collector::cap('literals.arithmetic');
                     self::combineLiteralResults($literal_results, $result_type);
                 }
 

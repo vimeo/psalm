@@ -3407,6 +3407,100 @@ final class ConditionalTest extends TestCase
                         if ($a === $b) {}
                     }',
             ],
+            'literalUnionsCanBeIdenticalWhenTheyShareALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|1|2 $a
+                     * @param "b"|3 $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'intRangesThatDoNotIntersectDoNotHideAnIdenticalPart' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 5>|float $a
+                     * @param int<10, 20>|float $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'literalCanBeIdenticalToANonLiteralOfTheOtherUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|1 $a
+                     * @param "c"|non-empty-string $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'enumCaseUnionsCanBeIdenticalWhenTheyShareACase' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /**
+                     * @param Suit::Hearts|Suit::Spades $a
+                     * @param Suit::Spades|Suit::Clubs $b
+                     */
+                    function f(Suit $a, Suit $b): void {
+                        if ($a === $b) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumCaseUnionIsNarrowedByIdentity' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                        case Diamonds;
+                    }
+
+                    /** @return Suit::Hearts|Suit::Spades|Suit::Clubs */
+                    function g(): Suit {
+                        return Suit::Hearts;
+                    }
+
+                    $s = g();
+
+                    if ($s === Suit::Hearts || $s === Suit::Clubs) {
+                        $t = $s;
+                    } else {
+                        $t = null;
+                    }',
+                'assertions' => [
+                    '$t===' => 'enum(Suit::Clubs)|enum(Suit::Hearts)|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'literalOfAUnionOfLiteralsIsNarrowedByIdentity' => [
+                'code' => '<?php
+                    /** @return "a"|"b"|"c"|1|2 */
+                    function g() {
+                        return 1;
+                    }
+
+                    $s = g();
+
+                    if ($s === "a" || $s === 2) {
+                        $t = $s;
+                    } else {
+                        $t = null;
+                    }',
+                'assertions' => [
+                    '$t===' => "'a'|2|null",
+                ],
+            ],
             'preventCombinatorialExpansion' => [
                 'code' => '<?php
                     function gameOver(
@@ -9028,6 +9122,67 @@ final class ConditionalTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'differentLiteralUnionsCannotBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|"1" $a
+                     * @param "c"|1|2 $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'literalUnionCannotBeIdenticalToANumericString' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b" $a
+                     * @param numeric-string $b
+                     */
+                    function f($a, string $b): void {
+                        if ($a === $b) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'differentEnumCasesCannotBeIdentical' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /**
+                     * @param Suit::Hearts|Suit::Spades $a
+                     * @param Suit::Clubs $b
+                     */
+                    function f(Suit $a, Suit $b): bool {
+                        return $a === $b;
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumCaseUnionCannotBeIdenticalToAnotherCase' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /** @param Suit::Hearts|Suit::Spades $s */
+                    function f(Suit $s): void {
+                        if ($s === Suit::Clubs) {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

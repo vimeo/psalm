@@ -1308,6 +1308,43 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'aLongFallThroughGroupNarrowsToItsLabels' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        switch ($s) {
+                            case "a":
+                            case "b":
+                            case "c":
+                            case "d":
+                            case "e":
+                            case "f":
+                            case "g":
+                                /** @psalm-check-type-exact $s = "a"|"b"|"c"|"d"|"e"|"f"|"g" */
+                                return $s;
+                        }
+
+                        /** @psalm-check-type-exact $s = string */
+                        return "";
+                    }
+
+                    function g(int|string $s): int {
+                        switch ($s) {
+                            case 1:
+                            case 2:
+                            case "a":
+                            case 3:
+                            case "b":
+                            case 4:
+                                /** @psalm-check-type-exact $s = "a"|"b"|1|2|3|4 */
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'switchManyGetClass' => [
                 'code' => '<?php
                     class A {}
