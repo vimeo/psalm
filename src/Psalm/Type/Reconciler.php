@@ -749,7 +749,6 @@ class Reconciler
                     && $array_value_type !== null
                     && !$has_inverted_key_exists
                     && !$has_empty
-                    && !$is_equality
                 ) {
                     self::adjustTKeyedArrayType(
                         $key_parts,
