@@ -1442,13 +1442,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * Whether the mixed and non-mixed counts (the inferred-type percentage) include
      * the expressions analysed here: not in initialization passes, included files,
-     * or trait methods (they are analysed once per using class).
+     * trait methods (they are analysed once per using class), or the bodies of
+     * inherited methods analysed for a class inheriting them (see InheritedMethodTaints).
      *
      * @psalm-mutation-free
      */
     public function shouldCountMixed(Context $context): bool
     {
         return !$context->collect_initializations
+            && DataFlowNode::$body_suffix === null
             && $this->getFilePath() === $this->getRootFilePath()
             && (!(($parent_source = $this->getSource()) instanceof FunctionLikeAnalyzer)
                 || !$parent_source->getSource() instanceof TraitAnalyzer);

@@ -52,6 +52,7 @@ use Throwable;
 use function count;
 use function is_bool;
 use function is_subclass_of;
+use function str_starts_with;
 
 /**
  * @internal
@@ -313,6 +314,38 @@ final class EventDispatcher
         if (is_subclass_of($class, ClassFilePathProviderInterface::class)) {
             $this->file_path_provider_interface[] = $class;
         }
+    }
+
+    /**
+     * Whether handlers other than Psalm's own are called while the statements of function-likes are analyzed
+     *
+     * @psalm-mutation-free
+     */
+    public function hasStatementAnalysisPluginHandlers(): bool
+    {
+        foreach ([
+            $this->after_method_checks,
+            $this->after_function_checks,
+            $this->after_every_function_checks,
+            $this->before_expression_checks,
+            $this->after_expression_checks,
+            $this->before_statement_checks,
+            $this->after_statement_checks,
+            $this->string_interpreters,
+            $this->after_functionlike_checks,
+            $this->add_taints_checks,
+            $this->remove_taints_checks,
+            $this->add_call_taints_checks,
+            $this->remove_call_taints_checks,
+        ] as $handlers) {
+            foreach ($handlers as $handler) {
+                if (!str_starts_with($handler, 'Psalm\\Internal\\')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

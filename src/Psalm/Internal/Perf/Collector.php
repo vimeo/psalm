@@ -462,6 +462,33 @@ final class Collector
     }
 
     /**
+     * A body of an inherited method copied for a class rather than analyzed (see InheritedMethodTaints): a pass of its
+     * own, recorded however short
+     *
+     * @param array{int, int} $start
+     */
+    public static function functionCopyEnd(
+        string $file_path,
+        string $file_name,
+        int $line,
+        string $id,
+        array $start,
+    ): void {
+        $inclusive_ns = self::nowNs() - $start[0];
+        $self_ns = $inclusive_ns - self::$function_child_ns;
+        self::$function_child_ns = $start[1] + $inclusive_ns;
+
+        self::recordFunction(
+            self::displayPath($file_path, $file_name),
+            $line,
+            $id,
+            'copy',
+            intdiv($self_ns, 1_000),
+            intdiv($inclusive_ns, 1_000),
+        );
+    }
+
+    /**
      * $passes passes over a function-like, which took $self_us of their own, and $wall_us with the passes over
      * other function-likes that they made
      */

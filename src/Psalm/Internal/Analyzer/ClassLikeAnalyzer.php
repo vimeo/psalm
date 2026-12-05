@@ -173,20 +173,36 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      */
     public function analyzeMethodForInheritingClass(string $method_name, Context $context): void
     {
+        $stmt = $this->getMethodStmt($method_name);
+
+        if ($stmt === null) {
+            return;
+        }
+
+        // the method runs under the strict_types of its own file, the code of the caller under its own
+        $strict_types = $context->strict_types;
+
+        (new MethodAnalyzer($stmt, $this))->analyze($context, new NodeDataProvider(), null, true);
+
+        $context->strict_types = $strict_types;
+    }
+
+    /**
+     * The declaration of method $method_name in this class
+     *
+     * @psalm-mutation-free
+     */
+    public function getMethodStmt(string $method_name): ?PhpParser\Node\Stmt\ClassMethod
+    {
         foreach ($this->class->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod
                 && strtolower($stmt->name->name) === strtolower($method_name)
             ) {
-                // the method runs under the strict_types of its own file, the code of the caller under its own
-                $strict_types = $context->strict_types;
-
-                (new MethodAnalyzer($stmt, $this))->analyze($context, new NodeDataProvider(), null, true);
-
-                $context->strict_types = $strict_types;
-
-                return;
+                return $stmt;
             }
         }
+
+        return null;
     }
 
     /**

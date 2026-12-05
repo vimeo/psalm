@@ -21,6 +21,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\TaintShadows;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
@@ -436,6 +437,85 @@ final class TaintTest extends TestCase
         }
 
         $this->analyzeFile($file_path, new Context(), false);
+    }
+
+    /**
+     * The body of an inherited method analyzed for a class inheriting it is only the same for the next ones but for
+     * their names: once two classes gave it, it is copied for the others (see InheritedMethodTaints)
+     */
+    public function testTheBodyOfAnInheritedMethodIsCopiedForTheClassesAfterTwo(): void
+    {
+        $code = <<<'PHP'
+            <?php
+            abstract class Provider {
+                protected string $value = "";
+
+                public function __construct(string $value) {
+                    $this->setValue($value);
+                }
+
+                public function setValue(string $value): void {
+                    $this->value = $value;
+                }
+            }
+
+            final class Comments extends Provider {}
+            final class Activity extends Provider {}
+            final class Feed extends Provider {}
+            final class Profile extends Provider {}
+
+            new Comments("a");
+            new Activity("b");
+            new Feed("c");
+            new Profile("d");
+            PHP;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        // every pass takes long enough to be recorded
+        $now_ns = 0;
+        Collector::setClock(static function () use (&$now_ns): int {
+            return $now_ns += 2_000_000;
+        });
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile($file_path, new Context());
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+            Collector::setClock(null);
+        }
+
+        $this->assertNotNull($result);
+
+        $passes = [];
+
+        foreach ($result['hot']['functions'] as $function) {
+            if ($function['pass'] !== 'initializations') {
+                $passes[$function['id']][$function['pass']] = $function['passes'];
+            }
+        }
+
+        ksort($passes);
+
+        // the method's own body, then those of Comments and Activity, copied for Feed and Profile
+        $this->assertSame(
+            [
+                'Provider::__construct' => ['body' => 3, 'copy' => 2],
+                'Provider::setValue' => ['body' => 3, 'copy' => 2],
+            ],
+            $passes,
+        );
+
+        // the inferred-type percentage counts the expressions of the method's own body only
+        $this->assertSame(
+            [0, 8],
+            $this->project_analyzer->getCodebase()->analyzer->getMixedCountsForFile($file_path),
+        );
     }
 
     /**
@@ -7674,6 +7754,99 @@ final class TaintTest extends TestCase
 
                     new Comments(["comment" => (string) $_GET["comment"]]);
                     (new Activity([]))->printIds();',
+            ],
+            'dontTaintThePropertiesOfASubclassWithWhatACopiedInheritedBodySetsOnAnotherSubclass' => [
+                // the bodies of Provider's methods for Feed and Profile are copies of those for Comments
+                'code' => '<?php // --taint-analysis
+                    abstract class Provider {
+                        protected string $value = "";
+
+                        public function __construct(string $value) {
+                            $this->setValue($value);
+                        }
+
+                        public function setValue(string $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final class Comments extends Provider {
+                        public function show(): void {
+                            echo $this->value;
+                        }
+                    }
+
+                    final class Activity extends Provider {}
+                    final class Feed extends Provider {}
+
+                    final class Profile extends Provider {
+                        public function show(): void {
+                            echo $this->value;
+                        }
+                    }
+
+                    (new Comments("a"))->show();
+                    new Activity("b");
+                    new Feed((string) $_GET["feed"]);
+                    (new Profile("d"))->show();',
+            ],
+            'dontTaintAPropertyAnInheritedBodySetsWithWhatTheMethodItsClassOverridesReturns' => [
+                // Feed's body of the constructor calls Feed::format(): it isn't a copy of the one for Comments
+                'code' => '<?php // --taint-analysis
+                    abstract class Provider {
+                        protected string $value = "";
+
+                        public function __construct(string $value) {
+                            $this->value = $this->format($value);
+                        }
+
+                        public function format(string $value): string {
+                            return $value;
+                        }
+                    }
+
+                    final class Comments extends Provider {}
+                    final class Activity extends Provider {}
+
+                    final class Feed extends Provider {
+                        public function format(string $value): string {
+                            return "feed";
+                        }
+
+                        public function show(): void {
+                            echo $this->value;
+                        }
+                    }
+
+                    new Comments("a");
+                    new Activity("b");
+                    (new Feed((string) $_GET["feed"]))->show();',
+            ],
+            'dontTaintThePropertyOfTheParentWithWhatAnInheritedBodySetsOnAPropertyItsClassDeclaresAgain' => [
+                // Feed's body of the constructor sets Feed::$value: it isn't a copy of the one for Comments
+                'code' => '<?php // --taint-analysis
+                    abstract class Provider {
+                        protected string $value = "";
+
+                        public function __construct(string $value) {
+                            $this->value = $value;
+                        }
+
+                        public function show(): void {
+                            echo $this->value;
+                        }
+                    }
+
+                    final class Comments extends Provider {}
+                    final class Activity extends Provider {}
+
+                    final class Feed extends Provider {
+                        protected string $value = "";
+                    }
+
+                    new Comments("a");
+                    new Activity("b");
+                    new Feed((string) $_GET["feed"]);',
             ],
             'dontPassWhatAnInheritedBodyGivesSelfCallsToTheOverridesOfSubclasses' => [
                 'code' => '<?php // --taint-analysis
@@ -25077,6 +25250,111 @@ final class TaintTest extends TestCase
                     }
 
                     (new Activity(["ids" => (string) $_GET["ids"]]))->printIds();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThePropertiesOfAnObjectWithWhatACopiedInheritedBodySetsOnIt' => [
+                // the bodies of Provider's methods for Feed are copies of those for Comments
+                'code' => '<?php // --taint-analysis
+                    abstract class Provider {
+                        protected string $value = "";
+
+                        public function __construct(string $value) {
+                            $this->setValue($value);
+                        }
+
+                        public function setValue(string $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    final class Comments extends Provider {}
+                    final class Activity extends Provider {}
+
+                    final class Feed extends Provider {
+                        public function show(): void {
+                            echo $this->value;
+                        }
+                    }
+
+                    new Comments("a");
+                    new Activity("b");
+                    (new Feed((string) $_GET["feed"]))->show();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnInheritedBodySetsThroughAnotherVariableOnAPropertyItsClassDeclaresAgain' => [
+                // `$self` in Feed's body of the constructor is a Feed: it isn't a copy of the one for Comments
+                'code' => '<?php // --taint-analysis
+                    abstract class Provider {
+                        protected string $value = "";
+
+                        public function __construct(string $value) {
+                            $self = $this;
+                            $self->value = $value;
+                        }
+                    }
+
+                    final class Comments extends Provider {}
+                    final class Activity extends Provider {}
+
+                    final class Feed extends Provider {
+                        protected string $value = "";
+
+                        public function show(): void {
+                            echo $this->value;
+                        }
+                    }
+
+                    new Comments("a");
+                    new Activity("b");
+                    (new Feed((string) $_GET["feed"]))->show();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatTheOverrideInASubclassOfAMethodAnInheritedBodyCallsGetsFromIt' => [
+                // `$this` in Feed's body of the constructor may be a FeedPage: it isn't a copy of the one for Comments
+                'code' => '<?php // --taint-analysis
+                    abstract class Provider {
+                        public function __construct(string $value) {
+                            $this->render($value);
+                        }
+
+                        public function render(string $value): void {}
+                    }
+
+                    final class Comments extends Provider {}
+                    final class Activity extends Provider {}
+                    class Feed extends Provider {}
+
+                    final class FeedPage extends Feed {
+                        public function render(string $value): void {
+                            echo $value;
+                        }
+                    }
+
+                    new Comments("a");
+                    new Activity("b");
+                    new Feed((string) $_GET["feed"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnInheritedBodySetsOnAPropertyOfTheFirstClassItIsAnalyzedFor' => [
+                // the body for Activity names Comments, not Activity: no body is a copy of the one for Comments
+                'code' => '<?php // --taint-analysis
+                    abstract class Provider {
+                        public function __construct(string $value) {
+                            Comments::$last = $value;
+                        }
+                    }
+
+                    final class Comments extends Provider {
+                        public static string $last = "";
+                    }
+
+                    final class Activity extends Provider {}
+                    final class Feed extends Provider {}
+
+                    new Comments("a");
+                    new Activity("b");
+                    new Feed((string) $_GET["feed"]);
+                    echo Comments::$last;',
                 'error_message' => 'TaintedHtml',
             ],
             'taintAPropertyAnInheritedMethodSetsBeforeACallWithAnUntaintedArgument' => [

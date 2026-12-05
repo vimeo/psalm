@@ -17,6 +17,8 @@ use function count;
 use function ltrim;
 use function max;
 use function preg_match;
+use function preg_quote;
+use function preg_replace_callback;
 use function str_contains;
 use function str_starts_with;
 use function strlen;
@@ -1007,6 +1009,68 @@ final class DataFlowNode implements Stringable
             $this->path_types,
             $context,
         );
+    }
+
+    /**
+     * The node at the same location of the body of an inherited method analyzed for class $to_class instead of
+     * $from_class (see InheritedMethodTaints). That analysis gives the node this location too, so it can't diverge
+     * from the id -- see the class invariant.
+     *
+     * @psalm-mutation-free
+     */
+    public function withRenamedClass(string $from_class, string $to_class): self
+    {
+        return new self(
+            self::renameClass($this->id, $from_class, $to_class),
+            $this->unspecialized_id === null
+                ? null
+                : self::renameClass($this->unspecialized_id, $from_class, $to_class),
+            $this->specialization_key === null
+                ? null
+                : self::renameClass($this->specialization_key, $from_class, $to_class),
+            self::renameClass($this->label, $from_class, $to_class),
+            $this->code_location,
+            $this->taints,
+            $this->taintSource,
+            $this->path_types,
+            $this->context,
+        );
+    }
+
+    /**
+     * Whether an id or label names $class as the class of a member (`A::m`, `A::$p`) or of the body of an inherited
+     * method analyzed for it (see $body_suffix)
+     *
+     * @psalm-pure
+     */
+    public static function mentionsClass(string $text, string $class): bool
+    {
+        return preg_match(self::getClassRegex($class), $text) === 1;
+    }
+
+    /**
+     * $text with $from_class renamed $to_class where mentionsClass() finds it, in the case it is in there
+     *
+     * @psalm-pure
+     */
+    public static function renameClass(string $text, string $from_class, string $to_class): string
+    {
+        return (string) preg_replace_callback(
+            self::getClassRegex($from_class),
+            static fn(array $match): string => $match[0] === $from_class ? $to_class : strtolower($to_class),
+            $text,
+        );
+    }
+
+    /**
+     * @return non-empty-string
+     * @psalm-pure
+     */
+    private static function getClassRegex(string $class): string
+    {
+        $class = preg_quote($class, '/');
+
+        return '/(?<![\w\\\\])(?:' . $class . ')(?=::)|(?<= for )(?:' . $class . ')(?![\w\\\\])/i';
     }
 
     /**
