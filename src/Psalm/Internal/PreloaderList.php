@@ -1012,6 +1012,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\MethodParamsProvider::class,
         \Psalm\Internal\Provider\MethodReturnTypeProvider::class,
         \Psalm\Internal\Provider\MethodVisibilityProvider::class,
+        \Psalm\Internal\Provider\NegatedLeftReconciliation::class,
         \Psalm\Internal\Provider\NodeDataProvider::class,
         \Psalm\Internal\Provider\ParamsProvider\ArrayFilterParamsProvider::class,
         \Psalm\Internal\Provider\ParamsProvider\ArrayMultisortParamsProvider::class,
