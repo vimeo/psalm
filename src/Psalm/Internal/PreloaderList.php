@@ -1016,6 +1016,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\NegatedLeftReconciliation::class,
         \Psalm\Internal\Provider\NodeDataProvider::class,
         \Psalm\Internal\Provider\ParamsProvider\ArrayFilterParamsProvider::class,
+        \Psalm\Internal\Provider\ParamsProvider\ArrayKeyExistsParamsProvider::class,
         \Psalm\Internal\Provider\ParamsProvider\ArrayMultisortParamsProvider::class,
         \Psalm\Internal\Provider\ParamsProvider\ArrayUArrayParamsProvider::class,
         \Psalm\Internal\Provider\ParamsProvider\FfiPreferRefParamsProvider::class,

@@ -1271,6 +1271,28 @@ final class ArrayKeyExistsTest extends TestCase
                 'ignored_issues' => ['PossiblyInvalidArgument'],
                 'php_version' => '8.0',
             ],
+            'arrayKeyExistsTakesTheArrayAccessAMixedValueIsNarrowedToBeforePhp8' => [
+                'code' => '<?php
+                    /**
+                     * @param array<array-key, mixed> $data
+                     * @param list<array{array<array-key, mixed>, mixed}> $stack
+                     * @psalm-suppress MixedAssignment
+                     * @psalm-suppress MixedArgument
+                     * @psalm-suppress PossiblyNullArgument
+                     */
+                    function f(array $data, array $stack, string $key): void {
+                        if (rand(0, 1)) {
+                            [, $data] = array_pop($stack);
+                        }
+
+                        if (array_key_exists($key, $data)) {
+                            array_key_exists($key, $data);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'arrayKeyExistsKeepsAnArrayAccessOfAKnownTypeBeforePhp8' => [
                 'code' => '<?php
                     /**
@@ -1397,6 +1419,15 @@ final class ArrayKeyExistsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayKeyExistsDoesNotTakeAnotherObjectBeforePhp8' => [
+                'code' => '<?php
+                    function f(stdClass $o): void {
+                        array_key_exists("k", $o);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'arrayKeyExistsOfAStringInAnArrayOfIntKeysDoesNotMakeAnyOffsetValid' => [
                 'code' => '<?php
                     function lookup(string $key, string $other): string {

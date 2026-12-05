@@ -10,6 +10,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ParamsProvider\ArrayFilterParamsProvider;
+use Psalm\Internal\Provider\ParamsProvider\ArrayKeyExistsParamsProvider;
 use Psalm\Internal\Provider\ParamsProvider\ArrayMultisortParamsProvider;
 use Psalm\Internal\Provider\ParamsProvider\ArrayUArrayParamsProvider;
 use Psalm\Internal\Provider\ParamsProvider\PregReplaceCallbackParamsProvider;
@@ -38,6 +39,7 @@ final class FunctionParamsProvider
         self::$handlers = [];
 
         $this->registerClass(ArrayFilterParamsProvider::class);
+        $this->registerClass(ArrayKeyExistsParamsProvider::class);
         $this->registerClass(ArrayMultisortParamsProvider::class);
         $this->registerClass(ArrayUArrayParamsProvider::class);
         $this->registerClass(PregReplaceCallbackParamsProvider::class);
