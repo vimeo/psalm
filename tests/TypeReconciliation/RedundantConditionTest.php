@@ -3341,6 +3341,25 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition',
             ],
+            'docblockInstanceofOrNegatedAssignmentIsRedundant' => [
+                'code' => '<?php
+                    interface Tag {}
+                    final class InvalidTag implements Tag {}
+                    final class VarTag implements Tag {
+                        public function getType(): ?object {
+                            return null;
+                        }
+                    }
+
+                    function f(Tag $t): ?object {
+                        /** @var VarTag $t */
+                        if ($t instanceof InvalidTag || !$type = $t->getType()) {
+                            return null;
+                        }
+                        return $type;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
             'typeResolutionRepeatingConditionWithSingleVar' => [
                 'code' => '<?php
                     $a = rand(0, 10) > 5;
