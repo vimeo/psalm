@@ -26,9 +26,6 @@ use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
-use Psalm\Node\Expr\VirtualAssign;
-use Psalm\Node\Expr\VirtualConstFetch;
-use Psalm\Node\VirtualName;
 use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -53,6 +50,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
+use function is_array;
 use function is_numeric;
 use function is_string;
 use function max;
@@ -1092,13 +1090,9 @@ final class LoopAnalyzer
         $assigned_after_continue = [];
 
         if ($loop_scope->vars_at_continues !== null && ($pre_conditions || $post_expressions)) {
-            $unconditional_parts = [];
-
             foreach ([...$pre_conditions, ...$post_expressions] as $expr) {
-                self::collectUnconditionalParts($expr, $unconditional_parts);
+                $assigned_after_continue += self::getDefinitelyAssignedVarIds($expr, $loop_parent_context->self);
             }
-
-            $assigned_after_continue = self::getAssignedVarIds($unconditional_parts, $loop_parent_context->self);
         }
 
         foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
@@ -1123,40 +1117,115 @@ final class LoopAnalyzer
     }
 
     /**
-     * The parts of an expression PHP evaluates whatever the values are: not the right operand of `&&`, `||` or `??`,
-     * the branches of a ternary or a match, or the value of a `??=`
+     * The variables an expression assigns on every path through it: not by the right operand of `&&`, `||` or `??`,
+     * the value of a `??=`, or a branch of a ternary or a match unless all of them do. An argument of a call counts,
+     * as the call may take it by reference.
      *
-     * @param list<PhpParser\Node\Expr> $parts
+     * @return array<string, true>
      */
-    private static function collectUnconditionalParts(PhpParser\Node\Expr $expr, array &$parts): void
+    private static function getDefinitelyAssignedVarIds(PhpParser\Node $node, ?string $this_class_name): array
     {
-        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-        ) {
-            self::collectUnconditionalParts($expr->left, $parts);
-        } elseif ($expr instanceof PhpParser\Node\Expr\Ternary
-            || $expr instanceof PhpParser\Node\Expr\Match_
-        ) {
-            self::collectUnconditionalParts($expr->cond, $parts);
-        } elseif ($expr instanceof PhpParser\Node\Expr\Assign
-            || $expr instanceof PhpParser\Node\Expr\AssignOp\Coalesce
-        ) {
-            // the target is assigned, whatever its value is
-            $parts[] = new VirtualAssign(
-                $expr->var,
-                new VirtualConstFetch(new VirtualName('null')),
-                $expr->getAttributes(),
-            );
-
-            if ($expr instanceof PhpParser\Node\Expr\Assign) {
-                self::collectUnconditionalParts($expr->expr, $parts);
-            }
-        } else {
-            $parts[] = $expr;
+        if ($node instanceof PhpParser\Node\FunctionLike || $node instanceof PhpParser\Node\Stmt\Class_) {
+            return [];
         }
+
+        if ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+            || $node instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+        ) {
+            return self::getDefinitelyAssignedVarIds($node->left, $this_class_name);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+        ) {
+            return self::getDefinitelyAssignedVarIds($node->var, $this_class_name);
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Ternary) {
+            $var_ids = self::getDefinitelyAssignedVarIds($node->cond, $this_class_name);
+
+            // `$a ?: $b` evaluates its condition and then only its else
+            return $node->if === null
+                ? $var_ids
+                : $var_ids + array_intersect_key(
+                    self::getDefinitelyAssignedVarIds($node->if, $this_class_name),
+                    self::getDefinitelyAssignedVarIds($node->else, $this_class_name),
+                );
+        }
+
+        if ($node instanceof PhpParser\Node\Expr\Match_) {
+            $var_ids = self::getDefinitelyAssignedVarIds($node->cond, $this_class_name);
+            $has_default = false;
+            $arms_var_ids = [];
+
+            foreach ($node->arms as $arm) {
+                $has_default = $has_default || $arm->conds === null;
+                $arms_var_ids[] = self::getDefinitelyAssignedVarIds($arm->body, $this_class_name);
+            }
+
+            return $has_default && $arms_var_ids !== []
+                ? $var_ids + array_intersect_key(...$arms_var_ids)
+                : $var_ids;
+        }
+
+        $var_ids = [];
+
+        if ($node instanceof PhpParser\Node\Expr\Assign
+            || $node instanceof PhpParser\Node\Expr\AssignRef
+            || $node instanceof PhpParser\Node\Expr\AssignOp
+        ) {
+            foreach (AssignmentMapVisitor::getAssignedRootVarIds($node->var, $this_class_name) as $var_id) {
+                $var_ids[$var_id] = true;
+            }
+
+            // the value of a `??=` is only evaluated for a target that isn't set
+            if ($node instanceof PhpParser\Node\Expr\AssignOp\Coalesce) {
+                return $var_ids;
+            }
+        } elseif ($node instanceof PhpParser\Node\Expr\PreInc
+            || $node instanceof PhpParser\Node\Expr\PostInc
+            || $node instanceof PhpParser\Node\Expr\PreDec
+            || $node instanceof PhpParser\Node\Expr\PostDec
+        ) {
+            $var_id = ExpressionIdentifier::getRootVarId($node->var, $this_class_name);
+
+            if ($var_id !== null) {
+                $var_ids[$var_id] = true;
+            }
+        } elseif ($node instanceof PhpParser\Node\Expr\FuncCall
+            || $node instanceof PhpParser\Node\Expr\MethodCall
+            || $node instanceof PhpParser\Node\Expr\StaticCall
+            || $node instanceof PhpParser\Node\Expr\New_
+        ) {
+            foreach ($node->isFirstClassCallable() ? [] : $node->getArgs() as $arg) {
+                $var_id = ExpressionIdentifier::getRootVarId($arg->value, $this_class_name);
+
+                if ($var_id !== null) {
+                    $var_ids[$var_id] = true;
+                }
+            }
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed $sub_node a sub node, a list of them or a scalar */
+            $sub_node = $node->$name;
+
+            if ($sub_node instanceof PhpParser\Node) {
+                $var_ids += self::getDefinitelyAssignedVarIds($sub_node, $this_class_name);
+            } elseif (is_array($sub_node)) {
+                /** @var mixed $child */
+                foreach ($sub_node as $child) {
+                    if ($child instanceof PhpParser\Node) {
+                        $var_ids += self::getDefinitelyAssignedVarIds($child, $this_class_name);
+                    }
+                }
+            }
+        }
+
+        return $var_ids;
     }
 
     /**

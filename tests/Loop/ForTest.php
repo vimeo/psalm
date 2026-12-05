@@ -23,6 +23,54 @@ final class ForTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'varUnsetBeforeContinueAndAssignedInEveryBranchOfATernaryOfThePostExpressionIsDefined' => [
+                'code' => '<?php
+                    function f(bool $c, bool $gate): void {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, $gate ? ($x = 1) : ($x = 2)) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'varUnsetBeforeContinueAndAssignedInEveryArmOfAMatchWithADefaultOfThePostExpressionIsDefined' => [
+                'code' => '<?php
+                    function f(bool $c, int $gate): void {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, match ($gate) { 1 => $x = 1, default => $x = 2 }) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'varUnsetBeforeContinueAndAssignedInsideANegationOfThePostExpressionIsDefined' => [
+                'code' => '<?php
+                    function f(bool $c, bool $gate): void {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, $ok = !($x = rand(0, 1))) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'forFromAnIntBelowEveryValueOfTheEndIsEntered' => [
                 'code' => '<?php
                     /**
@@ -909,6 +957,34 @@ final class ForTest extends TestCase
                     function f(bool $c, bool $gate): void {
                         $x = 0;
                         for ($i = 0; $i < 3; $i++, $y = $gate ? ($x = 1) : 2) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+            ],
+            'varUnsetBeforeContinueAndAssignedOnTheRightOfAnAndInsideANegationOfThePostExpressionIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $c, bool $gate): void {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, $ok = !($gate && ($x = 1))) {
+                            if ($c) {
+                                unset($x);
+                                continue;
+                            }
+                        }
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+            ],
+            'varUnsetBeforeContinueAndAssignedInEveryArmOfAMatchWithoutADefaultOfThePostExpressionIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(bool $c, int $gate): void {
+                        $x = 0;
+                        for ($i = 0; $i < 3; $i++, match ($gate) { 1 => $x = 1, 2 => $x = 3 }) {
                             if ($c) {
                                 unset($x);
                                 continue;
