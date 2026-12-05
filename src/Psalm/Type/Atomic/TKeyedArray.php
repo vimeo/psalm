@@ -19,7 +19,6 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use Throwable;
 
-use function array_intersect;
 use function array_key_first;
 use function array_map;
 use function array_values;
@@ -936,13 +935,7 @@ final class TKeyedArray extends Atomic
                     continue 2;
                 }
 
-                if ($property->allSpecificLiterals()
-                    && $input_property->allSpecificLiterals()
-                    && !array_intersect(
-                        array_map(static fn(Atomic $type): string => $type->getId(), $property->getAtomicTypes()),
-                        array_map(static fn(Atomic $type): string => $type->getId(), $input_property->getAtomicTypes()),
-                    )
-                ) {
+                if (!self::mayHoldTheSameValue($property, $input_property)) {
                     continue 2;
                 }
             }
@@ -971,6 +964,62 @@ final class TKeyedArray extends Atomic
         $combined_shape = $combined->getSingleAtomic();
 
         return $combined_shape instanceof self ? $combined_shape : null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function mayHoldTheSameValue(Union $a, Union $b): bool
+    {
+        foreach ($a->getAtomicTypes() as $a_type) {
+            foreach ($b->getAtomicTypes() as $b_type) {
+                if (self::isLiteralValue($a_type) && self::isLiteralValue($b_type)) {
+                    if ($a_type->getId() === $b_type->getId()) {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                $a_kind = self::getScalarKind($a_type);
+                $b_kind = self::getScalarKind($b_type);
+
+                if ($a_kind === null || $b_kind === null || $a_kind === $b_kind) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isLiteralValue(Atomic $type): bool
+    {
+        return ($type instanceof TLiteralString && !$type instanceof TLiteralClassString)
+            || $type instanceof TLiteralInt
+            || $type instanceof TLiteralFloat
+            || $type instanceof TTrue
+            || $type instanceof TFalse
+            || $type instanceof TNull
+            || $type instanceof TEnumCase;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getScalarKind(Atomic $type): ?string
+    {
+        return match (true) {
+            $type instanceof TInt => 'int',
+            $type instanceof TFloat => 'float',
+            $type instanceof TString => 'string',
+            $type instanceof TBool => 'bool',
+            $type instanceof TNull => 'null',
+            default => null,
+        };
     }
 
     /**

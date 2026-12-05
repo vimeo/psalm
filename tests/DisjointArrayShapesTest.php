@@ -498,6 +498,70 @@ final class DisjointArrayShapesTest extends TestCase
                     '$t===' => 'int',
                 ],
             ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeOfItsNullKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{error: null, value: T}|array{error: string, value: null}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{error: null, value: int}|array{error: string, value: null} $r */
+                    function takesResult(array $r): void {}
+
+                    $t = run("takesResult");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeOfItsEnumCase' => [
+                'code' => '<?php
+                    enum Kind {
+                        case A;
+                        case B;
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(array{kind: Kind::A, v: T}|array{kind: Kind::B, v: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{kind: Kind::A, v: int}|array{kind: Kind::B, v: string} $r */
+                    function takesKinds(array $r): void {}
+
+                    $t = run("takesKinds");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeOfItsKeyType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{id: int, data: T}|array{id: string, data: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{id: int, data: int}|array{id: string, data: string} $r */
+                    function takesIds(array $r): void {}
+
+                    $t = run("takesIds");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
             'nullableUnionOfShapesIsNarrowedPerShape' => [
                 'code' => '<?php
                     /** @param array{a: int}|array{b: string}|null $x */
