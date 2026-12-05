@@ -2614,47 +2614,10 @@ final class TypeCombiner
     }
 
     /**
-     * Whether every value of $input is one of $container. Shapes kept apart in $container hold only what one of them
-     * holds, not all their combined properties do.
+     * Whether every value of $input is one of $container.
      */
     private static function propertyHoldsProperty(Union $container, Union $input, Codebase $codebase): bool
     {
-        $container_array = $container->getAtomicTypes()['array'] ?? null;
-
-        if ($container_array instanceof TKeyedArray && $container_array->disjoint_shapes !== null) {
-            $input_array = $input->getAtomicTypes()['array'] ?? null;
-
-            if ($input_array !== null) {
-                if (!$input_array instanceof TKeyedArray || $input_array->fallback_params !== null) {
-                    return false;
-                }
-
-                foreach ($input_array->getDisjointShapes() as $input_shape) {
-                    foreach ($container_array->disjoint_shapes as $container_shape) {
-                        if (self::shapeHoldsShape($container_shape, $input_shape, $codebase)) {
-                            continue 2;
-                        }
-                    }
-
-                    return false;
-                }
-
-                $input_rest = $input->getBuilder();
-                $input_rest->removeType('array');
-                if ($input_rest->isUnionEmpty()) {
-                    return true;
-                }
-                $input = $input_rest->freeze();
-            }
-
-            $container_rest = $container->getBuilder();
-            $container_rest->removeType('array');
-            if ($container_rest->isUnionEmpty()) {
-                return false;
-            }
-            $container = $container_rest->freeze();
-        }
-
         return UnionTypeComparator::isContainedBy(
             $codebase,
             $input,

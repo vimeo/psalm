@@ -44,6 +44,19 @@ final class KeyedArrayComparator
             return false;
         }
 
+        if ($container_type_part instanceof TKeyedArray
+            && $container_type_part->disjoint_shapes !== null
+            && $input_type_part instanceof TKeyedArray
+        ) {
+            return self::areShapesContainedBy(
+                $codebase,
+                $input_type_part->getDisjointShapes(),
+                $container_type_part->disjoint_shapes,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         $container_sealed = $container_type_part instanceof TKeyedArray
             && $container_type_part->fallback_params === null;
 
@@ -205,6 +218,67 @@ final class KeyedArrayComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * Whether each input shape fits one of the container's shapes, as a union of them would.
+     *
+     * @param non-empty-list<TKeyedArray> $input_shapes
+     * @param list<TKeyedArray> $container_shapes
+     */
+    private static function areShapesContainedBy(
+        Codebase $codebase,
+        array $input_shapes,
+        array $container_shapes,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $all_contained = true;
+
+        foreach ($input_shapes as $input_shape) {
+            $input_shape_comparison = new TypeComparisonResult();
+
+            foreach ($container_shapes as $container_shape) {
+                $shape_comparison = new TypeComparisonResult();
+
+                if (self::isContainedBy(
+                    $codebase,
+                    $input_shape,
+                    $container_shape,
+                    $allow_interface_equality,
+                    $shape_comparison,
+                )) {
+                    if ($atomic_comparison_result) {
+                        $atomic_comparison_result->to_string_cast = $atomic_comparison_result->to_string_cast === true
+                            || $shape_comparison->to_string_cast === true;
+                        $atomic_comparison_result->addTypeVariableBounds($shape_comparison);
+                    }
+
+                    continue 2;
+                }
+
+                $input_shape_comparison->type_coerced = $input_shape_comparison->type_coerced === true
+                    || $shape_comparison->type_coerced === true;
+                $input_shape_comparison->type_coerced_from_mixed
+                    = $input_shape_comparison->type_coerced_from_mixed === true
+                        || $shape_comparison->type_coerced_from_mixed === true;
+                $input_shape_comparison->missing_shape_fields ??= $shape_comparison->missing_shape_fields;
+            }
+
+            $all_contained = false;
+
+            if (!$atomic_comparison_result) {
+                return false;
+            }
+
+            $atomic_comparison_result->mergeFailedPart($input_shape_comparison);
+
+            if ($input_shape_comparison->missing_shape_fields && !$input_shape_comparison->type_coerced) {
+                $atomic_comparison_result->missing_shape_fields = $input_shape_comparison->missing_shape_fields;
+            }
+        }
+
+        return $all_contained;
     }
 
     /**

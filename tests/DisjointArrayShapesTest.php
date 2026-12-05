@@ -436,6 +436,32 @@ final class DisjointArrayShapesTest extends TestCase
 
                     g(f(["a" => 1]));',
             ],
+            'eachShapeOfAUnionFitsOneOfTheExpectedShapes' => [
+                'code' => '<?php
+                    /** @param array{c: bool}|array{b: string}|array{a: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: 1}|array{b: "x"} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+            ],
+            'templateOfAUnionOfShapesIsInferredFromTheShapeTheArgumentFits' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{type: "a", a: T}|array{type: "b", b: string} $x
+                     * @return T|null
+                     */
+                    function f(array $x) {
+                        return $x["type"] === "a" ? $x["a"] : null;
+                    }
+
+                    $r = f(["type" => "a", "a" => 1]);',
+                'assertions' => [
+                    '$r===' => '1|null',
+                ],
+            ],
             'shapeWithNoKeyLeftAfterNotIssetIsTheEmptyArray' => [
                 'code' => '<?php
                     /** @return array{a?: int}|array{b: string} */
@@ -701,6 +727,67 @@ final class DisjointArrayShapesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:47',
+            ],
+            'argumentMixingTheKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                    function takes(array $x): void {}
+
+                    takes(["type" => "a", "a" => 1]);
+                    takes(["type" => "b", "b" => ""]);
+                    takes(["type" => "a", "b" => "oops"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:27',
+            ],
+            'returnMixingTheKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function ret(): array {
+                        return ["type" => "b", "a" => 1];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'propertyAssignmentMixingTheKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @var array{type: "a", a: int}|array{type: "b", b: string} */
+                        private array $x = ["type" => "a", "a" => 1];
+
+                        public function set(): void {
+                            $this->x = ["type" => "b", "b" => ""];
+                            $this->x = ["type" => "b", "a" => 1];
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
+            ],
+            'closureReturningTheKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param Closure(): (array{type: "a", a: int}|array{type: "b", b: string}) $c */
+                    function takes(Closure $c): void {}
+
+                    takes(fn(): array => ["type" => "a", "a" => 1]);
+                    takes(fn(): array => ["type" => "b", "a" => 1]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27',
+            ],
+            'combinedShapeIsACoercionToTheShapesItCombines' => [
+                'code' => '<?php
+                    /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{type: "a"|"b", a?: int, b?: string} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'listMixingTheItemsOfTwoListShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param list{int}|list{string, string} $x */
+                    function takes(array $x): void {}
+
+                    takes([1]);
+                    takes(["a", "b"]);
+                    takes([1, "b"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:27',
             ],
         ];
     }
