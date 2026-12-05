@@ -1438,6 +1438,21 @@ final class ArrayFetchAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
+            } elseif (!$offset_reported
+                // not for a write: in a loop, the array has the keys written in the earlier iterations
+                && self::hasTemplateOfAnyType($offset_type, $in_assignment ? null : $array_type)
+            ) {
+                // a template without a bound may be given anything, like mixed
+                $statements_analyzer->node_data->markOffsetChecked($stmt);
+
+                IssueBuffer::maybeAdd(
+                    new MixedArrayOffset(
+                        'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
+                            . ' using an offset of type ' . $offset_type->getId() . ', which may be anything',
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
             }
         }
 
@@ -1453,6 +1468,42 @@ final class ArrayFetchAnalyzer
         }
 
         return $array_access_type;
+    }
+
+    /**
+     * Whether the offset holds a template without a bound that is not a key of the accessed array: a key of the array
+     * itself is an array key (`$a[array_key_first($a)]`)
+     *
+     * @psalm-pure
+     */
+    private static function hasTemplateOfAnyType(MutableUnion $offset_type, ?Union $array_type = null): bool
+    {
+        $key_templates = [];
+
+        foreach ($array_type?->getAtomicTypes() ?? [] as $array_atomic_type) {
+            $key_type = match (true) {
+                $array_atomic_type instanceof TArray => $array_atomic_type->type_params[0],
+                $array_atomic_type instanceof TKeyedArray => $array_atomic_type->fallback_params[0] ?? null,
+                default => null,
+            };
+
+            foreach ($key_type?->getAtomicTypes() ?? [] as $key_atomic_type) {
+                if ($key_atomic_type instanceof TTemplateParam) {
+                    $key_templates[$key_atomic_type->param_name][$key_atomic_type->defining_class] = true;
+                }
+            }
+        }
+
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam
+                && $atomic_type->as->hasMixed()
+                && !isset($key_templates[$atomic_type->param_name][$atomic_type->defining_class])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function checkLiteralIntArrayOffset(
@@ -2051,6 +2102,11 @@ final class ArrayFetchAnalyzer
                     if ($union_comparison_results->type_coerced_from_mixed
                         && !$offset_type->isMixed()
                     ) {
+                        // a template that may be anything is reported once
+                        if (!$offset_type->hasMixed() && self::hasTemplateOfAnyType($offset_type)) {
+                            $statements_analyzer->node_data->markOffsetChecked($stmt);
+                        }
+
                         IssueBuffer::maybeAdd(
                             new MixedArrayTypeCoercion(
                                 'Coercion from array offset type \'' . $offset_type->getId() . '\' '
