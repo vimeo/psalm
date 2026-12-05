@@ -23,7 +23,6 @@ use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
-use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
@@ -116,6 +115,8 @@ final class ProjectAnalyzer
     private readonly Codebase $codebase;
 
     private readonly FileProvider $file_provider;
+
+    private readonly Providers $providers;
 
     private readonly ClassLikeStorageProvider $classlike_storage_provider;
 
@@ -246,6 +247,8 @@ final class ProjectAnalyzer
         $this->config = $config;
 
         $this->codebase = $codebase;
+        $this->providers = $providers;
+        $providers->setAnalysisPhpVersion($codebase->analysis_php_version_id);
 
         // Restore the custom taint name->bit mapping from a previous run before anything is scanned, so
         // that the taint bits baked into the reused storage cache keep matching their taint names.
@@ -1367,13 +1370,9 @@ final class ProjectAnalyzer
 
         $analysis_php_version_id = $php_major_version * 10_000 + $php_minor_version * 100;
 
-        if ($this->codebase->analysis_php_version_id !== $analysis_php_version_id) {
-            // reset parser when php version changes
-            StatementsProvider::clearParser();
-        }
-
         $this->codebase->analysis_php_version_id = $analysis_php_version_id;
         $this->codebase->php_version_source = $source;
+        $this->providers->setAnalysisPhpVersion($analysis_php_version_id);
     }
 
     /**
