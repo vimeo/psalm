@@ -52,11 +52,15 @@ use const GLOB_ONLYDIR;
 class FileFilter
 {
     /**
+     * Add to it with addDirectory(): allows() reads an index that method maintains
+     *
      * @var array<string>
      */
     protected array $directories = [];
 
     /**
+     * Add to it with addFile(): allows() reads an index that method maintains
+     *
      * @var array<string>
      */
     protected array $files = [];
@@ -554,6 +558,10 @@ class FileFilter
      */
     public function allows(string $file_name, bool $case_sensitive = false): bool
     {
+        if (!$this->file_set && !$this->directory_set) {
+            return !$this->inclusive;
+        }
+
         if ($case_sensitive) {
             $listed = isset($this->file_set[$file_name])
                 || self::isInDirectories($file_name, $this->directory_set);
