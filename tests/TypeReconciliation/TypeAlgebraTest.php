@@ -3523,6 +3523,33 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'orOfAndsTooLargeToNegateWithNoDeadOperandIsNotReported' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, int $x1, int $x2, int $x3, int $x4, int $x5, int $x6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3)) {
+                            return;
+                        }
+
+                        if (!is_string($a1) && $x1 > 1
+                            || !is_string($a2) && $x2 > 1
+                            || !is_string($a3) && $x3 > 1
+                            || is_string($a4) && $x4 > 1
+                            || is_string($a5) && $x5 > 1
+                            || is_string($a6) && $x6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+            ],
             'orOperandOfAVariableAssignedInTheOrIsNotParadoxical' => [
                 'code' => '<?php
                     function h(): string {
@@ -7365,6 +7392,54 @@ final class TypeAlgebraTest extends TestCase
                         return "c";
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:99',
+            ],
+            'deadOperandOfAnOrOfAndsTooLargeToNegateIsParadoxical' => [
+                'code' => '<?php
+                    /** @param mixed $a */
+                    function f($a, int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, int $x4, int $y4, int $x5, int $y5, int $x6, int $y6): void {
+                        if (is_string($a)) {
+                            return;
+                        }
+
+                        if ($x1 > 1 && $y1 > 1
+                            || $x2 > 1 && $y2 > 1
+                            || is_string($a)
+                            || $x3 > 1 && $y3 > 1
+                            || $x4 > 1 && $y4 > 1
+                            || $x5 > 1 && $y5 > 1
+                            || $x6 > 1 && $y6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'orOfAndsTooLargeToNegateWithOnlyDeadOperandsIsParadoxical' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, int $x1, int $x2, int $x3, int $x4, int $x5, int $x6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6)) {
+                            return;
+                        }
+
+                        if (is_string($a1) && $x1 > 1
+                            || is_string($a2) && $x2 > 1
+                            || is_string($a3) && $x3 > 1
+                            || is_string($a4) && $x4 > 1
+                            || is_string($a5) && $x5 > 1
+                            || is_string($a6) && $x6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:29 - Condition (($a1 is string) && ($x1 is >1)) contradicts',
             ],
             'operandOfAnImpossibleTypeAtTheEndOfALongChainOfOrs' => [
                 'code' => '<?php

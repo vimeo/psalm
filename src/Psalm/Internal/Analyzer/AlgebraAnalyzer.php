@@ -31,9 +31,11 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_column;
 use function array_filter;
 use function array_key_first;
 use function array_keys;
+use function array_merge;
 use function array_values;
 use function count;
 use function implode;
@@ -298,12 +300,6 @@ final class AlgebraAnalyzer
         PhpParser\Node $stmt,
         array $new_assigned_var_ids,
     ): void {
-        try {
-            $negated_formula2 = Algebra::negateFormula($formula_2, true);
-        } catch (ComplicatedExpressionException) {
-            return;
-        }
-
         $formula_1_hashes = [];
 
         foreach ($formula_1 as $formula_1_clause) {
@@ -357,6 +353,21 @@ final class AlgebraAnalyzer
             }
         }
 
+        $operand_formulas = null;
+
+        try {
+            $negated_formula2 = Algebra::negateFormula($formula_2, true);
+        } catch (ComplicatedExpressionException) {
+            // the negation of an || is that of each of its operands, which is much smaller than the negation of its CNF
+            $operand_formulas = self::getNegatedOrOperandFormulas($stmt, $statements_analyzer);
+
+            if (!$operand_formulas) {
+                return;
+            }
+
+            $negated_formula2 = array_merge(...array_column($operand_formulas, 1));
+        }
+
         $implication = self::findImplication($formula_1, $negated_formula2);
 
         if ($implication !== null) {
@@ -367,30 +378,10 @@ final class AlgebraAnalyzer
 
         // a condition with an operand of an || that can never be true is no paradox as a whole, but the operand is
         // dead code
-        $operands = self::getOrOperands($stmt);
+        $operand_formulas ??= self::getNegatedOrOperandFormulas($stmt, $statements_analyzer);
 
-        if ($operands === []) {
+        if (!$operand_formulas) {
             return;
-        }
-
-        $operand_formulas = [];
-
-        foreach ($operands as $operand) {
-            $operand_id = spl_object_id($operand);
-
-            try {
-                $operand_formula = FormulaGenerator::getFormula(
-                    $operand_id,
-                    $operand_id,
-                    $operand,
-                    $statements_analyzer->getFQCLN(),
-                    $statements_analyzer,
-                    $statements_analyzer->getCodebase(),
-                );
-                $operand_formulas[] = [$operand, Algebra::negateFormula($operand_formula, true)];
-            } catch (ComplicatedExpressionException) {
-                return;
-            }
         }
 
         $assigned_var_ids = [];
@@ -424,6 +415,39 @@ final class AlgebraAnalyzer
                 self::reportParadox($statements_analyzer, $operand, $operand_implication[0], $operand_implication[1]);
             }
         }
+    }
+
+    /**
+     * The operands of the `||` the expression is, each with its negated formula: none for any other expression, null
+     * if one of them is too complicated to negate
+     *
+     * @return list<array{PhpParser\Node\Expr, list<Clause>}>|null
+     */
+    private static function getNegatedOrOperandFormulas(
+        PhpParser\Node $stmt,
+        StatementsAnalyzer $statements_analyzer,
+    ): ?array {
+        $operand_formulas = [];
+
+        foreach (self::getOrOperands($stmt) as $operand) {
+            $operand_id = spl_object_id($operand);
+
+            try {
+                $operand_formula = FormulaGenerator::getFormula(
+                    $operand_id,
+                    $operand_id,
+                    $operand,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                    $statements_analyzer->getCodebase(),
+                );
+                $operand_formulas[] = [$operand, Algebra::negateFormula($operand_formula, true)];
+            } catch (ComplicatedExpressionException) {
+                return null;
+            }
+        }
+
+        return $operand_formulas;
     }
 
     /**
