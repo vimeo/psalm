@@ -2748,6 +2748,103 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The walk of a specialized call goes on in the call only in the bodies of the function-likes it entered: an
+     * unspecialized one it calls returns what it was given to all its call sites, and past the one in the body of the
+     * caller, the flow leaves the call (see TaintFlowResolution::isWalkedInCall()), and is still reported there.
+     */
+    public function testSpecializedCallsOfAnUnspecializedHelperKeepWhatItReturnsToThem(): void
+    {
+        self::assertSame([9, 12], $this->getTaintedHtmlLines(<<<'PHP'
+            <?php
+            /** @psalm-impure */
+            function from(string $s): string { return $s; }
+
+            /** @psalm-taint-specialize */
+            function wrap(string $s): string { return from($s); }
+
+            function other(): void {
+                echo from("a");
+            }
+
+            echo wrap((string) $_GET["a"]);
+            echo wrap("safe");
+            PHP));
+    }
+
+    /**
+     * A specialized function calling an unspecialized helper whose return many functions read, as Laravel's data_get()
+     * does with Arr::from(): its walks, one for each of the keys those functions fetch (see
+     * TaintFlowResolution::getFilter()), went on through all of them, as if they were in the call.
+     */
+    public function testSpecializedCallsDontWalkTheCallersOfTheHelpersTheyCall(): void
+    {
+        $pages = 1500;
+
+        $functions = implode('', array_map(
+            static fn(int $i): string => <<<PHP
+
+                function page$i(mixed \$x): void {
+                    \$r = Arr::from(\$x);
+                    echo (string) \$r["k$i"];
+                    \$s = Arr::from(\$r["n$i"]);
+                    echo (string) \$s["m$i"];
+                }
+
+                PHP,
+            range(1, $pages),
+        ));
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                final class Arr {
+                    /** @psalm-impure */
+                    public static function from(mixed $items): array {
+                        return is_array($items) ? $items : [];
+                    }
+                }
+
+                /** @psalm-taint-specialize */
+                function get(mixed $target, string $key): mixed {
+                    $array = Arr::from($target);
+                    if (isset($array[$key])) {
+                        return get($array[$key], $key);
+                    }
+                    return $target;
+                }
+
+                echo (string) get($_GET, "a");
+                PHP . $functions,
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        memory_reset_peak_usage();
+        $memory_before = memory_get_usage();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $memory_used = memory_get_peak_usage() - $memory_before;
+
+        $taint_issue_types = array_count_values(array_filter(
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+            static fn(string $type): bool => str_starts_with($type, 'Tainted'),
+        ));
+        ksort($taint_issue_types);
+
+        self::assertSame(
+            ['TaintedHtml' => 2 * $pages + 1, 'TaintedTextWithQuotes' => 2 * $pages + 1],
+            $taint_issue_types,
+        );
+        self::assertLessThan(300 * 1024 * 1024, $memory_used);
+    }
+
+    /**
      * @return list<int> the lines of the TaintedHtml issues of $code, sorted
      */
     private function getTaintedHtmlLines(string $code): array

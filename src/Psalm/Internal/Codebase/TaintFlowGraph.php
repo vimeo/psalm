@@ -212,6 +212,15 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $shared_state = [];
 
     /**
+     * The function-likes whose bodies were analysed, by the id their parameter nodes start with (see
+     * DataFlowNode::getForMethodArgument()) => [the path of their file, the start and end of their body there]: what
+     * a specialized call walks in its context (see TaintFlowResolution::isWalkedInCall())
+     *
+     * @var array<string, array{string, int, int}>
+     */
+    private array $bodies = [];
+
+    /**
      * The ids of the nodes of variables assigned a string the analysis knows the start of => that start, for the names
      * of the keyed stores (see TaintStore). Only used while analysing the function-like they are in, so never merged by
      * addGraph().
@@ -874,6 +883,17 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records that the body of the function-like whose parameter nodes have ids starting with $function_id is in
+     * file $file_path, from offset $start to $end
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addBody(string $function_id, string $file_path, int $start, int $end): void
+    {
+        $this->bodies[$function_id] = [$file_path, $start, $end];
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isSharedState(DataFlowNode $node): bool
@@ -1512,6 +1532,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->specialized_calls += $other->specialized_calls;
         $this->generator_sent_nodes += $other->generator_sent_nodes;
         $this->shared_state += $other->shared_state;
+        $this->bodies += $other->bodies;
 
         foreach ($other->generator_sends as $key => $map) {
             $this->generator_sends[$key] = ($this->generator_sends[$key] ?? []) + $map;
@@ -1690,6 +1711,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->despecialized_calls,
             $this->impure_functions,
             $this->shared_state,
+            $this->bodies,
             $this->table,
             Config::getInstance(),
             $project_analyzer,
