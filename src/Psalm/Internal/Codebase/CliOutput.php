@@ -7,19 +7,29 @@ namespace Psalm\Internal\Codebase;
 use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\Closure;
+use PhpParser\Node\Expr\Eval_;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\Include_;
+use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Throw_;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\Expression;
 use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -37,9 +47,11 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
 
+use function array_diff_key;
 use function array_key_exists;
 use function in_array;
 use function is_string;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -127,6 +139,19 @@ final class CliOutput
             return true;
         }
 
+        if ($source instanceof MethodAnalyzer) {
+            if (isset($codebase->inferred_cli_methods[strtolower((string) $source->getMethodId())])) {
+                return true;
+            }
+
+            $class_source = $source->getSource();
+            if ($class_source instanceof ClassAnalyzer
+                && $class_source->isInferredCliMethod($source->getMethodId()->method_name)
+            ) {
+                return true;
+            }
+        }
+
         // the class using it, for a trait method
         $class = $source instanceof MethodAnalyzer ? $context->self : null;
 
@@ -134,6 +159,103 @@ final class CliOutput
             && $codebase->classlike_storage_provider->has($class)
             && ($codebase->classlike_storage_provider->get($class)->cli_only
                 || self::runsOnCliOnlyInstance($codebase, $storage, $class));
+    }
+
+    /**
+     * Finds private helpers reached only from CLI entry methods. An uncertain call can keep a
+     * helper reachable from outside CLI but cannot establish a CLI path to it.
+     *
+     * @return array<lowercase-string, true>
+     */
+    public static function inferPrivateMethods(Codebase $codebase, ClassLikeStorage $storage, Class_ $class): array
+    {
+        if (!$storage->final || $storage->used_traits || $storage->cli_only) {
+            return [];
+        }
+
+        foreach ($class->getProperties() as $property) {
+            if ($property->hooks) {
+                return [];
+            }
+        }
+
+        $cli = [];
+        $web = [];
+        $private = [];
+        foreach ($storage->methods as $name => $method) {
+            if (self::isCliMethod($codebase, $storage, $method)) {
+                $cli[$name] = true;
+            } elseif ($method->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE && !str_starts_with($name, '__')) {
+                $private[$name] = true;
+            } else {
+                $web[$name] = true;
+            }
+        }
+
+        if ($cli === [] || $private === []) {
+            return [];
+        }
+
+        $finder = new NodeFinder();
+        $exact = [];
+        $possible = [];
+        foreach ($class->getMethods() as $method) {
+            $caller = $method->name->toLowerString();
+            foreach ($finder->find(
+                $method->stmts ?? [],
+                static fn(Node $node): bool =>
+                    $node instanceof CallLike || $node instanceof Include_ || $node instanceof Eval_,
+            ) as $call) {
+                if ($call instanceof FuncCall || $call instanceof Include_ || $call instanceof Eval_) {
+                    // A native function can invoke a callable in the caller's scope.
+                    $possible[$caller] = $private;
+                    continue;
+                }
+
+                if (!$call instanceof MethodCall
+                    && !$call instanceof NullsafeMethodCall
+                    && !$call instanceof StaticCall
+                ) {
+                    continue;
+                }
+
+                if (!$call->name instanceof Identifier) {
+                    $possible[$caller] = $private;
+                    continue;
+                }
+
+                $callee = $call->name->toLowerString();
+                if ($callee === 'fromcallable') {
+                    $possible[$caller] = $private;
+                } elseif (isset($private[$callee])) {
+                    if ($call->isFirstClassCallable()) {
+                        $web[$callee] = true;
+                        continue;
+                    }
+                    $possible[$caller][$callee] = true;
+                    if ($call instanceof StaticCall
+                        ? $call->class instanceof Name
+                            && in_array($call->class->toLowerString(), ['self', 'static'], true)
+                        : $call->var instanceof Variable && $call->var->name === 'this'
+                    ) {
+                        $exact[$caller][$callee] = true;
+                    }
+                }
+            }
+        }
+
+        return array_diff_key(
+            CliOutputCallGraph::reachable($cli, $exact),
+            CliOutputCallGraph::reachable($web, $possible),
+            $cli,
+        );
+    }
+
+    /** @psalm-capabilities read-props */
+    public static function isCliMethod(Codebase $codebase, ClassLikeStorage $class, MethodStorage $method): bool
+    {
+        return $class->cli_only || $method->cli_only || self::requiresCliOnlyInstance($codebase, $method)
+            || self::runsOnCliOnlyInstance($codebase, $method, $class->name);
     }
 
     /**

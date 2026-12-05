@@ -24,6 +24,7 @@ use Psalm\Issue\TaintedHeader;
 use Psalm\Issue\TaintedHtml;
 use Psalm\Issue\TaintedHtmlAttribute;
 use Psalm\Issue\TaintedInclude;
+use Psalm\Issue\TaintedInput;
 use Psalm\Issue\TaintedLdap;
 use Psalm\Issue\TaintedLlmPrompt;
 use Psalm\Issue\TaintedNosql;
@@ -165,6 +166,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $sinks = [];
 
     private NodeTable $table;
+
+    private ?TaintResolutionReport $resolution_report = null;
 
     /**
      * Unspecialized ID => (Specialization key => Specialized ID)
@@ -609,7 +612,10 @@ final class TaintFlowGraph extends DataFlowGraph
     #[Override]
     public function addNode(DataFlowNode $node): void
     {
-        $this->nodes[$node->id] = $this->table->encode($node);
+        $existing = $this->nodes[$node->id] ?? null;
+        if ($existing === null || $node->code_location !== null || !$this->table->hasLocation($existing)) {
+            $this->nodes[$node->id] = $this->table->encode($node);
+        }
 
         if ($node->unspecialized_id !== null) {
             /** @var string $node->specialization_key */
@@ -1223,6 +1229,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $data = get_object_vars($this);
         unset(
             $data['table'],
+            $data['resolution_report'],
             $data['nodes'],
             $data['sources'],
             $data['sinks'],
@@ -1432,20 +1439,33 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Adds the rows of another graph missing from $into, as rows of this table (see NodeTable::importTables())
+     * Imports missing rows and, when requested, fills in a location known to the incoming graph.
+     * A call can register a return node without the location that its body registers for the same id.
      *
      * @param array<string, string|DataFlowNode> $into
      * @param array<string, string|DataFlowNode> $rows
      * @param list<int> $strings
      * @param list<int> $files
      * @param-out array<string, string|DataFlowNode> $into
-     * @psalm-capabilities write-refs
+     * @psalm-capabilities read-props|write-props|write-refs
      */
-    private static function importRows(array &$into, array $rows, array $strings, array $files): void
-    {
+    private static function importRows(
+        array &$into,
+        array $rows,
+        array $strings,
+        array $files,
+        ?NodeTable $prefer_location = null,
+    ): void {
         foreach ($rows as $id => $row) {
             if (!isset($into[$id])) {
                 $into[$id] = NodeTable::import($row, $strings, $files);
+            } elseif ($prefer_location !== null
+                && !$prefer_location->hasLocation($into[$id])
+                && $prefer_location->hasLocation($row)
+            ) {
+                $node = $prefer_location->decode($id, $into[$id]);
+                $located = $prefer_location->decode($id, NodeTable::import($row, $strings, $files));
+                $into[$id] = $prefer_location->encode($node->withKnownLocationFrom($located));
             }
         }
     }
@@ -1502,9 +1522,9 @@ final class TaintFlowGraph extends DataFlowGraph
         } else {
             [$strings, $files] = $this->table->importTables($other->table);
 
-            self::importRows($this->sources, $other->sources, $strings, $files);
+            self::importRows($this->sources, $other->sources, $strings, $files, $this->table);
             self::importRows($this->sinks, $other->sinks, $strings, $files);
-            self::importRows($this->nodes, $other->nodes, $strings, $files);
+            self::importRows($this->nodes, $other->nodes, $strings, $files, $this->table);
         }
 
         $this->addTimingComparisonsOf($other, $strings, $files);
@@ -1637,8 +1657,9 @@ final class TaintFlowGraph extends DataFlowGraph
         return $out;
     }
 
-    public function connectSinksAndSources(Progress $progress): void
+    public function connectSinksAndSources(Progress $progress, ?TaintResolutionReport $report = null): void
     {
+        $this->resolution_report = $report;
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
         Perf\Collector::step('taint.prepare.sort');
 
@@ -1708,6 +1729,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $this->reportTimingComparisons();
 
+        $this->resolution_report = null;
         $progress->taskDone(0);
     }
 
@@ -2867,7 +2889,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 ),
             };
 
-            IssueBuffer::maybeAdd($issue);
+            $this->emitIssue($issue, $predecessor, $sink);
         }
     }
 
@@ -2899,25 +2921,34 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $reported_locations[$location_key] = true;
 
-            [$compared, $predecessor, $sink] = $found;
+            [$compared, $predecessor, $sink, $secret_origin] = $found;
+            if ($secret_origin !== null) {
+                $this->resolution_report?->recordNode($secret_origin);
+            }
 
-            IssueBuffer::maybeAdd(new TaintedTimingComparison(
+            $this->emitIssue(new TaintedTimingComparison(
                 'Detected ' . $compared . ' compared in a time that depends on how much of it the other value matches:'
                     . ' use hash_equals()',
                 $location,
                 $this->getIssueTrace($predecessor),
                 $this->getPredecessorPath($predecessor) . ' -> ' . $this->getSuccessorPath($sink),
-            ));
+            ), $predecessor, $sink);
         }
 
         $this->timing_flows = $this->timing_sinks = $this->compared_secrets = [];
         $this->comparison_operands = $this->compared_operands = [];
     }
 
+    private function emitIssue(TaintedInput $issue, DataFlowNode $predecessor, DataFlowNode $sink): void
+    {
+        $this->resolution_report?->record($issue, $predecessor, $sink);
+        IssueBuffer::maybeAdd($issue);
+    }
+
     /**
      * What a comparison must not compare, and the flow reaching it, if any
      *
-     * @return array{string, DataFlowNode, DataFlowNode}|null
+     * @return array{string, DataFlowNode, DataFlowNode, ?DataFlowNode}|null
      * @psalm-capabilities read-props
      */
     private function getTimingComparison(string $comparison): ?array
@@ -2930,6 +2961,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $function === null ? 'the secret of ' . self::describe($secret) : 'the result of ' . $function . '()',
                 $secret,
                 $this->table->decode($operand, $this->comparison_operands[$operand]),
+                null,
             ];
         }
 
@@ -2943,13 +2975,13 @@ final class TaintFlowGraph extends DataFlowGraph
                     $origin = $origin->taintSource;
                 }
 
-                return ['the secret of ' . self::describe($origin), ...$flows[$compared_operand]['input']];
+                return ['the secret of ' . self::describe($origin), ...$flows[$compared_operand]['input'], $origin];
             }
         }
 
         foreach ($flows as $part => $flow) {
             if (str_starts_with($part, 'hash ') && isset($flow['input'])) {
-                return ['the result of ' . substr($part, strlen('hash ')) . '()', ...$flow['input']];
+                return ['the result of ' . substr($part, strlen('hash ')) . '()', ...$flow['input'], null];
             }
         }
 

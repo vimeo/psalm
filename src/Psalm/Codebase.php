@@ -229,6 +229,12 @@ final class Codebase
     public bool $record_string_starts = false;
 
     /**
+     * @internal
+     * @var array<string, true>
+     */
+    public array $inferred_cli_methods = [];
+
+    /**
      * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
      * built once they all are (see StringStartScanner)
      *
@@ -1166,6 +1172,16 @@ final class Codebase
     public function isReportableFile(string $file_path): bool
     {
         return $this->reportable_files[$file_path] ?? false;
+    }
+
+    /**
+     * @return array<string, true>
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getReportableFiles(): array
+    {
+        return $this->reportable_files;
     }
 
     /**

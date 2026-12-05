@@ -24,6 +24,24 @@ Plugins that support v7 betas can already require `0.x` versions of the package.
 
 All plugin API versions with a list of contained breaking changes will be listed in the readme of [psalm/psalm-plugin-api](https://packagist.org/packages/psalm/psalm-plugin-api).  
 
+## Incremental analysis
+
+A plugin can implement `Psalm\Plugin\IncrementalAnalysisPluginInterface` when its result for each file
+depends on that file, Psalm's symbol information, and inputs the plugin can identify. List external
+paths in the `files` entry of `getIncrementalAnalysisInputs()`. Include optional files even when
+they are missing. Paths can be absolute or relative to the project root. The optional `fingerprint`
+entry represents any other input, such as effective configuration or an external dataset version.
+Psalm hashes these fingerprints and stores the combined hash with the analysis snapshot.
+
+Return `null` whenever the inputs cannot be enumerated or when the plugin relies on processing every file
+during the current run, for example to generate a project-wide build artifact. Changing a declared input
+or fingerprint triggers a full analysis. The method runs before analysis hooks and can return an empty
+array when a plugin has no additional dependencies.
+
+Existing plugins are treated as compatible. Psalm tracks their entry point and the files it loads
+during analysis. A class-based plugin that must also work on older Psalm releases can provide the public
+`getIncrementalAnalysisInputs()` method without implementing the interface.
+
 ## Stub files
 
 Stub files provide a way to override third-party type information when you cannot add Psalm's extended docblocks to the upstream source files directly.

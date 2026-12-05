@@ -451,6 +451,25 @@ final class Cache
         return $this->persistent && !is_dir($this->dir);
     }
 
+    /**
+     * Returns the payload checksum recorded by the writer without reading the payload.
+     * This is a fingerprint of what was saved, not a check that the payload can still be loaded.
+     */
+    public function getPayloadFingerprint(string $key, string $hash): ?string
+    {
+        if (!$this->persistent) {
+            return null;
+        }
+
+        $entry = self::readRecord($this->dir . hash('xxh128', $key), 0, null, $key, $hash, header_only: true);
+        if ($entry === null && ($this->consolidated[$key][0] ?? null) === $hash) {
+            assert($this->consolidated_path !== null);
+            [, $offset, $length] = $this->consolidated[$key];
+            $entry = self::readRecord($this->consolidated_path, $offset, $length, $key, $hash, header_only: true);
+        }
+        return $entry === null ? null : substr($entry[0], 12, 16);
+    }
+
     /** Whether contents are stored for the key, even if they are unusable */
     public function hasItem(string $key): bool
     {
@@ -571,9 +590,15 @@ final class Cache
      * @return array{string, string, string, string}|null [prefix, stored hash, stored key, serialized item],
      *     null if the record is not the whole, intact record of that key and hash
      */
-    private static function readRecord(string $path, int $offset, ?int $length, ?string $key, ?string $hash): ?array
-    {
-        return self::quietly(static function () use ($path, $offset, $length, $key, $hash): ?array {
+    private static function readRecord(
+        string $path,
+        int $offset,
+        ?int $length,
+        ?string $key,
+        ?string $hash,
+        bool $header_only = false,
+    ): ?array {
+        return self::quietly(static function () use ($path, $offset, $length, $key, $hash, $header_only): ?array {
             $f = fopen($path, 'rb');
             if ($f === false) {
                 return null;
@@ -604,6 +629,10 @@ final class Cache
                 $stored_key = substr($names, $hash_length);
                 if (($hash !== null && $stored_hash !== $hash) || ($key !== null && $stored_key !== $key)) {
                     return null;
+                }
+
+                if ($header_only) {
+                    return [$prefix, $stored_hash, $stored_key, ''];
                 }
 
                 $payload = stream_get_contents($f, $payload_length);

@@ -53,6 +53,15 @@ use const JSON_THROW_ON_ERROR;
 
 final class AlgebraTest extends TestCase
 {
+    public function testDistinctSyntheticConditionsUseIdsOutsideTheObjectIdRange(): void
+    {
+        $first = Algebra::negateFormula([])[0];
+        $second = Algebra::negateFormula([])[0];
+
+        $this->assertLessThan(0, $first->creating_conditional_id);
+        $this->assertNotSame($first->hash, $second->hash);
+    }
+
     #[DataProvider('providerNestedAssertionNegations')]
     public function testNestedAssertionsPreserveBinaryLiterals(bool $negated): void
     {
