@@ -7,7 +7,7 @@ namespace Psalm\Internal\Provider;
 use Closure;
 use Psalm\Config;
 use Psalm\Internal\CacheMode;
-use RuntimeException;
+use Webmozart\Assert\Assert;
 
 use function bin2hex;
 use function fclose;
@@ -101,9 +101,9 @@ class ProjectCacheProvider
                 $path = $cache_directory . DIRECTORY_SEPARATOR . self::CUSTOM_TAINTS_NAME;
                 // a run that dies while writing leaves the previous mapping
                 $temp = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
-                if (file_put_contents($temp, serialize($updated)) === false || !rename($temp, $path)) {
-                    throw new RuntimeException("Could not write $path");
-                }
+                // Not a RuntimeException: the callers of Codebase::getOrRegisterTaint() take those for taint errors
+                Assert::notFalse(file_put_contents($temp, serialize($updated)), "Could not write $temp");
+                Assert::true(rename($temp, $path), "Could not write $path");
             }
         } finally {
             self::unlock($lock);
@@ -114,26 +114,25 @@ class ProjectCacheProvider
      * Readers and writers of the mapping hold the lock: then no process has the mapping open while it is replaced,
      * which Windows refuses. A read-only cache creates no lock.
      *
-     * @param LOCK_SH|LOCK_EX $operation
      * @return resource|null
      */
     private function lockCustomTaints(string $cache_directory, int $operation): mixed
     {
         $lock_path = $cache_directory . DIRECTORY_SEPARATOR . self::CUSTOM_TAINTS_NAME . '.lock';
 
-        if ($this->mode !== CacheMode::Persistent && !file_exists($lock_path)) {
+        $persistent = $this->mode === CacheMode::Persistent;
+
+        if (!$persistent && !file_exists($lock_path)) {
             return null;
         }
 
-        $lock = @fopen($lock_path, $this->mode === CacheMode::Persistent ? 'c' : 'r');
+        $lock = @fopen($lock_path, $persistent ? 'c' : 'r');
 
-        if ($lock === false) {
-            if ($this->mode === CacheMode::Persistent) {
-                throw new RuntimeException("Could not open $lock_path");
-            }
-
+        if ($lock === false && !$persistent) {
             return null;
         }
+
+        Assert::notFalse($lock, "Could not open $lock_path");
 
         flock($lock, $operation);
 

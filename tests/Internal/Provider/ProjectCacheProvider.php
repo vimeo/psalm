@@ -35,6 +35,12 @@ final class ProjectCacheProvider extends PsalmProjectCacheProvider
         return $this->custom_taints;
     }
 
+    /**
+     * @param Closure[_](
+     *     array{count: int, custom: array<int, string>, map: array<string, int>}|null
+     * ): array{count: int, custom: array<int, string>, map: array<string, int>} $update
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function updateCustomTaints(Closure $update): void
     {

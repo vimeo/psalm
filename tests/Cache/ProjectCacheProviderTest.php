@@ -68,7 +68,7 @@ final class ProjectCacheProviderTest extends TestCase
     public function testAReadOnlyCacheSavesNoCustomTaints(): void
     {
         $this->readOnlyProvider()->updateCustomTaints(
-            static fn(?array $stored): array => ['count' => 1, 'custom' => [], 'map' => []],
+            static fn(?array $_stored): array => ['count' => 1, 'custom' => [], 'map' => []],
         );
 
         self::assertSame(['.', '..'], scandir($this->cache_directory));
