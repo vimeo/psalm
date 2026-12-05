@@ -6610,6 +6610,48 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],
+            'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenOneOfThemIsWrittenButNotOfAnotherObject' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"n" $p */
+                    function f(A $o, A $ob, string $p): void {
+                        if ($o->{$p} !== null && $ob->{$p} !== null) {
+                            $o->n = null;
+                            takesString($ob->{$p});
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:41',
+            ],
+            'clauseOnAPropertyNamedByOneOfSeveralLiteralsIsForgottenWhenOneOfThemIsWritten' => [
+                'code' => '<?php
+                    final class A {
+                        public string $x = "";
+                        public ?string $n = null;
+                    }
+
+                    function takesString(string $s): void {}
+
+                    /** @param "x"|"n" $p */
+                    function f(A $o, string $p, ?int $y): void {
+                        if ($o->{$p} === null && $y === null) {
+                            return;
+                        }
+
+                        $o->n = null;
+
+                        if ($y === null) {
+                            takesString($o->{$p});
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
             'propertyNamedByOneOfSeveralLiteralsIsForgottenWhenOneOfThemIsUnset' => [
                 'code' => '<?php
                     final class A {
