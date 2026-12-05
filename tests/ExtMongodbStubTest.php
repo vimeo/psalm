@@ -52,6 +52,23 @@ final class ExtMongodbStubTest extends TestCase
                     }
                     PHP,
             ],
+            'Document accepts integer keys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return mixed */
+                    function f(MongoDB\BSON\Document $document, int $i) {
+                        return $document[0] ?? $document[$i];
+                    }
+                    PHP,
+            ],
+            'isset accepts any key' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(MongoDB\BSON\Document $document, MongoDB\BSON\PackedArray $array): bool {
+                        return isset($document[1.5]) || isset($array['_id']);
+                    }
+                    PHP,
+            ],
             'Document and PackedArray are BSON types' => [
                 'code' => <<<'PHP'
                     <?php
@@ -73,12 +90,12 @@ final class ExtMongodbStubTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'Document keys are strings' => [
+            'Document keys are integers or strings' => [
                 'code' => <<<'PHP'
                     <?php
                     /** @return mixed */
                     function f(MongoDB\BSON\Document $document) {
-                        return $document[0];
+                        return $document[1.5];
                     }
                     PHP,
                 'error_message' => 'InvalidArgument',
@@ -89,6 +106,33 @@ final class ExtMongodbStubTest extends TestCase
                     /** @return mixed */
                     function f(MongoDB\BSON\PackedArray $array) {
                         return $array['_id'];
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
+            ],
+            'Document is read-only' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(MongoDB\BSON\Document $document): void {
+                        $document['_id'] = 1;
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
+            ],
+            'Document keys cannot be unset' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(MongoDB\BSON\Document $document): void {
+                        unset($document['_id']);
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
+            ],
+            'PackedArray is read-only' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(MongoDB\BSON\PackedArray $array): void {
+                        $array[0] = 1;
                     }
                     PHP,
                 'error_message' => 'InvalidArgument',

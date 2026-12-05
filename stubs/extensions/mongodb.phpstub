@@ -88,7 +88,7 @@ namespace MongoDB\BSON
     /**
      * @template TValue
      * @template-implements IteratorAggregate<string, TValue>
-     * @template-implements ArrayAccess<string, TValue>
+     * @template-implements ArrayAccess<array-key, TValue>
      */
     final class Document implements IteratorAggregate, Serializable, ArrayAccess, Type
     {
@@ -136,26 +136,29 @@ namespace MongoDB\BSON
         {
         }
 
-        /** @param string $offset */
-        public function offsetExists($offset): bool
+        /** @param mixed $offset */
+        final public function offsetExists($offset): bool
         {
         }
 
         /**
-         * @param string $offset
+         * @param array-key $offset
          * @return TValue
          */
-        public function offsetGet($offset)
+        final public function offsetGet($offset)
         {
         }
 
-        /** @param string|null $offset */
-        public function offsetSet($offset, $value): void
+        /**
+         * @param never $offset
+         * @param never $value
+         */
+        final public function offsetSet($offset, $value): void
         {
         }
 
-        /** @param string $offset */
-        public function offsetUnset($offset): void
+        /** @param never $offset */
+        final public function offsetUnset($offset): void
         {
         }
 
@@ -257,8 +260,8 @@ namespace MongoDB\BSON
         {
         }
 
-        /** @param int $offset */
-        public function offsetExists($offset): bool
+        /** @param mixed $offset */
+        final public function offsetExists($offset): bool
         {
         }
 
@@ -266,17 +269,20 @@ namespace MongoDB\BSON
          * @param int $offset
          * @return TValue
          */
-        public function offsetGet($offset)
+        final public function offsetGet($offset)
         {
         }
 
-        /** @param int|null $offset */
-        public function offsetSet($offset, $value): void
+        /**
+         * @param never $offset
+         * @param never $value
+         */
+        final public function offsetSet($offset, $value): void
         {
         }
 
-        /** @param int $offset */
-        public function offsetUnset($offset): void
+        /** @param never $offset */
+        final public function offsetUnset($offset): void
         {
         }
 
