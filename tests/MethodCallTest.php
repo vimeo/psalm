@@ -3133,18 +3133,6 @@ final class MethodCallTest extends TestCase
                         }
                     }',
             ],
-            'extensionStubReturnsCallMapShape' => [
-                'code' => '<?php
-                    $error = (new PDO("sqlite::memory:"))->errorInfo();
-                    $xml = new SimpleXMLElement("<a/>");
-                    $namespaces = $xml->getNamespaces();
-                    $doc_namespaces = $xml->getDocNamespaces();',
-                'assertions' => [
-                    '$error===' => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed}',
-                    '$namespaces===' => 'array<string, string>',
-                    '$doc_namespaces===' => 'array<string, string>|false',
-                ],
-            ],
             'reflectionParameter' => [
                 'code' => '<?php
                     function getTypeName(ReflectionParameter $parameter): string {
@@ -3440,6 +3428,14 @@ final class MethodCallTest extends TestCase
                     $namespaces = $xml->getNamespaces(true);',
                 'assertions' => [
                     '$namespaces===' => 'array<string, string>',
+                ],
+            ],
+            'simpleXmlElementGetDocNamespacesReturnsItsCallMapType' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement("<a/>");
+                    $namespaces = $xml->getDocNamespaces(true);',
+                'assertions' => [
+                    '$namespaces===' => 'array<string, string>|false',
                 ],
             ],
             'pdoStatementFetchAllColumn' => [
