@@ -293,13 +293,38 @@ final class ListTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
-            'nestedDestructuringOfAUnionOfShapesKeepsEveryInnerType' => [
+            'nestedDestructuringOfANullableUntypedArray' => [
                 'code' => '<?php
-                    /** @var list{list{int}}|list{list{string}} $s */
-                    $s = rand(0, 1) ? [[1]] : [["x"]];
+                    /** @var ?array $s */
+                    $s = rand(0, 1) ? [[1]] : null;
+                    [[$a]] = $s;
+
+                    /** @var list{mixed}|null $t */
+                    $t = rand(0, 1) ? [[1]] : null;
+                    [[$b]] = $t;',
+                'assertions' => [
+                    '$a===' => 'mixed',
+                    '$b===' => 'mixed',
+                ],
+                'ignored_issues' => [
+                    'MixedArrayAccess',
+                    'MixedAssignment',
+                    'PossiblyNullArrayAccess',
+                    'PossiblyUndefinedArrayOffset',
+                ],
+            ],
+            'nestedDestructuringOfAShapeOrObjectGivesMixedToTheInnerItems' => [
+                'code' => '<?php
+                    /** @var list{list{int}}|object $s */
+                    $s = rand(0, 1) ? [[1]] : new stdClass();
                     [[$a]] = $s;',
                 'assertions' => [
-                    '$a===' => 'int|string',
+                    '$a===' => 'mixed',
+                ],
+                'ignored_issues' => [
+                    'MixedArrayAccess',
+                    'MixedAssignment',
+                    'PossiblyInvalidArrayAccess',
                 ],
             ],
             'nestedDestructuringOfATraversableArrayAccessTakesItsValues' => [

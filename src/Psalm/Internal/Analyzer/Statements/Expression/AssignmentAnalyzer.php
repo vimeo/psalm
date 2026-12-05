@@ -3162,7 +3162,7 @@ final class AssignmentAnalyzer
         }
 
         if (!$assign_value_type->hasArray()
-            && !$assign_value_type->isMixed()
+            && !$assign_value_type->hasMixed()
             && !$assign_value_type->hasArrayAccessInterface($codebase)
         ) {
             IssueBuffer::maybeAdd(
@@ -3276,7 +3276,11 @@ final class AssignmentAnalyzer
                             $value_type = $value_type->getBuilder()->addType(new TNull)->freeze();
                         }
 
-                        $item_value_type = Type::combineUnionTypes($value_type, $item_value_type);
+                        $item_value_type = Type::combineUnionTypes(
+                            $value_type,
+                            $item_value_type,
+                            allow_mixed_union: false,
+                        );
                         $assigned = true;
 
                         continue;
@@ -3307,6 +3311,7 @@ final class AssignmentAnalyzer
                             self::getNestedDestructuredItemType($assign_value_atomic_type, $codebase),
                         ),
                         $item_value_type,
+                        allow_mixed_union: false,
                     );
 
                     continue;
