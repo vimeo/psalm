@@ -183,64 +183,10 @@ final class ArrayAssignmentAnalyzer
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
 
-        $kept_root_type = self::getRootTypeKeptByTheWrite(
-            $statements_analyzer,
-            $context,
-            $root_array_expr,
-            $root_type,
-            array_slice($child_stmts, 1),
-        );
+        $kept_types = self::getTypesKeptByTheWrite($statements_analyzer, $context, $child_stmts);
 
         if ($root_type->hasMixed()) {
-            $vars_before_read = $context->vars_in_scope;
-
-            // read the chain as PHP does for a write: missing offsets along the arrays are created
-            $was_inside_by_ref_offset = $context->inside_by_ref_offset;
-            $context->inside_by_ref_offset = true;
-
-            ExpressionAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->var,
-                $context,
-                true,
-            );
-
-            $context->inside_by_ref_offset = $was_inside_by_ref_offset;
-
-            // the read creates the missing offsets as null, the write below creates them as arrays
-            foreach (array_slice($child_stmts, 1) as $child_stmt) {
-                $child_var_id = ExpressionIdentifier::getExtendedVarId(
-                    $child_stmt,
-                    $statements_analyzer->getFQCLN(),
-                    $statements_analyzer,
-                );
-
-                if ($child_var_id === null
-                    || isset($vars_before_read[$child_var_id])
-                    || !isset($context->vars_in_scope[$child_var_id])
-                    || !$context->vars_in_scope[$child_var_id]->hasType('null')
-                    // an object isn't replaced by the array the write creates from null
-                    || $context->vars_in_scope[$child_var_id]->hasObjectType()
-                ) {
-                    continue;
-                }
-
-                if ($context->vars_in_scope[$child_var_id]->isNull()) {
-                    unset($context->vars_in_scope[$child_var_id]);
-                } else {
-                    $offset_type = $context->vars_in_scope[$child_var_id]->getBuilder();
-                    $offset_type->removeType('null');
-                    $context->vars_in_scope[$child_var_id] = $offset_type->freeze();
-                }
-            }
-
-            if ($stmt->dim) {
-                ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $stmt->dim,
-                    $context,
-                );
-            }
+            self::readTheWrittenChain($statements_analyzer, $stmt, $context, $child_stmts);
         }
 
         $current_type = $root_type;
@@ -323,8 +269,8 @@ final class ArrayAssignmentAnalyzer
         $new_child_type->removeType('null');
         $new_child_type = $new_child_type->freeze();
 
-        if ($kept_root_type) {
-            $root_type = $kept_root_type->setParentNodes($new_child_type->parent_nodes);
+        if ($kept_types) {
+            $root_type = self::restoreKeptTypes($context, $kept_types, $new_child_type);
         } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
             // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
@@ -429,21 +375,13 @@ final class ArrayAssignmentAnalyzer
             }
 
             if ($context->references_in_scope) {
-                $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-
-                self::updateArraysHoldingBoundItem($statements_analyzer, $context, $root_var_id, $location);
-
-                foreach ($child_stmts as $child_stmt) {
-                    $child_var_id = ExpressionIdentifier::getExtendedVarId(
-                        $child_stmt,
-                        $statements_analyzer->getFQCLN(),
-                        $statements_analyzer,
-                    );
-
-                    if ($child_var_id !== null) {
-                        self::updateArraysHoldingBoundItem($statements_analyzer, $context, $child_var_id, $location);
-                    }
-                }
+                self::updateArraysHoldingWrittenItems(
+                    $statements_analyzer,
+                    $context,
+                    $stmt,
+                    $root_var_id,
+                    $child_stmts,
+                );
             }
         }
 
@@ -466,6 +404,32 @@ final class ArrayAssignmentAnalyzer
         return null;
     }
 
+    /**
+     * @param list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function updateArraysHoldingWrittenItems(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        string $root_var_id,
+        array $child_stmts,
+    ): void {
+        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+
+        self::updateArraysHoldingBoundItem($statements_analyzer, $context, $root_var_id, $location);
+
+        foreach ($child_stmts as $child_stmt) {
+            $child_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($child_var_id !== null) {
+                self::updateArraysHoldingBoundItem($statements_analyzer, $context, $child_var_id, $location);
+            }
+        }
+    }
     /**
      * What is written to a variable bound by reference to array items (`$r = &$a['k']`, `$a['k'] = &$r`) is written
      * to the arrays holding those items: their types are rebuilt from its new type
@@ -494,58 +458,146 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Reads the chain as PHP does for a write: missing offsets along the arrays are created.
+     *
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function readTheWrittenChain(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Context $context,
+        array $child_stmts,
+    ): void {
+        $vars_before_read = $context->vars_in_scope;
+
+        $was_inside_by_ref_offset = $context->inside_by_ref_offset;
+        $context->inside_by_ref_offset = true;
+
+        ExpressionAnalyzer::analyze(
+            $statements_analyzer,
+            $stmt->var,
+            $context,
+            true,
+        );
+
+        $context->inside_by_ref_offset = $was_inside_by_ref_offset;
+
+        // the read creates the missing offsets as null, the write below creates them as arrays
+        foreach (array_slice($child_stmts, 1) as $child_stmt) {
+            $child_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($child_var_id === null
+                || isset($vars_before_read[$child_var_id])
+                || !isset($context->vars_in_scope[$child_var_id])
+                || !$context->vars_in_scope[$child_var_id]->hasType('null')
+                // an object isn't replaced by the array the write creates from null
+                || $context->vars_in_scope[$child_var_id]->hasObjectType()
+            ) {
+                continue;
+            }
+
+            if ($context->vars_in_scope[$child_var_id]->isNull()) {
+                unset($context->vars_in_scope[$child_var_id]);
+            } else {
+                $offset_type = $context->vars_in_scope[$child_var_id]->getBuilder();
+                $offset_type->removeType('null');
+                $context->vars_in_scope[$child_var_id] = $offset_type->freeze();
+            }
+        }
+
+        if ($stmt->dim) {
+            ExpressionAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->dim,
+                $context,
+            );
+        }
+    }
+
+    /**
      * An array that cannot be (in code a condition proved unreachable) is not made by writing to it, nor changed by
      * writing to an item a condition proved to have no value where the array has one under its offset (in an empty
-     * array, the offset is only not set). A property is also never where it is not initialized yet
-     * (`!isset($this->p)`), which the write initializes.
+     * array, the offset is only not set): the array and the items the write goes through keep their types. A
+     * property is also never where it is not initialized yet (`!isset($this->p)`), which the write initializes.
      *
-     * @param list<PhpParser\Node\Expr\ArrayDimFetch> $item_stmts
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts the written item first, then the
+     *     arrays holding it
+     * @return ?array{Union, array<string, ?Union>}
      */
-    private static function getRootTypeKeptByTheWrite(
+    private static function getTypesKeptByTheWrite(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        PhpParser\Node\Expr $root_array_expr,
-        Union $root_type,
-        array $item_stmts,
-    ): ?Union {
+        array $child_stmts,
+    ): ?array {
+        $root_array_expr = $child_stmts[count($child_stmts) - 1]->var;
+        $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
+        $item_types = [];
+        $item_cannot_be = false;
+
+        foreach ($child_stmts as $i => $child_stmt) {
+            $item_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($item_var_id === null) {
+                continue;
+            }
+
+            $item_types[$item_var_id] = $context->vars_in_scope[$item_var_id] ?? null;
+
+            $array_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $dim = $child_stmt->dim;
+
+            $item_cannot_be = $item_cannot_be
+                || ($i > 0
+                    && $array_var_id !== null
+                    && $item_types[$item_var_id]?->isNever()
+                    && isset($context->vars_in_scope[$array_var_id])
+                    && self::holdsAnItemUnder(
+                        $context->vars_in_scope[$array_var_id],
+                        $dim instanceof PhpParser\Node\Scalar\String_ || $dim instanceof PhpParser\Node\Scalar\Int_
+                            ? $dim->value
+                            : null,
+                    ));
+        }
+
         if ($root_type->isNever()) {
             return $root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
                 || $root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
                 ? null
-                : $root_type;
+                : [$root_type, $item_types];
         }
 
-        foreach ($item_stmts as $item_stmt) {
-            $item_var_id = ExpressionIdentifier::getExtendedVarId(
-                $item_stmt,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-            $array_var_id = ExpressionIdentifier::getExtendedVarId(
-                $item_stmt->var,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-            $dim = $item_stmt->dim;
+        return $item_cannot_be ? [$root_type, $item_types] : null;
+    }
 
-            if ($item_var_id !== null
-                && $array_var_id !== null
-                && ($context->vars_in_scope[$item_var_id] ?? null)?->isNever()
-                && isset($context->vars_in_scope[$array_var_id])
-                && self::holdsAnItemUnder(
-                    $context->vars_in_scope[$array_var_id],
-                    $dim instanceof PhpParser\Node\Scalar\String_ || $dim instanceof PhpParser\Node\Scalar\Int_
-                        ? $dim->value
-                        : null,
-                )
-            ) {
-                return $root_type;
+    /**
+     * @param array{Union, array<string, ?Union>} $kept_types
+     */
+    private static function restoreKeptTypes(Context $context, array $kept_types, Union $new_root_type): Union
+    {
+        [$root_type, $item_types] = $kept_types;
+
+        foreach ($item_types as $item_var_id => $item_type) {
+            if ($item_type === null) {
+                unset($context->vars_in_scope[$item_var_id]);
+            } else {
+                $context->vars_in_scope[$item_var_id] = $item_type;
             }
         }
 
-        return null;
+        return $root_type->setParentNodes($new_root_type->parent_nodes);
     }
-
     /**
      * Whether the array has an item that isn't never under the offset, any offset where it isn't a literal.
      *

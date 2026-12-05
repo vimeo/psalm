@@ -5562,7 +5562,9 @@ final class TypeAlgebraTest extends TestCase
                         if ($t[$i][0] !== "") {
                             $t[$i][0] = "g";
                         }
+                        $item = $t[$i];
                         /** @psalm-check-type-exact $t = non-empty-array<int<0, max>, list{"", int}> */
+                        /** @psalm-check-type-exact $item = list{"", int} */
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction'],
