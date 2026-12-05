@@ -151,8 +151,21 @@ final class InheritedConstructorInitializations
     ): void {
         $subject_storage = $codebase->classlike_storage_provider->get($subject_class);
         $subject_lc = strtolower($subject_storage->name);
+        $method_id_lc = strtolower((string) $method_id);
 
-        $input_key = $this->analysed_methods === null
+        // the names of the constructor are among those of every result: if they already rule the subclass out, no
+        // result can be reused or stored
+        $ruled_out = array_key_exists($method_id_lc, $this->constructor_names)
+            && ($this->constructor_names[$method_id_lc] === null
+                || $this->getClassKey(
+                    $codebase,
+                    $subject_storage,
+                    $method_id,
+                    $this->constructor_names[$method_id_lc],
+                ) === null);
+
+        $input_key = !$ruled_out
+            && $this->analysed_methods === null
             && $codebase->taint_flow_graph === null
             && !$codebase->alter_code
             && !$codebase->store_node_types
@@ -200,20 +213,7 @@ final class InheritedConstructorInitializations
             return;
         }
 
-        $method_id_lc = strtolower((string) $method_id);
-
-        // the names of the constructor are among those of every result: if they already rule the subclass out, the
-        // result can't be stored
-        if (count($this->results[$input_key] ?? []) >= self::MAX_RESULTS_PER_INPUT
-            || (array_key_exists($method_id_lc, $this->constructor_names)
-                && ($this->constructor_names[$method_id_lc] === null
-                    || $this->getClassKey(
-                        $codebase,
-                        $subject_storage,
-                        $method_id,
-                        $this->constructor_names[$method_id_lc],
-                    ) === null))
-        ) {
+        if (count($this->results[$input_key] ?? []) >= self::MAX_RESULTS_PER_INPUT) {
             $file_analyzer->getMethodMutations($method_id, $context);
 
             return;
