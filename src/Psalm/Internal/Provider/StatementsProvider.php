@@ -28,7 +28,6 @@ use Psalm\Issue\ParseError;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
-use Throwable;
 
 use function abs;
 use function array_fill_keys;
@@ -475,24 +474,10 @@ final class StatementsProvider
                 $used_cached_statements = true;
                 $stmts = $existing_statements;
             } else {
-                try {
-                    /** @var list<Stmt> */
-                    $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
-                } catch (Throwable) {
-                    $stmts = [];
-
-                    // hope this got caught below
-                }
+                $stmts = BracketRepairer::parse(self::$parser, $file_contents, $error_handler);
             }
         } else {
-            try {
-                /** @var list<Stmt> */
-                $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
-            } catch (Throwable) {
-                $stmts = [];
-
-                // hope this got caught below
-            }
+            $stmts = BracketRepairer::parse(self::$parser, $file_contents, $error_handler);
         }
 
         $resolving_traverser = new PhpParser\NodeTraverser;

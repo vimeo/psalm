@@ -1577,20 +1577,7 @@
       <code><![CDATA[$match[1]]]></code>
       <code><![CDATA[$match[2]]]></code>
       <code><![CDATA[$node->stmts[0]]]></code>
-      <code><![CDATA[$replacement_stmts[0]]]></code>
-      <code><![CDATA[$replacement_stmts[0]]]></code>
-      <code><![CDATA[$replacement_stmts[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$this->parser->parse(
-                                    $hacky_class_fix,
-                                    $error_handler,
-                                )]]></code>
-      <code><![CDATA[$this->parser->parse(
-                            $fake_class,
-                            $error_handler,
-                        )]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/ClassLikeNodeScanner.php">
     <RedundantCondition>
@@ -2001,8 +1988,6 @@
       <code><![CDATA[$existing_file_contents]]></code>
       <code><![CDATA[$existing_statements]]></code>
       <code><![CDATA[$file_changes]]></code>
-      <code><![CDATA[self::$parser->parse($file_contents, $error_handler)]]></code>
-      <code><![CDATA[self::$parser->parse($file_contents, $error_handler)]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Scanner/DocblockParser.php">
