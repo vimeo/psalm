@@ -5469,6 +5469,24 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'psalmOverloadSelectionKeepsTheIssuesOfTheArguments' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (string $a): int
+                     * @psalm-overload (int $a): string
+                     */
+                    function pick(string|int $a): int|string {
+                        return 0;
+                    }
+
+                    /** @param array<int, string> $arr */
+                    function f(array $arr, mixed $k): void {
+                        pick($arr[$k]);
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'psalmOverloadWithANamedArgumentOfAWrongTypeReportsTheLastDeclared' => [
                 'code' => '<?php
                     /**

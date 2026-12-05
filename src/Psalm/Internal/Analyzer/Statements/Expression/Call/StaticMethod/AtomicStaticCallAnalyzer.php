@@ -1479,10 +1479,6 @@ final class AtomicStaticCallAnalyzer
         string $virtual_var_name = 'this',
         bool $always_set_node_type = false,
     ): bool {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $fake_method_call_expr = new VirtualMethodCall(
             new VirtualVariable($virtual_var_name, $stmt->class->getAttributes()),
             $stmt_name,
@@ -1509,8 +1505,6 @@ final class AtomicStaticCallAnalyzer
         $if_false_assertions = $virtual_var_name === 'this'
             ? $statements_analyzer->node_data->getIfFalseAssertions($fake_method_call_expr)
             : null;
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         if ($if_true_assertions !== null) {
             $statements_analyzer->node_data->setIfTrueAssertions($stmt, $if_true_assertions);

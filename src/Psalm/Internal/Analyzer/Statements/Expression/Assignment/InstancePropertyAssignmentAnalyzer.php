@@ -2061,12 +2061,8 @@ final class InstancePropertyAssignmentAnalyzer
             $context->removePossibleReference($var_id);
         }
 
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         // `__set` is called on this part of the receiver's type only
-        $receiver_type = $old_data_provider->getType($stmt->var);
+        $receiver_type = $statements_analyzer->node_data->getType($stmt->var);
         $statements_analyzer->node_data->setType(
             $stmt->var,
             $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
@@ -2095,6 +2091,8 @@ final class InstancePropertyAssignmentAnalyzer
             false,
         );
 
-        $statements_analyzer->node_data = $old_data_provider;
+        if ($receiver_type !== null) {
+            $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
+        }
     }
 }
