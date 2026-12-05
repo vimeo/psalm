@@ -11,8 +11,8 @@ use function is_array;
 use function is_float;
 
 /**
- * The properties that UnserializeMemoryUsageSuppressionTrait::__unserialize() can't write as `$this->$key`
- * from the class using the trait.
+ * What UnserializeMemoryUsageSuppressionTrait needs to know about the properties of a class: the keys
+ * __unserialize() can't write as `$this->$key`, and the defaults __serialize() leaves out.
  *
  * @internal
  * @psalm-immutable

@@ -16,7 +16,7 @@ final class SerializationFixtureDefaults extends SerializationFixtureParent
 
     public float $negative_zero = 0.0;
 
-    public array $kept_default = ['a' => 1];
+    public array $unchanged_default = ['a' => 1];
 
     /**
      * @psalm-capabilities read-props
@@ -37,7 +37,7 @@ final class SerializationFixtureDefaults extends SerializationFixtureParent
         return [
             ...parent::describe(),
             'negative_zero' => (string) $this->negative_zero,
-            'kept_default' => $this->kept_default,
+            'unchanged_default' => $this->unchanged_default,
         ];
     }
 }

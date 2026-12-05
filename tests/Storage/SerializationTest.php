@@ -174,7 +174,7 @@ final class SerializationTest extends TestCase
         $fixture_keys = array_keys((new SerializationFixtureDefaults())->__serialize());
         $this->assertContains("\0*\0protected", $fixture_keys);
         $this->assertContains('negative_zero', $fixture_keys);
-        $this->assertNotContains('kept_default', $fixture_keys);
+        $this->assertNotContains('unchanged_default', $fixture_keys);
     }
 
     /**
