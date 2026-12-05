@@ -112,6 +112,16 @@ class TArray extends Atomic
         return $this->getId();
     }
 
+    /**
+     * @internal
+     */
+    #[Override]
+    public function isFromTypeVariable(): bool
+    {
+        return $this->from_type_variable
+            || ($this->type_params[1]->isNever() && $this->type_params[1]->isFromTypeVariable());
+    }
+
     public function isEmptyArray(): bool
     {
         return $this->type_params[1]->isNever();

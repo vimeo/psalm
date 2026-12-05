@@ -57,43 +57,56 @@ final class ElseAnalyzer
             return null;
         }
 
-        $else_context->clauses = Algebra::simplifyCNF(
-            [...$else_context->clauses, ...$if_scope->negated_clauses],
-        );
+        $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         $else_types = Algebra::getTruthsFromFormula($else_context->clauses);
 
         $original_context = clone $else_context;
 
         if ($else_types) {
-            $changed_var_ids = [];
+            $reconciliation = $if_scope->negated_types_reconciliation;
 
-            [$else_context->vars_in_scope, $else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                $else_types,
-                [],
-                $else_context->vars_in_scope,
-                $else_context->references_in_scope,
-                $changed_var_ids,
-                [],
-                $statements_analyzer,
-                $statements_analyzer->getTemplateTypeMap() ?: [],
-                $else_context->inside_loop,
-                match (true) {
-                    $else !== null => new CodeLocation(
-                        $statements_analyzer->getSource(),
-                        $else,
-                        $outer_context->include_location,
-                    ),
-                    // no else: the code after the if where its condition is false, like the else IfElseAnalyzer
-                    // reconciles first
-                    $if_cond !== null && $outer_context->check_variables => new CodeLocation(
-                        $statements_analyzer->getSource(),
-                        $if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond,
-                        $outer_context->include_location,
-                    ),
-                    default => null,
-                },
-            );
+            if (!$else
+                && $if_cond !== null
+                && $reconciliation !== null
+                && $reconciliation[0] === $else_types
+                && $reconciliation[1] === $else_context->vars_in_scope
+                && $reconciliation[2] === $else_context->references_in_scope
+                && $reconciliation[3] === $else_context->inside_loop
+                && $reconciliation[4] === $outer_context->check_variables
+            ) {
+                [, , , , , $else_context->vars_in_scope, $else_context->references_in_scope, $changed_var_ids] =
+                    $reconciliation;
+            } else {
+                $changed_var_ids = [];
+
+                [$else_context->vars_in_scope, $else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
+                    $else_types,
+                    [],
+                    $else_context->vars_in_scope,
+                    $else_context->references_in_scope,
+                    $changed_var_ids,
+                    [],
+                    $statements_analyzer,
+                    $statements_analyzer->getTemplateTypeMap() ?: [],
+                    $else_context->inside_loop,
+                    match (true) {
+                        $else !== null => new CodeLocation(
+                            $statements_analyzer->getSource(),
+                            $else,
+                            $outer_context->include_location,
+                        ),
+                        // no else: the code after the if where its condition is false, like the else
+                        // IfElseAnalyzer reconciles first
+                        $if_cond !== null && $outer_context->check_variables => new CodeLocation(
+                            $statements_analyzer->getSource(),
+                            $if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond,
+                            $outer_context->include_location,
+                        ),
+                        default => null,
+                    },
+                );
+            }
 
             // a native type left without any value proves the conditions matched every value (an offset or a
             // property that may be unset, or is not set, is left as never where it is not set, which is no proof)
@@ -165,11 +178,9 @@ final class ElseAnalyzer
 
         $outer_context->removeClausesOfVarsChangedIn($else_context, $statements_analyzer);
 
-        /** @var array<string, int> */
         $new_assigned_var_ids = $else_context->assigned_var_ids;
         $else_context->assigned_var_ids += $pre_stmts_assigned_var_ids;
 
-        /** @var array<string, bool> */
         $new_possibly_assigned_var_ids = $else_context->possibly_assigned_var_ids;
         $else_context->possibly_assigned_var_ids += $pre_possibly_assigned_var_ids;
 
@@ -221,10 +232,17 @@ final class ElseAnalyzer
 
         $if_scope->final_actions = array_merge($final_actions, $if_scope->final_actions);
 
-        if ($else && !in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)
-            && $if_scope->phantom_classes_of_blocks
-        ) {
-            $outer_context->phantom_classes = array_intersect_key(...$if_scope->phantom_classes_of_blocks);
+        // the classes every block that falls through to the code after the if has proved to exist
+        if ($else) {
+            $phantom_classes_of_blocks = $if_scope->phantom_classes_of_blocks;
+
+            if (in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true)) {
+                $phantom_classes_of_blocks[] = $else_context->phantom_classes;
+            }
+
+            if ($phantom_classes_of_blocks) {
+                $outer_context->phantom_classes = array_intersect_key(...$phantom_classes_of_blocks);
+            }
         }
 
         // if it doesn't end in a return
