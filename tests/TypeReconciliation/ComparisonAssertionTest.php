@@ -891,6 +891,57 @@ final class ComparisonAssertionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'recursiveCountOfAListSaysNothingOfItsItems' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $x */
+                    function f(array $x): void {
+                        if (count($x, COUNT_RECURSIVE) === 2 && count($x) === 1) {
+                            echo "one list of one int";
+                        }
+                    }',
+            ],
+            'recursiveCountOfAShapeSaysNothingOfItsKeys' => [
+                'code' => '<?php
+                    /** @param array{a?: list{int}, b?: int, c?: int} $x */
+                    function f(array $x): void {
+                        if (count($x, COUNT_RECURSIVE) === 2 && count($x) === 1) {
+                            echo "a list of one int";
+                        }
+                    }',
+            ],
+            'recursiveCountOfAShapeIsAtLeastItsCount' => [
+                'code' => '<?php
+                    /** @return array{a: list<int>} */
+                    function f(): array {
+                        return ["a" => [1]];
+                    }
+
+                    $n = count(f(), COUNT_RECURSIVE);',
+                'assertions' => [
+                    '$n===' => 'int<1, max>',
+                ],
+            ],
+            'recursiveCountSaysWhetherAListIsEmpty' => [
+                'code' => '<?php
+                    /** @return list<list<int>> */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $non_empty = null;
+                    $empty = null;
+                    if (count($x, COUNT_RECURSIVE) > 0) {
+                        $non_empty = $x;
+                    }
+                    if (count($x, COUNT_RECURSIVE) === 0) {
+                        $empty = $x;
+                    }',
+                'assertions' => [
+                    '$non_empty===' => 'non-empty-list<list<int>>|null',
+                    '$empty===' => 'array<never, never>|null',
+                ],
+            ],
             'identicalToAUnionOfClassStringsKeepsEachOfThem' => [
                 'code' => '<?php
                     final class A {}

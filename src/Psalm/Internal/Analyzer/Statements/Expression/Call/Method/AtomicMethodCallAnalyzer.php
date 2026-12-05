@@ -549,10 +549,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        $name_location = new CodeLocation($source, $stmt->name);
+
         MethodAnalyzer::checkMethodAvailability(
             $codebase,
             $method_id,
-            new CodeLocation($source, $stmt->name),
+            $name_location,
             $statements_analyzer->getSuppressedIssues(),
             false,
             $context,
@@ -564,6 +566,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $stmt,
             $stmt->name,
+            $name_location,
             $args,
             $codebase,
             $context,
@@ -589,13 +592,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         if (!$in_call_map) {
             if ($result->check_visibility) {
-                $name_code_location = new CodeLocation($statements_analyzer, $stmt->name);
-
                 MethodVisibilityAnalyzer::analyze(
                     $method_id,
                     $context,
                     $statements_analyzer->getSource(),
-                    $name_code_location,
+                    $name_location,
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }

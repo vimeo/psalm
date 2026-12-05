@@ -463,9 +463,7 @@ final class IfConditionalAnalyzer
         $negated_referenced_var_ids = [];
 
         $if_scope->negated_types = Algebra::getTruthsFromFormula(
-            Algebra::simplifyCNF(
-                [...$context->clauses, ...$if_scope->negated_clauses],
-            ),
+            $if_scope->addNegatedClauses($context->clauses),
             $cond_object_id,
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
@@ -505,7 +503,7 @@ final class IfConditionalAnalyzer
             $codebase,
         );
 
-        if (count($cond_clauses) > 200) {
+        if (count($cond_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
             Perf\Collector::cap('if.too_many_clauses');
 
             $cond_clauses = [];

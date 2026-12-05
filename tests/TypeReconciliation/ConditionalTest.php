@@ -6,11 +6,15 @@ namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Algebra;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
+use function implode;
+use function range;
 use function sort;
 use function str_ends_with;
 
@@ -148,6 +152,51 @@ final class ConditionalTest extends TestCase
                     echo $value;
                 }'),
         );
+    }
+
+    public function testConditionOfTheMostFormulaClausesKeepsTheirCorrelations(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(?int $x, ?int $y, int $v): void {
+                    if (($x === null || $y !== null) && ' . self::excludedInts(Algebra::MAX_FORMULA_CLAUSES - 1) . ') {
+                        if ($x !== null) {
+                            /** @psalm-check-type-exact $y = int */;
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testConditionOfMoreFormulaClausesIsAnalysed(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(?int $x, ?int $y, int $v): void {
+                    if (($x === null || $y !== null) && ' . self::excludedInts(Algebra::MAX_FORMULA_CLAUSES) . ') {
+                        if ($x !== null) {
+                            echo $y;
+                        }
+                    } elseif ($x !== null) {
+                        /** @psalm-check-type-exact $x = int */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @return non-empty-string a conjunction of $count clauses
+     * @psalm-pure
+     */
+    private static function excludedInts(int $count): string
+    {
+        return implode(' && ', array_map(static fn(int $i): string => '$v !== ' . $i, range(1, $count)));
     }
 
     public function testRepeatedNullsafeFetchIdenticalToABoolLiteralIsStillRedundant(): void
@@ -7487,6 +7536,68 @@ final class ConditionalTest extends TestCase
                 'assertions' => [
                     '$r===' => '1|2|non-empty-array<array-key, string>',
                 ],
+            ],
+            'implicitElseNarrowsAVarTheIfAssigns' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            $v = (string) $v;
+                        }
+                        /** @psalm-check-type-exact $v = null|string */
+                        echo "a";
+                    }',
+            ],
+            'implicitElseOfALeavingIfNarrows' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b): string {
+                        if ($b) {
+                            $s = null;
+                        }
+                        if ($s === null) {
+                            return "a";
+                        }
+                        /** @psalm-check-type-exact $s = string */
+                        return $s;
+                    }',
+            ],
+            'implicitElseDefinesAnOffsetTheIfAssigns' => [
+                'code' => '<?php
+                    /** @param array{a?: int} $arr */
+                    function f(array $arr): void {
+                        if (!isset($arr["a"])) {
+                            $arr["a"] = 0;
+                        }
+                        /** @psalm-check-type-exact $arr = array{a: int} */
+                        echo "a";
+                    }',
+            ],
+            'elseAfterElseifNarrowsByEveryCondition' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            echo "int";
+                        } elseif (is_string($v)) {
+                            echo "string";
+                        } else {
+                            /** @psalm-check-type-exact $v = null */
+                            echo "null";
+                        }
+                    }',
+            ],
+            'implicitElseAfterLeavingElseifNarrowsByEveryCondition' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            return;
+                        } elseif (is_string($v)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $v = null */
+                        echo "null";
+                    }',
             ],
             'ifElseKnowsVarAssignedInOrCondition' => [
                 'code' => '<?php
