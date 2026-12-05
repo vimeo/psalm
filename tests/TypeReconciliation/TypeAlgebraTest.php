@@ -5552,6 +5552,56 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction'],
             ],
+            'arrayIsKeptWhenAnOffsetOfAnItemIsWrittenWhereTheItemCannotBe' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<int<0, max>, list{"", int}> $t
+                     * @param int<0, max> $i
+                     */
+                    function f(array $t, int $i): void {
+                        if ($t[$i][0] !== "") {
+                            $t[$i][0] = "g";
+                        }
+                        $item = $t[$i];
+                        /** @psalm-check-type-exact $t = non-empty-array<int<0, max>, list{"", int}> */
+                        /** @psalm-check-type-exact $item = list{"", int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'offsetOfAnEmptyArrayIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = [];
+                        if (isset($a["k"])) {}
+                        $a["k"]["y"] = 1;
+                        /** @psalm-check-type-exact $a = array{k: array{y: 1}} */
+                    }',
+            ],
+            'offsetThatIsNotSetIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"])) {
+                            if (rand(0, 1)) {
+                                $a["k"]["y"] = 1;
+                            }
+                            /** @psalm-check-type-exact $a = array{k?: array{y: 1}|null, ...<string, mixed>} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'offsetThatDoesNotExistIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"]["n"]) && !array_key_exists("k", $a)) {
+                            $a["k"]["x"] = "y";
+                            /** @psalm-check-type-exact $a = array{k: array{x: "y"}, ...<string, array<string, string>>} */
+                        }
+                    }',
+            ],
             'variableIsKeptWhenAnOffsetIsWrittenWhereItCannotBe' => [
                 'code' => '<?php
                     /** @param array{x: int} $a */
