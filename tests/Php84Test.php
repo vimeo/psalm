@@ -237,6 +237,32 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'overriddenGetHookIsReadableInsideSubclass' => [
+                'code' => '<?php
+                    class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    final class ReadableBox extends Box {
+                        public mixed $value {
+                            get => $this->stored;
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyWithGetHookIsReadable' => [
                 'code' => '<?php
                     final class Box {
