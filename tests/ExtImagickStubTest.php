@@ -110,6 +110,9 @@ final class ExtImagickStubTest extends TestCase
                         $version = Imagick::getVersion();
                         $matrix = $kernel->getMatrix();
                         $hsl = $pixel->getHSL();
+                        $redPrimary = $im->getImageRedPrimary();
+                        $z = $redPrimary['z'] ?? 0.0;
+                        $pixels = $im->exportImagePixels(0, 0, 1, 1, 'RGB', Imagick::PIXEL_FLOAT);
                         /** @psalm-check-type-exact $geometry = array{height: int, width: int} */
                         /** @psalm-check-type-exact $page = array{height: int, width: int, x: int, y: int} */
                         /** @psalm-check-type-exact $resolution = array{x: float, y: float} */
@@ -120,6 +123,9 @@ final class ExtImagickStubTest extends TestCase
                         /** @psalm-check-type-exact $version = array{versionNumber: int, versionString: string} */
                         /** @psalm-check-type-exact $matrix = list<list<false|float>> */
                         /** @psalm-check-type-exact $hsl = array{hue: float, luminosity: float, saturation: float} */
+                        /** @psalm-check-type-exact $redPrimary = array{x: float, y: float, z?: float} */
+                        /** @psalm-check-type-exact $z = float */
+                        /** @psalm-check-type-exact $pixels = list<float|int> */
                     }
                     PHP,
             ],

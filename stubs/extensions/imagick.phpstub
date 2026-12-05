@@ -872,7 +872,7 @@ class Imagick implements Iterator, Countable {
 
     public function evaluateImages(int $evaluate): Imagick {}
 
-    /** @return list<int> */
+    /** @return list<float|int> */
     public function exportImagePixels(int $x, int $y, int $width, int $height, string $map, int $pixelstorage): array {}
 
     public function extentImage(int $width, int $height, int $x, int $y): bool {}
@@ -964,7 +964,7 @@ class Imagick implements Iterator, Countable {
 
     public function getImageBlob(): string {}
 
-    /** @return array{x: float, y: float} */
+    /** @return array{x: float, y: float, z?: float} */
     public function getImageBluePrimary(): array {}
 
     public function getImageBorderColor(): ImagickPixel {}
@@ -1034,7 +1034,7 @@ class Imagick implements Iterator, Countable {
 
     public function getImageGravity(): int {}
 
-    /** @return array{x: float, y: float} */
+    /** @return array{x: float, y: float, z?: float} */
     public function getImageGreenPrimary(): array {}
 
     public function getImageHeight(): int {}
@@ -1082,7 +1082,7 @@ class Imagick implements Iterator, Countable {
 
     public function getImageRange(): array {}
 
-    /** @return array{x: float, y: float} */
+    /** @return array{x: float, y: float, z?: float} */
     public function getImageRedPrimary(): array {}
 
     public function getImageRegion(int $width, int $height, int $x, int $y): Imagick {}
@@ -1110,7 +1110,7 @@ class Imagick implements Iterator, Countable {
 
     public function getImageVirtualPixelMethod(): int {}
 
-    /** @return array{x: float, y: float} */
+    /** @return array{x: float, y: float, z?: float} */
     public function getImageWhitePoint(): array {}
 
     public function getImageWidth(): int {}
