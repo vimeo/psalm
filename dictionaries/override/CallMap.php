@@ -42084,7 +42084,7 @@ return array (
   ),
   'pdo::errorinfo' => 
   array (
-    0 => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed}',
+    0 => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed, 5?: string}',
   ),
   'pdo::exec' => 
   array (
@@ -42317,7 +42317,7 @@ return array (
   ),
   'pdostatement::errorinfo' => 
   array (
-    0 => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed}',
+    0 => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed, 5?: string}',
   ),
   'pdostatement::execute' => 
   array (
