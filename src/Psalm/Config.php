@@ -2188,7 +2188,7 @@ final class Config
     /**
      * What keys the storage caches on the plugins, known before they are loaded:
      * - each plugin file;
-     * - for each plugin class, the files of the directory of its file, where its hooks usually are, and the
+     * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
      *   installed.json of the Composer vendor directory that provides it, which Composer writes when it installs or
      *   updates a package there.
      *
@@ -2214,22 +2214,30 @@ final class Config
                 $file = $loader->findFile($class);
             }
 
+            $dependencies[] = $class;
             if ($file === false) {
-                $dependencies[] = $class;
                 continue;
             }
 
-            $dependencies[] = $class;
             $plugin_files = [$file];
-            // with a plugin class at the root of the project, every file of the project, the cache included, would be
-            // a file of the plugin
-            if (!Path::isBasePath(dirname($file), $this->base_dir)) {
+            // with a plugin class among the files of the project, or at its root, every change to the project, or to
+            // the cache, would be a change to the plugin
+            if (!$this->isInProjectDirs($file) && !Path::isBasePath(dirname($file), $this->base_dir)) {
                 $plugin_files = [];
-                foreach (new RecursiveIteratorIterator(
+                /** @var RecursiveDirectoryIterator */
+                $iterator = new RecursiveIteratorIterator(
                     new RecursiveDirectoryIterator(dirname($file), FilesystemIterator::SKIP_DOTS),
-                ) as $plugin_file) {
-                    assert($plugin_file instanceof SplFileInfo);
-                    $plugin_files[] = $plugin_file->getPathname();
+                    RecursiveIteratorIterator::LEAVES_ONLY,
+                    RecursiveIteratorIterator::CATCH_GET_CHILD,
+                );
+                $iterator->rewind();
+
+                while ($iterator->valid()) {
+                    if ($iterator->isFile()) {
+                        $plugin_files[] = $iterator->getPathname();
+                    }
+
+                    $iterator->next();
                 }
                 sort($plugin_files);
             }

@@ -13,6 +13,7 @@ use function clearstatcache;
 use function dirname;
 use function file_put_contents;
 use function mkdir;
+use function symlink;
 use function sys_get_temp_dir;
 use function time;
 use function touch;
@@ -22,23 +23,60 @@ use const DIRECTORY_SEPARATOR;
 
 final class PluginCacheDependenciesTest extends TestCase
 {
+    /** One directory for the class, a project directory under it for each test */
+    private static string $root;
+
     private string $project_dir;
+
+    #[Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        self::$root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-plugin-cache-key-', true);
+    }
+
+    #[Override]
+    public static function tearDownAfterClass(): void
+    {
+        Config::removeCacheDirectory(self::$root);
+
+        parent::tearDownAfterClass();
+    }
 
     #[Override]
     public function setUp(): void
     {
         parent::setUp();
 
-        $this->project_dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-plugin-cache-key-', true);
+        $this->project_dir = self::$root . DIRECTORY_SEPARATOR . uniqid('', true);
         $this->write('src/User.php', "<?php\nfinal class User {}\n");
     }
 
-    #[Override]
-    public function tearDown(): void
+    public function testABrokenLinkNextToAPluginClassIsSkipped(): void
     {
-        Config::removeCacheDirectory($this->project_dir);
+        $this->write('plugin/Plugin.php', "<?php\nnamespace Acme;\nfinal class Plugin {}\n");
+        if (!@symlink($this->project_dir . '/missing.php', $this->project_dir . '/plugin/Broken.php')) {
+            $this->markTestSkipped('Symbolic links cannot be created here');
+        }
+        $config = $this->newConfig(['Acme\\' => 'plugin']);
+        $config->addPluginClass('Acme\Plugin');
 
-        parent::tearDown();
+        $this->assertNotSame([], $config->getPluginCacheDependencies());
+    }
+
+    public function testAPluginClassAmongTheProjectFilesDependsOnlyOnItsFile(): void
+    {
+        $this->write('src/PsalmPlugin.php', "<?php\nnamespace App;\nfinal class PsalmPlugin {}\n");
+        $config = $this->newConfig(['App\\' => 'src']);
+        $config->addPluginClass('App\PsalmPlugin');
+
+        $before = $config->getPluginCacheDependencies();
+        $this->touchLater('src/User.php');
+        $this->assertSame($before, $config->getPluginCacheDependencies());
+
+        $this->touchLater('src/PsalmPlugin.php');
+        $this->assertNotSame($before, $config->getPluginCacheDependencies());
     }
 
     public function testUnchangedPluginsKeepTheDependencies(): void

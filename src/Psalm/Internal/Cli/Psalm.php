@@ -1331,6 +1331,10 @@ final class Psalm
         }
     }
 
+    /**
+     * @param list<string> $plugins
+     * @param-out list<string> $plugins
+     */
     private static function configureShepherd(Config $config, array $options, array &$plugins): void
     {
         $is_shepherd_enabled = isset($options['shepherd']) || getenv('PSALM_SHEPHERD');
