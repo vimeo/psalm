@@ -213,11 +213,10 @@ final class TypeCombiner
             }
         }
 
-        foreach ($combination->objectlike_entry_literals as $key => $_) {
-            $combination->objectlike_entries[$key] = self::getObjectlikeEntryWithLiterals(
-                $combination,
-                $key,
+        foreach ($combination->objectlike_entry_literals as $key => $literals) {
+            $combination->objectlike_entries[$key] = self::getEntryWithLiterals(
                 $combination->objectlike_entries[$key],
+                $literals,
             );
         }
 
@@ -583,6 +582,8 @@ final class TypeCombiner
     ): Union {
         $literals = $combination->objectlike_entry_literals[$key] ?? null;
         $gathering = $literals !== null;
+        // so that adding to $literals does not copy them
+        unset($combination->objectlike_entry_literals[$key]);
 
         // combining a type with itself keeps it as it is
         if ($entry !== $type) {
@@ -612,16 +613,17 @@ final class TypeCombiner
             }
         }
 
-        if ($gathering) {
-            $entry = self::getObjectlikeEntryWithLiterals($combination, $key, $entry);
+        if ($gathering && $literals !== null) {
+            $entry = self::getEntryWithLiterals($entry, $literals);
         }
 
         return Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array);
     }
 
     /**
-     * Adds the literals of $type to $literals as the combiner would, or returns false when $type holds something
-     * else, or flags that depend on its types, or when the literals would go past the literal limit.
+     * Adds the literals of $type to $literals as the combiner would, or returns false and leaves them as they are
+     * when $type holds something else, or flags that depend on its types, or when the literals could go past the
+     * literal limit.
      *
      * @param array{array<string, TLiteralString>, array<string, TLiteralInt>} $literals
      * @psalm-external-mutation-free
@@ -632,32 +634,30 @@ final class TypeCombiner
             return false;
         }
 
-        [$strings, $ints] = $literals;
+        $atomics = $type->getAtomicTypes();
 
-        foreach ($type->getAtomicTypes() as $type_key => $atomic) {
-            if ($atomic->from_type_variable) {
-                return false;
-            }
-
-            if ($atomic::class === TLiteralString::class) {
-                // the combiner gives up the literals for any string past the limit, even one it holds
-                if (count($strings) >= self::LITERAL_LIMIT) {
-                    return false;
-                }
-
-                $strings[$type_key] = $atomic;
-            } elseif ($atomic::class === TLiteralInt::class) {
-                if (!isset($ints[$type_key]) && count($ints) >= self::LITERAL_LIMIT) {
-                    return false;
-                }
-
-                $ints[$type_key] = $atomic;
-            } else {
+        foreach ($atomics as $atomic) {
+            if ($atomic->from_type_variable
+                || ($atomic::class !== TLiteralString::class && $atomic::class !== TLiteralInt::class)
+            ) {
                 return false;
             }
         }
 
-        $literals = [$strings, $ints];
+        // the combiner gives up the literals for any string past the limit, even one it holds
+        if (count($literals[0]) + count($atomics) > self::LITERAL_LIMIT
+            || count($literals[1]) + count($atomics) > self::LITERAL_LIMIT
+        ) {
+            return false;
+        }
+
+        foreach ($atomics as $type_key => $atomic) {
+            if ($atomic instanceof TLiteralString) {
+                $literals[0][$type_key] = $atomic;
+            } else {
+                $literals[1][$type_key] = $atomic;
+            }
+        }
 
         return true;
     }
@@ -665,21 +665,15 @@ final class TypeCombiner
     /**
      * The entry whose literals were gathered, holding them
      *
+     * @param array{array<string, TLiteralString>, array<string, TLiteralInt>} $literals
      * @psalm-external-mutation-free
-     * @psalm-suppress ImpurePropertyAssignment We're not actually mutating any external instance
      */
-    private static function getObjectlikeEntryWithLiterals(
-        TypeCombination $combination,
-        string|int $key,
-        Union $entry,
-    ): Union {
-        [$strings, $ints] = $combination->objectlike_entry_literals[$key];
-        unset($combination->objectlike_entry_literals[$key]);
+    private static function getEntryWithLiterals(Union $entry, array $literals): Union
+    {
+        $atomics = [...array_values($literals[0]), ...array_values($literals[1])];
+        assert($atomics !== []);
 
-        return self::setEntryTypes(
-            $entry,
-            self::combine([...array_values($strings), ...array_values($ints)])->getAtomicTypes(),
-        );
+        return self::setEntryTypes($entry, self::combine($atomics)->getAtomicTypes());
     }
 
     /**
