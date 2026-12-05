@@ -1650,7 +1650,7 @@ final class AtomicTypeComparator
         ]);
     }
 
-    private static function getIndexedAccessValueBound(Codebase $codebase, TTemplateIndexedAccess $type): ?Union
+    public static function getIndexedAccessValueBound(Codebase $codebase, TTemplateIndexedAccess $type): ?Union
     {
         if (!$codebase->classlike_storage_provider->has($type->defining_class)) {
             return null;
