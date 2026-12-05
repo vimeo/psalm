@@ -2703,30 +2703,16 @@ final class AssertionFinder
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[$assertion_type]];
             } elseif ($coalesced_var_name !== null
-                // a `$a ?? null` that is never null is `$a`, already set
-                && ($first_var_type === null || $first_var_type->isNullable() || $first_var_type->hasMixed())
+                && ($coalesced_assertions = self::getNullCoalescedAssertions(
+                    $first_var_type,
+                    [$assertion_type],
+                    $codebase,
+                )) !== null
             ) {
-                // `is_string($a ?? null)` is `isset($a) && is_string($a)`, and `is_null($a ?? null)` is `!isset($a)`
-                if ($function_id === 'is_null') {
-                    $if_types[$coalesced_var_name] = [[new IsNotIsset()]];
-                } else {
-                    $set_type = $first_var_type !== null && !$first_var_type->isNull()
-                        ? $first_var_type->getBuilder()
-                        : null;
-                    $set_type?->removeType('null');
-
-                    // where every set value passes the check, it is `isset($a)`
-                    $if_types[$coalesced_var_name] = $set_type !== null
-                        && $codebase !== null
-                        && $assertion_type instanceof IsType
-                        && UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            $set_type->freeze(),
-                            new Union([$assertion_type->type]),
-                        )
-                        ? [[new IsIsset()]]
-                        : [[new IsIsset()], [$assertion_type]];
-                }
+                // `is_null($a ?? null)` is `!isset($a)`
+                $if_types[$coalesced_var_name] = $function_id === 'is_null'
+                    ? [[new IsNotIsset()]]
+                    : $coalesced_assertions;
             } elseif ($first_var_type
                 && $codebase
                 && $assertion_type instanceof IsType
@@ -2761,6 +2747,45 @@ final class AssertionFinder
         }
 
         return ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source);
+    }
+
+    /**
+     * What a check of `$a ?? null` that null fails (`is_string($a ?? null)`, `($a ?? null) instanceof A`) says of `$a`:
+     * `isset($a)` and the check, or only `isset($a)` where every set value of `$a` passes it. Null where `$a ?? null`
+     * is never null, as `$a` is then set and the check is the one of `$a ?? null`.
+     *
+     * @param non-empty-list<Assertion> $assertions
+     * @return non-empty-list<non-empty-list<Assertion>>|null
+     */
+    private static function getNullCoalescedAssertions(
+        ?Union $coalesce_type,
+        array $assertions,
+        ?Codebase $codebase,
+    ): ?array {
+        if ($coalesce_type !== null && !$coalesce_type->isNullable() && !$coalesce_type->hasMixed()) {
+            return null;
+        }
+
+        if ($coalesce_type === null || $coalesce_type->isNull() || $codebase === null) {
+            return [[new IsIsset()], $assertions];
+        }
+
+        $checked_types = [];
+
+        foreach ($assertions as $assertion) {
+            if (!$assertion instanceof IsType) {
+                return [[new IsIsset()], $assertions];
+            }
+
+            $checked_types[] = $assertion->type;
+        }
+
+        $set_type = $coalesce_type->getBuilder();
+        $set_type->removeType('null');
+
+        return UnionTypeComparator::isContainedBy($codebase, $set_type->freeze(), new Union($checked_types))
+            ? [[new IsIsset()]]
+            : [[new IsIsset()], $assertions];
     }
 
     /**
@@ -5184,6 +5209,18 @@ final class AssertionFinder
                         }
                     }
                 }
+            } elseif (($coalesced_var_name = self::getNullCoalescedVarId(
+                $conditional->expr,
+                $this_class_name,
+                $source,
+            )) !== null
+                && ($coalesced_assertions = self::getNullCoalescedAssertions(
+                    $source instanceof StatementsAnalyzer ? $source->node_data->getType($conditional->expr) : null,
+                    $instanceof_assertions,
+                    $codebase,
+                )) !== null
+            ) {
+                $if_types[$coalesced_var_name] = $coalesced_assertions;
             } elseif ($codebase
                 && $source instanceof StatementsAnalyzer
                 && $conditional->class instanceof PhpParser\Node\Name

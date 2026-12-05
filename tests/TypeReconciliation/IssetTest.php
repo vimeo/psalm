@@ -794,6 +794,30 @@ final class IssetTest extends TestCase
                     '$value===' => 'int|string',
                 ],
             ],
+            'instanceofCheckOfACoalesceToNullNarrowsTheOffset' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<array-key, mixed> $a */
+                    function f(array $a): A {
+                        if (is_string($a[0] ?? null)) {
+                            return new A();
+                        } elseif (($a[0] ?? null) instanceof A) {
+                            return $a[0];
+                        }
+                        throw new Exception();
+                    }',
+            ],
+            'instanceofCheckOfACoalesceToNullOfInstancesIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        public ?A $a = null;
+
+                        public function f(): A {
+                            return ($this->a ?? null) instanceof A ? $this->a : $this;
+                        }
+                    }',
+            ],
             'isTypeCheckOfACoalesceToNullOfValuesOfTheTypeIsNotRedundant' => [
                 'code' => '<?php
                     /** @param array<string, string> $a */
