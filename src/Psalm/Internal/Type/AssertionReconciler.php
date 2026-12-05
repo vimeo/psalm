@@ -1201,44 +1201,10 @@ final class AssertionReconciler extends Reconciler
             $acceptable_atomic_types = [];
 
             foreach ($existing_var_type->getAtomicTypes() as $existing_var_type_part) {
-                $contained_part = self::getPartWithin($codebase, $existing_var_type_part, $new_type_part);
-
-                if ($contained_part !== null) {
-                    $acceptable_atomic_types[] = $contained_part;
-                    continue;
-                }
-
-                if ($existing_var_type_part instanceof TNamedObject
-                    && (self::canBeInterface($codebase, $existing_var_type_part->value)
-                        || $codebase->classExists($existing_var_type_part->value))
-                    && self::canBeIntersected($codebase, $existing_var_type_part, $new_type_part)
-                ) {
-                    $intersected_type_part = $new_type_part;
-
-                    if ($existing_var_type_part instanceof TGenericObject
-                        && !$new_type_part instanceof TGenericObject
-                    ) {
-                        $intersected_type_part = self::inferTemplateParamsFromParent(
-                            $codebase,
-                            $new_type_part,
-                            $existing_var_type_part,
-                        );
-                    }
-
-                    $existing_var_type_part = $existing_var_type_part->addIntersectionType($intersected_type_part);
-                    $acceptable_atomic_types[] = $existing_var_type_part;
-                }
-
-                if ($existing_var_type_part instanceof TTemplateParam) {
-                    $existing_var_type_part = $existing_var_type_part->addIntersectionType($new_type_part);
-                    $acceptable_atomic_types[] = $existing_var_type_part;
-                }
-
-                $shaped_object = self::getShapedObject($codebase, $existing_var_type_part, $new_type_part);
-
-                if ($shaped_object !== null) {
-                    $acceptable_atomic_types[] = $shaped_object;
-                }
+                $acceptable_atomic_types = [
+                    ...$acceptable_atomic_types,
+                    ...self::getAcceptableParts($codebase, $existing_var_type_part, $new_type_part),
+                ];
             }
 
             if ($acceptable_atomic_types) {
@@ -2108,6 +2074,59 @@ final class AssertionReconciler extends Reconciler
         }
 
         return null;
+    }
+
+    /**
+     * The parts of the existing type that an assertion of an object type with an interface on either side keeps
+     *
+     * @return list<Atomic>
+     */
+    private static function getAcceptableParts(
+        Codebase $codebase,
+        Atomic $existing_var_type_part,
+        Atomic $new_type_part,
+    ): array {
+        $contained_part = self::getPartWithin($codebase, $existing_var_type_part, $new_type_part);
+
+        if ($contained_part !== null) {
+            return [$contained_part];
+        }
+
+        $acceptable_atomic_types = [];
+
+        if ($existing_var_type_part instanceof TNamedObject
+            && (self::canBeInterface($codebase, $existing_var_type_part->value)
+                || $codebase->classExists($existing_var_type_part->value))
+            && self::canBeIntersected($codebase, $existing_var_type_part, $new_type_part)
+        ) {
+            $intersected_type_part = $new_type_part;
+
+            if ($existing_var_type_part instanceof TGenericObject
+                && !$new_type_part instanceof TGenericObject
+            ) {
+                $intersected_type_part = self::inferTemplateParamsFromParent(
+                    $codebase,
+                    $new_type_part,
+                    $existing_var_type_part,
+                );
+            }
+
+            $existing_var_type_part = $existing_var_type_part->addIntersectionType($intersected_type_part);
+            $acceptable_atomic_types[] = $existing_var_type_part;
+        }
+
+        if ($existing_var_type_part instanceof TTemplateParam) {
+            $existing_var_type_part = $existing_var_type_part->addIntersectionType($new_type_part);
+            $acceptable_atomic_types[] = $existing_var_type_part;
+        }
+
+        $shaped_object = self::getShapedObject($codebase, $existing_var_type_part, $new_type_part);
+
+        if ($shaped_object !== null) {
+            $acceptable_atomic_types[] = $shaped_object;
+        }
+
+        return $acceptable_atomic_types;
     }
 
     /**

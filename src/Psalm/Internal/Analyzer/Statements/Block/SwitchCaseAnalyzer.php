@@ -395,6 +395,38 @@ final class SwitchCaseAnalyzer
             );
         }
 
+        return self::analyzeCaseStatements(
+            $statements_analyzer,
+            $switch_var_id,
+            $case,
+            $case_stmts,
+            $context,
+            $case_context,
+            $original_context,
+            $case_exit_type,
+            $case_actions,
+            $switch_scope,
+            $case_scope,
+        );
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $case_stmts
+     * @return null|false
+     */
+    private static function analyzeCaseStatements(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $switch_var_id,
+        PhpParser\Node\Stmt\Case_ $case,
+        array $case_stmts,
+        Context $context,
+        Context $case_context,
+        Context $original_context,
+        string $case_exit_type,
+        array $case_actions,
+        SwitchScope $switch_scope,
+        CaseScope $case_scope,
+    ): ?bool {
         $statements_analyzer->analyze($case_stmts, $case_context);
 
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
