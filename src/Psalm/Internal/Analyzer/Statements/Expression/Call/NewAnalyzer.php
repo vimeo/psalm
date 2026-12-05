@@ -193,8 +193,8 @@ final class NewAnalyzer extends CallAnalyzer
 
     /**
      * A template the class gives to a parent inside another type (`@extends Parent<list<T>>`) is bound by the
-     * arguments of an inherited constructor as it is by those of a constructor of the class: through the parameter
-     * types with the parent templates replaced by what the class gives them.
+     * arguments of a constructor the class doesn't declare as it is by those of one it declares: through the
+     * parameter types with the parent templates replaced by what the class gives them.
      */
     private static function addBoundsOfTemplatesGivenInsideExtendedTypes(
         StatementsAnalyzer $statements_analyzer,
@@ -286,9 +286,22 @@ final class NewAnalyzer extends CallAnalyzer
             // the parameter of a callable that takes the template gives the type the template is, as an argument does
             $lower_bounds ??= $upper_bound !== null ? [new TemplateBound($upper_bound->type)] : null;
 
-            if ($lower_bounds !== null) {
-                $template_result->lower_bounds[$template_name][$fq_class_name] = $lower_bounds;
+            if ($lower_bounds === null) {
+                continue;
             }
+
+            // the template is also given to a parent template bare (`@extends Parent<list<T>, T>`): what the
+            // arguments bound that to is a bound of it too
+            foreach (self::getTemplateBounds(
+                $fq_class_name,
+                $template_name,
+                $storage->template_extended_params,
+                $template_result->lower_bounds,
+            ) as $parent_bounds) {
+                $lower_bounds = [...$lower_bounds, ...$parent_bounds];
+            }
+
+            $template_result->lower_bounds[$template_name][$fq_class_name] = $lower_bounds;
         }
     }
 

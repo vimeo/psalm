@@ -120,8 +120,87 @@ final class ClassTemplateExtendsTest extends TestCase
 
                         /** @return A */
                         public function get(): mixed { return $this->value; }
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
                     }
 
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        $list = (new ListHolder($ints))->get();
+                        /** @psalm-check-type-exact $list = list<int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeByName' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return A */
+                        public function get(): mixed { return $this->value; }
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        $named = (new ListHolder(value: $ints))->get();
+                        /** @psalm-check-type-exact $named = list<int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorBindsTheTemplatesOfAMapGivenInsideAnExtendedType' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return A */
+                        public function get(): mixed { return $this->value; }
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @extends Holder<array<K, V>>
+                     */
+                    final class MapHolder extends Holder {}
+
+                    /** @param array<string, float> $map */
+                    function f(array $map): void {
+                        $result = (new MapHolder($map))->get();
+                        /** @psalm-check-type-exact $result = array<string, float> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorAcceptsAnArgumentOfATemplateGivenInsideAnExtendedTypeOfACallback' => [
+                'code' => '<?php
                     /** @template A */
                     class Handler {
                         /** @param Closure(A): void $callback */
@@ -133,36 +212,87 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     /**
                      * @template T
-                     * @extends Holder<list<T>>
-                     */
-                    final class ListHolder extends Holder {}
-
-                    /**
-                     * @template K of array-key
-                     * @template V
-                     * @extends Holder<array<K, V>>
-                     */
-                    final class MapHolder extends Holder {}
-
-                    /**
-                     * @template T
                      * @extends Handler<list<T>>
                      */
                     final class ListHandler extends Handler {}
 
-                    /**
-                     * @param list<int> $ints
-                     * @param array<string, float> $map
-                     * @param Closure(list<int>): void $callback
-                     */
-                    function f(array $ints, array $map, Closure $callback): void {
-                        $list = (new ListHolder($ints))->get();
-                        /** @psalm-check-type-exact $list = list<int> */;
-                        $named = (new ListHolder(value: $ints))->get();
-                        /** @psalm-check-type-exact $named = list<int> */;
-                        $map = (new MapHolder($map))->get();
-                        /** @psalm-check-type-exact $map = array<string, float> */;
+                    /** @param Closure(list<int>): void $callback */
+                    function f(Closure $callback): void {
                         (new ListHandler($callback))->handle([1]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateGivenToAParentBothInsideAnotherTypeAndBare' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     */
+                    class Pair {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         */
+                        public function __construct(public mixed $a, public mixed $b) {}
+
+                        /** @return B */
+                        public function second(): mixed { return $this->b; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Pair<list<T>, T>
+                     */
+                    final class Inherited extends Pair {}
+
+                    /**
+                     * @template T
+                     * @extends Pair<list<T>, T>
+                     */
+                    final class Declared extends Pair {
+                        /**
+                         * @param list<T> $a
+                         * @param T $b
+                         */
+                        public function __construct(mixed $a, mixed $b) { parent::__construct($a, $b); }
+                    }
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        $inherited = (new Inherited($ints, "x"))->second();
+                        /** @psalm-check-type-exact $inherited = \'x\'|int */;
+                        $declared = (new Declared($ints, "x"))->second();
+                        /** @psalm-check-type-exact $declared = \'x\'|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverBoundInsideAnExtendedTypeGivesTheTemplateToAMethodOfTheParent' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return A */
+                        public function get(): mixed { return $this->value; }
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @param ListHolder<int> $h */
+                    function f(ListHolder $h): void {
+                        $h->set([1]);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7121,6 +7251,31 @@ final class ClassTemplateExtendsTest extends TestCase
                         (new ListHandler($callback))->handle(["not an int"]);
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'receiverBoundInsideAnExtendedTypeRejectsAnArgumentOfAnotherTypeForAMethodOfTheParent' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @param A $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /** @param ListHolder<int> $h */
+                    function f(ListHolder $h): void {
+                        $h->set(["a"]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
