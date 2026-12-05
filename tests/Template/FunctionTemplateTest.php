@@ -111,6 +111,27 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'untypedClosureParamKeepsTheTemplateOfTheCallingFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<T> $xs
+                     * @param callable(T, T): int $cmp
+                     * @param callable(T): void $take
+                     */
+                    function f(array $xs, callable $cmp, callable $take): void {
+                        usort($xs, function ($a, $b) use ($cmp): int {
+                            return $cmp($a, $b);
+                        });
+
+                        array_map(function ($x) use ($take): void {
+                            $take($x);
+                        }, $xs);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'resourceIsAValidTemplateDefaultOfAFunction' => [
                 'code' => '<?php
                     /**

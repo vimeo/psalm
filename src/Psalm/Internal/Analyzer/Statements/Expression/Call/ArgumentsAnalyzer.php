@@ -1001,17 +1001,9 @@ final class ArgumentsAnalyzer
                             $type_variable_resolver->traverse($replaced_param_type);
 
                             if ($replaced_param_type->hasTemplate()) {
-                                $replaced_param_type = TypeExpander::expandUnion(
-                                    $codebase,
+                                $replaced_param_type = self::expandTemplatesOutOfScope(
+                                    $statements_analyzer,
                                     $replaced_param_type,
-                                    null,
-                                    null,
-                                    null,
-                                    true,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
                                 );
                             }
 
@@ -1265,6 +1257,36 @@ final class ArgumentsAnalyzer
         foreach ($nodes as $node) {
             $graph->addPath($node, $param_node, $param_storage->is_variadic ? $variadic_path_type : '=');
         }
+    }
+
+    /**
+     * A template left in the type of a closure param takes its `as` type, unless the closure is written where it is
+     * in scope (a template of the calling class or function-like)
+     */
+    private static function expandTemplatesOutOfScope(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+    ): Union {
+        $in_scope = $statements_analyzer->getTemplateTypeMap() ?? [];
+
+        foreach ($type->getTemplateTypes() as $template_type) {
+            if (isset($in_scope[$template_type->param_name][$template_type->defining_class])) {
+                return $type;
+            }
+        }
+
+        return TypeExpander::expandUnion(
+            $statements_analyzer->getCodebase(),
+            $type,
+            null,
+            null,
+            null,
+            true,
+            false,
+            false,
+            true,
+            true,
+        );
     }
 
     /**
