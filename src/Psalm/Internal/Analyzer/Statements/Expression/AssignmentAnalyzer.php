@@ -1446,10 +1446,6 @@ final class AssignmentAnalyzer
             $stmt->getAttributes(),
         );
 
-        $old_node_data = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         // `$a += $b` with an array `$a` keeps the offsets it had, whatever `$b` is
         $union_var_id = $stmt instanceof PhpParser\Node\Expr\AssignOp\Plus
             ? ExpressionIdentifier::getExtendedVarId(
@@ -1481,12 +1477,10 @@ final class AssignmentAnalyzer
             }
         }
 
-        $old_node_data->setType(
+        $statements_analyzer->node_data->setType(
             $stmt,
             $statements_analyzer->node_data->getType($operation) ?? Type::getMixed(),
         );
-
-        $statements_analyzer->node_data = $old_node_data;
 
         return true;
     }
@@ -3241,6 +3235,13 @@ final class AssignmentAnalyzer
                             $value_type,
                         );
 
+                        // like below: null in the item's array too, not only in the item's id
+                        if ($assign_value_type->isNullable()
+                            || ($context->error_suppressing && ($offset || $can_be_empty))
+                        ) {
+                            $value_type = $value_type->getBuilder()->addType(new TNull)->freeze();
+                        }
+
                         self::analyze(
                             $statements_analyzer,
                             $var,
@@ -3381,6 +3382,14 @@ final class AssignmentAnalyzer
                             $statements_analyzer->getSuppressedIssues(),
                         );
                     }
+                }
+
+                // PHP assigns null to every target of a destructured null; adding it before the assignment also
+                // updates the array holding an offset target
+                if ($new_assign_type !== null
+                    && ($has_null || ($context->error_suppressing && ($offset || $can_be_empty)))
+                ) {
+                    $new_assign_type = $new_assign_type->getBuilder()->addType(new TNull)->freeze();
                 }
 
                 self::assignDestructuredItem(

@@ -10,7 +10,6 @@ use Psalm\Internal\CacheMode;
 use Psalm\Storage\FileStorage;
 use UnexpectedValueException;
 
-use function array_merge;
 use function dirname;
 use function file_exists;
 use function filemtime;
@@ -43,11 +42,7 @@ final class FileStorageCacheProvider
             $storage_dir . 'FunctionLikeParameter.php',
         ];
 
-        if ($config->eventDispatcher->hasAfterClassLikeVisitHandlers()) {
-            $dependent_files = array_merge($dependent_files, $config->plugin_paths);
-        }
-
-        $dependencies = [$composerLock];
+        $dependencies = [$composerLock, ...$config->getPluginCacheDependencies()];
         foreach ($dependent_files as $dependent_file_path) {
             if (!file_exists($dependent_file_path)) {
                 throw new UnexpectedValueException($dependent_file_path . ' must exist');

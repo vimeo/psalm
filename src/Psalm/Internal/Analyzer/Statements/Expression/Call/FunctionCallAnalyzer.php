@@ -105,6 +105,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_column;
 use function array_filter;
@@ -514,8 +515,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
             );
 
-            if ($function_call_info->function_storage?->has_yield) {
-                // a generator function always returns a new generator: nothing else holds it
+            if ($function_call_info->function_storage?->has_yield
+                || $function_call_info->function_storage?->returns_fresh
+            ) {
+                // a generator function always returns a new generator, and `@psalm-return-fresh` a new object:
+                // nothing else holds it
                 $stmt_type = $stmt_type->setProperties(['reference_free' => true]);
             }
 
@@ -630,6 +634,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context->vars_in_scope[$const_name] = $const_type;
         }
 
+        // a called closure may write properties of what it captured
+        if ($function_name instanceof PhpParser\Node\Expr && !$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $function_name);
+        }
+
         // a called closure may write what it captured by reference
         if ($function_name instanceof PhpParser\Node\Expr) {
             ClosureAnalyzer::addTypesWrittenByCall(
@@ -692,6 +701,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
             $template_result,
         );
+
+        if ($function_call_info->function_storage !== null && !$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_storage,
+                $stmt->getArgs(),
+            );
+        }
 
         self::checkFunctionNoDiscard(
             $statements_analyzer,
@@ -1000,8 +1018,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $old_data_provider = $statements_analyzer->node_data;
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
+            $statements_analyzer->node_data->startTrial();
             IssueBuffer::startRecording();
 
             try {
@@ -1010,7 +1027,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             } finally {
                 IssueBuffer::clearRecordingLevel();
                 IssueBuffer::stopRecording();
-                $statements_analyzer->node_data = $old_data_provider;
+                $statements_analyzer->node_data->rollbackTrial();
             }
 
             if ($parent_nodes !== []) {
@@ -2189,6 +2206,37 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return $closure_storage !== null && $closure_storage->is_static;
     }
 
+    /**
+     * `[$object, 'a'|'b']` is the callable array of each of the names
+     *
+     * @return non-empty-list<Atomic>|null
+     * @psalm-pure
+     */
+    private static function splitCallableArrayByMethodName(TKeyedArray $array): ?array
+    {
+        if (count($array->properties) !== 2
+            || !isset($array->properties[0], $array->properties[1])
+            || $array->properties[1]->possibly_undefined
+            || count($method_names = $array->properties[1]->getAtomicTypes()) < 2
+            || !array_all(
+                $method_names,
+                static fn(Atomic $method_name): bool => $method_name instanceof TLiteralString,
+            )
+        ) {
+            return null;
+        }
+
+        $object = $array->properties[0];
+
+        return array_map(
+            static fn(Atomic $method_name): Atomic => $array->setProperties([
+                0 => $object,
+                1 => new Union([$method_name]),
+            ]),
+            array_values($method_names),
+        );
+    }
+
     private static function getAnalyzeNamedExpression(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
@@ -2256,6 +2304,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ...$var_atomic_types,
                         ...self::getTemplateCalledTypes($statements_analyzer, $var_type_part),
                     ];
+                    continue;
+                }
+
+                if ($var_type_part instanceof TKeyedArray
+                    && ($callable_arrays = self::splitCallableArrayByMethodName($var_type_part)) !== null
+                ) {
+                    $var_atomic_types = [...$callable_arrays, ...$var_atomic_types];
                     continue;
                 }
 
@@ -2493,10 +2548,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ?? $atomic_type;
         }
 
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $fake_method_call = new VirtualMethodCall(
             $function_name,
             new VirtualIdentifier('__invoke', $function_name->getAttributes()),
@@ -2509,6 +2560,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer->addSuppressedIssues(['InternalMethod']);
         }
 
+        // `__invoke` is called on this part of the type of the callee only
+        $function_name_type = $statements_analyzer->node_data->getType($function_name);
         $statements_analyzer->node_data->setType($function_name, new Union([$atomic_type]));
 
         MethodCallAnalyzer::analyze(
@@ -2518,13 +2571,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             false,
         );
 
+        if ($function_name_type !== null) {
+            $statements_analyzer->node_data->setType($function_name, $function_name_type);
+        }
+
         if (!isset($suppressed_issues['InternalMethod'])) {
             $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
         }
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         if ($stmt_type = $statements_analyzer->node_data->getType($real_stmt)) {
             $statements_analyzer->node_data->setType(

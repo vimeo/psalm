@@ -855,6 +855,20 @@ function f(Box $cats, Box $animals): void {
 
 Both fit a `Box<*>` parameter. A keyword that contradicts `@template-covariant` or `@template-contravariant` is reported as [InvalidTemplateParam](../running_psalm/issues/InvalidTemplateParam.md), and one in `@extends`, `@implements` or `@use` as [InvalidDocblock](../running_psalm/issues/InvalidDocblock.md).
 
+The keyword comes once, before a type argument of a class:
+
+```php
+<?php
+/** @param list<covariant Animal> $a */
+function a(array $a): void {} // InvalidDocblock: list is not a class
+
+/** @param Box<object|covariant Animal> $b */
+function b(Box $b): void {} // InvalidDocblock: not before the argument
+
+/** @param Box<covariant Animal|stdClass> $c */
+function c(Box $c): void {} // no issue
+```
+
 ## Builtin templated classes and interfaces
 
 Psalm declares templates for many builtin classes and interfaces. Extend or implement them like your own templated classes:

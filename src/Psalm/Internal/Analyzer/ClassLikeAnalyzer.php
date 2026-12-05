@@ -115,6 +115,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         protected string $fq_class_name,
     ) {
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $codebase = $source->getCodebase();
         $this->storage = $codebase->classlike_storage_provider->get($fq_class_name);
@@ -629,7 +631,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            if (IssueBuffer::accepts(
+            // what the class has from the missing class-like is unknown: the analysis stops here, also in a loop
+            if (IssueBuffer::acceptsOrRecords(
                 new MissingDependency(
                     $fq_class_name . ' depends on class or interface '
                         . $dependency_class_name . ' that does not exist',
@@ -1273,6 +1276,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             $extended_type,
                             null,
                             null,
+                        );
+
+                        // `static` in the bound is the class extending it: exactly that class, when it is final
+                        $template_type_copy = TypeExpander::expandUnion(
+                            $codebase,
+                            $template_type_copy,
+                            $parent_storage->name,
+                            $storage->name,
+                            $parent_storage->parent_class,
+                            true,
+                            false,
+                            $storage->final,
                         );
 
                         $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;

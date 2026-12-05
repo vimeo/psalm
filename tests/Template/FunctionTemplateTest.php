@@ -503,6 +503,27 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrListOfTemplateIsBoundByEachArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|list<T> $a
+                     * @param T|list<T> $b
+                     * @return list<T>
+                     */
+                    function h($a, $b): array { return []; }
+
+                    $listFirst = h([1], "x");
+                    $listSecond = h("x", [1]);
+                    $bothLists = h([1], ["x"]);
+                    $noList = h(1, "x");',
+                'assertions' => [
+                    '$listFirst===' => 'list<\'x\'|1>',
+                    '$listSecond===' => 'list<\'x\'|1>',
+                    '$bothLists===' => 'list<\'x\'|1>',
+                    '$noList===' => 'list<\'x\'|1>',
+                ],
+            ],
             'classStringOrObjectTemplateKeepsTheObjectOfTheArgument' => [
                 'code' => '<?php
                     final class Foo {}
@@ -849,6 +870,49 @@ final class FunctionTemplateTest extends TestCase
                         /** @psalm-check-type-exact $a = string */
                         /** @psalm-check-type-exact $b = array<int, string> */
                         /** @psalm-check-type-exact $c = 1 */
+                        echo 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'literalAtomsBesideATemplateBindTheOtherLiterals' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|1|2|"a" $x
+                     * @return T
+                     */
+                    function withLiterals($x) { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param callable(): (T|1|2) $c
+                     * @return T
+                     */
+                    function fromCallable(callable $c) { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param callable(): T $c
+                     * @return T
+                     */
+                    function call(callable $c) { return $c(); }
+
+                    /**
+                     * @param 1|2|3|"a"|"b" $v
+                     * @param int-mask<1, 2, 4> $mask
+                     */
+                    function check($v, int $mask): void {
+                        $a = withLiterals($v);
+                        $b = fromCallable(fn() => $v);
+                        $c = call(fn() => $mask);
+                        $d = withLiterals(1.0);
+
+                        /** @psalm-check-type-exact $a = 3|"b" */
+                        /** @psalm-check-type-exact $b = 3|"a"|"b" */
+                        /** @psalm-check-type-exact $c = 0|1|2|3|4|5|6|7 */
+                        /** @psalm-check-type-exact $d = 1.0 */
                         echo 1;
                     }',
                 'assertions' => [],

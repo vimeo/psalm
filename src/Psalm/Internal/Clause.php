@@ -352,6 +352,31 @@ final class Clause implements Stringable
         );
     }
 
+    /**
+     * The clause with the ids of conditional $from_conditional_id replaced by $to_conditional_id, for a formula
+     * reused for another conditional
+     */
+    public function withConditionalId(int $from_conditional_id, int $to_conditional_id): self
+    {
+        if ($this->creating_conditional_id !== $from_conditional_id
+            && $this->creating_object_id !== $from_conditional_id
+        ) {
+            return $this;
+        }
+
+        return new self(
+            $this->possibilities,
+            $this->creating_conditional_id === $from_conditional_id
+                ? $to_conditional_id
+                : $this->creating_conditional_id,
+            $this->creating_object_id === $from_conditional_id ? $to_conditional_id : $this->creating_object_id,
+            $this->wedge,
+            $this->reconcilable,
+            $this->generated,
+            $this->redefined_vars,
+        );
+    }
+
     public function removePossibilities(string $var_id): ?self
     {
         $possibilities = $this->possibilities;

@@ -37,6 +37,7 @@ use RuntimeException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
@@ -1325,7 +1326,7 @@ final class Context
 
     /**
      * @param Clause[]             $clauses
-     * @param array<string, bool>  $changed_var_ids
+     * @param array<string, mixed> $changed_var_ids
      * @return array{list<Clause>, list<Clause>}
      * @psalm-pure
      */
@@ -1368,14 +1369,13 @@ final class Context
     ): array {
         $new_type_string = $new_type ? $new_type->getId() : '';
         $clauses_to_keep = [];
+        $descendent_pattern = '/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/';
 
         foreach ($clauses as $clause) {
             $clause = $clause->calculateNegation();
 
-            $quoted_remove_var_id = preg_quote($remove_var_id, '/');
-
             foreach ($clause->possibilities as $var_id => $_) {
-                if (preg_match('/' . $quoted_remove_var_id . '[\]\[\-}]/', $var_id)) {
+                if (str_contains($var_id, $remove_var_id) && preg_match($descendent_pattern, $var_id)) {
                     continue 2;
                 }
             }
@@ -1520,8 +1520,54 @@ final class Context
     }
 
     /**
-     * `$o->{$p}` is one of the properties `$p` names: a change of a property of `$o` changes it, and a change of it
-     * changes the properties `$p` names (any property of `$o` when those are unknown)
+     * Whether two property-name sets may intersect, with an empty set meaning unknown names
+     *
+     * @param list<string> $names
+     * @param list<string> $written_names
+     * @psalm-pure
+     */
+    private static function propertyNamesMayIntersect(array $names, array $written_names): bool
+    {
+        return $names === [] || $written_names === [] || array_intersect($written_names, $names) !== [];
+    }
+
+    /**
+     * Whether the dynamic member access may name one of the properties being forgotten
+     *
+     * @param list<string> $written_names
+     * @psalm-capabilities read-props
+     */
+    private function dynamicPropertyMayBeOneOf(string $member, array $written_names): bool
+    {
+        if (!str_ends_with($member, '}') || $written_names === []) {
+            return true;
+        }
+
+        $selector = substr($member, 1, -1);
+
+        if (isset($this->references_in_scope[$selector])
+            || ($this->referenced_counts[$selector] ?? 0) > 0
+            || isset($this->references_possibly_bound_to[$selector])
+        ) {
+            return true;
+        }
+
+        $name_type = $this->vars_in_scope[$selector] ?? null;
+
+        if ($name_type === null) {
+            return true;
+        }
+
+        return self::propertyNamesMayIntersect(
+            ExpressionIdentifier::getLiteralPropertyNames($name_type),
+            $written_names,
+        );
+    }
+
+    /**
+     * `$o->{$p}` is one of the properties `$p` names: a change of one of those properties of `$o` changes it (of any
+     * property when the names are unknown), and a change of it changes the properties `$p` names (any property of
+     * `$o` when those are unknown)
      *
      * @param Union|null $assigned_type what `$o->{$p}` was set to, null when it was unset: each property `$p` names
      *     may now hold it
@@ -1561,6 +1607,11 @@ final class Context
             $this->parent_remove_vars[$named_id] = ++self::$clause_removal_count;
         }
 
+        // a property with a name only aliases the dynamic ones (`$o->{$p}`)
+        if (!$is_dynamic && !$this->hasIdStartingWith($prefix . '{')) {
+            return;
+        }
+
         $var_ids = array_keys($this->vars_in_scope);
 
         foreach ($this->clauses as $clause) {
@@ -1582,7 +1633,9 @@ final class Context
             if ($member !== ''
                 && $member !== $property_name
                 && !str_ends_with($member, '()')
-                && (($is_dynamic && $named === []) || str_starts_with($member, '{'))
+                && (($is_dynamic && $named === [])
+                    || (str_starts_with($member, '{')
+                        && $this->dynamicPropertyMayBeOneOf($member, $is_dynamic ? $named : [$property_name])))
             ) {
                 $aliased_ids[$prefix . $member] = true;
             }
@@ -1601,6 +1654,30 @@ final class Context
             $this->clauses = self::filterClauses($aliased_id, $this->clauses);
             $this->parent_remove_vars[$aliased_id] = ++self::$clause_removal_count;
         }
+    }
+
+    /**
+     * Whether a variable in scope or one a clause asserts on has an id starting with $prefix
+     *
+     * @psalm-mutation-free
+     */
+    private function hasIdStartingWith(string $prefix): bool
+    {
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_starts_with($var_id, $prefix)) {
+                return true;
+            }
+        }
+
+        foreach ($this->clauses as $clause) {
+            foreach ($clause->possibilities as $var_id => $_) {
+                if (str_starts_with($var_id, $prefix)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1791,9 +1868,24 @@ final class Context
             $statements_analyzer,
         );
 
-        foreach ($this->vars_in_scope as $var_id => &$type) {
-            if (preg_match('/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/', $var_id)) {
+        $descendent_pattern = '/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/';
+        $removed_any = false;
+
+        foreach ($this->vars_in_scope as $var_id => $type) {
+            // remove() may unset or change other variables: see them as they are now
+            if ($removed_any) {
+                if (!isset($this->vars_in_scope[$var_id])) {
+                    continue;
+                }
+
+                $type = $this->vars_in_scope[$var_id];
+            }
+
+            if (str_contains($var_id, $remove_var_id) && preg_match($descendent_pattern, $var_id)) {
                 $this->remove($var_id, false);
+                $removed_any = true;
+
+                continue;
             }
 
             $builder = null;
@@ -1807,7 +1899,7 @@ final class Context
                 }
             }
             if ($builder) {
-                $type = $builder->freeze();
+                $this->vars_in_scope[$var_id] = $builder->freeze();
             }
         }
     }
@@ -1995,7 +2087,7 @@ final class Context
 
     /**
      * Forgets what is known about property, static property and superglobal expressions after a call, since
-     * the callee may have changed them: property expressions when the callee may write properties, static
+     * the callee may have changed them: property expressions when the callee may write properties or caches, static
      * property and superglobal expressions when it may write globals. A callee that may do neither, e.g. a
      * pure or read-globals function, leaves every refinement in place.
      *
@@ -2009,8 +2101,7 @@ final class Context
         array $preserved_methods = [],
         ?string $object_var_id = null,
     ): void {
-        $forget_properties
-            = ($callee_capabilities & (Capabilities::WRITE_PROPS | Capabilities::WRITE_THIS_PROPS)) !== 0;
+        $forget_properties = Capabilities::mayWriteProperties($callee_capabilities);
         $forget_statics = ($callee_capabilities & Capabilities::WRITE_GLOBALS) !== 0;
 
         if (!$forget_properties && !$forget_statics) {
@@ -2045,6 +2136,11 @@ final class Context
             // forgotten, not unset: Context::update() tells the two apart
             $this->vars_possibly_in_scope[$var_id] = true;
             $this->parent_remove_vars[$var_id] = ++self::$clause_removal_count;
+
+            // the rest of the condition tests what the call left, not what it tested before
+            if ($this->inside_conditional) {
+                $this->assigned_var_ids[$var_id] ??= 0;
+            }
         }
 
         $clauses_to_keep = [];
@@ -2101,7 +2197,7 @@ final class Context
         $is_method_result = static fn(string $var_id): bool => str_starts_with($var_id, $prefix)
             && preg_match('/^[^\[\-]*\(\)/', substr($var_id, strlen($prefix))) === 1;
 
-        foreach (array_keys($this->vars_in_scope) as $var_id) {
+        foreach ($this->vars_in_scope as $var_id => $_) {
             if ($is_method_result($var_id)) {
                 $this->forgetPropertyBoundByReference($var_id, true);
                 // forgotten, not unset: Context::update() tells the two apart
@@ -2139,8 +2235,8 @@ final class Context
         // `$a[$this->p]` too
         $descendent_pattern = '/' . preg_quote($property_id, '/') . '[\]\[\-]/';
 
-        foreach (array_keys($this->vars_in_scope) as $var_id) {
-            if (preg_match($descendent_pattern, $var_id) === 1) {
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_contains($var_id, $property_id) && preg_match($descendent_pattern, $var_id) === 1) {
                 $this->forgetWrittenVar($var_id);
             }
         }
@@ -2155,6 +2251,18 @@ final class Context
         $this->forgetPropertyBoundByReference($var_id, false);
         $this->vars_possibly_in_scope[$var_id] = true;
         $this->parent_remove_vars[$var_id] = ++self::$clause_removal_count;
+    }
+
+    /**
+     * Forgets what is known of a property (`$a->p`), and of what it holds, after a call assigned it
+     */
+    public function forgetAssignedProperty(string $property_id): void
+    {
+        $this->forgetPropertyDescendents($property_id);
+
+        if (isset($this->vars_in_scope[$property_id])) {
+            $this->forgetWrittenVar($property_id);
+        }
     }
 
     /**
@@ -2401,6 +2509,7 @@ final class Context
             // a thrown value of `A&Throwable` is caught or declared as the Throwable it is, not as `A`
             if ($codebase
                 && isset($function_storage->throw_intersections[$possibly_thrown_exception])
+                && !isset($function_storage->throws_alone[$possibly_thrown_exception])
                 && !self::isThrowable($codebase, $possibly_thrown_exception)
                 && array_any(
                     $function_storage->throw_intersections[$possibly_thrown_exception],

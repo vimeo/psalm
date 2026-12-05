@@ -25,6 +25,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
@@ -75,7 +76,10 @@ final class CallableTypeComparator
                 return false;
             }
         }
-        if ($input_type_part->isCallableType()
+        if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
+            // a callable object of known signature is checked like that signature
+            $input_type_part = $input_type_part->callable;
+        } elseif ($input_type_part->isCallableType()
             && !$input_type_part instanceof TCallable // it has stricter checks below
             && !$input_type_part instanceof TClosure // it has stricter checks below
         ) {

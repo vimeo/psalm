@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
@@ -459,14 +460,10 @@ final class ArrayAnalyzer
                 } elseif ($key_type->isSingleIntLiteral()) {
                     $item_key_value = $key_type->getSingleIntLiteral()->value;
 
-                    if ($item_key_value <= PHP_INT_MAX
-                        && $item_key_value > $array_creation_info->int_offset
-                    ) {
-                        if ($item_key_value - 1 === $array_creation_info->int_offset) {
-                            $item_is_list_item = true;
-                        }
-                        $array_creation_info->int_offset = $item_key_value;
-                    }
+                    $item_is_list_item = $array_creation_info->addExplicitIntKey(
+                        $item_key_value,
+                        $codebase->analysis_php_version_id >= 8_00_00,
+                    );
                 }
             } else {
                 $key_type = Type::getArrayKey();
@@ -483,6 +480,7 @@ final class ArrayAnalyzer
             }
 
             $item_is_list_item = true;
+            $array_creation_info->int_key_seen = true;
 
             if ($array_creation_info->int_offset_known) {
                 $item_key_value = ++$array_creation_info->int_offset;
@@ -648,6 +646,10 @@ final class ArrayAnalyzer
             ) {
                 $array_creation_info->property_types[$item_key_value] = $item_value_type;
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
                 $array_creation_info->addItemKeyTypes($key_type);
                 $array_creation_info->addItemValueTypes($item_value_type);
@@ -658,6 +660,10 @@ final class ArrayAnalyzer
             ) {
                 $array_creation_info->property_types[$item_key_value] = Type::getMixed();
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
                 $array_creation_info->addItemKeyTypes($key_type);
                 $array_creation_info->item_value_atomic_types[] = new TMixed();
@@ -800,6 +806,7 @@ final class ArrayAnalyzer
                             $array_creation_info->addItemValueTypes($property_value);
                             continue;
                         }
+                        $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
                     }
@@ -879,6 +886,7 @@ final class ArrayAnalyzer
             // the integer keys of the items unpacked are renumbered, and how many there are is unknown
             if (!$iterable_type->type_params[0]->isString()) {
                 $array_creation_info->int_offset_known = false;
+                $array_creation_info->int_key_seen = true;
             }
 
             // Unpacked array might overwrite known properties, so values are merged when the keys intersect.

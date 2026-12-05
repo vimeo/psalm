@@ -66,10 +66,11 @@ final class HighOrderFunctionArgHandler
         HighOrderFunctionArgInfo $input_function,
         Union $container_function_type,
     ): TemplateResult {
-        // Try to infer container callable by $inferred_template_result
+        // Try to infer container callable by $inferred_template_result. The callable is given to the call: what its
+        // params take is read from the receiver (the bound of a `contravariant X`, not the `X`)
         $container_type = TemplateInferredTypeReplacer::replace(
             $container_function_type,
-            $inferred_template_result,
+            $inferred_template_result->withStarPosition(true),
             $statements_analyzer->getCodebase(),
         );
 

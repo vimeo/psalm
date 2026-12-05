@@ -190,6 +190,20 @@ final class KeyedArrayComparator
             }
         }
 
+        // only the empty array the input may be doesn't fit
+        if ($all_types_contain
+            && $container_type_part instanceof TKeyedArray
+            && $container_type_part->is_non_empty
+            && $input_type_part instanceof TKeyedArray
+            && !$input_type_part->isNonEmpty()
+        ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
+        }
+
         return $all_types_contain;
     }
 

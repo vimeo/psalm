@@ -798,10 +798,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         Context $context,
         ?array &$assertions = null,
     ): ?Union {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
         if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
@@ -862,8 +858,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         $return_type = $statements_analyzer->node_data->getType($fake_call) ?? null;
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         return $return_type;
     }
