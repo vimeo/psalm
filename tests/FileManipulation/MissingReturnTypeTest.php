@@ -18,6 +18,95 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'returnTypeOfAGenericConstructedFromValuesDoesNotNameATypeVariable' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class I {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+                    }
+
+                    function a() {
+                        return new I(5);
+                    }
+
+                    function b(bool $c) {
+                        return $c ? new I("x") : new I(1);
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class I {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+                    }
+
+                    /**
+                     * @psalm-return I<5>
+                     */
+                    function a(): I {
+                        return new I(5);
+                    }
+
+                    /**
+                     * @psalm-return I<\'x\'>|I<1>
+                     */
+                    function b(bool $c): I {
+                        return $c ? new I("x") : new I(1);
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeOfAGenericHoldingItselfDoesNotRecurse' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+
+                        /** @param T $t */
+                        public function set($t): void {
+                            $this->t = $t;
+                        }
+                    }
+
+                    function a() {
+                        $b = new Box(5);
+                        $b->set($b);
+                        return $b;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public $t) {}
+
+                        /** @param T $t */
+                        public function set($t): void {
+                            $this->t = $t;
+                        }
+                    }
+
+                    /**
+                     * @psalm-return Box<5|Box<mixed>>
+                     */
+                    function a(): Box {
+                        $b = new Box(5);
+                        $b->set($b);
+                        return $b;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'addMissingVoidReturnType56' => [
                 'input' => '<?php
                     function foo() { }',
@@ -153,6 +242,50 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      */
                     function foo(): Suit {
                         return Suit::Hearts;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfAClosureWithAnOptionalByReferenceVariadicParam' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    function foo() {
+                        return \array_multisort(...);
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @return Closure
+                     *
+                     * @psalm-return Closure[pure](array &$_, array|int &...$_):bool
+                     */
+                    function foo(): \Closure {
+                        return \array_multisort(...);
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfAClosureWithAnOptionalVariadicParam' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    function foo() {
+                        return \array_merge(...);
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @return Closure
+                     *
+                     * @psalm-return Closure[pure](array...):array
+                     */
+                    function foo(): \Closure {
+                        return \array_merge(...);
                     }',
                 'php_version' => '8.1',
                 'issues_to_fix' => ['MissingReturnType'],

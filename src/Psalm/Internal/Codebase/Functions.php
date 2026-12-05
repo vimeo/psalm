@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use Exception;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Closure as ClosureNode;
+use PhpParser\Node\Expr\ConstFetch;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -36,6 +37,7 @@ use function rtrim;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcmp;
 use function strtolower;
 use function substr;
 
@@ -207,12 +209,39 @@ final class Functions
     }
 
     /**
+     * Whether a scanned file other than the given one, and not a stub, has given the global function its
+     * declaration. Of the declarations of several files, the first one scanned is kept, as for classes.
+     *
+     * @psalm-capabilities read-props|read-globals
+     */
+    public function isDeclaredInAnotherCodeFile(string $function_id, string $file_path, Scanner $scanner): bool
+    {
+        $declaring_file_path = (self::$stubbed_functions[strtolower($function_id)] ?? null)?->location?->file_path;
+
+        return $declaring_file_path !== null
+            && $declaring_file_path !== $file_path
+            && !$scanner->isStubFile($declaring_file_path);
+    }
+
+    /**
+     * Adds the functions a scanning process declared. Of the declarations of several processes, the one in the
+     * smallest path is kept, which is the one a single process keeps: it takes its files in path order.
+     *
      * @param array<lowercase-string, FunctionStorage> $stubs
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     public function addGlobalFunctions(array $stubs): void
     {
-        self::$stubbed_functions += $stubs;
+        foreach ($stubs as $function_id => $storage) {
+            $file_path = $storage->location?->file_path;
+            $kept_file_path = (self::$stubbed_functions[$function_id] ?? null)?->location?->file_path;
+
+            if (!isset(self::$stubbed_functions[$function_id])
+                || ($file_path !== null && $kept_file_path !== null && strcmp($file_path, $kept_file_path) < 0)
+            ) {
+                self::$stubbed_functions[$function_id] = $storage;
+            }
+        }
     }
 
     /**
@@ -518,7 +547,11 @@ final class Functions
         }
 
         if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
-            && !isset($args[1])
+            // they print, unless they are told to return what they print
+            && !(isset($args[1])
+                && (($args[1]->value instanceof ConstFetch
+                        && $args[1]->value->name->toLowerString() === 'true')
+                    || $type_provider?->getType($args[1]->value)?->isTrue()))
         ) {
             return Capabilities::IO;
         }

@@ -90,6 +90,80 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templateBoundByAClassTemplateOfMixed' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @return ($value is scalar ? int : string)
+                         */
+                        public function measure($value): int|string {
+                            return is_scalar($value) ? 1 : "x";
+                        }
+
+                        /**
+                         * @template U of T
+                         * @param U $value
+                         * @return U
+                         */
+                        public function same($value) {
+                            return $value;
+                        }
+                    }
+
+                    /** @param Box<mixed> $box */
+                    function foo(Box $box, stdClass $object): void {
+                        $measure = $box->measure(1);
+                        $other = $box->measure($object);
+                        $same = $box->same(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'resourceIsAValidTemplateDefaultOfAClass' => [
+                'code' => '<?php
+                    /** @template T = resource */
+                    class A {}
+
+                    final class B extends A {}
+
+                    /** @template T = array<string, resource> */
+                    final class C {}',
+            ],
+            'resourceIsAValidTemplateBoundOfAClassInterfaceAndTrait' => [
+                'code' => '<?php
+                    /** @template T of resource */
+                    class A {}
+
+                    final class B extends A {}
+
+                    /** @template T of array<string, resource> */
+                    interface I {}
+
+                    final class C implements I {}
+
+                    /** @template T of resource */
+                    trait Tr {}
+
+                    final class D {
+                        use Tr;
+                    }
+
+                    /**
+                     * @template T of array<TK, resource>
+                     * @template TK of array-key
+                     */
+                    class E {}
+
+                    final class F extends E {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
             'literalClassStringArgumentForTheClassStringOfATemplate' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */
@@ -388,6 +462,41 @@ final class ClassTemplateTest extends TestCase
                     function rebuildsTheBound(Base $c): Base {
                         return $c->rebuild("x", 1.5);
                     }',
+            ],
+            'staticDeclaredByAParentOfTheBoundOfATemplateReceiverIsTheTemplate' => [
+                'code' => '<?php
+                    /** @property-read string|null $category */
+                    class Bag {
+                        public function __get(string $name): ?string {
+                            return null;
+                        }
+
+                        public function with(): static {
+                            return clone $this;
+                        }
+                    }
+
+                    abstract class Base extends Bag {}
+
+                    final class Concrete extends Base {}
+
+                    /**
+                     * @template T of Base
+                     * @param T $obj
+                     * @return T
+                     */
+                    function fill(Base $obj): Base {
+                        $obj = $obj->with();
+                        if ($obj->category !== null) {
+                            return $obj->with();
+                        }
+                        return $obj;
+                    }
+
+                    $copy = fill(new Concrete());',
+                'assertions' => [
+                    '$copy===' => 'Concrete',
+                ],
             ],
             'staticWithOtherTypeArgumentsOfATemplateReceiverKeepsTheIntersectionOfTheBound' => [
                 'code' => '<?php
@@ -1028,7 +1137,7 @@ final class ClassTemplateTest extends TestCase
                     $copy = getColl()->copy();
                     $std_copy = (new StdColl([]))->copy();',
                 'assertions' => [
-                    '$copy===' => 'Coll<stdClass>&static',
+                    '$copy===' => 'Coll<stdClass>',
                     '$std_copy===' => 'StdColl',
                 ],
                 'ignored_issues' => [],
@@ -2662,6 +2771,39 @@ final class ClassTemplateTest extends TestCase
                         );
                     }',
             ],
+            'inferredClosureParamHoldsAnyInstanceOfAClassArgumentWithoutArguments' => [
+                'code' => '<?php
+                    interface Item {}
+
+                    /** @template TObject as Entity */
+                    abstract class Mapper {}
+
+                    /** @template-covariant TMapper as Mapper */
+                    class Entity implements Item {}
+
+                    /** @extends Mapper<Order> */
+                    final class OrderMapper extends Mapper {}
+
+                    /** @extends Entity<OrderMapper> */
+                    final class Order extends Entity {}
+
+                    /**
+                     * @param array<array-key, Entity> $entities
+                     * @return array<array-key, bool>
+                     */
+                    function areOrders(array $entities): array {
+                        return array_map(
+                            static function (Item $entity): bool {
+                                if ($entity instanceof Order) {
+                                    return true;
+                                }
+
+                                return false;
+                            },
+                            $entities,
+                        );
+                    }',
+            ],
             'templateEmptyParamCoercion' => [
                 'code' => '<?php
                     namespace NS;
@@ -2809,7 +2951,7 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
-            'SKIPPED-templatedInterfaceIntersectionFirst' => [ // #13930
+            'templatedInterfaceIntersectionFirst' => [
                 'code' => '<?php
                     /** @psalm-template T */
                     interface IParent {
@@ -2817,6 +2959,7 @@ final class ClassTemplateTest extends TestCase
                         function foo();
                     }
 
+                    /** @psalm-suppress MissingTemplateParam */
                     interface IChild extends IParent {}
 
                     class C {}
@@ -2834,6 +2977,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$a' => 'C',
                 ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
             'templatedInterfaceIntersectionSecond' => [
                 'code' => '<?php
@@ -2861,6 +3005,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$a' => 'C',
                 ],
+                'ignored_issues' => ['MixedReturnTypeCoercion'],
             ],
             'returnTemplateIntersectionGenericObjectAndTemplate' => [
                 'code' => '<?php
@@ -7153,6 +7298,34 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'templateBoundedByItselfIsInferredFromALaterCallOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Num implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    final class Sorter {
+                        public function __construct() {}
+
+                        /** @param T $item */
+                        public function add(Comparable $item): void {}
+
+                        /** @return T */
+                        public function first(): Comparable {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(): Num {
+                        $sorter = new Sorter();
+                        $sorter->add(new Num());
+
+                        return $sorter->first();
+                    }',
+            ],
         ];
     }
 
@@ -7163,6 +7336,39 @@ final class ClassTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'templateBoundByAClassTemplateOfInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $t */
+                        public function __construct(public readonly mixed $t) {}
+
+                        /**
+                         * @param T $value
+                         * @return ($value is scalar ? int : string)
+                         */
+                        public function measure($value): int|string {
+                            return is_scalar($value) ? 1 : "x";
+                        }
+
+                        /**
+                         * @template U of T
+                         * @param U $value
+                         * @return U
+                         */
+                        public function same($value) {
+                            return $value;
+                        }
+                    }
+
+                    /** @param Box<int> $box */
+                    function foo(Box $box): void {
+                        $box->same("a");
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'classStringOutsideTheBoundAsTheDefaultOfATemplateClassString' => [
                 'code' => '<?php
                     class Animal {}
@@ -8763,6 +8969,32 @@ final class ClassTemplateTest extends TestCase
                     /** @extends Base<string, A<int>> */
                     class Child extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateBoundedByItselfRejectsAnArgumentOutsideItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Num implements Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    final class Sorter {
+                        public function __construct() {}
+
+                        /** @param T $item */
+                        public function add(Comparable $item): void {}
+                    }
+
+                    function f(): void {
+                        $sorter = new Sorter();
+                        $sorter->add(new Other());
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:38'
+                    . ' - Type Other should be a subtype of Comparable<Other',
             ],
         ];
     }

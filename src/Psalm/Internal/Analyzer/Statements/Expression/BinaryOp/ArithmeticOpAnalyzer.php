@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
@@ -150,9 +151,16 @@ final class ArithmeticOpAnalyzer
             $right_type_parts = self::expandNumericTemplates($right_type);
             $left_type_parts = self::expandNumericTemplates($left_type);
 
+            // the shapes kept apart in an array are each added to each shape of the other
+            if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
+                $right_type_parts = self::expandDisjointShapes($right_type_parts);
+                $left_type_parts = self::expandDisjointShapes($left_type_parts);
+            }
+
             if ($context !== null
                 && $context->inside_loop
                 && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)
+                && self::isChangeableByLoop($left, $context)
             ) {
                 $left_type_parts = self::getLiteralIntsAsRange($left_type_parts);
             }
@@ -188,6 +196,15 @@ final class ArithmeticOpAnalyzer
             }
 
             self::combineLiteralResults($literal_results, $result_type);
+
+            // an operand that may already be a float from an overflow stays one after another int operation
+            if ($int_operation === null
+                && ($left_type->from_calculation || $right_type->from_calculation)
+                && $result_type !== null
+                && $result_type->isInt()
+            ) {
+                $result_type = $result_type->setProperties(['from_calculation' => true]);
+            }
 
             if ($invalid_left_messages && $statements_source) {
                 $first_left_message = $invalid_left_messages[0];
@@ -266,6 +283,28 @@ final class ArithmeticOpAnalyzer
         }
 
         return $parts;
+    }
+
+    /**
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function expandDisjointShapes(array $parts): array
+    {
+        $expanded_parts = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof TKeyedArray && $part->disjoint_shapes !== null) {
+                foreach ($part->disjoint_shapes as $shape) {
+                    $expanded_parts[] = $shape;
+                }
+            } else {
+                $expanded_parts[] = $part;
+            }
+        }
+
+        return $expanded_parts;
     }
 
     /**
@@ -410,7 +449,7 @@ final class ArithmeticOpAnalyzer
                 }
 
                 // the result keeps no more literals than the literal limit of the combination
-                if (count($literal_results) >= 500) {
+                if (count($literal_results) >= TypeCombiner::LITERAL_LIMIT) {
                     self::combineLiteralResults($literal_results, $result_type);
                 }
 
@@ -669,7 +708,7 @@ final class ArithmeticOpAnalyzer
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 $type->possibly_undefined,
                             );
                         }
@@ -735,7 +774,7 @@ final class ArithmeticOpAnalyzer
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 $type->possibly_undefined,
                             )
                             : $type;
@@ -771,7 +810,7 @@ final class ArithmeticOpAnalyzer
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 true,
                             )
                             : $type;
@@ -1396,9 +1435,19 @@ final class ArithmeticOpAnalyzer
      * passes to a call, and what is computed from those or from a variable the loop assigns (`$a ?? 0`,
      * `max($a, 0)`). What only selects between values (the condition of `$a ? 1 : 2`) doesn't count.
      */
-    private static function isChangeableByLoop(PhpParser\Node $expr, ?Context $context, bool $is_operand = true): bool
+    public static function isChangeableByLoop(PhpParser\Node $expr, ?Context $context, bool $is_operand = true): bool
     {
         if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            // a variable still holding what this pass assigned it, of a value the loop doesn't change
+            if (is_string($expr->name)
+                && $context?->loop_scope !== null
+                && isset($context->loop_scope->pass_assigned_types['$' . $expr->name])
+                && ($context->vars_in_scope['$' . $expr->name] ?? null)
+                    === $context->loop_scope->pass_assigned_types['$' . $expr->name]
+            ) {
+                return false;
+            }
+
             return $is_operand
                 || !is_string($expr->name)
                 || $context?->loop_scope === null
@@ -1500,7 +1549,9 @@ final class ArithmeticOpAnalyzer
         }
 
         // as many literals as Type::combineUnionTypes() keeps: beyond that, the operation gives an int
-        if (count($values) > 500) {
+        if (count($values) > TypeCombiner::LITERAL_LIMIT) {
+            Perf\Collector::cap('literals.bitwise');
+
             return null;
         }
 
