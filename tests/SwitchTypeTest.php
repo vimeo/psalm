@@ -681,6 +681,25 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'assignmentThroughAReferenceInACaseIsNotSeenByTheNextCase' => [
+                'code' => '<?php
+                    function f(int $n, mixed $x, mixed $y): void {
+                        $alias = &$n;
+                        switch ($x) {
+                            case "a":
+                                break;
+                            case $y:
+                                $alias = "str";
+                                break;
+                            case "b":
+                                /** @psalm-check-type-exact $n = int */;
+                                break;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'switchWithoutDefaultNarrowsNullWhenEveryCaseReturns' => [
                 'code' => '<?php
                     function f(?string $type): int {
@@ -3459,6 +3478,21 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
                 'error_levels' => ['ParadoxicalCondition'],
+            ],
+            'earlierLabelTestedInTheBodyOfACaseOnAVariable' => [
+                'code' => '<?php
+                    function f(string $s, string $t): void {
+                        switch ($s) {
+                            case "a":
+                                break;
+                            case $t:
+                                if ($s === "a") {
+                                    echo "unreachable";
+                                }
+                                break;
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7',
             ],
             'repeatedCaseValue' => [
                 'code' => '<?php

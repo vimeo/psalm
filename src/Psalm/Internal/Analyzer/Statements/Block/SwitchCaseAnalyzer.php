@@ -47,12 +47,16 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
+use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
@@ -610,6 +614,30 @@ final class SwitchCaseAnalyzer
 
         self::reconcileCaseClauses($statements_analyzer, $stmt, $case, $case_context, $context, $switch_var_id);
 
+        // a body where the variable is not one of a few values can still test it against the earlier labels
+        if ($case->cond
+            && $switch_var_id !== null
+            && $switch_scope->switch_var_negations
+            && !self::isFewValues($case_context->vars_in_scope[$switch_var_id] ?? null)
+        ) {
+            $clause_hashes = [];
+
+            foreach ($case_context->clauses as $clause) {
+                $clause_hashes[$clause->hash] = true;
+            }
+
+            foreach (FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                array_values($switch_scope->switch_var_negations),
+                $case_equality_expr,
+                $context->self,
+                $statements_analyzer->node_data,
+            ) as $clause) {
+                if (!isset($clause_hashes[$clause->hash])) {
+                    $case_context->clauses[] = $clause;
+                }
+            }
+        }
+
         if ($case_clauses && $case_equality_expr) {
             try {
                 $negated_case_clauses = FormulaGenerator::getNegatedFormula(
@@ -640,6 +668,31 @@ final class SwitchCaseAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isFewValues(?Type\Union $type): bool
+    {
+        if ($type === null) {
+            return false;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralString
+                && !$atomic instanceof TLiteralInt
+                && !$atomic instanceof TLiteralFloat
+                && !$atomic instanceof TTrue
+                && !$atomic instanceof TFalse
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TEnumCase
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -724,7 +777,8 @@ final class SwitchCaseAnalyzer
         $switch_scope->narrowed_by_switch_var_negations = $narrowed;
         $switch_scope->narrowed_switch_var_negation_count = count($switch_scope->switch_var_negations);
 
-        return $narrowed;
+        // a case must not write through reference slots the next cases start from
+        return [Context::copyVarsInScope($narrowed[0]), $narrowed[1]];
     }
 
     private static function addFallThroughNegation(
