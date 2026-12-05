@@ -19,6 +19,7 @@ use Psalm\Storage\Capabilities;
 use function array_column;
 use function array_map;
 use function getcwd;
+use function ksort;
 use function preg_quote;
 use function sort;
 use function strpos;
@@ -342,6 +343,55 @@ final class UnusedCodeTest extends TestCase
         $issue = IssueBuffer::getIssuesDataForFile($file_path)[0];
         $this->assertSame('UnnecessaryVarAnnotation', $issue->type);
         $this->assertTrue($issue->is_fixable);
+    }
+
+    public function testUnusedMembersThatPsalterCanRemoveAreFixable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $public_property = 0;
+                    private int $private_property = 0;
+
+                    public function publicMethod(): void {}
+                    private function privateMethod(): void {}
+                }
+
+                final class B {
+                    public int $fetched_property = 0;
+                }
+
+                /** @return mixed */
+                function f(B $b, string $name) {
+                    return $b->$name;
+                }
+
+                new A();
+            ',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type . ' ' . $issue->selected_text] = $issue->is_fixable;
+        }
+        ksort($fixable);
+
+        $this->assertSame(
+            [
+                'PossiblyUnusedMethod publicMethod' => true,
+                'PossiblyUnusedProperty $fetched_property' => false,
+                'PossiblyUnusedProperty $public_property' => true,
+                'UnusedMethod privateMethod' => true,
+                'UnusedProperty $private_property' => true,
+            ],
+            $fixable,
+        );
     }
 
     public function testAFixableIssueOfTheBodyOfALoopOverNeverStaysFixable(): void

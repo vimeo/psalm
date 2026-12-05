@@ -204,6 +204,29 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUnusedMethod'],
                 'safe_types' => true,
             ],
+            'dontRemoveUnusedMethodWithSuppression' => [
+                'input' => '<?php
+                    class A {
+                        public function foo() : void {}
+
+                        /** @psalm-suppress UnusedMethod */
+                        private function bar() : void {}
+                    }
+
+                    (new A)->foo();',
+                'output' => '<?php
+                    class A {
+                        public function foo() : void {}
+
+                        /** @psalm-suppress UnusedMethod */
+                        private function bar() : void {}
+                    }
+
+                    (new A)->foo();',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['UnusedMethod'],
+                'safe_types' => true,
+            ],
             'removeUnusedMethod' => [
                 'input' => '<?php
                     class A {
@@ -562,6 +585,44 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                     }',
                 'php_version' => '7.1',
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPropertyWithItsOwnSuppression' => [
+                'input' => '<?php
+                    final class A {
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public int $x = 0;
+                    }
+
+                    new A();',
+                'output' => '<?php
+                    final class A {
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public int $x = 0;
+                    }
+
+                    new A();',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemoveUnusedPropertyWithItsOwnSuppression' => [
+                'input' => '<?php
+                    final class A {
+                        /** @psalm-suppress UnusedProperty */
+                        private int $x = 0;
+                    }
+
+                    new A();',
+                'output' => '<?php
+                    final class A {
+                        /** @psalm-suppress UnusedProperty */
+                        private int $x = 0;
+                    }
+
+                    new A();',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['UnusedProperty'],
                 'safe_types' => true,
             ],
             'dontRemovePossiblyUnusedPropertyWithVariableFetch' => [

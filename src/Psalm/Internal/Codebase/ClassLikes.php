@@ -27,6 +27,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ClassMustBeFinal;
+use Psalm\Issue\CodeIssue;
 use Psalm\Issue\MissingImmutableAnnotation;
 use Psalm\Issue\MissingInterfaceImmutableAnnotation;
 use Psalm\Issue\PossiblyUnusedMethod;
@@ -2256,7 +2257,7 @@ final class ClassLikes
                     }
 
                     $has_variable_calls = $codebase->analyzer->hasMixedMemberName($method_name)
-                        || $codebase->analyzer->hasMixedMemberName(strtolower($classlike_storage->name . '::'));
+                        || self::hasVariableMemberAccess($codebase, $classlike_storage, '::');
 
                     if (isset($classlike_storage->overridden_method_ids[$method_name])) {
                         foreach ($classlike_storage->overridden_method_ids[$method_name] as $parent_method_id) {
@@ -2281,26 +2282,11 @@ final class ClassLikes
                         }
                     }
 
-                    foreach ($classlike_storage->parent_classes as $parent_method_fqcln) {
-                        if ($codebase->analyzer->hasMixedMemberName(
-                            strtolower($parent_method_fqcln) . '::',
-                        )) {
-                            $has_variable_calls = true;
-                            break;
-                        }
-                    }
-
                     foreach ($classlike_storage->class_implements as $fq_interface_name_lc => $_) {
                         try {
                             $interface_storage = $this->classlike_storage_provider->get($fq_interface_name_lc);
                         } catch (InvalidArgumentException) {
                             continue;
-                        }
-
-                        if ($codebase->analyzer->hasMixedMemberName(
-                            $fq_interface_name_lc . '::',
-                        )) {
-                            $has_variable_calls = true;
                         }
 
                         if (isset($interface_storage->methods[$method_name])) {
@@ -2323,28 +2309,13 @@ final class ClassLikes
                             $method_id,
                         );
 
-                        if ($codebase->alter_code) {
-                            if ($method_storage->stmt_location
-                                && !$declaring_classlike_storage->is_trait
-                                && isset($project_analyzer->getIssuesToFix()['PossiblyUnusedMethod'])
-                                && !$has_variable_calls
-                                && !IssueBuffer::isSuppressed($issue, $method_storage->suppressed_issues)
-                            ) {
-                                FileManipulationBuffer::addForCodeLocation(
-                                    $method_storage->stmt_location,
-                                    '',
-                                    true,
-                                );
-                            }
-                        } else {
-                            IssueBuffer::maybeAdd(
-                                $issue,
-                                $method_storage->suppressed_issues,
-                                $method_storage->stmt_location
-                                    && !$declaring_classlike_storage->is_trait
-                                    && !$has_variable_calls,
-                            );
-                        }
+                        self::reportOrRemoveUnused(
+                            $issue,
+                            $method_storage->suppressed_issues,
+                            $method_storage->stmt_location,
+                            !$declaring_classlike_storage->is_trait && !$has_variable_calls,
+                            'PossiblyUnusedMethod',
+                        );
                     }
                 } elseif ($method_name === '__construct'
                     && $method_storage->has_empty_body
@@ -2374,28 +2345,14 @@ final class ClassLikes
                         );
                     }
 
-                    if ($codebase->alter_code) {
-                        if ($method_storage->stmt_location
-                            && !$declaring_classlike_storage->is_trait
-                            && isset($project_analyzer->getIssuesToFix()['UnusedMethod'])
-                            && !$has_variable_calls
-                            && !IssueBuffer::isSuppressed($issue, $method_storage->suppressed_issues)
-                        ) {
-                            FileManipulationBuffer::addForCodeLocation(
-                                $method_storage->stmt_location,
-                                '',
-                                true,
-                            );
-                        }
-                    } else {
-                        IssueBuffer::maybeAdd(
-                            $issue,
-                            $method_storage->suppressed_issues,
-                            $method_storage->stmt_location
-                            && !$declaring_classlike_storage->is_trait
-                            && !$has_variable_calls,
-                        );
-                    }
+                    // psalter removes an unused private constructor under the UnusedMethod name
+                    self::reportOrRemoveUnused(
+                        $issue,
+                        $method_storage->suppressed_issues,
+                        $method_storage->stmt_location,
+                        !$declaring_classlike_storage->is_trait && !$has_variable_calls,
+                        'UnusedMethod',
+                    );
                 }
             } else {
                 // methods only reached through an overridden parent or interface method
@@ -2661,6 +2618,61 @@ final class ClassLikes
         return true;
     }
 
+    /**
+     * Whether code uses a member of this class, of a parent class or of an interface by a variable name
+     *
+     * @param '::'|'::$' $separator
+     * @psalm-capabilities read-props
+     */
+    private static function hasVariableMemberAccess(
+        Codebase $codebase,
+        ClassLikeStorage $classlike_storage,
+        string $separator,
+    ): bool {
+        if ($codebase->analyzer->hasMixedMemberName(strtolower($classlike_storage->name) . $separator)) {
+            return true;
+        }
+
+        foreach ($classlike_storage->parent_classes + $classlike_storage->class_implements as $fq_class_name_lc => $_) {
+            if ($codebase->analyzer->hasMixedMemberName($fq_class_name_lc . $separator)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Reports an unused member, or removes its statement under --alter. The same suppressions apply to both.
+     *
+     * @param array<array-key, string> $suppressed_issues
+     * @param bool $removable whether --alter can remove the statement, if there is one
+     * @param string $issue_name the issue name that enables the removal under --alter
+     */
+    private static function reportOrRemoveUnused(
+        CodeIssue $issue,
+        array $suppressed_issues,
+        ?CodeLocation $stmt_location,
+        bool $removable,
+        string $issue_name,
+    ): void {
+        $project_analyzer = ProjectAnalyzer::getInstance();
+
+        if (!$project_analyzer->getCodebase()->alter_code) {
+            IssueBuffer::maybeAdd($issue, $suppressed_issues, $removable && $stmt_location !== null);
+
+            return;
+        }
+
+        if ($removable
+            && $stmt_location !== null
+            && isset($project_analyzer->getIssuesToFix()[$issue_name])
+            && !IssueBuffer::isSuppressed($issue, $suppressed_issues)
+        ) {
+            FileManipulationBuffer::addForCodeLocation($stmt_location, '', true);
+        }
+    }
+
     private function isPublicApi(ClassLikeStorage $classlike_storage): bool
     {
         if ($classlike_storage->public_api) {
@@ -2787,25 +2799,7 @@ final class ClassLikes
                     $has_parent_references = isset($classlike_storage->overridden_property_ids[$property_name]);
 
                     $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name)
-                        || $codebase->analyzer->hasMixedMemberName(strtolower($classlike_storage->name) . '::$');
-
-                    foreach ($classlike_storage->parent_classes as $parent_method_fqcln) {
-                        if ($codebase->analyzer->hasMixedMemberName(
-                            strtolower($parent_method_fqcln) . '::$',
-                        )) {
-                            $has_variable_calls = true;
-                            break;
-                        }
-                    }
-
-                    foreach ($classlike_storage->class_implements as $fq_interface_name) {
-                        if ($codebase->analyzer->hasMixedMemberName(
-                            strtolower($fq_interface_name) . '::$',
-                        )) {
-                            $has_variable_calls = true;
-                            break;
-                        }
-                    }
+                        || self::hasVariableMemberAccess($codebase, $classlike_storage, '::$');
 
                     if (!$has_parent_references
                         && ($property_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
@@ -2819,25 +2813,14 @@ final class ClassLikes
                             $property_id,
                         );
 
-                        if ($codebase->alter_code) {
-                            if ($property_storage->stmt_location
-                                && self::canRemoveStatement($codebase, $classlike_storage, $property_storage)
-                                && isset($project_analyzer->getIssuesToFix()['PossiblyUnusedProperty'])
-                                && !$has_variable_calls
-                                && !IssueBuffer::isSuppressed($issue, $classlike_storage->suppressed_issues)
-                            ) {
-                                FileManipulationBuffer::addForCodeLocation(
-                                    $property_storage->stmt_location,
-                                    '',
-                                    true,
-                                );
-                            }
-                        } else {
-                            IssueBuffer::maybeAdd(
-                                $issue,
-                                $classlike_storage->suppressed_issues + $property_storage->suppressed_issues,
-                            );
-                        }
+                        self::reportOrRemoveUnused(
+                            $issue,
+                            $classlike_storage->suppressed_issues + $property_storage->suppressed_issues,
+                            $property_storage->stmt_location,
+                            !$has_variable_calls
+                                && self::canRemoveStatement($codebase, $classlike_storage, $property_storage),
+                            'PossiblyUnusedProperty',
+                        );
                     }
                 } elseif (!isset($classlike_storage->declaring_method_ids['__get'])) {
                     $has_variable_calls = $codebase->analyzer->hasMixedMemberName('$' . $property_name);
@@ -2850,26 +2833,15 @@ final class ClassLikes
                         $property_id,
                     );
 
-                    if ($codebase->alter_code) {
-                        if (!$property_constructor_referenced
-                            && $property_storage->stmt_location
-                            && self::canRemoveStatement($codebase, $classlike_storage, $property_storage)
-                            && isset($project_analyzer->getIssuesToFix()['UnusedProperty'])
+                    self::reportOrRemoveUnused(
+                        $issue,
+                        $classlike_storage->suppressed_issues + $property_storage->suppressed_issues,
+                        $property_storage->stmt_location,
+                        !$property_constructor_referenced
                             && !$has_variable_calls
-                            && !IssueBuffer::isSuppressed($issue, $classlike_storage->suppressed_issues)
-                        ) {
-                            FileManipulationBuffer::addForCodeLocation(
-                                $property_storage->stmt_location,
-                                '',
-                                true,
-                            );
-                        }
-                    } else {
-                        IssueBuffer::maybeAdd(
-                            $issue,
-                            $classlike_storage->suppressed_issues + $property_storage->suppressed_issues,
-                        );
-                    }
+                            && self::canRemoveStatement($codebase, $classlike_storage, $property_storage),
+                        'UnusedProperty',
+                    );
                 }
             }
         }
