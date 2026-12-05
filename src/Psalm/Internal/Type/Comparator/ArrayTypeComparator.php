@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassStringMap;
@@ -110,18 +111,10 @@ final class ArrayTypeComparator
             $container_type_part = $container_type_part->getGenericArrayType();
         }
 
-        $input_values = null;
+        $keyed_input = null;
 
         if ($input_type_part instanceof TKeyedArray) {
-            // each value fits on its own: combined, the values may merge shapes the container keeps apart
-            $input_values = [];
-            foreach ($input_type_part->properties as $property) {
-                $input_values[] = $property->setPossiblyUndefined(false);
-            }
-            if ($input_type_part->fallback_params !== null) {
-                $input_values[] = $input_type_part->fallback_params[1];
-            }
-
+            $keyed_input = $input_type_part;
             $input_type_part = $input_type_part->getGenericArrayType();
         }
 
@@ -137,6 +130,19 @@ final class ArrayTypeComparator
                 $container_type_part->getStandinKeyParam(),
                 $container_type_part->value_param,
             ]);
+        }
+
+        $input_values = null;
+
+        // each value fits on its own: combined, the values may merge shapes the container keeps apart
+        if ($keyed_input !== null && self::containsDisjointShapes($container_type_part->type_params[1])) {
+            $input_values = [];
+            foreach ($keyed_input->properties as $property) {
+                $input_values[] = $property->setPossiblyUndefined(false);
+            }
+            if ($keyed_input->fallback_params !== null) {
+                $input_values[] = $keyed_input->fallback_params[1];
+            }
         }
 
         foreach ($input_type_part->type_params as $i => $input_param) {
@@ -198,5 +204,16 @@ final class ArrayTypeComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function containsDisjointShapes(Union $type): bool
+    {
+        $visitor = new ContainsDisjointShapesVisitor();
+        $visitor->traverseArray($type->getAtomicTypes());
+
+        return $visitor->matches();
     }
 }

@@ -307,13 +307,22 @@ final class KeyedArrayComparator
                 continue;
             }
 
+            $split_comparison = new TypeComparisonResult();
+
             if (self::areSplitShapesContainedBy(
                 $codebase,
                 $input_shape,
                 $container_shapes,
                 $allow_interface_equality,
+                $split_comparison,
                 self::MAX_OPTIONAL_KEY_SPLITS,
             )) {
+                if ($atomic_comparison_result) {
+                    $atomic_comparison_result->to_string_cast = $atomic_comparison_result->to_string_cast === true
+                        || $split_comparison->to_string_cast === true;
+                    $atomic_comparison_result->addTypeVariableBounds($split_comparison);
+                }
+
                 continue;
             }
 
@@ -347,6 +356,7 @@ final class KeyedArrayComparator
         TKeyedArray $input_shape,
         array $container_shapes,
         bool $allow_interface_equality,
+        TypeComparisonResult $split_comparison,
         int $splits_left,
     ): bool {
         if ($splits_left === 0 || $input_shape->is_list || count($input_shape->properties) < 2) {
@@ -358,10 +368,25 @@ final class KeyedArrayComparator
                 continue;
             }
 
+            // a key every shape has as optional picks none of them
+            $picks_a_shape = false;
+            foreach ($container_shapes as $container_shape) {
+                if (!($container_shape->properties[$key]->possibly_undefined ?? false)) {
+                    $picks_a_shape = true;
+                    break;
+                }
+            }
+            if (!$picks_a_shape) {
+                continue;
+            }
+
             $properties = $input_shape->properties;
             $properties[$key] = $property->setPossiblyUndefined(false);
             $with_key = $input_shape->setProperties($properties);
             unset($properties[$key]);
+            if (!$properties) {
+                return false;
+            }
             $without_key = $input_shape->setProperties($properties);
 
             foreach ([$with_key, $without_key] as $part) {
@@ -369,19 +394,22 @@ final class KeyedArrayComparator
                     return false;
                 }
 
-                foreach ($container_shapes as $container_shape) {
-                    if (self::isContainedBy($codebase, $part, $container_shape, $allow_interface_equality, null)) {
-                        continue 2;
-                    }
-                }
-
-                if (!self::areSplitShapesContainedBy(
+                if (!self::fitsOneShape(
                     $codebase,
                     $part,
                     $container_shapes,
                     $allow_interface_equality,
-                    $splits_left - 1,
-                )) {
+                    $split_comparison,
+                )
+                    && !self::areSplitShapesContainedBy(
+                        $codebase,
+                        $part,
+                        $container_shapes,
+                        $allow_interface_equality,
+                        $split_comparison,
+                        $splits_left - 1,
+                    )
+                ) {
                     return false;
                 }
             }
@@ -390,6 +418,51 @@ final class KeyedArrayComparator
         }
 
         return false;
+    }
+
+    /**
+     * Whether $input_shape fits one of the container's shapes; one that needs a __toString() cast counts only if no
+     * other fits as it is.
+     *
+     * @param list<TKeyedArray> $container_shapes
+     */
+    private static function fitsOneShape(
+        Codebase $codebase,
+        TKeyedArray $input_shape,
+        array $container_shapes,
+        bool $allow_interface_equality,
+        TypeComparisonResult $fit_comparison,
+    ): bool {
+        $cast_comparison = null;
+
+        foreach ($container_shapes as $container_shape) {
+            $shape_comparison = new TypeComparisonResult();
+
+            if (self::isContainedBy(
+                $codebase,
+                $input_shape,
+                $container_shape,
+                $allow_interface_equality,
+                $shape_comparison,
+            )) {
+                if ($shape_comparison->to_string_cast !== true) {
+                    $fit_comparison->addTypeVariableBounds($shape_comparison);
+
+                    return true;
+                }
+
+                $cast_comparison ??= $shape_comparison;
+            }
+        }
+
+        if ($cast_comparison === null) {
+            return false;
+        }
+
+        $fit_comparison->to_string_cast = true;
+        $fit_comparison->addTypeVariableBounds($cast_comparison);
+
+        return true;
     }
 
     /**

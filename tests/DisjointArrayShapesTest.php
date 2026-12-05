@@ -478,6 +478,16 @@ final class DisjointArrayShapesTest extends TestCase
                         takes($y);
                     }',
             ],
+            'shapeWithOptionalKeysOfEveryShapeFitsTheShapesItsOtherKeyPicks' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b: string, w?: int, x?: int, y?: int, z?: int}|array{a: int, w?: int, x?: int, y?: int, z?: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{w?: int, x?: int, y?: int, z?: int, a: int, b?: string} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+            ],
             'shapeFittingOneShapeAsItIsNeedsNoCastForAnother' => [
                 'code' => '<?php
                     /** @param array{a: string, b?: int}|array{a: stringable-object, c?: int} $x */
@@ -798,6 +808,23 @@ final class DisjointArrayShapesTest extends TestCase
 
                     takes(["type" => "a", "a" => 1, "c" => true]);',
                 'error_message' => 'with additional array shape fields (c) was provided',
+            ],
+            'shapeFittingTheShapesItsOptionalKeyPicksByACastStillNeedsTheCast' => [
+                'code' => '<?php
+                    class S {
+                        public function __toString(): string {
+                            return "s";
+                        }
+                    }
+
+                    /** @param array{a: string, b: int}|array{a: string, c?: bool} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: S, b?: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
             ],
             'argumentWithAKeyAShapeLacksIsNoParentTypeOfIt' => [
                 'code' => '<?php
