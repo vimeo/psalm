@@ -163,8 +163,8 @@ final class ForeachAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         if ($doc_comment) {
-            // the assignment of the value reports a docblock that cannot be parsed
-            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, null);
+            // reported where the assignment of the value reports it, so that it is reported once
+            $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt->valueVar);
         }
 
         $safe_var_ids = [];
@@ -359,10 +359,7 @@ final class ForeachAnalyzer
                 $foreach_context,
                 $doc_comment,
                 // the @var of another variable is checked before the iterated expression
-                $stmt->valueVar instanceof PhpParser\Node\Expr\Variable
-                    && is_string($stmt->valueVar->name)
-                    ? ['$' . $stmt->valueVar->name => true]
-                    : AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar),
+                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar),
             );
         } finally {
             $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
@@ -407,9 +404,7 @@ final class ForeachAnalyzer
                 $key_type,
                 $foreach_context,
                 $doc_comment,
-                $stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)
-                    ? ['$' . $stmt->keyVar->name => true]
-                    : [],
+                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar),
             );
         }
 

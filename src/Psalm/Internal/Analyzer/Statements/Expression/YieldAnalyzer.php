@@ -40,7 +40,6 @@ final class YieldAnalyzer
 
         $doc_comment = $stmt->getDocComment();
 
-        $var_comments = [];
         $var_comment_type = null;
 
         $codebase = $statements_analyzer->getCodebase();

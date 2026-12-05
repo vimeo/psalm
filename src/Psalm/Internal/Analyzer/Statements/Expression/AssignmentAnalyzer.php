@@ -932,7 +932,6 @@ final class AssignmentAnalyzer
             $extended_var_id,
             $var_comments,
             $removed_taints,
-            $not_ignored_docblock_var_ids,
         ) === false
         ) {
             return null;
@@ -1023,7 +1022,6 @@ final class AssignmentAnalyzer
         ?string $extended_var_id,
         array $var_comments,
         int $removed_taints,
-        ?array $not_ignored_docblock_var_ids,
     ): ?bool {
         if ($assign_var instanceof PhpParser\Node\Expr\Variable) {
             self::analyzeAssignmentToVariable(
@@ -1048,7 +1046,6 @@ final class AssignmentAnalyzer
                 $doc_comment,
                 $var_comments,
                 $removed_taints,
-                $not_ignored_docblock_var_ids,
             );
         } elseif ($assign_var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
             ArrayAssignmentAnalyzer::analyze(
@@ -1162,13 +1159,13 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * @param ?PhpParser\Node $issue_node where a docblock that cannot be parsed is reported, null to not report it
+     * @param PhpParser\Node $issue_node where a docblock that cannot be parsed is reported
      * @return list<VarDocblockComment>
      */
     public static function getVarComments(
         StatementsAnalyzer $statements_analyzer,
         Doc $doc_comment,
-        ?PhpParser\Node $issue_node,
+        PhpParser\Node $issue_node,
     ): array {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -1187,16 +1184,14 @@ final class AssignmentAnalyzer
                 $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->type_aliases,
             );
         } catch (DocblockParseException $e) {
-            if ($issue_node) {
-                $location = new CodeLocation($statements_analyzer->getSource(), $issue_node);
+            $location = new CodeLocation($statements_analyzer->getSource(), $issue_node);
 
-                IssueBuffer::maybeAdd(
-                    $e instanceof IncorrectDocblockException
-                        ? new MissingDocblockType($e->getMessage(), $location)
-                        : new InvalidDocblock($e->getMessage(), $location),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
+            IssueBuffer::maybeAdd(
+                $e instanceof IncorrectDocblockException
+                    ? new MissingDocblockType($e->getMessage(), $location)
+                    : new InvalidDocblock($e->getMessage(), $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
 
             return [];
         }
@@ -2801,6 +2796,41 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The @var of a variable other than the target is applied by the assignment of the whole destructuring, so
+     * the target only reports its own as unnecessary
+     */
+    private static function analyzeDestructuringTarget(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $var,
+        ?PhpParser\Node\Expr $assign_value,
+        ?Union $assign_value_type,
+        Context $context,
+        ?PhpParser\Comment\Doc $doc_comment,
+    ): void {
+        self::analyze(
+            $statements_analyzer,
+            $var,
+            $assign_value,
+            $assign_value_type,
+            $context,
+            $doc_comment,
+            self::getTargetVarIds($statements_analyzer, $var),
+        );
+    }
+
+    /**
+     * The variables an assignment target assigns
+     *
+     * @return array<string, true>
+     */
+    public static function getTargetVarIds(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $var): array
+    {
+        $var_id = ExpressionIdentifier::getExtendedVarId($var, $statements_analyzer->getFQCLN(), $statements_analyzer);
+
+        return $var_id !== null ? [$var_id => true] : self::getDestructuredVarIds($var);
+    }
+
+    /**
      * Assigns the item of $array_type at $offset_value to a variable of a destructuring. A value that can be
      * anything gives the item no type to carry what it takes, so the item is fetched from the value here.
      */
@@ -2818,7 +2848,6 @@ final class AssignmentAnalyzer
         string|int|null $offset_value,
         int &$removed_taints,
         ?PhpParser\Comment\Doc $doc_comment,
-        ?array $not_ignored_docblock_var_ids,
     ): void {
         if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
             || $var instanceof PhpParser\Node\Expr\PropertyFetch
@@ -2849,14 +2878,13 @@ final class AssignmentAnalyzer
             }
 
             try {
-                self::analyze(
+                self::analyzeDestructuringTarget(
                     $statements_analyzer,
                     $var,
                     null,
                     $item_type,
                     $context,
                     $doc_comment,
-                    $not_ignored_docblock_var_ids,
                 );
             } finally {
                 if ($suppress_mixed_assignment) {
@@ -3168,7 +3196,6 @@ final class AssignmentAnalyzer
         ?PhpParser\Comment\Doc $doc_comment,
         array $var_comments,
         int $removed_taints,
-        ?array $not_ignored_docblock_var_ids,
     ): void {
         self::reportDestructuringCompileError($statements_analyzer, $assign_var);
 
@@ -3217,14 +3244,13 @@ final class AssignmentAnalyzer
             if ($assign_value instanceof PhpParser\Node\Expr\Array_
                 && $statements_analyzer->node_data->getType($assign_var_item->value)
             ) {
-                self::analyze(
+                self::analyzeDestructuringTarget(
                     $statements_analyzer,
                     $var,
                     $assign_var_item->value,
                     null,
                     $context,
                     $doc_comment,
-                    $not_ignored_docblock_var_ids,
                 );
 
                 continue;
@@ -3374,14 +3400,13 @@ final class AssignmentAnalyzer
             }
 
             if ($item_value_type !== null) {
-                self::analyze(
+                self::analyzeDestructuringTarget(
                     $statements_analyzer,
                     $var,
                     null,
                     $item_value_type,
                     $context,
                     $doc_comment,
-                    $not_ignored_docblock_var_ids,
                 );
             }
 
@@ -3456,7 +3481,6 @@ final class AssignmentAnalyzer
                     $offset_value,
                     $removed_taints,
                     $doc_comment,
-                    $not_ignored_docblock_var_ids,
                 );
             }
 

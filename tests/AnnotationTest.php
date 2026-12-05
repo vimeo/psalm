@@ -690,7 +690,6 @@ final class AnnotationTest extends TestCase
 
                     /**
                      * @param list<int> $list
-                     * @psalm-suppress InvalidDocblock
                      * @psalm-suppress MissingDocblockType
                      */
                     function misplacedVariable(array $list): int {
@@ -1119,6 +1118,16 @@ final class AnnotationTest extends TestCase
                             echo $x;
                         }
                         echo $a;
+                    }',
+            ],
+            'destructuringVarCommentOfOtherVariableIsNotUnnecessary' => [
+                'code' => '<?php
+                    /** @param array{int} $arr */
+                    function f(array $arr): void {
+                        $a = 1;
+                        /** @var string $a */
+                        [$x] = $arr;
+                        echo $x, $a;
                     }',
             ],
             'foreachVarCommentOfLoopVariableIsNotComparedWithItsPreviousType' => [
@@ -3014,6 +3023,19 @@ final class AnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'foreachInvalidVarCommentIsReportedWhenTheLoopIsNotAnalyzed' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        /**
+                         * @var array< $a
+                         * @psalm-suppress NullIterator
+                         */
+                        foreach (null as $_) {}
+                        echo $a;
+                    }',
+                'error_message' => 'InvalidDocblock',
             ],
             'foreachVarCommentOfOtherVariableIsADocblockType' => [
                 'code' => '<?php
