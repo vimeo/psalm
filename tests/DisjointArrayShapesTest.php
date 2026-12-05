@@ -185,6 +185,29 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array<never, never>|array{a: 1, b: \'x\'}|array{c: true}',
                 ],
             ],
+            'unionsOfShapesBesideTheEmptyArrayAreCombinedShapeByShape' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: string}|array{c: int, d: int}|array{} $x */
+                    $x = [];
+                    /** @var array{e: int, f: int}|array{c: int, d: int}|array{} $y */
+                    $y = [];
+                    $m = rand(0, 1) ? $x : $y;
+                    $l = [];
+                    $l[] = $x;',
+                'assertions' => [
+                    '$m===' => 'array<never, never>|array{a: int, b: string}|array{c: int, d: int}|array{e: int, f: int}',
+                    '$l===' => 'list{array<never, never>|array{a: int, b: string}|array{c: int, d: int}}',
+                ],
+            ],
+            'countOfShapesBesideTheEmptyArrayIsAtMostTheirSize' => [
+                'code' => '<?php
+                    /** @var array{a: int, b: string}|array{c: bool, d: int}|array{} $x */
+                    $x = [];
+                    $c = count($x);',
+                'assertions' => [
+                    '$c===' => 'int<0, 2>',
+                ],
+            ],
             'emptyArrayOfTheItemsIsKeptWhenAnEmptyArrayIsOverwritten' => [
                 'code' => '<?php
                     /** @var list<array{a: int, b: string}|array{}> */
@@ -237,6 +260,22 @@ final class DisjointArrayShapesTest extends TestCase
                     '$y===' => 'array<never, never>|array{a: int, b: string}',
                 ],
             ],
+            'templateInAShapeBesideTheEmptyArrayIsReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return array{a: T, b: string}|array{}
+                     */
+                    function wrap($v): array {
+                        return rand(0, 1) ? ["a" => $v, "b" => "x"] : [];
+                    }
+
+                    $y = wrap(1);',
+                'assertions' => [
+                    '$y===' => 'array<never, never>|array{a: 1, b: string}',
+                ],
+            ],
             'arrayMapKeepsTheEmptyArrayBesideTheShape' => [
                 'code' => '<?php
                     /**
@@ -245,7 +284,12 @@ final class DisjointArrayShapesTest extends TestCase
                      */
                     function f(array $x): array {
                         return array_map(static fn(int $v): int => $v + 1, $x);
-                    }',
+                    }
+
+                    $y = array_map(static fn(int $v): int => $v + 1, f([]));',
+                'assertions' => [
+                    '$y===' => 'array<never, never>|array{a: int, b: int}',
+                ],
             ],
             'arrayMergeAndSpreadKeepTheEmptyArrayBesideTheShape' => [
                 'code' => '<?php
@@ -271,6 +315,16 @@ final class DisjointArrayShapesTest extends TestCase
                         take($y);
                     }',
             ],
+            'listOfOptionalItemsIsSplitAgainstListsOfEachLength' => [
+                'code' => '<?php
+                    /** @param list{int}|list{int, string}|list{int, string, bool} $x */
+                    function take(array $x): void {}
+
+                    /** @param list{0: int, 1?: string, 2?: bool} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+            ],
             'sealedAssertedShapeOfNoCommonKeyKeepsTheEmptyArrayBothMayBe' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true array{b?: string} $v */
@@ -284,6 +338,29 @@ final class DisjointArrayShapesTest extends TestCase
                             /** @psalm-check-type-exact $x = array{b?: string} */;
                             if ($x === []) {}
                         }
+                    }',
+            ],
+            'sealedAssertedShapeKeepsTheEmptyArrayBesideTheShapes' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true array{b?: string} $v */
+                    function isB(array $v): bool {
+                        return $v === [] || isset($v["b"]);
+                    }
+
+                    /** @param array{a: int, c: bool}|array{b: string, d: int}|array{} $x */
+                    function f(array $x): void {
+                        if (isB($x)) {
+                            /** @psalm-check-type-exact $x = array{b?: string} */;
+                            if ($x === []) {}
+                        }
+                    }',
+            ],
+            'writeToShapesBesideTheEmptyArraySetsTheOffset' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: string}|array{c: int, d: int}|array{} $x */
+                    function f(array $x): int {
+                        $x["e"] = 1;
+                        return $x["e"];
                     }',
             ],
             'shapeOfListKeysIsNotHeldByTheListOfThem' => [
@@ -2373,12 +2450,48 @@ final class DisjointArrayShapesTest extends TestCase
                     take(["a" => 1]);',
                 'error_message' => 'InvalidArgument',
             ],
+            'partOfATemplatedShapeIsNotAcceptedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{a: T, b: string}|array{} $x
+                     * @return T|null
+                     */
+                    function unwrap(array $x) {
+                        return $x["a"] ?? null;
+                    }
+
+                    unwrap(["b" => "x"]);',
+                'error_message' => 'InvalidArgument',
+            ],
             'shapeOfOptionalKeysIsNotAcceptedBesideTheEmptyArray' => [
                 'code' => '<?php
                     /** @param array{a: int, b: string}|array{} $x */
                     function take(array $x): void {}
 
                     /** @param array{a?: int, b?: string} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'listOfOneItemIsNotAcceptedBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param list{int, int}|list{int, int, int}|array{} $x */
+                    function take(array $x): void {}
+
+                    /** @param list{0?: int, 1?: int, 2?: int} $y */
+                    function f(array $y): void {
+                        take($y);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'listOfOptionalItemsIsNotSplitIntoAMissingLength' => [
+                'code' => '<?php
+                    /** @param list{int}|list{int, string, bool} $x */
+                    function take(array $x): void {}
+
+                    /** @param list{0: int, 1?: string, 2?: bool} $y */
                     function f(array $y): void {
                         take($y);
                     }',
