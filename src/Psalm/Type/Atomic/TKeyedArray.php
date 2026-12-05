@@ -21,6 +21,7 @@ use Throwable;
 
 use function array_key_first;
 use function array_map;
+use function array_values;
 use function assert;
 use function count;
 use function implode;
@@ -836,7 +837,24 @@ final class TKeyedArray extends Atomic
                 $never, $never,
             ], $this->from_docblock);
         }
-        $cloned->disjoint_shapes = null;
+        // the bounds are inferred from the merged properties above: a shape matched against the whole input would
+        // add the types of the other shapes
+        $disjoint_shapes = [];
+        foreach ($this->disjoint_shapes ?? [] as $shape) {
+            $disjoint_shapes[] = $shape->replaceTemplateTypesWithStandins(
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                null,
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $depth,
+            );
+        }
+        $cloned->disjoint_shapes = self::getReplacedDisjointShapes($disjoint_shapes);
         $cloned->properties = $properties;
         $cloned->fallback_params = $fallback_params;
         return $cloned;
@@ -876,12 +894,39 @@ final class TKeyedArray extends Atomic
                     $never, $never,
                 ], $this->from_docblock);
             }
-            $cloned->disjoint_shapes = null;
+            $disjoint_shapes = [];
+            foreach ($this->disjoint_shapes ?? [] as $shape) {
+                $disjoint_shapes[] = $shape->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+            }
+            $cloned->disjoint_shapes = self::getReplacedDisjointShapes($disjoint_shapes);
             $cloned->properties = $properties;
             $cloned->fallback_params = $fallback_params;
             return $cloned;
         }
         return $this;
+    }
+
+    /**
+     * The disjoint shapes once their templates are replaced, without the shapes that became the same, or null if one
+     * of them is no longer a shape
+     *
+     * @param list<TKeyedArray|TArray> $shapes
+     * @return non-empty-list<TKeyedArray>|null
+     * @psalm-pure
+     */
+    private static function getReplacedDisjointShapes(array $shapes): ?array
+    {
+        $kept_shapes = [];
+
+        foreach ($shapes as $shape) {
+            if (!$shape instanceof self) {
+                return null;
+            }
+
+            $kept_shapes[$shape->getId()] = $shape;
+        }
+
+        return count($kept_shapes) > 1 ? array_values($kept_shapes) : null;
     }
 
     /**

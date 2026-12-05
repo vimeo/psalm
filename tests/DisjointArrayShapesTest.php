@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Union;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +20,34 @@ final class DisjointArrayShapesTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * Shapes nested in shapes share their types: rebuilding them for each shape would be exponential in the depth
+     */
+    public function testShapesWithNoTemplateAreKeptWhenTheTemplatesOfTheArrayAreReplaced(): void
+    {
+        $tree = Type::getInt();
+        for ($i = 0; $i < 3; $i++) {
+            $tree = TypeCombiner::combine([
+                TKeyedArray::make(['a' => Type::getTrue(), 'next' => $tree]),
+                TKeyedArray::make(['a' => Type::getFalse(), 'next' => $tree]),
+            ]);
+        }
+
+        $array = TKeyedArray::make([
+            'value' => new Union([new TTemplateParam('T', Type::getMixed(), 'fn-f')]),
+            'tree' => $tree,
+        ]);
+
+        $replaced = $array->replaceTemplateTypesWithArgTypes(
+            new TemplateResult(['T' => ['fn-f' => Type::getMixed()]], ['T' => ['fn-f' => Type::getString()]]),
+            null,
+        );
+
+        $this->assertInstanceOf(TKeyedArray::class, $replaced);
+        $this->assertSame('string', $replaced->properties['value']->getId());
+        $this->assertSame($tree, $replaced->properties['tree']);
+    }
 
     /**
      * @psalm-pure
@@ -222,6 +256,168 @@ final class DisjointArrayShapesTest extends TestCase
                             return $result["value"];
                         }
                     }',
+            ],
+            'shapesOfAFunctionTemplateAreKeptApart' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return array{ok: true, value: T}|array{ok: false, error: string}
+                     */
+                    function wrap($v): array {
+                        return ["ok" => true, "value" => $v];
+                    }
+
+                    $r = wrap(5);
+                    $v = $r["ok"] ? $r["value"] : $r["error"];',
+                'assertions' => [
+                    '$r===' => 'array{error: string, ok: false}|array{ok: true, value: 5}',
+                    '$v===' => '5|string',
+                ],
+            ],
+            'shapesOfAClassTemplateAreKeptApart' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Res {
+                        /** @param T $v */
+                        public function __construct(private $v) {}
+
+                        /** @return array{ok: true, value: T}|array{ok: false, error: string} */
+                        public function get(): array {
+                            return ["ok" => true, "value" => $this->v];
+                        }
+                    }
+
+                    /** @param Res<int> $res */
+                    function f(Res $res): int {
+                        $r = $res->get();
+                        /** @psalm-check-type-exact $r = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        return $r["ok"] ? $r["value"] : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'shapesOfATemplateOfAParentClassAreKeptApart' => [
+                'code' => '<?php
+                    /** @template R */
+                    abstract class Base {
+                        /** @var R */
+                        public $res;
+
+                        /** @param R $res */
+                        public function __construct($res) {
+                            $this->res = $res;
+                        }
+
+                        /** @return R */
+                        public function get() {
+                            return $this->res;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<array{ok: true, value: T}|array{ok: false, error: string}>
+                     */
+                    abstract class Child extends Base {}
+
+                    /** @extends Child<int> */
+                    final class IntChild extends Child {}
+
+                    /** @param Child<int> $c */
+                    function f(Child $c): int {
+                        $r = $c->get();
+                        /** @psalm-check-type-exact $r = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        $p = $c->res;
+                        /** @psalm-check-type-exact $p = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        return $r["ok"] ? $r["value"] : 0;
+                    }
+
+                    function g(IntChild $c): int {
+                        $r = $c->get();
+                        /** @psalm-check-type-exact $r = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        return $r["ok"] ? $r["value"] : 0;
+                    }',
+            ],
+            'shapesThatBecomeTheSameOnceTemplatesAreReplacedAreOneShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return array{a: T, b: int}|array{a: int, b: T}
+                     */
+                    function f($v): array {
+                        return ["a" => $v, "b" => 1];
+                    }
+
+                    function i(): int {
+                        return 1;
+                    }
+
+                    $r = f(i());',
+                'assertions' => [
+                    '$r===' => 'array{a: int, b: int}',
+                ],
+            ],
+            'templateIsInferredFromAUnionOfShapesPassedToAUnionOfShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{ok: true, value: T}|array{ok: false, error: string} $r
+                     * @return T|null
+                     */
+                    function unwrap(array $r) {
+                        return $r["ok"] ? $r["value"] : null;
+                    }
+
+                    /** @return array{ok: true, value: int}|array{ok: false, error: string} */
+                    function get(): array {
+                        return ["ok" => true, "value" => 1];
+                    }
+
+                    $a = unwrap(get());',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                ],
+            ],
+            'templateOfOneShapeIsNotInferredFromTheOtherShapesOfTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{k: "x", a: T}|array{k: "y", a: int} $x
+                     * @return T
+                     */
+                    function bound(array $x) {
+                        /** @var T */
+                        return $x["a"];
+                    }
+
+                    /** @return array{k: "x", a: string}|array{k: "y", a: int} */
+                    function get(): array {
+                        return ["k" => "x", "a" => "s"];
+                    }
+
+                    $t = bound(get());',
+                'assertions' => [
+                    '$t===' => 'string',
+                ],
+            ],
+            'shapesOfATemplatedCallableParamAreKeptApart' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @param callable(array{ok: true, value: T}|array{ok: false, error: string}): void $cb
+                     */
+                    function run($v, callable $cb): void {}
+
+                    run(5, function ($r): void {
+                        /** @psalm-check-type-exact $r = array{ok: true, value: 5}|array{ok: false, error: string} */;
+                        if ($r["ok"]) {
+                            echo $r["value"];
+                        }
+                    });',
             ],
             'nullableUnionOfShapesIsNarrowedPerShape' => [
                 'code' => '<?php
