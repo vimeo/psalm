@@ -84,42 +84,110 @@ class FileScanner implements FileSource
         // the scan skips the bodies of the function-likes of the files it doesn't analyze, and the code of the
         // conditions it decides are false
         $contents = $codebase->file_provider->getContents($file_storage->file_path);
-        if (stripos($contents, 'class_alias') !== false) {
-            self::scanClassAliases($file_storage, $stmts);
-        }
-
         if (stripos($contents, 'const') !== false) {
             self::scanConstStatements($file_storage, $stmts);
         }
 
-        if (stripos($contents, 'define') !== false) {
-            self::scanDefines($file_storage, $stmts);
-        }
-
-        if (stripos($contents, 'global') !== false) {
-            self::scanGlobalVariables($file_storage, $stmts);
-        }
+        self::scanCalls(
+            $file_storage,
+            $stmts,
+            stripos($contents, 'class_alias') !== false,
+            stripos($contents, 'define') !== false,
+            stripos($contents, 'global') !== false,
+        );
 
         $file_storage->deep_scan = $this->will_analyze;
     }
 
     /**
-     * Records the names the class_alias() calls of the file may give a class (see ConstantFlags)
+     * Records in one traversal of the file what its class_alias() and define() calls, its `global` statements and its
+     * uses of `$GLOBALS` declare, for each of them the file may contain
      *
      * @param list<PhpParser\Node\Stmt> $stmts
      */
-    private static function scanClassAliases(FileStorage $file_storage, array $stmts): void
-    {
-        $nodes = (new NodeFinder())->find(
+    private static function scanCalls(
+        FileStorage $file_storage,
+        array $stmts,
+        bool $class_aliases,
+        bool $defines,
+        bool $globals,
+    ): void {
+        if (!$class_aliases && !$defines && !$globals) {
+            return;
+        }
+
+        $class_alias_nodes = [];
+        $define_nodes = [];
+        $global_stmts = [];
+        $globals_count = 0;
+        $global_fetches = [];
+        (new NodeFinder())->find(
             $stmts,
-            static fn(PhpParser\Node $node): bool => ($node instanceof PhpParser\Node\Scalar\String_
-                    && strtolower(ltrim($node->value, '\\')) === 'class_alias')
-                || ($node instanceof PhpParser\Node\Expr\FuncCall
-                    && $node->name instanceof PhpParser\Node\Name
-                    && (strtolower($node->name->getLast()) === 'class_alias'
-                        || strtolower((string) $node->name->getAttribute('resolvedName')) === 'class_alias')),
+            static function (PhpParser\Node $node) use (
+                $class_aliases,
+                $defines,
+                $globals,
+                &$class_alias_nodes,
+                &$define_nodes,
+                &$global_stmts,
+                &$globals_count,
+                &$global_fetches,
+            ): bool {
+                // a call may name both functions: `use function define as class_alias;`
+                if ($class_aliases && self::isFunction($node, 'class_alias')) {
+                    $class_alias_nodes[] = $node;
+                }
+
+                if ($defines && self::isFunction($node, 'define')) {
+                    $define_nodes[] = $node;
+                }
+
+                if ($globals) {
+                    if ($node instanceof PhpParser\Node\Stmt\Global_) {
+                        $global_stmts[] = $node;
+                    } elseif ($node instanceof PhpParser\Node\Expr\Variable) {
+                        if ($node->name === 'GLOBALS') {
+                            $globals_count++;
+                        }
+                    } elseif ($node instanceof PhpParser\Node\Expr\ArrayDimFetch
+                        && $node->var instanceof PhpParser\Node\Expr\Variable
+                        && $node->var->name === 'GLOBALS'
+                    ) {
+                        $global_fetches[] = $node;
+                    }
+                }
+
+                return false;
+            },
         );
 
+        self::scanClassAliases($file_storage, $class_alias_nodes);
+        self::scanDefines($file_storage, $define_nodes);
+        self::scanGlobalVariables($file_storage, $global_stmts, $globals_count, $global_fetches);
+    }
+
+    /**
+     * A string naming the function, or a call to it
+     *
+     * @param lowercase-string $function
+     */
+    private static function isFunction(PhpParser\Node $node, string $function): bool
+    {
+        return ($node instanceof PhpParser\Node\Scalar\String_
+                && strtolower(ltrim($node->value, '\\')) === $function)
+            || ($node instanceof PhpParser\Node\Expr\FuncCall
+                && $node->name instanceof PhpParser\Node\Name
+                && (strtolower($node->name->getLast()) === $function
+                    || strtolower((string) $node->name->getAttribute('resolvedName')) === $function));
+    }
+
+    /**
+     * Records the names the class_alias() calls of the file may give a class (see ConstantFlags)
+     *
+     * @param list<PhpParser\Node> $nodes the calls of class_alias() and the strings naming it
+     */
+    private static function scanClassAliases(FileStorage $file_storage, array $nodes): void
+    {
         foreach ($nodes as $node) {
             // a callable string, or a first-class callable: called with any name
             if (!$node instanceof PhpParser\Node\Expr\FuncCall || $node->isFirstClassCallable()) {
@@ -196,20 +264,10 @@ class FileScanner implements FileSource
     /**
      * Records the global constants the define() calls of the file may declare (see ConstantFlags)
      *
-     * @param list<PhpParser\Node\Stmt> $stmts
+     * @param list<PhpParser\Node> $nodes the calls of define() and the strings naming it
      */
-    private static function scanDefines(FileStorage $file_storage, array $stmts): void
+    private static function scanDefines(FileStorage $file_storage, array $nodes): void
     {
-        $nodes = (new NodeFinder())->find(
-            $stmts,
-            static fn(PhpParser\Node $node): bool => ($node instanceof PhpParser\Node\Scalar\String_
-                    && strtolower(ltrim($node->value, '\\')) === 'define')
-                || ($node instanceof PhpParser\Node\Expr\FuncCall
-                    && $node->name instanceof PhpParser\Node\Name
-                    && (strtolower($node->name->getLast()) === 'define'
-                        || strtolower((string) $node->name->getAttribute('resolvedName')) === 'define')),
-        );
-
         foreach ($nodes as $node) {
             // a callable string, or a first-class callable: called with any name
             if (!$node instanceof PhpParser\Node\Expr\FuncCall || $node->isFirstClassCallable()) {
@@ -244,13 +302,17 @@ class FileScanner implements FileSource
      * Records the variables of the global scope the code of the file may write from elsewhere: those it declares
      * `global` and those it reads in `$GLOBALS` (see ConstantFlags)
      *
-     * @param list<PhpParser\Node\Stmt> $stmts
+     * @param list<PhpParser\Node\Stmt\Global_> $global_stmts
+     * @param int $globals_count how many times the file uses `$GLOBALS`
+     * @param list<PhpParser\Node\Expr\ArrayDimFetch> $fetches the items of `$GLOBALS` the file uses
      */
-    private static function scanGlobalVariables(FileStorage $file_storage, array $stmts): void
-    {
-        $finder = new NodeFinder();
-
-        foreach ($finder->findInstanceOf($stmts, PhpParser\Node\Stmt\Global_::class) as $global) {
+    private static function scanGlobalVariables(
+        FileStorage $file_storage,
+        array $global_stmts,
+        int $globals_count,
+        array $fetches,
+    ): void {
+        foreach ($global_stmts as $global) {
             foreach ($global->vars as $var) {
                 if ($var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
                     $file_storage->global_variables[$var->name] = true;
@@ -260,26 +322,13 @@ class FileScanner implements FileSource
             }
         }
 
-        $globals = $finder->find(
-            $stmts,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
-                && $node->name === 'GLOBALS',
-        );
-
-        $fetches = $finder->find(
-            $stmts,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\ArrayDimFetch
-                && $node->var instanceof PhpParser\Node\Expr\Variable
-                && $node->var->name === 'GLOBALS',
-        );
-
         // `$GLOBALS` other than one of its items: `foreach ($GLOBALS as &$value)`, `extract($GLOBALS)`...
-        if (count($fetches) < count($globals)) {
+        if (count($fetches) < $globals_count) {
             $file_storage->has_dynamic_global = true;
         }
 
         foreach ($fetches as $fetch) {
-            $dim = $fetch instanceof PhpParser\Node\Expr\ArrayDimFetch ? $fetch->dim : null;
+            $dim = $fetch->dim;
 
             if ($dim instanceof PhpParser\Node\Scalar\String_) {
                 $file_storage->global_variables[$dim->value] = true;
