@@ -2084,7 +2084,7 @@ final class AssertionReconciler extends Reconciler
     private static function getAcceptableParts(
         Codebase $codebase,
         Atomic $existing_var_type_part,
-        Atomic $new_type_part,
+        TNamedObject $new_type_part,
     ): array {
         $contained_part = self::getPartWithin($codebase, $existing_var_type_part, $new_type_part);
 
