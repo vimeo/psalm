@@ -638,8 +638,19 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
 
+        // each target is analysed from the context the call starts in: the arguments are evaluated once. What a
+        // constructor's callees initialize is collected from any target, as the callee is analysed once.
+        $several_targets = $call_count > 1 && !$context->collect_initializations;
+        $call_vars = $context->vars_in_scope;
+        $targets_vars = [];
+        $target_index = 0;
+
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
+                if ($several_targets && $target_index++ > 0) {
+                    $context->vars_in_scope = $call_vars;
+                }
+
                 $aside = $result->setAsideFoundMethods();
 
                 $union_receiver_assertions?->startReceiver();
@@ -708,6 +719,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $result->addBackFoundMethods($aside, $correlated_call);
 
                 if ($call_count > 1) {
+                    if ($returns && $several_targets) {
+                        $targets_vars[] = $context->vars_in_scope;
+                    }
+
                     if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
@@ -725,6 +740,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 && !$possible_new_class_type->equals($class_type)) {
                 $possible_new_class_types[] = $context->vars_in_scope[$lhs_var_id];
             }
+        }
+
+        if ($targets_vars) {
+            $context->vars_in_scope = self::combineTargetVars($targets_vars, $codebase);
         }
 
         $union_receiver_assertions?->endCall($context, $codebase);

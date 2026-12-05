@@ -64,7 +64,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     /**
      * @param  TNamedObject|TTemplateParam|null $static_type
      * @param  list<Atomic> $intersection_siblings the other members of the intersection the receiver is a member of
-     * @psalm-suppress ComplexMethod it's really complex, but unavoidably so
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -79,6 +78,80 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         AtomicMethodCallAnalysisResult $result,
         ?TemplateResult $inferred_template_result = null,
         array $intersection_siblings = [],
+    ): void {
+        $call_vars = null;
+        $members_vars = null;
+
+        self::analyzeMember(
+            $statements_analyzer,
+            $stmt,
+            $codebase,
+            $context,
+            $lhs_type,
+            $lhs_type_part,
+            $static_type,
+            $is_intersection,
+            $lhs_var_id,
+            $result,
+            $inferred_template_result,
+            $intersection_siblings,
+            $call_vars,
+            $members_vars,
+        );
+
+        // the other members of an intersection receiver were analysed from the context the call starts in, and so
+        // was this one: the arguments are evaluated once, and what each member says of a variable holds
+        if ($call_vars !== null && $members_vars !== null) {
+            $context->vars_in_scope = $context->vars_in_scope === $call_vars
+                ? $members_vars
+                : self::intersectMemberVars($context->vars_in_scope, $members_vars, $codebase);
+        }
+    }
+
+    /**
+     * What a call on an intersection leaves in the variables, given what two of its members leave in them
+     *
+     * @param array<string, Union> $vars
+     * @param array<string, Union> $other_vars
+     * @return array<string, Union>
+     */
+    private static function intersectMemberVars(array $vars, array $other_vars, Codebase $codebase): array
+    {
+        foreach ($other_vars as $var_id => $other_type) {
+            if (!isset($vars[$var_id])) {
+                $vars[$var_id] = $other_type;
+            } elseif ($vars[$var_id] !== $other_type) {
+                $vars[$var_id] = Type::intersectUnionTypes($vars[$var_id], $other_type, $codebase)
+                    ?? $vars[$var_id];
+            }
+        }
+
+        return $vars;
+    }
+
+    /**
+     * @param  TNamedObject|TTemplateParam|null $static_type
+     * @param  list<Atomic> $intersection_siblings the other members of the intersection the receiver is a member of
+     * @param  array<string, Union>|null $call_vars the variables the call starts with, when the receiver is an
+     *      intersection whose other members were analysed
+     * @param  array<string, Union>|null $members_vars what those members leave in the variables
+     * @psalm-suppress ComplexMethod it's really complex, but unavoidably so
+     */
+    private static function analyzeMember(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Codebase $codebase,
+        Context $context,
+        Union $lhs_type,
+        Atomic $lhs_type_part,
+        ?Atomic $static_type,
+        bool $is_intersection,
+        ?string $lhs_var_id,
+        AtomicMethodCallAnalysisResult $result,
+        ?TemplateResult $inferred_template_result,
+        array $intersection_siblings,
+        ?array &$call_vars,
+        ?array &$members_vars,
     ): void {
         if ($lhs_type_part instanceof TTemplateParam
             && !$lhs_type_part->as->isMixed()
@@ -402,6 +475,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         // intersection types are also fun, they also complicate matters
         if ($intersection_types) {
+            // what a constructor's callees initialize is collected from any member, as the callee is analysed once
+            $separate_members = !$context->collect_initializations;
+            $start_vars = $context->vars_in_scope;
+
             [$all_intersection_return_type, $all_intersection_existent_method_ids]
                 = self::getIntersectionReturnType(
                     $statements_analyzer,
@@ -414,7 +491,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $result,
                     $intersection_types,
                     $intersection_siblings,
+                    $separate_members,
                 );
+
+            if ($separate_members) {
+                $call_vars = $start_vars;
+                $members_vars = $context->vars_in_scope;
+                $context->vars_in_scope = $start_vars;
+            }
         }
 
         if (($fake_method_exists
@@ -623,13 +707,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         AtomicMethodCallAnalysisResult $result,
         array $intersection_types,
         array $intersection_siblings,
+        bool $separate_members,
     ): array {
         $all_intersection_return_type = null;
         $all_intersection_existent_method_ids = [];
+        $start_vars = $context->vars_in_scope;
+        $members_vars = null;
 
         foreach ($intersection_types as $key => $intersection_type) {
             $siblings = $intersection_types;
             unset($siblings[$key]);
+
+            if ($separate_members) {
+                $context->vars_in_scope = $start_vars;
+            }
 
             $intersection_result = clone $result;
 
@@ -656,6 +747,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 ],
             );
 
+            if ($separate_members && $context->vars_in_scope !== $start_vars) {
+                $members_vars = $members_vars === null
+                    ? $context->vars_in_scope
+                    : self::intersectMemberVars($members_vars, $context->vars_in_scope, $codebase);
+            }
+
             $result->returns_by_ref = $intersection_result->returns_by_ref;
             $result->has_mock = $intersection_result->has_mock;
             $result->has_valid_method_call_type = $intersection_result->has_valid_method_call_type;
@@ -681,6 +778,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     ) ?? Type::getMixed();
                 }
             }
+        }
+
+        if ($members_vars !== null) {
+            $context->vars_in_scope = $members_vars;
         }
 
         return [$all_intersection_return_type, $all_intersection_existent_method_ids];

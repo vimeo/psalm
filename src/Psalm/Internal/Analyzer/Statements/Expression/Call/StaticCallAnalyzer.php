@@ -413,14 +413,24 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $targets_if_true_assertions = [];
         $targets_if_false_assertions = [];
 
-        $union_receiver_assertions = UnionReceiverAssertions::startCall(
-            $stmt,
-            $context,
-            count($lhs_type_parts) * count($method_names),
-        );
+        $target_count = count($lhs_type_parts) * count($method_names);
+        $several_targets = $target_count > 1;
+        // what a constructor's callees initialize is collected from any target, as the callee is analysed once
+        $separate_targets = $several_targets && !$context->collect_initializations;
+
+        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $target_count);
+
+        // each target is analysed from the context the call starts in: the arguments are evaluated once
+        $call_vars = $context->vars_in_scope;
+        $targets_vars = [];
+        $target_index = 0;
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
+                if ($separate_targets && $target_index++ > 0) {
+                    $context->vars_in_scope = $call_vars;
+                }
+
                 $union_receiver_assertions?->startReceiver();
 
                 $stmt->name = $method_name;
@@ -468,9 +478,15 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $union_receiver_assertions?->endReceiver();
                 }
 
-                if (count($lhs_type_parts) * count($method_names) > 1) {
+                if ($several_targets) {
                     // nor does a call of a class without the method return
-                    if ($found_method && !$never_returns) {
+                    $returns = $found_method && !$never_returns;
+
+                    if ($returns && $separate_targets) {
+                        $targets_vars[] = $context->vars_in_scope;
+                    }
+
+                    if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
                         $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
@@ -481,6 +497,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $statements_analyzer->node_data->setIfFalseAssertions($stmt, []);
                 }
             }
+        }
+
+        if ($targets_vars) {
+            $context->vars_in_scope = self::combineTargetVars($targets_vars, $statements_analyzer->getCodebase());
         }
 
         $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
