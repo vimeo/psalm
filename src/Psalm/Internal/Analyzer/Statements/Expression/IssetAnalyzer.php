@@ -48,7 +48,7 @@ final class IssetAnalyzer
             $and = null;
 
             foreach ($stmt->vars as $isset_var) {
-                $single_isset = new VirtualIsset([$isset_var], $isset_var->getAttributes());
+                $single_isset = new VirtualIsset([$isset_var], $stmt->getAttributes());
                 $and = $and === null
                     ? $single_isset
                     : new VirtualBooleanAnd($and, $single_isset, $stmt->getAttributes());

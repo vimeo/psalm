@@ -61,6 +61,36 @@ final class IssetTest extends TestCase
         );
     }
 
+    public function testIssetOfSeveralNonNullableVariablesIsOneRedundantConditionEach(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(int $i, string $s): void {
+                if (isset($i, $s)) {
+                    echo $i . $s;
+                }
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ': ' . $issue->message;
+        }
+
+        sort($issues);
+
+        self::assertSame(
+            [
+                'RedundantCondition 3:21: Type int for $i is never null',
+                'RedundantCondition 3:21: Type string for $s is never null',
+            ],
+            $issues,
+        );
+    }
+
     public function testIssetNarrowingOfObjectShapeIsForgottenAfterACallWhenPropertiesAreForgotten(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -4658,6 +4688,13 @@ final class IssetTest extends TestCase
                         return isset($a[$b], $b);
                     }',
                 'error_message' => 'PossiblyNullArrayOffset',
+            ],
+            'issetOfANonNullableVariableBeforeAnotherOneIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i, ?string $s): bool {
+                        return isset($i, $s);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Type int for $i is never null',
             ],
         ];
     }
