@@ -471,6 +471,15 @@ final class LoopAnalyzer
                     }
                 }
 
+                // and so does one on what the body changed otherwise: a call writing `$this->p`
+                $clause_count = count($pre_loop_context->clauses);
+
+                $pre_loop_context->removeClausesOfVarsChangedIn($continue_context);
+
+                if (count($pre_loop_context->clauses) !== $clause_count) {
+                    $has_changes = true;
+                }
+
                 // a variable the body unset is gone where the next iteration starts only if the body ran:
                 // it's possibly undefined there
                 foreach ($original_parent_context->vars_in_scope as $var_id => $_) {
