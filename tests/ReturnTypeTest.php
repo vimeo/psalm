@@ -3596,6 +3596,24 @@ final class ReturnTypeTest extends TestCase
                     f("0");',
                 'error_message' => 'InvalidArgument',
             ],
+            'genericArrayAndAShapeWithAKeyItDoesNotAllowInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param array<int, string>&array{user_id: int} $b */
+                    function b($b): void {
+                        echo "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - No value has all the types of the intersection',
+            ],
+            'genericListAndAShapeWithAStringKeyInAParamDocblock' => [
+                'code' => '<?php
+                    /** @param list<int>&array{user_id: int} $a */
+                    function a($a): void {
+                        echo "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - No value has all the types of the intersection',
+            ],
             'emptyGenericArrayAndClassConstantShapeIntersection' => [
                 'code' => '<?php
                     /** @return array<int, int>&Shapes::USER */

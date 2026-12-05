@@ -1776,10 +1776,23 @@ final class TypeParser
                     <=> ($member_2[0] instanceof TTemplateParam),
             );
         } elseif ($only_object_types
+            && self::isListWithAShapeHoldingNoValue($members, $codebase, $from_docblock)
+        ) {
+            throw new TypeParseTreeException('No value has all the types of the intersection');
+        } elseif ($only_object_types
             && !array_all(
                 $members,
                 static fn(array $member): bool => $member[0] instanceof TArray,
             )
+            // a generic array and a shape are intersected by what keys and values each allows
+            && !(count($members) === 2
+                && array_any($members, static fn(array $member): bool => $member[0] instanceof TArray)
+                && array_any(
+                    $members,
+                    static fn(array $member): bool => $member[0] instanceof TKeyedArray
+                        && !$member[0]->is_list
+                        && $member[0]->disjoint_shapes === null,
+                ))
         ) {
             // keyed arrays are merged, with a generic array as their fallback
             return self::intersectObjectTypes(
@@ -1806,6 +1819,50 @@ final class TypeParser
         return count($atomic_types) === 1
             ? $atomic_types[0]
             : TypeCombiner::combine($atomic_types)->setProperties(['from_docblock' => $from_docblock]);
+    }
+
+    /**
+     * Whether the members are a list of a generic type and a shape with a key that no list has or a value the list
+     * doesn't allow: `list<int>&array{user_id: int}`, whose merge is otherwise a shape that no value has
+     *
+     * @param array<array-key, non-empty-list<Atomic>> $members
+     */
+    private static function isListWithAShapeHoldingNoValue(
+        array $members,
+        Codebase $codebase,
+        bool $from_docblock,
+    ): bool {
+        if (count($members) !== 2) {
+            return false;
+        }
+
+        $list = reset($members)[0];
+        $shape = end($members)[0];
+
+        if ($shape instanceof TKeyedArray && $shape->is_list && $shape->fallback_params !== null) {
+            [$list, $shape] = [$shape, $list];
+        }
+
+        if (!$list instanceof TKeyedArray
+            || !$list->is_list
+            || $list->fallback_params === null
+            || !$shape instanceof TKeyedArray
+            || $shape->is_list
+            || $shape->disjoint_shapes !== null
+        ) {
+            return false;
+        }
+
+        try {
+            return self::intersectArrayWithKeyedArray(
+                new TArray([Type::getListKey(), $list->getGenericValueType()], $from_docblock),
+                $shape,
+                $codebase,
+                $from_docblock,
+            ) === [];
+        } catch (TypeParseTreeException) {
+            return false;
+        }
     }
 
     /**
