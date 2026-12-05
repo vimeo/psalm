@@ -6,12 +6,14 @@ namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -86,6 +88,63 @@ final class TypeAlgebraTest extends TestCase
                     . "'https://example.org/api/v2/organisations/acme/projects/psalm/reports/2026/quarte...'",
             ],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testIssuesOfALongChainOfOrsExcludingEveryLiteral(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param "a"|"b"|"c"|"d"|"e" $s */
+                function f(string $s, bool $b): bool {
+                    return $s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e" || $b || $s === "a";
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                "RedundantConditionGivenDocblockType 4:84 Docblock-defined type 'e' for \$s is always 'e'",
+                "RedundantConditionGivenDocblockType 4:28 Docblock-defined type 'e' for \$s is always 'e'",
+                "DocblockTypeContradiction 4:104 Docblock-defined type never for \$s is never 'a'",
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
+                    . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testIssuesOfALongChainOfOrsWithAnAssertionNestedInAnAssignment(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param 1|2|3|4|5 $i */
+                function f(int $i, bool $b): bool {
+                    return $i === 1 || ($z = $i === 2) || $i === 3 || $b || $i === 4;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                "RedundantConditionGivenDocblockType 4:59 Docblock-defined type 3 for \$i is never 2",
+                "RedundantConditionGivenDocblockType 4:77 Docblock-defined type 4 for \$i is never 2",
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
+                    . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 
@@ -1435,6 +1494,99 @@ final class TypeAlgebraTest extends TestCase
                             $y = 2;
                         }
                     }',
+            ],
+            'longOrChainsExcludingLiteralsNarrowEachOperand' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function literals(string $s): void {
+                        if ($s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e") {
+                            /** @psalm-check-type-exact $s = "a"|"b"|"c"|"d"|"e" */
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param 1|2|3|4|5|6 $i */
+                    function ints(int $i): void {
+                        if ($i === 1 || $i === 2 || $i === 3 || $i === 4 || $i === 5) {
+                            /** @psalm-check-type-exact $i = 1|2|3|4|5 */
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $i = 6 */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function assignedInTheChain(string $s): void {
+                        if ($s === "a" || $s === "b" || ($t = $s) === "c" || $s === "d" || $t === "e") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "c"|"e"|"f"|"g" */
+                            /** @psalm-check-type-exact $t = "d"|"f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /**
+                     * @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s
+                     * @param "x"|"y"|"z" $o
+                     */
+                    function reassignedInTheChain(string $s, string $o): void {
+                        if ($s === "a" || $s === "b" || $s === "c" || ($s = $o) === "y" || $s === "z") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "x" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function withAnAnd(string $s, bool $b): void {
+                        if ($s === "a" || $s === "b" || ($s === "c" && $b) || $s === "d" || $s === "e") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "c"|"f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function twoVariables(string $s, string $u): void {
+                        if ($s === "a" || $u === "a" || $s === "b" || $u === "b" || $s === "c" || $u === "c") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $s = "d"|"e"|"f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function byReference(string $s): void {
+                        $r = &$s;
+                        if ($s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e") {
+                            echo "if";
+                        } else {
+                            /** @psalm-check-type-exact $r = "f"|"g" */
+                            echo "else";
+                        }
+                    }
+
+                    /** @param list<"a"|"b"|"c"|"d"|"e"> $l */
+                    function inALoop(array $l): void {
+                        foreach ($l as $s) {
+                            while ($s === "a" || $s === "b" || $s === "c" || $s === "d") {
+                                $s = $s === "a" ? "e" : "a";
+                            }
+                            /** @psalm-check-type-exact $s = "e" */
+                            echo $s;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'anOrAssigningAVariableOnTheRightDoesNotAssertItsNewValueWhereTheLeftIsTrue' => [
                 'code' => '<?php
@@ -7220,6 +7372,58 @@ final class TypeAlgebraTest extends TestCase
                         if ($i === 1 || $i === 2 || $i === 3 || $i === 4 || $i === 5 || is_string($i)) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:89',
+            ],
+            'operandAfterALongChainOfOrsSeesTheLiteralsItExcluded' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function f(string $s): bool {
+                        return $s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e" || takesInt($s);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:6:111 - Argument 1 of takesInt expects int, but 'f'|'g' provided",
+            ],
+            'operandAfterAShortChainOfOrsSeesTheLiteralsItExcluded' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function f(string $s): bool {
+                        return $s === "a" || $s === "b" || takesInt($s);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:6:69 - Argument 1 of takesInt expects int, but 'c'|'d'|'e'|'f'|'g' provided",
+            ],
+            'literalExcludedAgainDeepInALongChainOfOrs' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function f(string $s): bool {
+                        return $s === "a" || $s === "b" || $s === "c" || $s === "d" || $s === "e" || $s === "b";
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:102',
+            ],
+            'operandAfterALongChainOfOrsOnALiteralAssignedInIt' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g" $s */
+                    function f(string $s): bool {
+                        return $s === "a" || $s === "b" || ($t = $s) === "c" || $s === "d" || $s === "e" || takesInt($t);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:6:118 - Argument 1 of takesInt expects int, but 'd'|'e'|'f'|'g' provided",
+            ],
+            'operandAfterALongChainOfOrsOnTwoVariablesSeesTheLiteralsItExcluded' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /**
+                     * @param "a"|"b"|"c"|"d"|"e" $s
+                     * @param "a"|"b"|"c"|"d"|"e" $u
+                     */
+                    function f(string $s, string $u): bool {
+                        return $s === "a" || $u === "a" || $s === "b" || $u === "b" || $s === "c" || $u === "d"
+                            || takesInt($u);
+                    }',
+                'error_message' => "InvalidScalarArgument - src" . DIRECTORY_SEPARATOR . "somefile.php:10:41 - Argument 1 of takesInt expects int, but 'c'|'e' provided",
             ],
             'deadOperandNextToAnAssignmentOfAnotherVariableIsParadoxical' => [
                 'code' => '<?php

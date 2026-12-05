@@ -44,6 +44,13 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     private SplObjectStorage $formulas;
 
+    /**
+     * What `||` expressions reconciled where their left side is false, for the `||` they are the left side of
+     *
+     * @var SplObjectStorage<Expr, NegatedLeftReconciliation>
+     */
+    private SplObjectStorage $negated_left_reconciliations;
+
     /** @var SplObjectStorage<Node, array<int, Possibilities>> */
     private SplObjectStorage $node_if_true_assertions;
 
@@ -91,6 +98,7 @@ final class NodeDataProvider implements NodeTypeProvider
         $this->node_types = new SplObjectStorage();
         $this->node_assertions = new SplObjectStorage();
         $this->formulas = new SplObjectStorage();
+        $this->negated_left_reconciliations = new SplObjectStorage();
         $this->node_if_true_assertions = new SplObjectStorage();
         $this->node_if_false_assertions = new SplObjectStorage();
         $this->node_literal_prefixes = new SplObjectStorage();
@@ -190,6 +198,24 @@ final class NodeDataProvider implements NodeTypeProvider
     public function forgetFormula(Expr $node): void
     {
         unset($this->formulas[$node]);
+    }
+
+    public function setNegatedLeftReconciliation(Expr $node, NegatedLeftReconciliation $reconciliation): void
+    {
+        $this->negated_left_reconciliations[$node] = $reconciliation;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getNegatedLeftReconciliation(Expr $node): ?NegatedLeftReconciliation
+    {
+        return $this->negated_left_reconciliations[$node] ?? null;
+    }
+
+    public function forgetNegatedLeftReconciliation(Expr $node): void
+    {
+        unset($this->negated_left_reconciliations[$node]);
     }
 
     /**
