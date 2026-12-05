@@ -252,6 +252,26 @@ final class StatementsProviderTest extends TestCase
         $this->assertNotNull($cache->loadStatementsFromCache($file_path, $contents));
     }
 
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testStubInAVendorDirectoryUsesTheParserCache(bool $is_stub_file): void
+    {
+        $file_path = self::vendorFilePath();
+        $contents = $this->files->getContents($file_path);
+        $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->statements_provider = new StatementsProvider($this->files, $cache);
+        if ($is_stub_file) {
+            $codebase->scanner->addStubFileToDeepScan($file_path);
+        }
+
+        $this->assertFalse($this->testConfig->isInProjectDirs($file_path));
+        $stmts = $codebase->getStatementsForFile($file_path);
+
+        $this->assertSame($is_stub_file, $cache->loadStatementsFromCache($file_path, $contents) !== null);
+        $this->assertEquals($stmts, $codebase->getStatementsForFile($file_path));
+    }
+
     public function testWithoutAParserCacheProviderGetsTheCurrentStatements(): void
     {
         $file_path = self::$src_dir_path . 'Acme.php';

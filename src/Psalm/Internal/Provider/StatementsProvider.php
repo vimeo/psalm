@@ -123,6 +123,7 @@ final class StatementsProvider
         int $analysis_php_version_id,
         bool $do_diff,
         ?Progress $progress = null,
+        bool $is_stub_file = false,
     ): array {
         unset($this->errors[$file_path]);
 
@@ -134,8 +135,10 @@ final class StatementsProvider
 
         $config = Config::getInstance();
 
+        // stubs are parsed again on every run, so they go to the parser cache even from a vendor directory
         if (!$this->parser_cache_provider
-            || (!$config->isInProjectDirs($file_path)
+            || (!$is_stub_file
+                && !$config->isInProjectDirs($file_path)
                 && str_contains('/' . str_replace('\\', '/', $config->shortenFileName($file_path)), '/vendor/'))
         ) {
             // ProjectAnalyzer::getMethodMutations() asks for the same vendor parent classes over and over. Without a
