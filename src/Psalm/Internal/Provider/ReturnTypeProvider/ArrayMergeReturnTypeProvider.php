@@ -202,7 +202,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                     $codebase,
                                     false,
                                     true,
-                                    500,
+                                    TypeCombiner::LITERAL_LIMIT,
                                     $was_possibly_undefined,
                                 );
                             }

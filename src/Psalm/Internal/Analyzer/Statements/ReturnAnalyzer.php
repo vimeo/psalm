@@ -452,6 +452,8 @@ final class ReturnAnalyzer
                     );
                 }
 
+                self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
+
                 if ($storage instanceof MethodStorage && $context->self) {
                     $self_class = $context->self;
 
@@ -495,7 +497,7 @@ final class ReturnAnalyzer
                     $declared_return_type = $storage->signature_return_type;
                 }
 
-                if ($declared_return_type && !$declared_return_type->hasMixed()) {
+                if ($declared_return_type && !$declared_return_type->hasUnconstrainedMixed()) {
                     $local_return_type = $source->getLocalReturnType(
                         $declared_return_type,
                         $storage instanceof MethodStorage && $storage->final,
@@ -541,7 +543,14 @@ final class ReturnAnalyzer
                         }
                     }
 
-                    if ($stmt_type->hasMixed()) {
+                    // a non-empty-mixed value for a non-empty-mixed return type is not a mixed one
+                    $non_empty_mixed_fits = $stmt_type->hasMixed()
+                        && $local_return_type->hasMixed()
+                        && !$stmt_type->hasUnconstrainedMixed()
+                        && !$local_return_type->hasUnconstrainedMixed()
+                        && UnionTypeComparator::isContainedBy($codebase, $stmt_type, $local_return_type);
+
+                    if ($stmt_type->hasMixed() && !$non_empty_mixed_fits) {
                         if ($local_return_type->isVoid() || $local_return_type->isNever()) {
                             if (IssueBuffer::accepts(
                                 new InvalidReturnStatement(
@@ -584,7 +593,7 @@ final class ReturnAnalyzer
                         );
                     }
 
-                    if ($local_return_type->isMixed()) {
+                    if ($local_return_type->isMixed() && $local_return_type->hasUnconstrainedMixed()) {
                         return;
                     }
 
@@ -722,6 +731,42 @@ final class ReturnAnalyzer
     }
 
     /**
+     * The callers of a function-like declaring `@psalm-return-fresh` may mutate what it returns: it must be a new
+     * object nothing else holds, or a value holding no object
+     */
+    private static function checkReturnsFresh(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        FunctionLikeStorage $storage,
+        string $cased_method_id,
+        Context $context,
+    ): void {
+        if (!$storage->returns_fresh
+            // a generator function returns the generator, which is always new, not what its `return` gives
+            || $storage->has_yield
+            || $context->collect_initializations
+        ) {
+            return;
+        }
+
+        // the type of the expression, not that of a `@var` above the statement
+        $type = $statements_analyzer->node_data->getType($expr);
+
+        if ($type === null || $type->reference_free || $type->holdsNoObject()) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new InvalidReturnStatement(
+                $cased_method_id . ' declares @psalm-return-fresh, but this may return an object that something else '
+                    . 'holds',
+                new CodeLocation($statements_analyzer->getSource(), $expr),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * The body of a method of a trait is analyzed as one of each class using it: what it returns is returned by
      * the calls of the method on that class (see FunctionLikeAnalyzer::getBodyMethodId()). Its value is not
      * checked against the return type, except for a value returned by a generator through a declared type
@@ -745,6 +790,10 @@ final class ReturnAnalyzer
 
         $storage = $source->getFunctionLikeStorage($statements_analyzer);
         $cased_method_id = $source->getCorrectlyCasedMethodId($context->self);
+
+        if ($stmt->expr) {
+            self::checkReturnsFresh($statements_analyzer, $stmt->expr, $storage, $cased_method_id, $context);
+        }
 
         if ($stmt->expr && $storage->location) {
             self::handleTaints(
@@ -968,8 +1017,9 @@ final class ReturnAnalyzer
         $expr_removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
         // what is added to it makes the calls of the function a source (see taintUsingStorage())
-        $storage->added_taints |= $codebase->config->eventDispatcher->dispatchAddTaints($event)
-            & ~$expr_removed_taints;
+        $expr_added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event) & ~$expr_removed_taints;
+        $storage->returned_taints |= $expr_added_taints;
+        $storage->added_taints |= $expr_added_taints;
 
         if ($inferred_type->parent_nodes) {
             // what the returned value cannot hold, given its type or the native return type PHP enforces
