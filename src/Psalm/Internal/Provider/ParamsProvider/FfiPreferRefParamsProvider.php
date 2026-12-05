@@ -55,7 +55,7 @@ final class FfiPreferRefParamsProvider implements MethodParamsProviderInterface
 
         switch ($event->getMethodNameLowercase()) {
             case 'memcmp':
-                $pointer_type = new Union([new TString(), new TNamedObject('FFI\\CData')]);
+                $pointer_type = (new Union([new TString(), new TNamedObject('FFI\\CData')]))->setFromDocblock();
 
                 return [
                     self::getPointerParam($call_args, 0, 'ptr1', $pointer_type),
@@ -86,7 +86,13 @@ final class FfiPreferRefParamsProvider implements MethodParamsProviderInterface
                         $call_args,
                         1,
                         'ptr',
-                        new Union([new TNamedObject('FFI\\CData'), new TInt(), new TFloat(), new TBool(), new TNull()]),
+                        (new Union([
+                            new TNamedObject('FFI\\CData'),
+                            new TInt(),
+                            new TFloat(),
+                            new TBool(),
+                            new TNull(),
+                        ]))->setFromDocblock(),
                     ),
                 ];
         }

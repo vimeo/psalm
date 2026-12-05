@@ -132,6 +132,19 @@ final class FFITest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'castCalledStaticallyKeepsTheTypeOfItsVariableArgument' => [
+                'code' => '<?php
+                    $number = 3;
+
+                    $value = FFI::cast("int", 5);
+                    $result = FFI::cast("long", $number);
+                ',
+                'assertions' => [
+                    '$number===' => '3',
+                ],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '7.4',
+            ],
             'castKeepsTheTypeOfItsVariableArgument' => [
                 'code' => '<?php
                     $ffi = FFI::cdef();
@@ -241,7 +254,7 @@ final class FFITest extends TestCase
                         return FFI::memcmp($number, "abc", 3);
                     }
                 ',
-                'error_message' => 'InvalidScalarArgument',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
@@ -255,7 +268,7 @@ final class FFITest extends TestCase
                         return FFI::memcmp(number(), "abc", 3);
                     }
                 ',
-                'error_message' => 'InvalidScalarArgument',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
@@ -269,6 +282,26 @@ final class FFITest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '7.4',
+            ],
+            'castRejectsAStringPointer' => [
+                'code' => '<?php
+                    function cast(FFI $ffi, string $data): ?FFI\CData {
+                        return $ffi->cast("int", $data);
+                    }
+                ',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'castRejectsAPossiblyStringPointer' => [
+                'code' => '<?php
+                    function cast(FFI $ffi, FFI\CData|string $data): ?FFI\CData {
+                        return $ffi->cast("int", $data);
+                    }
+                ',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'castRejectsAnIntType' => [
                 'code' => '<?php
