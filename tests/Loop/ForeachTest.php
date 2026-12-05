@@ -2962,6 +2962,47 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'foreachAlwaysEnteredKeepsWhatItsBodyAssignsAVariableNarrowerThanBefore' => [
+                'code' => '<?php
+                    function f(?int $x): int {
+                        foreach ([1, 2] as $_) {
+                            $x = 1;
+                        }
+                        /** @psalm-check-type-exact $x = 1 */;
+                        return $x;
+                    }',
+            ],
+            'nestedForeachCountsInAVariableTheInnerLoopDefines' => [
+                'code' => '<?php
+                    function f(): int {
+                        $total = 0;
+                        foreach ([1, 2] as $_) {
+                            foreach ([3, 4] as $_) {
+                                while (rand(0, 1)) {
+                                    $n = ($n ?? 0) + 1;
+                                    $total += $n;
+                                }
+                            }
+                        }
+                        /** @psalm-check-type-exact $total = int<0, max> */;
+                        return $total;
+                    }',
+            ],
+            'nestedForeachConcatenatesInAVariableTheInnerLoopDefines' => [
+                'code' => '<?php
+                    /** @param list<list<non-empty-string>> $lists */
+                    function f(array $lists): string {
+                        $s = "";
+                        foreach ($lists as $l) {
+                            foreach ($l as $item) {
+                                $acc = ($acc ?? "") . $item;
+                                $s .= $acc;
+                            }
+                        }
+                        /** @psalm-check-type-exact $s = string */;
+                        return $s;
+                    }',
+            ],
             'iteratorForeach' => [
                 'code' => '<?php
                     /**
