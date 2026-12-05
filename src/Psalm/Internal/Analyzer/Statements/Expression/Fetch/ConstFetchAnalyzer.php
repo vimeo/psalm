@@ -42,6 +42,7 @@ use function implode;
 use function in_array;
 use function preg_match;
 use function preg_quote;
+use function spl_object_id;
 use function str_contains;
 use function str_replace;
 use function strtolower;
@@ -256,8 +257,19 @@ final class ConstFetchAnalyzer
             return;
         }
 
-        foreach ((new NodeFinder())->findInstanceOf($loop_nodes, PhpParser\Node\Expr\FuncCall::class) as $call) {
-            if (!$call->name instanceof PhpParser\Node\Name
+        $finder = new NodeFinder();
+        $deferred_calls = [];
+
+        // an iteration doesn't run the calls of the functions it only declares
+        foreach ($finder->findInstanceOf($loop_nodes, PhpParser\Node\FunctionLike::class) as $function) {
+            foreach ($finder->findInstanceOf([$function], PhpParser\Node\Expr\FuncCall::class) as $call) {
+                $deferred_calls[spl_object_id($call)] = true;
+            }
+        }
+
+        foreach ($finder->findInstanceOf($loop_nodes, PhpParser\Node\Expr\FuncCall::class) as $call) {
+            if (isset($deferred_calls[spl_object_id($call)])
+                || !$call->name instanceof PhpParser\Node\Name
                 || $call->name->toLowerString() !== 'define'
                 || $call->isPartialFunctionApplication()
             ) {

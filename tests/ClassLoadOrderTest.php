@@ -569,6 +569,18 @@ final class ClassLoadOrderTest extends TestCase
                     const A = 5;',
                 'error_message' => 'Const A is used before its declaration',
             ],
+            'invalidReferenceInLoopToConstantDefinedOnlyInAClosureOfTheLoop' => [
+                'code' => '<?php
+                    while (rand(0, 1)) {
+                        echo A;
+                        $f = function (): void {
+                            define("A", 1);
+                        };
+                    }
+
+                    const A = 5;',
+                'error_message' => 'Const A is used before its declaration',
+            ],
             'invalidDeferredReferenceCheckedWithDefinedInOtherBranch' => [
                 'code' => '<?php
                     if (rand(0, 1)) {
