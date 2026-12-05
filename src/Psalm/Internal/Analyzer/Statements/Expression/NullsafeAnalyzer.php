@@ -241,9 +241,6 @@ final class NullsafeAnalyzer
             $var_type = is_string($stmt->var->name) ? $context->vars_in_scope['$' . $stmt->var->name] ?? null : null;
         }
 
-        $old_node_data = $statements_analyzer->node_data;
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $null_value1 = new VirtualConstFetch(
             new VirtualName('null'),
             $stmt->var->getAttributes(),
@@ -307,8 +304,6 @@ final class NullsafeAnalyzer
         $if_true_assertions = isset($method_call)
             ? $statements_analyzer->node_data->getIfTrueAssertions($method_call)
             : null;
-
-        $statements_analyzer->node_data = $old_node_data;
 
         // the copy of the node data shares the types, and a receiver analysed as it stands was read again where it is
         // not null, which is not its type for the chain

@@ -979,7 +979,6 @@ final class PreloaderList {
         \Psalm\Internal\PhpVisitor\SimpleNameResolver::class,
         \Psalm\Internal\PhpVisitor\ThisReturnVisitor::class,
         \Psalm\Internal\PhpVisitor\TraitFinder::class,
-        \Psalm\Internal\PhpVisitor\TypeMappingVisitor::class,
         \Psalm\Internal\PhpVisitor\YieldTypeCollector::class,
         \Psalm\Internal\PluginManager\Command\DisableCommand::class,
         \Psalm\Internal\PluginManager\Command\EnableCommand::class,

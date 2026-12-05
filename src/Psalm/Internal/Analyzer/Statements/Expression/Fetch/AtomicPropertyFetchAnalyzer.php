@@ -762,11 +762,8 @@ final class AtomicPropertyFetchAnalyzer
                 return false;
             }
 
-            $old_data_provider = $statements_analyzer->node_data;
-
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
-            $receiver_type = $old_data_provider->getType($stmt->var);
+            // `__get` is called on this part of the receiver's type only
+            $receiver_type = $statements_analyzer->node_data->getType($stmt->var);
             $statements_analyzer->node_data->setType(
                 $stmt->var,
                 $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
@@ -801,13 +798,15 @@ final class AtomicPropertyFetchAnalyzer
                 false,
             );
 
+            if ($receiver_type !== null) {
+                $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
+            }
+
             if (!isset($suppressed_issues['InternalMethod'])) {
                 $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
             }
 
             $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);
-
-            $statements_analyzer->node_data = $old_data_provider;
 
             if ($fake_method_call_type) {
                 $stmt_type = $statements_analyzer->node_data->getType($stmt);

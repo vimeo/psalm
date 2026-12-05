@@ -419,9 +419,7 @@ final class IfAnalyzer
         $exprs = self::getDefinitelyEvaluatedOredExpressions($cond);
 
         // if there was no assignment in the first expression it's safe to proceed
-        $old_node_data = $statements_analyzer->node_data;
-        $statements_analyzer->node_data = clone $old_node_data;
-
+        $statements_analyzer->node_data->startTrial();
         IssueBuffer::startRecording();
 
         foreach ($exprs as $expr) {
@@ -459,8 +457,7 @@ final class IfAnalyzer
 
         IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();
-
-        $statements_analyzer->node_data = $old_node_data;
+        $statements_analyzer->node_data->rollbackTrial();
 
         foreach ($assigned_in_conditional_var_ids as $var_id => $_) {
             if (isset($post_leaving_if_context->vars_in_scope[$var_id])) {

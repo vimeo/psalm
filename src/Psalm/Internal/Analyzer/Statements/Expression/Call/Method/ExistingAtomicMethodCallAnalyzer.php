@@ -126,8 +126,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($fq_class_name === 'Closure' && $method_name_lc === '__invoke') {
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             $fake_function_call = new VirtualFuncCall(
                 $stmt->var,
                 $args,
@@ -791,8 +789,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $new_this = $args[0]->value;
 
         ExpressionAnalyzer::analyze($statements_analyzer, $new_this, $context);
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
         $fake_function_call = new VirtualFuncCall(
             $stmt->var,
