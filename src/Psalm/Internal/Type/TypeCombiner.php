@@ -509,7 +509,7 @@ final class TypeCombiner
                 $existing = $named_object_types[$type->value] ?? null;
 
                 if ($existing !== null) {
-                    // the first is kept, so only when both share its staticness
+                    // combineRelated() keeps the first, with the staticness all of them share
                     if ($existing->is_static !== $type->is_static
                         || $existing->is_static_resolved !== $type->is_static_resolved
                     ) {
@@ -547,7 +547,7 @@ final class TypeCombiner
                     return null;
                 }
 
-                // of equal types, the last is kept in the place of the first, but the first string
+                // combineRelated() keeps the last of equal types in the first one/x27s place, but the first string
                 if ($class !== TString::class || !isset($value_types[$type_key])) {
                     $value_types[$type_key] = $type;
                 }
