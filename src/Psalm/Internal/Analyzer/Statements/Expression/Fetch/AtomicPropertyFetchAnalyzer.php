@@ -1547,21 +1547,16 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * Adds the type of a `@property` / `@property-read` to the fetch
+     * What a read of a property declared by `@property` or `@property-read` gives on an object of $lhs_type_part, with
+     * the type arguments of the object for the templates of the class
      */
-    private static function addPseudoPropertyType(
-        StatementsAnalyzer $statements_analyzer,
+    public static function getPseudoPropertyReadType(
         Codebase $codebase,
-        PhpParser\Node\Expr\PropertyFetch $stmt,
-        Context $context,
         ClassLikeStorage $class_storage,
         string $prop_name,
         TNamedObject $lhs_type_part,
         ?string $declaring_property_class,
-        string $property_id,
-        bool $in_assignment,
-        bool $through_magic_getter = false,
-    ): void {
+    ): Union {
         $stmt_type = TypeExpander::expandUnion(
             $codebase,
             $class_storage->pseudo_property_get_types['$' . $prop_name],
@@ -1592,6 +1587,33 @@ final class AtomicPropertyFetchAnalyzer
             // here)
             $stmt_type = TypeVariableTracker::resolveTypeVariables($stmt_type, $codebase);
         }
+
+        return $stmt_type;
+    }
+
+    /**
+     * Adds the type of a `@property` / `@property-read` to the fetch
+     */
+    private static function addPseudoPropertyType(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        ClassLikeStorage $class_storage,
+        string $prop_name,
+        TNamedObject $lhs_type_part,
+        ?string $declaring_property_class,
+        string $property_id,
+        bool $in_assignment,
+        bool $through_magic_getter = false,
+    ): void {
+        $stmt_type = self::getPseudoPropertyReadType(
+            $codebase,
+            $class_storage,
+            $prop_name,
+            $lhs_type_part,
+            $declaring_property_class,
+        );
 
         self::processTaints(
             $statements_analyzer,

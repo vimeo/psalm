@@ -1463,12 +1463,12 @@ final class InstancePropertyAssignmentAnalyzer
                     // a value the property can't be read as isn't what a read gives: `__set()` stored something else
                     $read_type = null;
                     if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
-                        $declared_read_type = TypeExpander::expandUnion(
+                        $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
                             $codebase,
-                            $class_storage->pseudo_property_get_types['$' . $prop_name],
-                            $fq_class_name,
-                            $fq_class_name,
-                            $class_storage->parent_class,
+                            $class_storage,
+                            $prop_name,
+                            $lhs_type_part,
+                            null,
                         );
 
                         if (!UnionTypeComparator::isContainedBy(

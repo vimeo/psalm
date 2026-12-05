@@ -2259,6 +2259,41 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'magicPropertyOfAGenericClassReadAfterAWriteOfAValueItCannotBeReadAsIsTheLocalizedReadType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property-read T $foo
+                     * @property-write T|int $foo
+                     */
+                    final class G {
+                        /** @return mixed */
+                        public function __get(string $n) {
+                            return null;
+                        }
+
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void {}
+                    }
+
+                    /** @param G<string> $g */
+                    function f(G $g): string {
+                        $g->foo = 1;
+                        $a = $g->foo;
+
+                        return $a;
+                    }
+
+                    /** @param G<string> $g */
+                    function plain(G $g): string {
+                        $b = $g->foo;
+
+                        return $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
