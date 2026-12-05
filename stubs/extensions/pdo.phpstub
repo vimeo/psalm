@@ -109,10 +109,12 @@ class PDO
      * ATTR_STATEMENT_CLASS (13).
      *
      * @return (
-     *     $attribute is 16 ? string : (
-     *         $attribute is 3|8|11|19 ? int : (
-     *             $attribute is 12 ? bool : (
-     *                 $attribute is 13 ? array : bool|int|string|array|null
+     *     $attribute is 16 ? non-empty-string : (
+     *         $attribute is 3|8|11 ? int<0, 2> : (
+     *             $attribute is 19 ? int : (
+     *                 $attribute is 12 ? bool : (
+     *                     $attribute is 13 ? array : bool|int|string|array|null
+     *                 )
      *             )
      *         )
      *     )

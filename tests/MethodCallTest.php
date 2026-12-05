@@ -3619,10 +3619,10 @@ final class MethodCallTest extends TestCase
                     $server_version = $pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
                     $any = $pdo->getAttribute(random_int(0, 20));',
                 'assertions' => [
-                    '$driver===' => 'string',
-                    '$errmode===' => 'int',
-                    '$case===' => 'int',
-                    '$nulls===' => 'int',
+                    '$driver===' => 'non-empty-string',
+                    '$errmode===' => 'int<0, 2>',
+                    '$case===' => 'int<0, 2>',
+                    '$nulls===' => 'int<0, 2>',
                     '$fetch_mode===' => 'int',
                     '$persistent===' => 'bool',
                     '$statement_class===' => 'array<array-key, mixed>',
