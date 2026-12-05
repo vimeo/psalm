@@ -422,7 +422,7 @@ final class ArgumentsAnalyzer
             $context->inside_isset = false;
 
             if (Collector::$enabled) {
-                Collector::argStart(
+                ArgumentReanalysisCounter::start(
                     $arg->value,
                     $context,
                     $context->loop_scope->iteration_count ?? 0,
@@ -443,7 +443,7 @@ final class ArgumentsAnalyzer
                 );
             } finally {
                 if (Collector::$enabled) {
-                    Collector::argEnd();
+                    ArgumentReanalysisCounter::end();
                 }
             }
 

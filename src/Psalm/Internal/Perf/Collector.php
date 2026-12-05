@@ -8,11 +8,9 @@ use Closure;
 use PhpParser\Node\Stmt;
 use Psalm\StatementsSource;
 use ReflectionFunction;
-use WeakMap;
 
 use function array_keys;
 use function array_map;
-use function array_pop;
 use function array_slice;
 use function array_values;
 use function basename;
@@ -250,20 +248,6 @@ final class Collector
     /** @var array<string, array<string, int>> times each cap was hit, by name and by file ('' outside of one) */
     private static array $caps = [];
 
-    /** @var ?WeakMap<object, int> a token for each live context an argument was analysed in */
-    private static ?WeakMap $arg_contexts = null;
-
-    /** @var ?WeakMap<object, string> the context token and loop pass each argument was last analysed in */
-    private static ?WeakMap $arg_nodes = null;
-
-    private static int $arg_tokens = 0;
-
-    /** How many repeated argument analyses are running, one inside the other */
-    private static int $arg_repeat_depth = 0;
-
-    /** @var list<int> start of each argument analysis running, 0 when it is not a repeated one */
-    private static array $arg_starts = [];
-
     /** @var list<PoolRecord> */
     private static array $pools = [];
 
@@ -341,10 +325,6 @@ final class Collector
         self::$cache_hits = 0;
         self::$place = '';
         self::$caps = [];
-        self::$arg_contexts = null;
-        self::$arg_nodes = null;
-        self::$arg_repeat_depth = 0;
-        self::$arg_starts = [];
     }
 
     public static function dumpPath(): ?string
@@ -786,63 +766,6 @@ final class Collector
     {
         if (self::$enabled) {
             self::$caps[$name][self::$place] = (self::$caps[$name][self::$place] ?? 0) + 1;
-        }
-    }
-
-    /**
-     * An argument expression of a call is about to be analysed. It counts `measure.args.analyzed`, and
-     * `measure.args.repeated` when the same node was already analysed in the same live context and loop pass (the call
-     * was analysed again for another type of its receiver, for example). A loop analyses its body again in the same
-     * context, so `$loop_pass` tells its passes apart. A repeated analysis that runs inside no other one adds its
-     * wall time to `measure.args.repeated_us`, and counts `measure.args.repeated_closures` for a closure.
-     */
-    public static function argStart(object $node, object $context, int $loop_pass, bool $is_closure): void
-    {
-        self::$arg_contexts ??= new WeakMap();
-        self::$arg_nodes ??= new WeakMap();
-
-        $token = (self::$arg_contexts[$context] ??= ++self::$arg_tokens) . ':' . $loop_pass;
-        $repeated = (self::$arg_nodes[$node] ?? null) === $token;
-        self::$arg_nodes[$node] = $token;
-
-        self::cap('measure.args.analyzed');
-
-        if (!$repeated) {
-            self::$arg_starts[] = 0;
-
-            return;
-        }
-
-        self::cap('measure.args.repeated');
-
-        if (self::$arg_repeat_depth++ === 0) {
-            if ($is_closure) {
-                self::cap('measure.args.repeated_closures');
-            }
-
-            self::$arg_starts[] = self::nowNs();
-
-            return;
-        }
-
-        self::$arg_starts[] = -1;
-    }
-
-    /** The argument expression that argStart() announced was analysed */
-    public static function argEnd(): void
-    {
-        $start = array_pop(self::$arg_starts);
-
-        if ($start === null || $start === 0) {
-            return;
-        }
-
-        self::$arg_repeat_depth--;
-
-        if ($start > 0) {
-            $us = intdiv(self::nowNs() - $start, 1_000);
-            self::$caps['measure.args.repeated_us'][self::$place]
-                = (self::$caps['measure.args.repeated_us'][self::$place] ?? 0) + $us;
         }
     }
 
