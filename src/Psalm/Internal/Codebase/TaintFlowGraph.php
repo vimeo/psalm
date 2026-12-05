@@ -2329,7 +2329,9 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $reaching = $this->getNodesReachingGeneratorSentNodes($reverse);
 
-        // What the searches of all the sends share. Node id => its unspecialized id and its specialization key
+        // What the searches of all the sends share:
+
+        // node id => its unspecialized id and its specialization key
         $split = [];
         // node id => its origins in $reverse that are in $reaching, in the same order => the specialization key of the
         // call whose body the search leaves through its arguments there, or null
@@ -2377,7 +2379,8 @@ final class TaintFlowGraph extends DataFlowGraph
                         $specialization_key,
                     );
 
-                    // the origins of what the generator receives may have changed
+                    // what the generator receives (never a specialized node) and its specialization are the only nodes
+                    // whose origins the link changes
                     $received_id = $this->generator_sent_nodes[$unspecialized_id]->id;
                     unset($origins[$received_id]);
 
