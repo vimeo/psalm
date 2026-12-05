@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\IntMask;
 use Psalm\StatementsSource;
+use stdClass;
 
 use function array_column;
 use function array_map;
@@ -219,6 +220,50 @@ final class CollectorTest extends TestCase
                 ['name' => 'taint.filters', 'count' => 6, 'places' => []],
             ],
             $result['caps'],
+        );
+    }
+
+    public function testArgumentsAnalysedAgainInTheSameContextAreCounted(): void
+    {
+        Collector::start(null, []);
+        $analysis = Collector::fileStart('/proj/src/A.php', 'src/A.php');
+
+        $context = new stdClass();
+        $closure = new stdClass();
+        $inner = new stdClass();
+
+        // first type of the receiver
+        Collector::argStart($closure, $context, true);
+        Collector::argStart($inner, $context, false);
+        Collector::argEnd();
+        $this->advance(30);
+        Collector::argEnd();
+
+        // second type: both are analysed again, the nested one inside the closure's repeated analysis
+        Collector::argStart($closure, $context, true);
+        $this->advance(10);
+        Collector::argStart($inner, $context, false);
+        $this->advance(5);
+        Collector::argEnd();
+        Collector::argEnd();
+
+        // another loop pass analyses the closure in a new context
+        Collector::argStart($closure, new stdClass(), true);
+        $this->advance(30);
+        Collector::argEnd();
+
+        Collector::analysisEnd('/proj/src/A.php', 'src/A.php', $analysis, 0);
+        $result = Collector::finish(0, 0);
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            [
+                'measure.args.analyzed' => 5,
+                'measure.args.repeated' => 2,
+                'measure.args.repeated_closures' => 1,
+                'measure.args.repeated_us' => 15,
+            ],
+            array_column($result['caps'], 'count', 'name'),
         );
     }
 

@@ -33,6 +33,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
 use Psalm\Internal\Type\ArrayType;
@@ -420,7 +421,16 @@ final class ArgumentsAnalyzer
             $was_inside_isset = $context->inside_isset;
             $context->inside_isset = false;
 
-            if (ExpressionAnalyzer::analyze(
+            if (Collector::$enabled) {
+                Collector::argStart(
+                    $arg->value,
+                    $context,
+                    $arg->value instanceof PhpParser\Node\Expr\Closure
+                        || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction,
+                );
+            }
+
+            $analyzed = ExpressionAnalyzer::analyze(
                 $statements_analyzer,
                 $arg->value,
                 $context,
@@ -428,7 +438,13 @@ final class ArgumentsAnalyzer
                 null,
                 null,
                 $high_order_template_result,
-            ) === false) {
+            );
+
+            if (Collector::$enabled) {
+                Collector::argEnd();
+            }
+
+            if ($analyzed === false) {
                 $context->inside_isset = $was_inside_isset;
                 $context->inside_call = $was_inside_call;
 
