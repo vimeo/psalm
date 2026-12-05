@@ -101,6 +101,7 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
+use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -4535,9 +4536,16 @@ final class AssertionFinder
             new Union([$array_atomic]),
         )]);
 
-        // only an int finds no other key than itself: '0' finds the key 0, null the key ''. A string that
-        // keys of T can be is still narrowed, though '0' may have found the int key 0
+        // only an int finds no other key than itself: '0' finds the key 0, null the key ''. A string that can be a
+        // key of T is still narrowed, though '0' may have found the int key 0. A decimal-int-string (or a literal
+        // like '5') is never a key of an array, which has the int instead
         if (Type::intersectUnionTypes($key_of_type, $key_type, $source->getCodebase()) === null
+            || array_any(
+                $key_type->getAtomicTypes(),
+                static fn(Atomic $key_atomic): bool => $key_atomic instanceof TDecimalIntString
+                    || ($key_atomic instanceof TLiteralString
+                        && ArrayAnalyzer::getLiteralArrayKeyInt($key_atomic->value) !== false),
+            )
             || !array_all(
                 $key_type->getAtomicTypes(),
                 static fn(Atomic $key_atomic): bool => $key_atomic instanceof TInt
