@@ -86,6 +86,8 @@ final class SwitchTypeTest extends TestCase
 
     /**
      * Sixty `case "kN": return N;` (N from 0), the first ones with a group and a fall-through
+     *
+     * @psalm-pure
      */
     private static function sixtyReturningCases(): string
     {
@@ -99,6 +101,7 @@ final class SwitchTypeTest extends TestCase
 
     /**
      * @return non-empty-string
+     * @psalm-pure
      */
     private static function sixtyFourLabels(): string
     {

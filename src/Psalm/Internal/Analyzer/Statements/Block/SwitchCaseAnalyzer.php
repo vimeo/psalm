@@ -648,6 +648,7 @@ final class SwitchCaseAnalyzer
      *
      * @param list<Clause> $clauses
      * @return list<Clause>
+     * @psalm-capabilities read-props
      */
     private static function getSwitchVarNegationsSimplifying(
         SwitchScope $switch_scope,
