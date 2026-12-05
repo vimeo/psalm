@@ -6,20 +6,12 @@ namespace Psalm\Internal\Cli;
 
 use AssertionError;
 use Psalm\Exception\RefactorException;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
-use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Preloader;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
-use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ProjectCacheProvider;
-use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
 use Psalm\Report;
-use Psalm\Report\ReportOptions;
 
 use function array_key_exists;
 use function array_slice;
@@ -76,7 +68,7 @@ final class Refactor
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'root:', 'monochrome',
         'scan-threads:', 'threads:', 'memory-limit:', 'use-ini-defaults', 'move:', 'into:', 'rename:', 'to:',
-        'no-progress', 'no-cache', 'dry-run',
+        'no-progress', 'no-cache', 'dry-run', 'php-version:',
     ];
 
     /** @param array<int,string> $argv */
@@ -172,6 +164,10 @@ final class Refactor
                 --no-cache
                     Runs Psalm without using cache
 
+                --php-version=PHP_MAJOR_VERSION.PHP_MINOR_VERSION
+                    The PHP version of the code. Defaults to the phpVersion of the config, else to the
+                    require.php of composer.json
+
                 --dry-run
                     Prints the diff of the changes and doesn't write them. Exits with code 2 if there are any.
 
@@ -243,7 +239,17 @@ final class Refactor
         $expects_a_value = static fn(string $operation): string
             => ($operation === 'move_into' ? '--into' : '--to') . ' expects a value' . PHP_EOL;
 
+        $skips_a_value = false;
+
         foreach ($args as $arg) {
+            // the value of an option such as `--threads 4`; one that is an existing path is already left out
+            if ($skips_a_value && !str_starts_with($arg, '-')) {
+                $skips_a_value = false;
+                continue;
+            }
+
+            $skips_a_value = false;
+
             if (($operation === 'move_into' || $operation === 'rename_to') && str_starts_with($arg, '-')) {
                 fwrite(STDERR, $expects_a_value($operation));
                 exit(1);
@@ -282,6 +288,7 @@ final class Refactor
 
             if (str_starts_with($arg, '-')) {
                 $operation = null;
+                $skips_a_value = in_array(substr($arg, 2) . ':', self::LONG_OPTIONS, true);
                 continue;
             }
 
@@ -365,49 +372,12 @@ final class Refactor
             chdir($current_dir);
         }
 
-        $in_ci = CliUtils::runningInCI();
-
-        $threads = Psalm::getThreads($options, $config, false);
-        $scanThreads = Psalm::getThreads($options, $config, true);
-
-        if ($config->cache_directory === null) {
-            $providers = new Providers(
-                new FileProvider(),
-            );
-        } else {
-            $providers = new Providers(
-                new FileProvider(),
-                null,
-                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                null,
-                new ProjectCacheProvider(),
-            );
-        }
-
-        $progress = CliUtils::getAlterProgress($options, $in_ci);
-
-        if (array_key_exists('debug-emitted-issues', $options)) {
-            $config->debug_emitted_issues = true;
-        }
-
-        $report_options = new ReportOptions();
-        $report_options->use_color = CliUtils::useColor($options, true);
-        $report_options->in_ci = $in_ci;
-
-        $project_analyzer = new ProjectAnalyzer(
+        $project_analyzer = CliUtils::createAlterProjectAnalyzer(
             $config,
-            $providers,
-            $report_options,
-            [],
-            $threads,
-            $scanThreads,
-            $progress,
+            $options,
+            $current_dir,
+            CliUtils::runningInCI(),
         );
-
-        if (array_key_exists('debug-by-line', $options)) {
-            $project_analyzer->debug_lines = true;
-        }
 
         $project_analyzer->refactorCodeAfterCompletion($to_refactor);
 

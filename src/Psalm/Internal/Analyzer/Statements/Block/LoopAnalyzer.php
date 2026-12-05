@@ -210,38 +210,20 @@ final class LoopAnalyzer
             $loop_scope->pass_assigned_types = [];
             self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $loop_parent_context);
 
-            // a body that always breaks never gets to the condition
-            if ($is_do && !$does_always_break) {
-                $inner_do_context = clone $continue_context;
-
-                foreach ($pre_conditions as $condition_offset => $pre_condition) {
-                    $vars_after_condition = [];
-
-                    self::applyPreConditionToLoopContext(
-                        $statements_analyzer,
-                        $pre_condition,
-                        $pre_condition_clauses[$condition_offset],
-                        $continue_context,
-                        $loop_parent_context,
-                        $is_do,
-                        $vars_after_condition,
-                        written_var_ids: $condition_written_var_ids,
-                        forgets_mixed_items: $forgets_mixed_items,
-                    );
-
-                    self::applyVarsAfterCondition($inner_do_context, $vars_after_condition, $condition_offset > 0);
-                }
-            }
-
-            foreach ($post_expressions as $post_expression) {
-                if (ExpressionAnalyzer::analyze(
-                    $statements_analyzer,
-                    $post_expression,
-                    $loop_context,
-                ) === false
-                ) {
-                    return false;
-                }
+            // a body that always breaks never gets to the condition or the post-expressions
+            if (self::analyzeLoopEnd(
+                $statements_analyzer,
+                $pre_conditions,
+                $pre_condition_clauses,
+                $post_expressions,
+                $does_always_break ? $loop_context : $continue_context,
+                $loop_parent_context,
+                $is_do && !$does_always_break,
+                $inner_do_context,
+                $condition_written_var_ids,
+                $forgets_mixed_items,
+            ) === false) {
+                return false;
             }
 
             $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
@@ -344,35 +326,26 @@ final class LoopAnalyzer
 
             $continue_context->protected_var_ids = $original_protected_var_ids;
 
-            if ($is_do) {
-                $inner_do_context = clone $continue_context;
+            $assigned_by_condition = self::analyzeLoopEnd(
+                $statements_analyzer,
+                $pre_conditions,
+                $pre_condition_clauses,
+                $post_expressions,
+                $continue_context,
+                $loop_parent_context,
+                $is_do,
+                $inner_do_context,
+                $first_condition_written_var_ids,
+                $forgets_mixed_items,
+            );
 
-                foreach ($pre_conditions as $condition_offset => $pre_condition) {
-                    $vars_after_condition = [];
-
-                    $always_assigned_before_loop_body_vars = [...self::applyPreConditionToLoopContext(
-                        $statements_analyzer,
-                        $pre_condition,
-                        $pre_condition_clauses[$condition_offset],
-                        $continue_context,
-                        $loop_parent_context,
-                        $is_do,
-                        $vars_after_condition,
-                        $first_condition_written_var_ids,
-                        forgets_mixed_items: $forgets_mixed_items,
-                    ), ...$always_assigned_before_loop_body_vars];
-
-                    self::applyVarsAfterCondition($inner_do_context, $vars_after_condition, $condition_offset > 0);
-                }
+            if ($assigned_by_condition === false) {
+                return false;
             }
 
-            $always_assigned_before_loop_body_vars = array_unique($always_assigned_before_loop_body_vars);
-
-            foreach ($post_expressions as $post_expression) {
-                if (ExpressionAnalyzer::analyze($statements_analyzer, $post_expression, $continue_context) === false) {
-                    return false;
-                }
-            }
+            $always_assigned_before_loop_body_vars = array_unique(
+                [...$assigned_by_condition, ...$always_assigned_before_loop_body_vars],
+            );
 
             $recorded_issues = IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
@@ -674,40 +647,19 @@ final class LoopAnalyzer
 
                 $continue_context->protected_var_ids = $original_protected_var_ids;
 
-                if ($is_do) {
-                    $inner_do_context = clone $continue_context;
-
-                    foreach ($pre_conditions as $condition_offset => $pre_condition) {
-                        $vars_after_condition = [];
-
-                        self::applyPreConditionToLoopContext(
-                            $statements_analyzer,
-                            $pre_condition,
-                            $pre_condition_clauses[$condition_offset],
-                            $continue_context,
-                            $loop_parent_context,
-                            $is_do,
-                            $vars_after_condition,
-                            written_var_ids: $condition_written_var_ids,
-                            forgets_mixed_items: $forgets_mixed_items,
-                        );
-
-                        self::applyVarsAfterCondition(
-                            $inner_do_context,
-                            $vars_after_condition,
-                            $condition_offset > 0,
-                        );
-                    }
-                }
-
-                foreach ($post_expressions as $post_expression) {
-                    if (ExpressionAnalyzer::analyze(
-                        $statements_analyzer,
-                        $post_expression,
-                        $continue_context,
-                    ) === false) {
-                        return false;
-                    }
+                if (self::analyzeLoopEnd(
+                    $statements_analyzer,
+                    $pre_conditions,
+                    $pre_condition_clauses,
+                    $post_expressions,
+                    $continue_context,
+                    $loop_parent_context,
+                    $is_do,
+                    $inner_do_context,
+                    $condition_written_var_ids,
+                    $forgets_mixed_items,
+                ) === false) {
+                    return false;
                 }
 
                 $recorded_issues = IssueBuffer::clearRecordingLevel();
@@ -2277,6 +2229,21 @@ final class LoopAnalyzer
                     );
                 }
             }
+
+            // what the body narrows after a `continue` doesn't hold where that `continue` goes on (a `finally` it goes
+            // through changes what it left)
+            if ($loop_scope->vars_at_continues !== null && !$loop_scope->continues_through_finally) {
+                foreach ($continue_context->vars_in_scope as $var => $type) {
+                    $at_continues = $loop_scope->vars_at_continues[$var] ?? $type->setPossiblyUndefined(true);
+
+                    // a property or an offset not known at every `continue` is forgotten, as after an `if`
+                    if (!self::isLoopVar($var) && $at_continues->possibly_undefined) {
+                        unset($continue_context->vars_in_scope[$var]);
+                    } else {
+                        $continue_context->vars_in_scope[$var] = Type::combineUnionTypes($type, $at_continues);
+                    }
+                }
+            }
         }
 
         // merge vars possibly in scope at the end of each loop
@@ -2310,6 +2277,61 @@ final class LoopAnalyzer
                 $inner_do_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
             }
         }
+    }
+
+    /**
+     * Analyses what runs after the body: the condition of a do-while, then the post-expressions of a for
+     *
+     * @param  list<PhpParser\Node\Expr> $pre_conditions
+     * @param  array<int, list<Clause>> $pre_condition_clauses
+     * @param  PhpParser\Node\Expr[] $post_expressions
+     * @param  array<string, Union> $written_var_ids
+     * @return list<string>|false the variables the condition of a do-while always assigns, false when an expression
+     *                            can't be analysed
+     */
+    private static function analyzeLoopEnd(
+        StatementsAnalyzer $statements_analyzer,
+        array $pre_conditions,
+        array &$pre_condition_clauses,
+        array $post_expressions,
+        Context $context,
+        Context $loop_parent_context,
+        bool $is_do,
+        ?Context &$inner_do_context,
+        array &$written_var_ids,
+        bool $forgets_mixed_items,
+    ): array|false {
+        $assigned_var_ids = [];
+
+        if ($is_do) {
+            $inner_do_context = clone $context;
+
+            foreach ($pre_conditions as $condition_offset => $pre_condition) {
+                $vars_after_condition = [];
+
+                $assigned_var_ids = [...self::applyPreConditionToLoopContext(
+                    $statements_analyzer,
+                    $pre_condition,
+                    $pre_condition_clauses[$condition_offset],
+                    $context,
+                    $loop_parent_context,
+                    $is_do,
+                    $vars_after_condition,
+                    $written_var_ids,
+                    forgets_mixed_items: $forgets_mixed_items,
+                ), ...$assigned_var_ids];
+
+                self::applyVarsAfterCondition($inner_do_context, $vars_after_condition, $condition_offset > 0);
+            }
+        }
+
+        foreach ($post_expressions as $post_expression) {
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $post_expression, $context) === false) {
+                return false;
+            }
+        }
+
+        return $assigned_var_ids;
     }
 
     /**

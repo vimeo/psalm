@@ -2968,7 +2968,7 @@ final class TypeCombiner
                 if (is_int($property_name)) {
                     $objectlike_keys[$property_name] = new TLiteralInt($property_name, $from_docblock);
                 } elseif (isset($class_string_keys[$property_name])) {
-                    $objectlike_keys[$property_name] = new TLiteralClassString($property_name, $from_docblock);
+                    $objectlike_keys[$property_name] = new TLiteralClassString($property_name, false, $from_docblock);
                 } else {
                     $objectlike_keys[$property_name] = Type::getAtomicStringFromLiteral($property_name, $from_docblock);
                 }

@@ -1449,7 +1449,7 @@ final class TypeExpander
 
             // Psalm has no type for the intersection: as a docblock type it can't parse, it's ignored (and reported
             // by TypeChecker)
-            return [new TMixed($return_type->from_docblock)];
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         // an intersection no value has all the types of, reported by TypeChecker when the declared type is one
