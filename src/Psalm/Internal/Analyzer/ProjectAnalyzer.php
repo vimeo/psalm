@@ -593,6 +593,13 @@ final class ProjectAnalyzer
     public function trackTaintedInputs(): void
     {
         $this->codebase->taint_flow_graph = new TaintFlowGraph();
+
+        if (!$this->config->run_taint_analysis) {
+            // keyed on the config, the storage caches hold storages scanned without the string starts of the taint
+            // analysis
+            $this->codebase->file_storage_provider->cache = null;
+            $this->codebase->classlike_storage_provider->cache = null;
+        }
     }
 
     public function trackUnusedSuppressions(): void
