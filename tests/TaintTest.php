@@ -10866,6 +10866,12 @@ final class TaintTest extends TestCase
                     echo hash("sha256", (string) $_GET["x"]);
                     echo hash_hmac("sha256", (string) $_GET["x"], "key");',
             ],
+            'hexadecimalDigestsAreNotTaintedBeforePhp8' => [
+                'code' => '<?php
+                    echo hash("sha256", (string) $_GET["x"]);
+                    echo hash_hmac("sha256", (string) $_GET["x"], "key");',
+                'php_version' => '7.4',
+            ],
             'resultOfACallableArrayEscapingItsArgument' => [
                 'code' => '<?php
                     final class Printer {

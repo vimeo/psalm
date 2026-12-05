@@ -201,7 +201,9 @@ final class FunctionReturnTypeProvider
         Context $context,
         CodeLocation $code_location,
     ): ?Union {
-        foreach (self::$handlers[strtolower($function_id)] ?? [] as $function_handler) {
+        $function_id = strtolower($function_id);
+
+        foreach (self::$handlers[$function_id] ?? [] as $function_handler) {
             $event = new FunctionReturnTypeProviderEvent(
                 $statements_source,
                 $function_id,

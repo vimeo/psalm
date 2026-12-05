@@ -4628,13 +4628,15 @@ final class FunctionCallTest extends TestCase
                     }
                     $b = hash("SHA3-512", "data");
                     $c = hash_hmac("sha256", "data", "key");
-                    $d = hash("crc32c", "data");',
+                    $d = hash("crc32c", "data");
+                    $e = HASH("crc32", "data");',
                 'assertions' => [
                     '$b===' => 'non-empty-string',
                     '$c===' => 'non-empty-string',
                     '$d===' => 'non-empty-string',
+                    '$e===' => 'non-empty-string',
                 ],
-                'ignored_issues' => ['WeakHash'],
+                'ignored_issues' => ['WeakHash', 'WrongCaseFunction'],
                 'php_version' => '7.4',
             ],
             'hashHmacAcceptsNonCryptographicAlgorithmsBeforePhp72' => [
