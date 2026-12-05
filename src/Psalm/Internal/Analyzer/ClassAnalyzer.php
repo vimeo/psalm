@@ -1874,25 +1874,24 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 return !is_string($node->name) || $node->name === 'this';
             }
 
-            if ($node instanceof PhpParser\Node\Expr\StaticCall) {
-                // a non-static method of the class or of an ancestor called statically gets `$this`
-                $class_name = $node->class instanceof PhpParser\Node\Name
-                    ? $node->class->getAttribute('resolvedName')
-                    : null;
-
-                if (!is_string($class_name)) {
-                    return true;
-                }
-
-                $class_name_lc = strtolower($class_name);
-
-                return in_array($class_name_lc, ['self', 'static', 'parent'], true)
-                    || $class_name_lc === $fq_class_name_lc
-                    || isset($storage->parent_classes[$class_name_lc]);
+            if (!$node instanceof PhpParser\Node\Expr\StaticCall) {
+                return false;
             }
 
-            return $node instanceof PhpParser\Node\Expr\Include_
-                || $node instanceof PhpParser\Node\Expr\Eval_;
+            // a non-static method of the class or of an ancestor called statically gets `$this`
+            $class_name = $node->class instanceof PhpParser\Node\Name
+                ? $node->class->getAttribute('resolvedName')
+                : null;
+
+            if (!is_string($class_name)) {
+                return true;
+            }
+
+            $class_name_lc = strtolower($class_name);
+
+            return in_array($class_name_lc, ['self', 'static', 'parent'], true)
+                || $class_name_lc === $fq_class_name_lc
+                || isset($storage->parent_classes[$class_name_lc]);
         };
 
         $node_finder = new NodeFinder();
@@ -1916,9 +1915,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             unset($unassigned[$stmt->expr->var->name->name]);
         }
 
-        // unset() would make a property uninitialised again
+        // unset() would make a property uninitialised again, and so could included or evaluated code
         return $unassigned === []
-            && $node_finder->findFirstInstanceOf($stmts, PhpParser\Node\Stmt\Unset_::class) === null;
+            && $node_finder->findFirst(
+                $stmts,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Unset_
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_,
+            ) === null;
     }
 
     /**
