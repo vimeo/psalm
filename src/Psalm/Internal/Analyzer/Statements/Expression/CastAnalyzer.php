@@ -551,7 +551,7 @@ final class CastAnalyzer
         if ($atomic_type instanceof TIntRange
             && $atomic_type->min_bound !== null
             && $atomic_type->max_bound !== null
-            && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
+            && ($atomic_type->max_bound - $atomic_type->min_bound) < TypeCombiner::LITERAL_LIMIT
         ) {
             $floats = [];
 
@@ -896,7 +896,7 @@ final class CastAnalyzer
             if ($atomic_type instanceof TIntRange
                 && $atomic_type->min_bound !== null
                 && $atomic_type->max_bound !== null
-                && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
+                && ($atomic_type->max_bound - $atomic_type->min_bound) < TypeCombiner::LITERAL_LIMIT
             ) {
                 $strings = [];
                 foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
