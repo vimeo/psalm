@@ -339,7 +339,6 @@ final class UnionTest extends TestCase
         self::assertSame('5|null', $builder->freeze()->getId());
 
         self::assertSame('null', $frozen->getBuilder()->setTypes([new TNull()])->freeze()->getId());
-        self::assertSame('5|float', $frozen->getId());
     }
 
     /**

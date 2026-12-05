@@ -153,7 +153,6 @@ trait UnionTrait
      * @param TProperties $properties
      * @psalm-pure
      * @psalm-suppress ImpureStaticProperty the blank union is only cloned
-     * @psalm-suppress InaccessibleProperty, ImpurePropertyAssignment the properties of the new clone
      */
     public static function fromKeyedTypes(
         array $types,
@@ -171,7 +170,7 @@ trait UnionTrait
             $union->{$key} = $value;
         }
 
-        $from_docblock = $union->from_docblock;
+        $from_docblock = $properties['from_docblock'] ?? false;
         foreach ($types as $type) {
             if ($type instanceof TNever) {
                 $union->explicit_never = true;
