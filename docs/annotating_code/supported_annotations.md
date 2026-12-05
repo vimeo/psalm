@@ -628,6 +628,13 @@ capabilities plus whatever `P`, a purity template or a type template bound to a 
 bound to at that call. See
 [`@psalm-purity-from-template`](purity_model.md#psalm-purity-from-template).
 
+### `@psalm-return-fresh`
+
+`@psalm-return-fresh` on a function or method: it returns an object nothing else holds, so its
+callers may mutate the result as freely as an object they create with `new`. Each `return`
+statement is checked, and overrides must declare it too. See
+[Fresh return values](purity_model.md#fresh-return-values).
+
 ### `@psalm-allow-private-mutation`
 
 Used to annotate readonly properties that can be mutated in a private context. With this, public properties can be read from another class but only be mutated within a method of its own class.

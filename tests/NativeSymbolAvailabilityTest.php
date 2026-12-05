@@ -146,6 +146,32 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '7.4',
         ];
 
+        yield 'constructorAvailableFromItsVersion' => [
+            'code' => '<?php
+                function f(string $s): GMP {
+                    return new GMP($s, 16);
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
+        ];
+
+        yield 'constructorGuardedBelowItsVersion' => [
+            'code' => '<?php
+                function f(string $s): ?GMP {
+                    if (PHP_VERSION_ID >= 80200) {
+                        return new GMP($s);
+                    }
+
+                    return null;
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
+
         yield 'closureCreatedUnderAPhpVersionIdGuard' => [
             'code' => '<?php
                 function a(): ?Closure {
@@ -906,6 +932,26 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 . ' the analysed PHP version',
             'error_levels' => [],
             'php_version' => '7.4',
+        ];
+
+        yield 'constructorBelowItsVersion' => [
+            'code' => '<?php
+                $n = new GMP("5");
+            ',
+            'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:22 - Method'
+                . ' GMP::__construct is not defined for the analysed PHP version 8.1 (it was introduced in PHP 8.2',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'constructorSignatureCheckedFromItsVersion' => [
+            'code' => '<?php
+                $n = new GMP("5", 10, 1);
+            ',
+            'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:22 - Too many'
+                . ' arguments for GMP::__construct - expecting 2 but saw 3',
+            'error_levels' => [],
+            'php_version' => '8.2',
         ];
 
         yield 'constantBelowItsVersion' => [

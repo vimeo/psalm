@@ -347,6 +347,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $stmt,
             );
 
+            // the name may be that of no method of the class
+            $result->magic_call_classes[$fq_class_name . '::{unknown}'] = $fq_class_name;
+
             $result->return_type = Type::getMixed();
             return;
         }
@@ -373,6 +376,16 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             false,
             $context->insideUse(),
         );
+
+        if ($naive_method_exists && !$context->collect_initializations) {
+            $codebase->methods->addUseOfRecursiveCallResult(
+                $codebase,
+                $method_id,
+                $context,
+                $codebase->collect_locations ? new CodeLocation($source, $stmt->name) : null,
+                $statements_analyzer->getFilePath(),
+            );
+        }
 
         $fake_method_exists = false;
         // the class whose @mixin the method is found through, as the call goes through its __call()
@@ -620,21 +633,22 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
+        $name_location = new CodeLocation($source, $stmt->name);
+
         MethodAnalyzer::checkMethodAvailability(
             $codebase,
             $method_id,
-            new CodeLocation($source, $stmt->name),
+            $name_location,
             $statements_analyzer->getSuppressedIssues(),
             false,
             $context,
         );
 
-        $old_node_data = $statements_analyzer->node_data;
-
         $return_type_candidate = ExistingAtomicMethodCallAnalyzer::analyze(
             $statements_analyzer,
             $stmt,
             $stmt->name,
+            $name_location,
             $args,
             $codebase,
             $context,
@@ -652,21 +666,17 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             ),
         );
 
-        $statements_analyzer->node_data = $old_node_data;
-
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
         $in_call_map = InternalCallMapHandler::inCallMap((string) ($declaring_method_id ?? $method_id));
 
         if (!$in_call_map) {
             if ($result->check_visibility) {
-                $name_code_location = new CodeLocation($statements_analyzer, $stmt->name);
-
                 MethodVisibilityAnalyzer::analyze(
                     $method_id,
                     $context,
                     $statements_analyzer->getSource(),
-                    $name_code_location,
+                    $name_location,
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }

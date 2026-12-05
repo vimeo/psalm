@@ -396,6 +396,93 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => ['MixedAssignment', 'PossiblyNullReference'],
                 'php_version' => '8.0',
             ],
+            'assertingTheClassWithNarrowerTypeArgumentsNarrowsThemInsteadOfIntersecting' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    interface Foo {
+                        /**
+                         * @template TCheck
+                         * @param TCheck $type
+                         * @psalm-assert-if-true Foo<TCheck> $this
+                         */
+                        public function supports(object $type): bool;
+                    }
+
+                    /** @var Foo<object> $f */
+                    $f = null;
+                    $narrowed = null;
+
+                    if ($f->supports(new stdClass())) {
+                        $narrowed = $f;
+                    }',
+                'assertions' => [
+                    '$narrowed===' => 'Foo<stdClass>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertingTheClassWithTypeArgumentsThatDontFitOrAreWiderKeepsTheIntersection' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /** @psalm-assert I<"x"> $i */
+                    function isX(I $i): void {}
+
+                    /** @psalm-assert I<int|string> $i */
+                    function isIntOrString(I $i): void {}
+
+                    /** @var I<int> $a */
+                    $a = null;
+                    /** @var I<int> $b */
+                    $b = null;
+                    isX($a);
+                    isIntOrString($b);',
+                'assertions' => [
+                    '$a===' => 'I<int>&I<\'x\'>',
+                    '$b===' => 'I<int>&I<int|string>',
+                ],
+            ],
+            'assertingTheClassWithNarrowerTypeArgumentsNarrowsMixedAndNullable' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /** @psalm-assert I<int> $i */
+                    function isInt(?I $i): void {}
+
+                    /** @var I<mixed> $a */
+                    $a = null;
+                    /** @var I<int|string>|null $b */
+                    $b = null;
+                    isInt($a);
+                    isInt($b);',
+                'assertions' => [
+                    '$a===' => 'I<int>',
+                    '$b===' => 'I<int>',
+                ],
+            ],
+            'assertingIfFalseTheClassWithNarrowerTypeArgumentsNarrowsThemInTheFalseBranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface I {}
+
+                    /** @psalm-assert-if-false I<int> $i */
+                    function isNotInt(I $i): bool { return false; }
+
+                    /** @var I<int|string> $a */
+                    $a = null;
+
+                    if (!isNotInt($a)) {
+                        $false_branch = $a;
+                    } else {
+                        $true_branch = $a;
+                    }',
+                'assertions' => [
+                    '$false_branch===' => 'I<int>',
+                    '$true_branch===' => 'I<int|string>',
+                ],
+            ],
             'assertionOfAUnionWithAReceiverThatNeverReturns' => [
                 'code' => '<?php
                     final class A {
