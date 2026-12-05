@@ -115,6 +115,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         protected string $fq_class_name,
     ) {
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $codebase = $source->getCodebase();
         $this->storage = $codebase->classlike_storage_provider->get($fq_class_name);

@@ -305,6 +305,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         protected FunctionLikeStorage $storage,
     ) {
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->suppressed_issues = $source->getSuppressedIssues();
         $this->codebase = $source->getCodebase();
     }
