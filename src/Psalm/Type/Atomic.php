@@ -612,7 +612,7 @@ abstract class Atomic implements TypeNode, Stringable
             }
 
             if (count($traversable_params) > 3
-                || !isset($traversable_params[0], $traversable_params[1])
+                || !isset($traversable_params[1])
             ) {
                 throw new InvalidArgumentException('Wrong number of templates!');
             }
