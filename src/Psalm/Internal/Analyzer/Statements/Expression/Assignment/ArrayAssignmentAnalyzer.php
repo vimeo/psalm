@@ -31,6 +31,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Internal\TypeVisitor\DisjointShapeCollapser;
 use Psalm\Issue\ImpurePropertyAssignment;
@@ -1130,6 +1131,25 @@ final class ArrayAssignmentAnalyzer
                     $key_values,
                 ));
                 $has_matching_objectlike_property = true;
+            } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
+                // each shape, sealed, gets the item under the key, whether it has the key or not
+                $written_shapes = [];
+                foreach ($type->disjoint_shapes as $shape) {
+                    $properties = $shape->properties;
+                    foreach ($key_values as $key_value) {
+                        $properties[$key_value->value] = isset($properties[$key_value->value])
+                            || count($key_values) === 1
+                                ? $current_type
+                                : $current_type->setPossiblyUndefined(true);
+                    }
+                    $written_shapes[] = $shape->setProperties($properties);
+                }
+                foreach (TypeCombiner::combine($written_shapes, $codebase)->getAtomicTypes() as $written_type) {
+                    $types[$written_type->getKey()] = $written_type;
+                }
+                $has_matching_objectlike_property = true;
+                $changed = true;
+                continue;
             } elseif ($type instanceof TKeyedArray) {
                 $properties = $type->properties;
                 foreach ($key_values as $key_value) {
