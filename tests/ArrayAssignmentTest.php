@@ -237,6 +237,39 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'implicitKeyAfterANegativeKeyOfAClassConstantFollowsItFromPhp80' => [
+                'code' => '<?php
+                    class C {
+                        const A = [-42 => "x", "y"];
+                        const B = [-3 => "a", ...[1, 2]];
+                        const D = ["k" => 1, -5 => 2, 3];
+                    }
+                    $a = C::A;
+                    $b = C::B;
+                    $d = C::D;',
+                'assertions' => [
+                    '$a===' => 'array{-41: \'y\', -42: \'x\'}',
+                    '$b===' => 'array{-1: 2, -2: 1, -3: \'a\'}',
+                    '$d===' => 'array{-4: 3, -5: 2, k: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implicitKeyAfterANegativeKeyOfAClassConstantIsZeroBeforePhp80' => [
+                'code' => '<?php
+                    class C {
+                        const A = [-42 => "x", "y"];
+                        const D = ["k" => 1, -5 => 2, 3];
+                    }
+                    $a = C::A;
+                    $d = C::D;',
+                'assertions' => [
+                    '$a===' => 'array{-42: \'x\', 0: \'y\'}',
+                    '$d===' => 'array{-5: 2, 0: 3, k: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'writeUnderATemplateKeyWithASingleLiteralBoundIsAWriteUnderThatKey' => [
                 'code' => '<?php
                     /**
