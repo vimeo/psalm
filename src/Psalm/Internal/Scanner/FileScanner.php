@@ -133,11 +133,16 @@ class FileScanner implements FileSource
                 &$globals_count,
                 &$global_fetches,
             ): bool {
+                // a call may name both functions: `use function define as class_alias;`
                 if ($class_aliases && self::isFunction($node, 'class_alias')) {
                     $class_alias_nodes[] = $node;
-                } elseif ($defines && self::isFunction($node, 'define')) {
+                }
+
+                if ($defines && self::isFunction($node, 'define')) {
                     $define_nodes[] = $node;
-                } elseif ($globals) {
+                }
+
+                if ($globals) {
                     if ($node instanceof PhpParser\Node\Stmt\Global_) {
                         $global_stmts[] = $node;
                     } elseif ($node instanceof PhpParser\Node\Expr\Variable) {

@@ -69,6 +69,9 @@ final class StringStartVisitor extends NodeVisitorAbstract
         return $visitor;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     public function getBody(FunctionLike $function_like): StringStartBody
     {
         return $this->bodies[spl_object_id($function_like)] ?? new StringStartBody();
@@ -117,6 +120,9 @@ final class StringStartVisitor extends NodeVisitorAbstract
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     public function leaveNode(Node $node): null
     {

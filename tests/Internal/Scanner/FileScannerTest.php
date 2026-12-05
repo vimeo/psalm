@@ -109,6 +109,28 @@ final class FileScannerTest extends TestCase
         self::assertFalse($file_storage->has_dynamic_global);
     }
 
+    public function testDefineImportedAsClassAlias(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            namespace Foo;
+
+            use function define as class_alias;
+
+            class_alias("BAR", 1);');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertSame(['bar' => 1], $file_storage->declared_constants);
+    }
+
     public function testDynamicClassAliasDefineAndGlobalsOfOneFile(): void
     {
         $file_provider = new FakeFileProvider();
