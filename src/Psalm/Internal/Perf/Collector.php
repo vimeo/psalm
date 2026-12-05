@@ -756,9 +756,10 @@ final class Collector
 
     /**
      * A threshold that bounds the work of an analysis was reached: $name tells which (see
-     * docs/running_psalm/performance.md). Counting it changes no result, so pure code may call it.
+     * docs/running_psalm/performance.md). Counting it changes no result, so it is typed as writing no more than
+     * references, which code of any purity may call.
      *
-     * @psalm-pure
+     * @psalm-capabilities write-refs
      * @psalm-suppress ImpureStaticProperty
      */
     public static function cap(string $name): void
@@ -1019,7 +1020,7 @@ final class Collector
                 $count += $place_count;
 
                 if ($place !== '') {
-                    $files[] = ['path' => (string) $place, 'count' => $place_count];
+                    $files[] = ['path' => $place, 'count' => $place_count];
                 }
             }
 
@@ -1028,7 +1029,7 @@ final class Collector
                 static fn(array $a, array $b): int => [$b['count'], $a['path']] <=> [$a['count'], $b['path']],
             );
             $records[] = [
-                'name' => (string) $name,
+                'name' => $name,
                 'count' => $count,
                 'places' => array_slice($files, 0, self::CAP_PLACES),
             ];
