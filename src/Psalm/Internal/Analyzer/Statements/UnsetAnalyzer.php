@@ -203,7 +203,7 @@ final class UnsetAnalyzer
      * The atomic types of $array_type once its element under $key_type is unset
      *
      * @return non-empty-list<Atomic>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function removeOffset(Codebase $codebase, Union $array_type, Union $key_type): array
     {

@@ -1132,17 +1132,17 @@ final class ArrayAssignmentAnalyzer
                 ));
                 $has_matching_objectlike_property = true;
             } elseif ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
-                // each shape gets the item under the key, whether it has the key or not
+                // each shape, sealed, gets the item under the key, whether it has the key or not
                 $written_shapes = [];
                 foreach ($type->disjoint_shapes as $shape) {
-                    foreach (self::updateTypeWithKeyValues(
-                        $codebase,
-                        new Union([$shape]),
-                        $current_type,
-                        $key_values,
-                    )->getAtomicTypes() as $written_shape) {
-                        $written_shapes[] = $written_shape;
+                    $properties = $shape->properties;
+                    foreach ($key_values as $key_value) {
+                        $properties[$key_value->value] = isset($properties[$key_value->value])
+                            || count($key_values) === 1
+                                ? $current_type
+                                : $current_type->setPossiblyUndefined(true);
                     }
+                    $written_shapes[] = $shape->setProperties($properties);
                 }
                 foreach (TypeCombiner::combine($written_shapes, $codebase)->getAtomicTypes() as $written_type) {
                     $types[$written_type->getKey()] = $written_type;

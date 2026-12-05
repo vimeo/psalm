@@ -506,6 +506,19 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{0: int, 2: \'z\'}|list{string, string, \'z\'}',
                 ],
             ],
+            'writeToAnIntOffsetOfOneListAddsItToTheOthers' => [
+                'code' => '<?php
+                    /** @return list{int}|list{string, string, string} */
+                    function f(): array {
+                        return [1];
+                    }
+
+                    $x = f();
+                    $x[1] = "z";',
+                'assertions' => [
+                    '$x===' => 'list{int, \'z\'}|list{string, \'z\', string}',
+                ],
+            ],
             'nestedWriteToALiteralOffsetOfEachShapeKeepsTheOuterShapesApart' => [
                 'code' => '<?php
                     /** @return array{k: array{t: "a"}, a: int}|array{k: array{t: "b"}, b: string} */
@@ -535,6 +548,28 @@ final class DisjointArrayShapesTest extends TestCase
                 'assertions' => [
                     '$x===' => 'array{a: int, t: \'a\'|\'b\'}|array{b: string, t: \'b\'}',
                 ],
+            ],
+            'literalWritesToAnItemWrittenUnderAnUnknownKeyInALoopKeepItKnown' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function getRows() {
+                        return [];
+                    }
+
+                    function f(): array {
+                        $form = [];
+                        $form["t"] = ["#tree" => true, "#header" => ["a", "b"]];
+                        foreach (getRows() as $id => $row) {
+                            $form["t"][$id] = ["#attributes" => ["id" => "x"], "#row" => $row];
+                            if ($id !== "default") {
+                                $form["t"][$id]["#attributes"]["class"][] = "draggable";
+                            }
+                            $form["t"][$id]["title"] = 1;
+                        }
+                        return $form;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayOffset'],
             ],
             'writeToANonLiteralOffsetMakesOneShapeOfTheUnion' => [
                 'code' => '<?php
