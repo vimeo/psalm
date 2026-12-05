@@ -135,6 +135,16 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             ['--refactor', '--move', 'Ns\A::foo', '--into', 'Ns\B'],
         ];
 
+        yield 'an option value after a space' => [
+            false,
+            ['--no-cache', '--threads', '1', '--move', 'Ns\A::foo', '--into', 'Ns\B'],
+        ];
+
+        yield 'psalm --refactor with an option value after a space' => [
+            true,
+            ['--refactor', '--threads', '1', '--move', 'Ns\A::foo', '--into', 'Ns\B'],
+        ];
+
         yield 'leading backslash on --move source' => [
             false,
             ['--no-cache', '--move', '\Ns\A::foo', '--into', 'Ns\B'],
@@ -887,6 +897,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         yield 'phpVersion of the config, with the cache' => ['7.4', []];
         yield 'require.php of composer.json' => [null, ['--no-cache']];
         yield '--php-version over the config' => ['8.0', ['--no-cache', '--php-version=7.4']];
+        yield '--php-version after a space' => ['8.0', ['--no-cache', '--php-version', '7.4']];
     }
 
     public function testPsalmRefactorMovesCodeForTheProjectPhpVersion(): void

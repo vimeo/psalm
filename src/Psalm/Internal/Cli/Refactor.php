@@ -239,7 +239,17 @@ final class Refactor
         $expects_a_value = static fn(string $operation): string
             => ($operation === 'move_into' ? '--into' : '--to') . ' expects a value' . PHP_EOL;
 
+        $skips_a_value = false;
+
         foreach ($args as $arg) {
+            // the value of an option such as `--threads 4`; one that is an existing path is already left out
+            if ($skips_a_value && !str_starts_with($arg, '-')) {
+                $skips_a_value = false;
+                continue;
+            }
+
+            $skips_a_value = false;
+
             if (($operation === 'move_into' || $operation === 'rename_to') && str_starts_with($arg, '-')) {
                 fwrite(STDERR, $expects_a_value($operation));
                 exit(1);
@@ -278,6 +288,7 @@ final class Refactor
 
             if (str_starts_with($arg, '-')) {
                 $operation = null;
+                $skips_a_value = in_array(substr($arg, 2) . ':', self::LONG_OPTIONS, true);
                 continue;
             }
 
