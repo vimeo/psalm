@@ -73,23 +73,11 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         // the shapes kept apart in an argument are merged one at a time, with each shape of the other arguments
         $arg_lists = [[]];
         foreach ($args as [$arg_type, $unpack]) {
-            $arg_types = ArrayAnalyzer::getTypePerDisjointShape($arg_type);
-
-            if (count($arg_lists) * count($arg_types) > ArrayAnalyzer::MAX_SHAPE_COMBINATIONS) {
-                $arg_types = [$arg_type];
-            }
-
-            $next_arg_lists = [];
-            foreach ($arg_lists as $arg_list) {
-                foreach ($arg_types as $type) {
-                    $next_arg_lists[] = [...$arg_list, [$type, $unpack]];
-                }
-            }
-            $arg_lists = $next_arg_lists;
+            $arg_lists = self::addArg($arg_lists, $arg_type, $unpack);
         }
 
         if (count($arg_lists) === 1) {
-            return self::getReturnTypeForArgs($args, $function_id, $codebase);
+            return self::getReturnTypeForArgs($arg_lists[0], $function_id, $codebase);
         }
 
         $return_types = [];
@@ -106,7 +94,51 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
     }
 
     /**
-     * @param non-empty-list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
+     * Adds an argument to each list of arguments, once for each shape kept apart in it. An unpacked list of a known
+     * length adds its items, each as an argument.
+     *
+     * @param non-empty-list<list<array{Union, bool}>> $arg_lists
+     * @return non-empty-list<list<array{Union, bool}>>
+     * @psalm-pure
+     */
+    private static function addArg(array $arg_lists, Union $type, bool $unpack): array
+    {
+        $next_arg_lists = [];
+
+        foreach (ArrayAnalyzer::getTypePerDisjointShape($type) as $shape_type) {
+            $unpacked_list = $unpack && $shape_type->isSingle() ? $shape_type->getSingleAtomic() : null;
+
+            if (!$unpacked_list instanceof TKeyedArray
+                || $unpacked_list->fallback_params !== null
+                || $unpacked_list->getMinCount() !== $unpacked_list->getMaxCount()
+            ) {
+                foreach ($arg_lists as $arg_list) {
+                    $next_arg_lists[] = [...$arg_list, [$shape_type, $unpack]];
+                }
+
+                continue;
+            }
+
+            $shape_arg_lists = $arg_lists;
+            foreach ($unpacked_list->properties as $item_type) {
+                $shape_arg_lists = self::addArg($shape_arg_lists, $item_type, false);
+            }
+
+            $next_arg_lists = [...$next_arg_lists, ...$shape_arg_lists];
+        }
+
+        if (count($next_arg_lists) > ArrayAnalyzer::MAX_SHAPE_COMBINATIONS) {
+            $next_arg_lists = [];
+            foreach ($arg_lists as $arg_list) {
+                $next_arg_lists[] = [...$arg_list, [$type, $unpack]];
+            }
+        }
+
+        return $next_arg_lists;
+    }
+
+    /**
+     * @param list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
      */
     private static function getReturnTypeForArgs(array $args, string $function_id, Codebase $codebase): ?Union
     {
@@ -164,10 +196,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                         ) {
                             $unpacked_type_parts = [];
                             foreach ($type_part->properties as $t) {
-                                $unpacked_type_parts = array_merge(
-                                    $unpacked_type_parts,
-                                    $t->getAtomicTypes(),
-                                );
+                                $unpacked_type_parts = [...$unpacked_type_parts, ...array_values($t->getAtomicTypes())];
                             }
                         } else {
                             $unpacked_type_parts = $type_part

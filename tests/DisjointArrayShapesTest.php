@@ -1352,6 +1352,98 @@ final class DisjointArrayShapesTest extends TestCase
                     '$m===' => 'array{b?: int|string, type: \'a\'|\'b\'|int, ...<string, int>}',
                 ],
             ],
+            'arrayMergeOfAnUnpackedListOfKnownLengthMergesEachItem' => [
+                'code' => '<?php
+                    /** @return list{array{b: int}, array{c: int}} */
+                    function f(): array {
+                        return [["b" => 1], ["c" => 1]];
+                    }
+
+                    $m = array_merge(...f());',
+                'assertions' => [
+                    '$m===' => 'array{b: int, c: int}',
+                ],
+            ],
+            'arrayMergeOfAnUnpackedUnionOfListsMergesTheItemsOfEach' => [
+                'code' => '<?php
+                    /** @return list{array{a: int}}|list{array{b: int}, array{c: int}} */
+                    function f(): array {
+                        return [["a" => 1]];
+                    }
+
+                    $m = array_merge(...f());',
+                'assertions' => [
+                    '$m===' => 'array{a: int}|array{b: int, c: int}',
+                ],
+            ],
+            'arrayMergeOfAnUnpackedListMergesEachShapeOfItsItems' => [
+                'code' => '<?php
+                    /** @return list{array{type: "a", a: int}|array{type: "b", b: string}, array{z: 1}} */
+                    function f(): array {
+                        return [["type" => "a", "a" => 1], ["z" => 1]];
+                    }
+
+                    $m = array_merge(...f());',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'a\', z: 1}|array{b: string, type: \'b\', z: 1}',
+                ],
+            ],
+            'arrayMergeOfAnUnpackedListOfMoreShapesThanTheLimitMergesEachItem' => [
+                'code' => '<?php
+                    /**
+                     * @return list{
+                     *     array{a1: int}|array{b1: int},
+                     *     array{a2: int}|array{b2: int},
+                     *     array{a3: int}|array{b3: int},
+                     *     array{a4: int}|array{b4: int},
+                     *     array{a5: int}|array{b5: int},
+                     *     array{a6: int}|array{b6: int},
+                     *     array{a7: int}|array{b7: int}
+                     * }
+                     */
+                    function f(): array {
+                        return [["a1" => 1], ["a2" => 1], ["a3" => 1], ["a4" => 1], ["a5" => 1], ["a6" => 1], ["a7" => 1]];
+                    }
+
+                    $m = array_merge(...f());',
+                'assertions' => [
+                    '$m===' => 'non-empty-array{a1?: int, a2?: int, a3?: int, a4?: int, a5?: int, a6?: int, a7?: int, b1?: int, b2?: int'
+                        . ', b3?: int, b4?: int, b5?: int, b6?: int, b7?: int}',
+                ],
+            ],
+            'arrayMergeOfAListUnpackedAfterMoreShapesThanTheLimitMergesEachItem' => [
+                'code' => '<?php
+                    /**
+                     * @return array{a1: int}|array{a2: int}|array{a3: int}|array{a4: int}|array{a5: int}|array{a6: int}
+                     *     |array{a7: int}|array{a8: int}
+                     */
+                    function f(): array {
+                        return ["a1" => 1];
+                    }
+
+                    /** @return list{array{b: int}, array{c: int}}|list{array{d: int}, array{e: int}} */
+                    function g(): array {
+                        return [["b" => 1], ["c" => 1]];
+                    }
+
+                    $m = array_merge(f(), f(), ...g());',
+                'assertions' => [
+                    '$m===' => 'non-empty-array{a1?: int, a2?: int, a3?: int, a4?: int, a5?: int, a6?: int, a7?: int, a8?: int'
+                        . ', b?: int, c?: int, d?: int, e?: int}',
+                ],
+            ],
+            'arrayMergeRecursiveOfAnUnpackedListOfKnownLengthMergesEachItem' => [
+                'code' => '<?php
+                    /** @return list{array{b: int}, array{c: int}} */
+                    function f(): array {
+                        return [["b" => 1], ["c" => 1]];
+                    }
+
+                    $m = array_merge_recursive(...f());',
+                'assertions' => [
+                    '$m===' => 'array{b: int, c: int}',
+                ],
+            ],
             'arrayReplaceReplacesInEachShape' => [
                 'code' => '<?php
                     /** @return array{type: "a", a: int}|array{type: "b", b: string} */
