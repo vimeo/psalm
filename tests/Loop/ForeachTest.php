@@ -4704,6 +4704,23 @@ final class ForeachTest extends TestCase
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:18',
             ],
+            'foreachKeyBoundByReferenceToTheValueAssignsItTheNextKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class C {
+                        public function run(): void {}
+                    }
+
+                    /** @param list<C> $xs */
+                    function f(array $xs): void {
+                        foreach ($xs as $k => $v) {
+                            $v->run();
+                            $k =& $v;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:13',
+            ],
             'foreachReadOfAVariableAssignedOnlyBeforeContinue' => [
                 'code' => <<<'PHP'
                     <?php

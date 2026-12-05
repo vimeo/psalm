@@ -63,6 +63,7 @@ final class LoopPassesTest extends TestCase
                         foreach ($list as $a) {
                             counted();
                             takes($a, $this->name);
+                            $last = $a;
                         }
                     }
                 }',
@@ -82,6 +83,7 @@ final class LoopPassesTest extends TestCase
                     foreach ($list as $a) {
                         counted();
                         takes($a, A::$name);
+                        $last = $a;
                     }
                 }',
             2,
@@ -100,6 +102,7 @@ final class LoopPassesTest extends TestCase
                     foreach ($list as $a) {
                         counted();
                         takes($a, $p->name);
+                        $last = $a;
                     }
                 }',
             2,
@@ -120,11 +123,12 @@ final class LoopPassesTest extends TestCase
                             foreach ($m as $a) {
                                 counted();
                                 takes($a, $p->name);
+                                $last = $a;
                             }
                         }
                     }
                 }',
-            6,
+            4,
         ];
         yield 'nestedWhileDefiningVariablesByReference' => [
             '<?php

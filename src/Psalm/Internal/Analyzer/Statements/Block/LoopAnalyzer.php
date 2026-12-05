@@ -396,8 +396,18 @@ final class LoopAnalyzer
 
                 foreach ($continue_context->vars_in_scope as $var_id => $type) {
                     if (in_array($var_id, $always_assigned_before_loop_body_vars, true)) {
-                        // the next pass starts with what the loop assigns them (see below), whatever this one left in
-                        // them (a foreach value narrowed by `if (!$v) break;`)
+                        // the loop assigns them again before the next pass (see below): what this one narrowed them to
+                        // (`if (!$v) break;`) is no change, unless they are bound by reference (`$k =& $v`), where
+                        // assigning one assigns the other
+                        if ((!isset($pre_loop_context->vars_in_scope[$var_id])
+                                || !$type->equals($pre_loop_context->vars_in_scope[$var_id]))
+                            && (isset($continue_context->references_in_scope[$var_id])
+                                || isset($continue_context->references_to_external_scope[$var_id])
+                                || in_array($var_id, $continue_context->references_in_scope, true))
+                        ) {
+                            $has_changes = true;
+                        }
+
                         continue;
                     }
 
