@@ -27,6 +27,7 @@ use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -2459,6 +2460,8 @@ final class ArrayFetchAnalyzer
             && count($type->properties) < $codebase->config->max_shaped_array_size
         ) {
             $key_values[] = new TLiteralInt(count($type->properties));
+        } elseif (!$stmt->dim && $type->fallback_params === null && $type->is_list) {
+            Perf\Collector::cap('shaped_array.size');
         }
 
         if ($key_values) {

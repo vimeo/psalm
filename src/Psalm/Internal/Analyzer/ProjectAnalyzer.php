@@ -510,6 +510,10 @@ final class ProjectAnalyzer
 
         $diff_no_files = false;
 
+        if ($diff_files !== null && count($diff_files) > 200) {
+            Perf\Collector::cap('diff.too_many_files');
+        }
+
         if ($diff_files === null
             || $deleted_files === null
             || count($diff_files) > 200

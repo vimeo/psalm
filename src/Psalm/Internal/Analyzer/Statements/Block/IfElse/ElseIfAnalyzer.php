@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfConditionalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\ConflictingReferenceConstraint;
@@ -408,6 +409,10 @@ final class ElseIfAnalyzer
                     $elseif_cond_id,
                 );
             } else {
+                if ($reasonable_clause_count >= 20_000 && $elseif_exit_clauses) {
+                    Perf\Collector::cap('elseif.too_many_clauses');
+                }
+
                 $if_scope->reasonable_clauses = [];
             }
         } else {

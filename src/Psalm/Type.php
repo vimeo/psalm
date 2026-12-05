@@ -9,6 +9,7 @@ use LogicException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -329,6 +330,7 @@ abstract class Type
             } elseif ($value === '0') {
                 $type = new TNonEmptyString($from_docblock);
             } else {
+                Perf\Collector::cap('literal_string.length');
                 $type = new TNonFalsyString($from_docblock);
             }
         }

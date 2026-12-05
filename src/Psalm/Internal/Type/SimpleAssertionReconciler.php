@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Storage\Assertion;
@@ -698,6 +699,8 @@ final class SimpleAssertionReconciler extends Reconciler
     {
         // more shapes than are kept apart combine back into this one
         if (count($shape->properties) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+            Perf\Collector::cap('shapes.disjoint');
+
             return $shape;
         }
 

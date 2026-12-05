@@ -11,6 +11,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Issue\UnhandledMatchCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -275,6 +276,10 @@ final class MatchAnalyzer
             // an array of more values than the config allows is not a shape, and `in_array()` over it
             // says nothing of the values left out by its negation
             $all_match_condition_is_a_chain = count($all_conds) > $codebase->config->max_shaped_array_size;
+
+            if ($all_match_condition_is_a_chain) {
+                Perf\Collector::cap('match.chain');
+            }
 
             $chained_conditions = [];
 

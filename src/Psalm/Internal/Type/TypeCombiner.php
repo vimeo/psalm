@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type;
 use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Type;
@@ -1471,6 +1472,10 @@ final class TypeCombiner
                 if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
                     $combination->floats[$type_key] = $type;
                 } else {
+                    if ($combination->floats !== null) {
+                        Perf\Collector::cap('literals.combine.float');
+                    }
+
                     $combination->floats = null;
                     $combination->value_types['float'] = new TFloat();
                 }
@@ -1740,6 +1745,7 @@ final class TypeCombiner
                 && $combination->strings !== null
             ) {
                 // too many literals to keep beside a (non-)decimal-int-string: they all join it
+                Perf\Collector::cap('literals.combine.string');
                 $literals = $combination->strings;
                 $literals[$type_key] = $type;
                 $combination->strings = null;
@@ -1752,6 +1758,11 @@ final class TypeCombiner
 
                 $literals = $combination->strings ?? [];
                 $had_literals = $combination->strings !== null;
+
+                if ($had_literals) {
+                    Perf\Collector::cap('literals.combine.string');
+                }
+
                 $combination->strings = null;
 
                 if (isset($combination->value_types['string'])
@@ -2182,6 +2193,10 @@ final class TypeCombiner
             // a literal already combined adds nothing
             $is_below_limit = $combination->ints !== null
                 && (isset($combination->ints[$type_key]) || count($combination->ints) < $literal_limit);
+            if (!$is_below_limit && $combination->ints !== null) {
+                Perf\Collector::cap('literals.combine.int');
+            }
+
             $combination->ints[$type_key] = $type;
 
             if (!$is_below_limit) {
@@ -2366,7 +2381,13 @@ final class TypeCombiner
 
         $shapes[] = $shape;
 
-        return count($shapes) > self::MAX_DISJOINT_SHAPES ? null : $shapes;
+        if (count($shapes) > self::MAX_DISJOINT_SHAPES) {
+            Perf\Collector::cap('shapes.disjoint');
+
+            return null;
+        }
+
+        return $shapes;
     }
 
     /**
