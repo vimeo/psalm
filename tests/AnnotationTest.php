@@ -196,6 +196,67 @@ final class AnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testForeachVarCommentIsIgnoredWithDisableVarParsing(): void
+    {
+        $this->project_analyzer->getConfig()->disable_var_parsing = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                $a = 1;
+                /** @var string $a */
+                foreach ([1] as $_) {}
+                echo $a;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        self::assertSame('1', $context->vars_in_scope['$a']->getId());
+    }
+
+    public function testReferenceAssignmentVarCommentIsIgnoredWithDisableVarParsing(): void
+    {
+        $this->project_analyzer->getConfig()->disable_var_parsing = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                $a = 1;
+                /** @var int */
+                $b = &$a;
+                echo $b;',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testForeachVarWithoutTypeIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<int> $ints */
+                function f(array $ints): void {
+                    /** @var $x */
+                    foreach ($ints as $x) {
+                        echo $x;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['MissingDocblockType'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     #[DataProvider('providerClassTemplateWithInvalidBound')]
     public function testClassTemplateWithInvalidBoundStaysDeclared(string $template_tag): void
     {
@@ -1035,6 +1096,54 @@ final class AnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UnnecessaryVarAnnotation'],
+            ],
+            'foreachVarCommentDropsKnownElementsOfPreviousType' => [
+                'code' => '<?php
+                    $a = [];
+                    $a["i"] = [1, 2];
+                    /** @var array{i: list<string>} $a */
+                    foreach ($a["i"] as $v) {
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => 'string',
+                ],
+            ],
+            'foreachDestructuringVarCommentOfOtherVariableIsNotUnnecessary' => [
+                'code' => '<?php
+                    /** @param list<array{int}> $arr */
+                    function f(array $arr): void {
+                        $a = 1;
+                        /** @var string $a */
+                        foreach ($arr as [$x]) {
+                            echo $x;
+                        }
+                        echo $a;
+                    }',
+            ],
+            'foreachVarCommentOfLoopVariableIsNotComparedWithItsPreviousType' => [
+                'code' => '<?php
+                    /** @param list<int> $ints */
+                    function f(array $ints, string $v): void {
+                        echo $v;
+                        /** @var string $v */
+                        foreach ($ints as $v) {
+                            echo $v;
+                        }
+                    }',
+            ],
+            'varCommentOfOtherMixedTemplateVariableIsNotUnnecessary' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Foo {
+                        /** @param T $value */
+                        public function f($value): void {
+                            /** @var T $value */
+                            $x = 1;
+                            echo $x;
+                            echo json_encode($value);
+                        }
+                    }',
             ],
             'propertyWithNonAsciiName' => [
                 'code' => '<?php
@@ -2896,6 +3005,25 @@ final class AnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'foreachVarCommentOfOtherVariableIsUnnecessary' => [
+                'code' => '<?php
+                    function f(string $a): void {
+                        /** @var string $a */
+                        foreach ([1] as $_) {
+                            echo $a;
+                        }
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'foreachVarCommentOfOtherVariableIsADocblockType' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = rand(0, 1) ? "a" : 1;
+                        /** @var string $x */
+                        foreach ($x === null ? [] : [1] as $_) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'nonEmptyMixedParamDoesNotTakeNull' => [
                 'code' => '<?php
                     /** @param non-empty-mixed $x */
