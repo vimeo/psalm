@@ -85,6 +85,169 @@ final class SwitchTypeTest extends TestCase
     }
 
     /**
+     * Sixty `case "kN": return N;` (N from 0), the first ones with a group and a fall-through
+     */
+    private static function sixtyReturningCases(): string
+    {
+        $cases = array_map(static fn(int $i): string => 'case "k' . $i . '": return ' . $i . ";\n", range(0, 59));
+        $cases[3] = "case \"k3\": case \"k4\": return 3;\n";
+        $cases[4] = '';
+        $cases[5] = "case \"k5\":\n";
+
+        return implode('', $cases);
+    }
+
+    /**
+     * @return non-empty-string
+     */
+    private static function sixtyFourLabels(): string
+    {
+        return implode('|', array_map(static fn(int $i): string => '"k' . $i . '"', range(0, 63)));
+    }
+
+    public function testDefaultAfterMoreThanFiftyCasesKnowsTheyDidNotMatch(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param ' . self::sixtyFourLabels() . ' $s */
+                function f(string $s): int {
+                    switch ($s) {
+                        ' . self::sixtyReturningCases() . '
+                        default:
+                            /** @psalm-check-type-exact $s = "k60"|"k61"|"k62"|"k63" */;
+                            return -1;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testCodeAfterMoreThanFiftyReturningCasesKnowsTheyDidNotMatch(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param ' . self::sixtyFourLabels() . ' $s */
+                function f(string $s): int {
+                    switch ($s) {
+                        ' . self::sixtyReturningCases() . '
+                    }
+
+                    /** @psalm-check-type-exact $s = "k60"|"k61"|"k62"|"k63" */;
+                    return -1;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testConditionOfACaseAfterMoreThanFiftyCasesKnowsTheyDidNotMatch(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param "k60"|"k61"|"k62"|"k63" $s */
+                function g(string $s): string {
+                    return $s;
+                }
+
+                /** @param ' . self::sixtyFourLabels() . ' $s */
+                function f(string $s): int {
+                    switch ($s) {
+                        ' . self::sixtyReturningCases() . '
+                        case g($s):
+                            return -1;
+                    }
+
+                    return -2;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testCaseAfterMoreThanFiftyCasesCombinesTheirNegationsWithTheClausesBefore(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(string $s, bool $b): int {
+                    if ($s !== "k0" && !$b) {
+                        return -1;
+                    }
+
+                    switch ($s) {
+                        ' . self::sixtyReturningCases() . '
+                        case "k60":
+                            /** @psalm-check-type-exact $b = true */;
+                            return 60;
+                    }
+
+                    return -2;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testLabelRepeatedAfterMoreThanFiftyCasesIsParadoxical(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $s): int {
+                    switch ($s) {
+                        ' . self::sixtyReturningCases() . '
+                        case "k1":
+                            return -1;
+                    }
+
+                    return -2;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['ParadoxicalCondition'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testCaseAssigningTheSwitchVariableAfterMoreThanFiftyCasesForgetsTheirNegations(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @return "k0"|"k1" */
+                function g(): string {
+                    return "k1";
+                }
+
+                /** @param ' . self::sixtyFourLabels() . ' $s */
+                function f(string $s): int {
+                    switch ($s) {
+                        ' . self::sixtyReturningCases() . '
+                        case ($s = g()):
+                            return -1;
+                        case "k0":
+                            /** @psalm-check-type-exact $s = "k0" */;
+                            return -2;
+                    }
+
+                    return -3;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]

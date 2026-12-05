@@ -58,11 +58,15 @@ use Psalm\Type\Reconciler;
 use function array_diff_key;
 use function array_intersect;
 use function array_intersect_key;
+use function array_key_first;
 use function array_merge;
+use function array_slice;
+use function array_values;
 use function count;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function reset;
 use function spl_object_id;
 use function str_ends_with;
 use function str_starts_with;
@@ -123,18 +127,55 @@ final class SwitchCaseAnalyzer
                 $context->self,
                 $statements_analyzer->node_data,
             );
+
+            // they all test the same variable
+            if ($switch_scope->switch_var_negations
+                && !FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                    [reset($switch_scope->switch_var_negations)],
+                    $case->cond,
+                    $context->self,
+                    $statements_analyzer->node_data,
+                )
+            ) {
+                $switch_scope->switch_var_negations = [];
+                $switch_scope->narrowed_by_switch_var_negations = null;
+                $switch_scope->narrowed_switch_var_negation_count = 0;
+            }
         }
 
         if (count($switch_scope->negated_clauses) >= 50) {
             Perf\Collector::cap('switch.too_many_negated_clauses');
+            $entry_negations = [];
+        } else {
+            $entry_negations = $switch_scope->negated_clauses;
         }
 
-        $entry_formula = $switch_scope->negated_clauses && count($switch_scope->negated_clauses) < 50
-            ? Algebra::simplifyCNF([...$original_context->clauses, ...$switch_scope->negated_clauses])
+        // the default case reconciles all of them, which reports a default no value reaches
+        $entry_negations = [
+            ...$entry_negations,
+            ...($case->cond
+                ? self::getSwitchVarNegationsSimplifying(
+                    $switch_scope,
+                    $switch_var_id,
+                    [...$original_context->clauses, ...$entry_negations],
+                )
+                : array_values($switch_scope->switch_var_negations)),
+        ];
+
+        $entry_formula = $entry_negations
+            ? Algebra::simplifyCNF([...$original_context->clauses, ...$entry_negations])
             : $original_context->clauses;
 
         // a case is only compared once the ones before it didn't match
-        if ($case->cond && $switch_scope->negated_clauses && count($switch_scope->negated_clauses) < 50) {
+        if ($case->cond && $switch_scope->switch_var_negations) {
+            [$case_context->vars_in_scope, $case_context->references_in_scope] = self::narrowBySwitchVarNegations(
+                $statements_analyzer,
+                $switch_scope,
+                $original_context,
+            );
+        }
+
+        if ($case->cond && $entry_negations) {
             $negated_truths = Algebra::getTruthsFromFormula($entry_formula);
 
             if ($negated_truths) {
@@ -527,6 +568,18 @@ final class SwitchCaseAnalyzer
             );
         }
 
+        $entry_clause_hashes = [];
+
+        foreach ($entry_formula as $clause) {
+            $entry_clause_hashes[$clause->hash] = true;
+        }
+
+        foreach (self::getSwitchVarNegationsSimplifying($switch_scope, $switch_var_id, $case_clauses) as $clause) {
+            if (!isset($entry_clause_hashes[$clause->hash])) {
+                $entry_formula[] = $clause;
+            }
+        }
+
         // what the earlier conditions said of a variable the case assigns is not true of the new value
         $entry_clauses = FormulaGenerator::withoutClausesOfVarsAssignedIn(
             $entry_formula,
@@ -572,8 +625,105 @@ final class SwitchCaseAnalyzer
                 $negated_case_clauses = [];
             }
 
-            $switch_scope->negated_clauses = [...$switch_scope->negated_clauses, ...$negated_case_clauses];
+            foreach ($negated_case_clauses as $clause) {
+                if ($switch_var_id !== null
+                    && $clause->reconcilable
+                    && !$clause->wedge
+                    && count($clause->possibilities) === 1
+                    && isset($clause->possibilities[$switch_var_id])
+                    && count($clause->possibilities[$switch_var_id]) === 1
+                ) {
+                    $switch_scope->switch_var_negations[array_key_first($clause->possibilities[$switch_var_id])]
+                        = $clause;
+                } else {
+                    $switch_scope->negated_clauses[] = $clause;
+                }
+            }
         }
+    }
+
+    /**
+     * The negations of earlier labels that simplify one of the clauses: they repeat or negate a possibility of the
+     * switch variable in it
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     */
+    private static function getSwitchVarNegationsSimplifying(
+        SwitchScope $switch_scope,
+        ?string $switch_var_id,
+        array $clauses,
+    ): array {
+        if ($switch_var_id === null || !$switch_scope->switch_var_negations) {
+            return [];
+        }
+
+        $negations = [];
+
+        foreach ($clauses as $clause) {
+            foreach ($clause->possibilities[$switch_var_id] ?? [] as $key => $assertion) {
+                if (isset($switch_scope->switch_var_negations[$key])) {
+                    $negations[$key] = $switch_scope->switch_var_negations[$key];
+                }
+
+                $negated_key = (string) $assertion->getNegation();
+
+                if (isset($switch_scope->switch_var_negations[$negated_key])) {
+                    $negations[$negated_key] = $switch_scope->switch_var_negations[$negated_key];
+                }
+            }
+        }
+
+        return array_values($negations);
+    }
+
+    /**
+     * The variables and references before the switch, narrowed by the negations of the earlier labels
+     *
+     * @return array{array<string, Type\Union>, array<string, string>}
+     */
+    private static function narrowBySwitchVarNegations(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+        Context $original_context,
+    ): array {
+        $narrowed = $switch_scope->narrowed_by_switch_var_negations
+            ?? [$original_context->vars_in_scope, $original_context->references_in_scope];
+
+        $truths = [];
+
+        // each new negation is applied to the variables the earlier ones narrowed
+        foreach (array_slice(
+            $switch_scope->switch_var_negations,
+            $switch_scope->narrowed_switch_var_negation_count,
+        ) as $clause) {
+            foreach ($clause->possibilities as $var_id => $possibilities) {
+                foreach ($possibilities as $assertion) {
+                    $truths[$var_id][] = [$assertion];
+                }
+            }
+        }
+
+        if ($truths) {
+            $changed_var_ids = [];
+
+            $narrowed = Reconciler::reconcileKeyedTypes(
+                $truths,
+                [],
+                $narrowed[0],
+                $narrowed[1],
+                $changed_var_ids,
+                [],
+                $statements_analyzer,
+                [],
+                $original_context->inside_loop,
+            );
+        }
+
+        $switch_scope->narrowed_by_switch_var_negations = $narrowed;
+        $switch_scope->narrowed_switch_var_negation_count = count($switch_scope->switch_var_negations);
+
+        return $narrowed;
     }
 
     private static function addFallThroughNegation(
