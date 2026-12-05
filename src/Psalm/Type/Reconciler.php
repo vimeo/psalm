@@ -3257,36 +3257,17 @@ class Reconciler
 
                         $new_base_type = $existing_types[$base_key];
 
-                        $offset_type = $result_type;
-                        $offset_is_set = $key_is_set;
-                        $property = $base_atomic_type instanceof TKeyedArray && count($array_key_offsets) === 1
-                            ? $base_atomic_type->properties[$array_key_offset] ?? null
-                            : null;
-
-                        // reading an offset the array doesn't have gives null: the null the offset was narrowed to may
-                        // stand for the offset being unset, and only does where the offset can't hold null
-                        if ($property && $result_type->isNullable()) {
-                            if (self::mayHoldNull($property)) {
-                                $offset_type = $result_type->setPossiblyUndefined(
-                                    $result_type->possibly_undefined || $property->possibly_undefined,
-                                );
-                            } else {
-                                $offset_type_builder = $result_type->getBuilder();
-                                $offset_type_builder->removeType('null');
-
-                                if (!$offset_type_builder->isUnionEmpty()) {
-                                    $offset_type = $offset_type_builder->freeze()
-                                        ->setPossiblyUndefined($property->possibly_undefined);
-                                } elseif ($property->possibly_undefined) {
-                                    // the offset is not set, which tells nothing of its value
-                                    $offset_type = $property;
-                                } else {
-                                    $offset_type = Type::getNever();
-                                }
-                            }
-
-                            $offset_is_set = !$offset_type->possibly_undefined && !$offset_type->isNever();
-                        }
+                        $offset_type = $base_atomic_type instanceof TKeyedArray
+                            && count($array_key_offsets) === 1
+                            && isset($base_atomic_type->properties[$array_key_offset])
+                            ? self::getNarrowedOffsetType(
+                                $base_atomic_type->properties[$array_key_offset],
+                                $result_type,
+                            )
+                            : $result_type;
+                        $offset_is_set = $offset_type === $result_type
+                            ? $key_is_set
+                            : !$offset_type->possibly_undefined && !$offset_type->isNever();
 
                         // a key the array always has cannot be left without a value: no array of that shape can be
                         $shape_is_impossible = $base_atomic_type instanceof TKeyedArray
@@ -3378,11 +3359,7 @@ class Reconciler
                         }
 
                         // the offset of null is null
-                        if (count($array_key_offsets) === 1
-                            && !$result_type->possibly_undefined
-                            && !$result_type->isNever()
-                            && !self::mayHoldNull($result_type)
-                        ) {
+                        if (count($array_key_offsets) === 1 && self::isSetAndNotNull($result_type)) {
                             $new_base_type_builder->removeType('null');
                         }
 
@@ -3409,6 +3386,58 @@ class Reconciler
         }
     }
 
+    /**
+     * @psalm-pure
+     */
+    private static function isSetAndNotNull(Union $type): bool
+    {
+        return !$type->possibly_undefined && !$type->isNever() && !self::mayHoldNull($type);
+    }
+
+    /**
+     * Reading an offset the array doesn't have gives null: the null the offset was narrowed to may stand for the
+     * offset being unset, and only does where the offset can't hold null.
+     *
+     * @psalm-pure
+     */
+    private static function getNarrowedOffsetType(Union $offset_type, Union $result_type): Union
+    {
+        if (!$result_type->isNullable()) {
+            return $result_type;
+        }
+
+        if (self::mayHoldNull($offset_type)) {
+            return $result_type->setPossiblyUndefined(
+                $result_type->possibly_undefined || $offset_type->possibly_undefined,
+            );
+        }
+
+        $non_null_types = self::withoutNull($result_type);
+
+        if ($non_null_types) {
+            return $result_type->setTypes($non_null_types)->setPossiblyUndefined($offset_type->possibly_undefined);
+        }
+
+        // the offset is not set, which tells nothing of its value
+        return $offset_type->possibly_undefined ? $offset_type : Type::getNever();
+    }
+
+    /**
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function withoutNull(Union $type): array
+    {
+        $atomic_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNull) {
+                $atomic_types[] = $atomic_type;
+            }
+        }
+
+        return $atomic_types;
+    }
     /**
      * Narrowing `$obj->prop` also narrows `prop` in the object shape of `$obj`.
      *
@@ -3474,16 +3503,15 @@ class Reconciler
 
             // where the property can't hold null, the null it was narrowed to is that of a null object
             if ($result_type->isNullable() && !self::mayHoldNull($base_atomic_type->properties[$property_name])) {
-                $narrowed_type_builder = $result_type->getBuilder();
-                $narrowed_type_builder->removeType('null');
+                $non_null_types = self::withoutNull($result_type);
 
-                if ($narrowed_type_builder->isUnionEmpty()) {
+                if (!$non_null_types) {
                     $new_atomic_types[] = $base_atomic_type;
 
                     continue;
                 }
 
-                $narrowed_type = $narrowed_type_builder->freeze();
+                $narrowed_type = $result_type->setTypes($non_null_types);
             }
 
             if (!$base_atomic_type->properties[$property_name]->equals($narrowed_type)) {
@@ -3498,11 +3526,11 @@ class Reconciler
             $new_atomic_types[] = $base_atomic_type;
         }
 
-        if (!$changed) {
+        if (!$changed || !$new_atomic_types) {
             return;
         }
 
-        $new_base_type = $base_type->getBuilder()->setTypes($new_atomic_types)->freeze();
+        $new_base_type = $base_type->setTypes($new_atomic_types);
         $existing_types[$base_key] = $new_base_type;
         $changed_var_ids[$base_key . '->' . $property_name] = true;
 

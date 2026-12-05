@@ -241,31 +241,13 @@ final class ArrayAssignmentAnalyzer
             }
         }
 
-        // so is an item a condition proved to have no value, where the array holds one under its offset (in an empty
-        // array, the offset is only not set): the write leaves the array as it is
-        $never_offset_ids = [];
+        // so is an item a condition proved to have no value: the write leaves the array as it is
+        $never_offset_ids = self::getIdsOfItemsThatCannotBe(
+            $statements_analyzer,
+            $context,
+            array_slice($child_stmts, 1),
+        );
 
-        foreach (array_slice($child_stmts, 1) as $child_stmt) {
-            $child_var_id = ExpressionIdentifier::getExtendedVarId(
-                $child_stmt,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-            $array_var_id = ExpressionIdentifier::getExtendedVarId(
-                $child_stmt->var,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($child_var_id !== null
-                && $array_var_id !== null
-                && ($context->vars_in_scope[$child_var_id] ?? null)?->isNever()
-                && isset($context->vars_in_scope[$array_var_id])
-                && self::holdsAnItemUnder($context->vars_in_scope[$array_var_id], $child_stmt->dim)
-            ) {
-                $never_offset_ids[] = $child_var_id;
-            }
-        }
 
         $root_type_before_write = $root_type;
 
@@ -526,14 +508,47 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * The variable the reference chain from $var_id ends at
+     * The ids of the arrays written through that a condition proved to have no value, where the array holding them
+     * has an item under their offset (in an empty array, the offset is only not set)
      *
-     * @psalm-mutation-free
+     * @param list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     * @return list<string>
      */
+    private static function getIdsOfItemsThatCannotBe(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $child_stmts,
+    ): array {
+        $ids = [];
+
+        foreach ($child_stmts as $child_stmt) {
+            $child_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $array_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($child_var_id !== null
+                && $array_var_id !== null
+                && ($context->vars_in_scope[$child_var_id] ?? null)?->isNever()
+                && isset($context->vars_in_scope[$array_var_id])
+                && self::holdsAnItemUnder($context->vars_in_scope[$array_var_id], $child_stmt->dim)
+            ) {
+                $ids[] = $child_var_id;
+            }
+        }
+
+        return $ids;
+    }
     /**
      * Whether the array has an item that isn't never under the offset, any offset where it isn't a literal.
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function holdsAnItemUnder(Union $array_type, ?PhpParser\Node\Expr $dim): bool
     {
@@ -563,6 +578,12 @@ final class ArrayAssignmentAnalyzer
 
         return false;
     }
+
+    /**
+     * The variable the reference chain from $var_id ends at
+     *
+     * @psalm-mutation-free
+     */
     private static function getReferencedVarId(Context $context, string $var_id): string
     {
         $seen = [];
