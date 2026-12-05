@@ -51,11 +51,6 @@ final class ParseTreeCreator
         'impure-Closure',
     ];
 
-    /**
-     * The opening brackets in the default value of a parameter, with the bracket that closes each
-     */
-    private const DEFAULT_VALUE_BRACKETS = ['(' => ')', '[' => ']', '{' => '}'];
-
     private ParseTree $parse_tree;
 
     private ParseTree $current_leaf;
@@ -309,6 +304,8 @@ final class ParseTreeCreator
     {
         $byref = false;
         $variadic = false;
+        $has_default = false;
+        $default = '';
 
         if ($current_token[0] === '&') {
             $byref = true;
@@ -332,6 +329,13 @@ final class ParseTreeCreator
             throw new TypeParseTreeException('Invalid method parameter name');
         }
 
+        $next_token = $this->nextSignificantToken();
+
+        $unexpected_token_after_name = $next_token !== null
+            && $next_token[0] !== ','
+            && $next_token[0] !== ')'
+            && $next_token[0] !== '=';
+
         $new_parent_leaf = new MethodParamTree(
             $current_token[0],
             $byref,
@@ -339,7 +343,35 @@ final class ParseTreeCreator
             $current_parent,
         );
 
-        $new_parent_leaf->default = $this->readMethodParamDefault() ?? '';
+        for ($j = $this->t + 1; $j < $this->type_token_count; ++$j) {
+            $ahead_type_token = $this->type_tokens[$j];
+
+            if ($ahead_type_token[0] === ','
+                || ($ahead_type_token[0] === ')' && $this->type_tokens[$j - 1][0] !== '(')
+            ) {
+                $this->t = $j - 1;
+                break;
+            }
+
+            if ($has_default) {
+                $default .= $ahead_type_token[0];
+            }
+
+            if ($ahead_type_token[0] === '=') {
+                $has_default = true;
+                continue;
+            }
+
+            if ($j === $this->type_token_count - 1) {
+                throw new TypeParseTreeException('Unterminated method');
+            }
+        }
+
+        if ($unexpected_token_after_name) {
+            throw new TypeParseTreeException('Unexpected token after method parameter name');
+        }
+
+        $new_parent_leaf->default = $default;
 
         if ($this->current_leaf !== $current_parent) {
             $new_parent_leaf->children = [$this->current_leaf];
@@ -349,66 +381,6 @@ final class ParseTreeCreator
         $current_parent->children[] = $new_parent_leaf;
 
         $this->current_leaf = $new_parent_leaf;
-    }
-
-    /**
-     * Reads what may follow the name of a method parameter at the current token, a default value,
-     * and moves to the last token before the `,` or `)` that ends the parameter
-     *
-     * @psalm-capabilities read-props|write-this-props
-     */
-    private function readMethodParamDefault(): ?string
-    {
-        $end = null;
-        // the closing brackets the default value still needs, innermost last
-        $closers = [];
-
-        for ($j = $this->t + 1; $j < $this->type_token_count; ++$j) {
-            $token = $this->type_tokens[$j][0];
-
-            if (!$closers && ($token === ',' || $token === ')')) {
-                $end = $j;
-                break;
-            }
-
-            if (isset(self::DEFAULT_VALUE_BRACKETS[$token])) {
-                $closers[] = self::DEFAULT_VALUE_BRACKETS[$token];
-            } elseif ($token === ')' || $token === ']' || $token === '}') {
-                if (array_pop($closers) !== $token) {
-                    throw new TypeParseTreeException('Unexpected token ' . $token);
-                }
-            }
-        }
-
-        if ($end === null) {
-            if ($this->t + 1 < $this->type_token_count) {
-                throw new TypeParseTreeException('Unterminated method');
-            }
-
-            return null;
-        }
-
-        if ($end === $this->t + 1) {
-            $this->t = $end - 1;
-
-            return null;
-        }
-
-        $next_token = $this->type_tokens[$this->t + 1][0];
-
-        if ($next_token !== '=') {
-            throw new TypeParseTreeException('Unexpected token after method parameter name');
-        }
-
-        $default = '';
-
-        for ($j = $this->t + 2; $j < $end; ++$j) {
-            $default .= $this->type_tokens[$j][0];
-        }
-
-        $this->t = $end - 1;
-
-        return $default;
     }
 
     /**
