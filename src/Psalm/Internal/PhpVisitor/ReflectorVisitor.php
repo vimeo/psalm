@@ -740,7 +740,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     /**
      * Records that the method being scanned writes `$this->property` (see MethodStorage::$this_property_mutations),
      * or only items or properties of what it holds (see MethodStorage::$this_property_item_mutations), and that the
-     * function-like being scanned writes a property of an object a parameter holds (see
+     * function-like being scanned writes a property of an object a parameter or a captured variable holds (see
      * FunctionLikeStorage::$param_property_mutations)
      */
     private function recordThisPropertyMutation(PhpParser\Node\Expr $target): void
@@ -794,11 +794,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $writes_property = !$path && $writes_last;
 
         if ($target->var->name !== 'this') {
-            foreach ($storage->params as $param) {
-                if ($param->name === $target->var->name && !$param->is_variadic) {
-                    $storage->param_property_mutations[$param->name][$name] = $writes_property
-                        || ($storage->param_property_mutations[$param->name][$name] ?? false);
-                }
+            $var_name = $target->var->name;
+
+            if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
+                $storage->param_property_mutations[$var_name][$name] = $writes_property
+                    || ($storage->param_property_mutations[$var_name][$name] ?? false);
             }
 
             return;
