@@ -114,6 +114,7 @@ use function array_keys;
 use function array_map;
 use function array_pop;
 use function array_values;
+use function assert;
 use function count;
 use function implode;
 use function in_array;
@@ -2461,6 +2462,36 @@ final class ArrayFetchAnalyzer
         array &$expected_offset_types,
         bool &$has_valid_offset,
     ): void {
+        // a write under a literal key goes to each shape
+        if ($in_assignment && $stmt->dim && $key_values && $type->disjoint_shapes !== null) {
+            $written_shapes = [];
+            foreach ($type->disjoint_shapes as $shape) {
+                self::handleArrayAccessOnKeyedArray(
+                    $statements_analyzer,
+                    $codebase,
+                    $key_values,
+                    $replacement_type,
+                    $array_access_type,
+                    $in_assignment,
+                    $stmt,
+                    $offset_type,
+                    $extended_var_id,
+                    $context,
+                    $shape,
+                    $hasMixed,
+                    $expected_offset_types,
+                    $has_valid_offset,
+                );
+                $written_shapes[] = $shape;
+            }
+
+            $written_type = TypeCombiner::combine($written_shapes, $codebase)->getSingleAtomic();
+            assert($written_type instanceof TKeyedArray || $written_type instanceof TArray);
+            $type = $written_type;
+
+            return;
+        }
+
         $generic_key_type = $type->getGenericKeyType();
 
         // a list already as long as a shape gets is appended to as any list is

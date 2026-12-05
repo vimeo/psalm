@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Union;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +20,34 @@ final class DisjointArrayShapesTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * Shapes nested in shapes share their types: rebuilding them for each shape would be exponential in the depth
+     */
+    public function testShapesWithNoTemplateAreKeptWhenTheTemplatesOfTheArrayAreReplaced(): void
+    {
+        $tree = Type::getInt();
+        for ($i = 0; $i < 3; $i++) {
+            $tree = TypeCombiner::combine([
+                TKeyedArray::make(['a' => Type::getTrue(), 'next' => $tree]),
+                TKeyedArray::make(['a' => Type::getFalse(), 'next' => $tree]),
+            ]);
+        }
+
+        $array = TKeyedArray::make([
+            'value' => new Union([new TTemplateParam('T', Type::getMixed(), 'fn-f')]),
+            'tree' => $tree,
+        ]);
+
+        $replaced = $array->replaceTemplateTypesWithArgTypes(
+            new TemplateResult(['T' => ['fn-f' => Type::getMixed()]], ['T' => ['fn-f' => Type::getString()]]),
+            null,
+        );
+
+        $this->assertInstanceOf(TKeyedArray::class, $replaced);
+        $this->assertSame('string', $replaced->properties['value']->getId());
+        $this->assertSame($tree, $replaced->properties['tree']);
+    }
 
     /**
      * @psalm-pure
@@ -222,6 +256,168 @@ final class DisjointArrayShapesTest extends TestCase
                             return $result["value"];
                         }
                     }',
+            ],
+            'shapesOfAFunctionTemplateAreKeptApart' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return array{ok: true, value: T}|array{ok: false, error: string}
+                     */
+                    function wrap($v): array {
+                        return ["ok" => true, "value" => $v];
+                    }
+
+                    $r = wrap(5);
+                    $v = $r["ok"] ? $r["value"] : $r["error"];',
+                'assertions' => [
+                    '$r===' => 'array{error: string, ok: false}|array{ok: true, value: 5}',
+                    '$v===' => '5|string',
+                ],
+            ],
+            'shapesOfAClassTemplateAreKeptApart' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Res {
+                        /** @param T $v */
+                        public function __construct(private $v) {}
+
+                        /** @return array{ok: true, value: T}|array{ok: false, error: string} */
+                        public function get(): array {
+                            return ["ok" => true, "value" => $this->v];
+                        }
+                    }
+
+                    /** @param Res<int> $res */
+                    function f(Res $res): int {
+                        $r = $res->get();
+                        /** @psalm-check-type-exact $r = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        return $r["ok"] ? $r["value"] : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'shapesOfATemplateOfAParentClassAreKeptApart' => [
+                'code' => '<?php
+                    /** @template R */
+                    abstract class Base {
+                        /** @var R */
+                        public $res;
+
+                        /** @param R $res */
+                        public function __construct($res) {
+                            $this->res = $res;
+                        }
+
+                        /** @return R */
+                        public function get() {
+                            return $this->res;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<array{ok: true, value: T}|array{ok: false, error: string}>
+                     */
+                    abstract class Child extends Base {}
+
+                    /** @extends Child<int> */
+                    final class IntChild extends Child {}
+
+                    /** @param Child<int> $c */
+                    function f(Child $c): int {
+                        $r = $c->get();
+                        /** @psalm-check-type-exact $r = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        $p = $c->res;
+                        /** @psalm-check-type-exact $p = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        return $r["ok"] ? $r["value"] : 0;
+                    }
+
+                    function g(IntChild $c): int {
+                        $r = $c->get();
+                        /** @psalm-check-type-exact $r = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        return $r["ok"] ? $r["value"] : 0;
+                    }',
+            ],
+            'shapesThatBecomeTheSameOnceTemplatesAreReplacedAreOneShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return array{a: T, b: int}|array{a: int, b: T}
+                     */
+                    function f($v): array {
+                        return ["a" => $v, "b" => 1];
+                    }
+
+                    function i(): int {
+                        return 1;
+                    }
+
+                    $r = f(i());',
+                'assertions' => [
+                    '$r===' => 'array{a: int, b: int}',
+                ],
+            ],
+            'templateIsInferredFromAUnionOfShapesPassedToAUnionOfShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{ok: true, value: T}|array{ok: false, error: string} $r
+                     * @return T|null
+                     */
+                    function unwrap(array $r) {
+                        return $r["ok"] ? $r["value"] : null;
+                    }
+
+                    /** @return array{ok: true, value: int}|array{ok: false, error: string} */
+                    function get(): array {
+                        return ["ok" => true, "value" => 1];
+                    }
+
+                    $a = unwrap(get());',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                ],
+            ],
+            'templateOfOneShapeIsNotInferredFromTheOtherShapesOfTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{k: "x", a: T}|array{k: "y", a: int} $x
+                     * @return T
+                     */
+                    function bound(array $x) {
+                        /** @var T */
+                        return $x["a"];
+                    }
+
+                    /** @return array{k: "x", a: string}|array{k: "y", a: int} */
+                    function get(): array {
+                        return ["k" => "x", "a" => "s"];
+                    }
+
+                    $t = bound(get());',
+                'assertions' => [
+                    '$t===' => 'string',
+                ],
+            ],
+            'shapesOfATemplatedCallableParamAreKeptApart' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @param callable(array{ok: true, value: T}|array{ok: false, error: string}): void $cb
+                     */
+                    function run($v, callable $cb): void {}
+
+                    run(5, function ($r): void {
+                        /** @psalm-check-type-exact $r = array{ok: true, value: 5}|array{ok: false, error: string} */;
+                        if ($r["ok"]) {
+                            echo $r["value"];
+                        }
+                    });',
             ],
             'nullableUnionOfShapesIsNarrowedPerShape' => [
                 'code' => '<?php
@@ -583,7 +779,7 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{a: 1|2|3|4|5|6|7|8|9, k: 1|2|3|4|5|6|7|8|9}',
                 ],
             ],
-            'writeToAnOffsetMakesOneShapeOfTheUnion' => [
+            'writeToANewLiteralOffsetWritesItInEachShape' => [
                 'code' => '<?php
                     /** @return array{a: int}|array{b: string} */
                     function f(): array {
@@ -593,10 +789,230 @@ final class DisjointArrayShapesTest extends TestCase
                     $x = f();
                     $x["c"] = 1;',
                 'assertions' => [
-                    '$x===' => 'array{a?: int, b?: string, c: 1}',
+                    '$x===' => 'array{a: int, c: 1}|array{b: string, c: 1}',
                 ],
             ],
-            'unsetMakesOneShapeOfTheUnion' => [
+            'writeToALiteralOffsetOfEachShapeKeepsThemApart' => [
+                'code' => '<?php
+                    /** @return array{t: "a", a: int}|array{t: "b", b: string} */
+                    function f(): array {
+                        return ["t" => "a", "a" => 1];
+                    }
+
+                    $x = f();
+                    $x["t"] = "b";',
+                'assertions' => [
+                    '$x===' => 'array{a: int, t: \'b\'}|array{b: string, t: \'b\'}',
+                ],
+            ],
+            'writeToALiteralOffsetOfOneShapeAddsItToTheOthers' => [
+                'code' => '<?php
+                    /** @return array{t: "a", a: int}|array{t: "b", b: string} */
+                    function f(): array {
+                        return ["t" => "a", "a" => 1];
+                    }
+
+                    $x = f();
+                    $x["a"] = 5;',
+                'assertions' => [
+                    '$x===' => 'array{a: 5, b: string, t: \'b\'}|array{a: 5, t: \'a\'}',
+                ],
+            ],
+            'successiveWritesToLiteralOffsetsKeepTheShapesApart' => [
+                'code' => '<?php
+                    /** @return array{t: "a", a: int}|array{t: "b", b: string} */
+                    function f(): array {
+                        return ["t" => "a", "a" => 1];
+                    }
+
+                    $x = f();
+                    $x["c"] = 1;
+                    $x["d"] = "d";
+                    $x["c"] = 2;',
+                'assertions' => [
+                    '$x===' => 'array{a: int, c: 2, d: \'d\', t: \'a\'}|array{b: string, c: 2, d: \'d\', t: \'b\'}',
+                ],
+            ],
+            'shapesMadeTheSameByAWriteAreOneShape' => [
+                'code' => '<?php
+                    /** @return array{t: "a", v: int}|array{t: "b", v: int} */
+                    function f(): array {
+                        return ["t" => "a", "v" => 1];
+                    }
+
+                    $x = f();
+                    $x["t"] = "c";',
+                'assertions' => [
+                    '$x===' => 'array{t: \'c\', v: int}',
+                ],
+            ],
+            'writeToALiteralOffsetKeepsAsManyShapesAsTheLimitAllows' => [
+                'code' => '<?php
+                    /**
+                     * @return array{k: 1, a: 1}|array{k: 2, b: 2}|array{k: 3, c: 3}|array{k: 4, d: 4}|array{k: 5, e: 5}
+                     *     |array{k: 6, f: 6}|array{k: 7, g: 7}|array{k: 8, h: 8}
+                     */
+                    function f(): array {
+                        return ["k" => 1, "a" => 1];
+                    }
+
+                    $x = f();
+                    $x["z"] = 0;',
+                'assertions' => [
+                    '$x===' => 'array{a: 1, k: 1, z: 0}|array{b: 2, k: 2, z: 0}|array{c: 3, k: 3, z: 0}'
+                        . '|array{d: 4, k: 4, z: 0}|array{e: 5, k: 5, z: 0}|array{f: 6, k: 6, z: 0}'
+                        . '|array{g: 7, k: 7, z: 0}|array{h: 8, k: 8, z: 0}',
+                ],
+            ],
+            'nestedWriteToALiteralOffsetKeepsTheShapesApart' => [
+                'code' => '<?php
+                    /** @return array{t: "a", a: int}|array{t: "b", b: string} */
+                    function f(): array {
+                        return ["t" => "a", "a" => 1];
+                    }
+
+                    $x = ["k" => f()];
+                    $x["k"]["t"] = "b";',
+                'assertions' => [
+                    '$x===' => 'array{k: array{a: int, t: \'b\'}|array{b: string, t: \'b\'}}',
+                ],
+            ],
+            'writeToAnIntOffsetWritesItInEachList' => [
+                'code' => '<?php
+                    /** @return list{int}|list{string, string} */
+                    function f(): array {
+                        return [1];
+                    }
+
+                    $x = f();
+                    $x[2] = "z";',
+                'assertions' => [
+                    '$x===' => 'array{0: int, 2: \'z\'}|list{string, string, \'z\'}',
+                ],
+            ],
+            'writeToAnIntOffsetOfOneListAddsItToTheOthers' => [
+                'code' => '<?php
+                    /** @return list{int}|list{string, string, string} */
+                    function f(): array {
+                        return [1];
+                    }
+
+                    $x = f();
+                    $x[1] = "z";',
+                'assertions' => [
+                    '$x===' => 'list{int, \'z\'}|list{string, \'z\', string}',
+                ],
+            ],
+            'nestedWriteToALiteralOffsetOfEachShapeKeepsTheOuterShapesApart' => [
+                'code' => '<?php
+                    /** @return array{k: array{t: "a"}, a: int}|array{k: array{t: "b"}, b: string} */
+                    function f(): array {
+                        return ["k" => ["t" => "a"], "a" => 1];
+                    }
+
+                    $x = f();
+                    $x["k"]["t"] = "c";',
+                'assertions' => [
+                    '$x===' => 'array{a: int, k: array{t: \'c\'}}|array{b: string, k: array{t: \'c\'}}',
+                ],
+            ],
+            'writeToALiteralOffsetInALoopKeepsTheShapesApart' => [
+                'code' => '<?php
+                    /** @return array{t: "a", a: int}|array{t: "b", b: string} */
+                    function f(): array {
+                        return ["t" => "a", "a" => 1];
+                    }
+
+                    /** @var list<int> $rows */
+                    $rows = [];
+                    $x = f();
+                    foreach ($rows as $row) {
+                        $x["t"] = "b";
+                    }',
+                'assertions' => [
+                    '$x===' => 'array{a: int, t: \'a\'|\'b\'}|array{b: string, t: \'b\'}',
+                ],
+            ],
+            'literalWritesToAnItemWrittenUnderAnUnknownKeyInALoopKeepItKnown' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function getRows() {
+                        return [];
+                    }
+
+                    function f(): array {
+                        $form = [];
+                        $form["t"] = ["#tree" => true, "#header" => ["a", "b"]];
+                        foreach (getRows() as $id => $row) {
+                            $form["t"][$id] = ["#attributes" => ["id" => "x"], "#row" => $row];
+                            if ($id !== "default") {
+                                $form["t"][$id]["#attributes"]["class"][] = "draggable";
+                            }
+                            $form["t"][$id]["title"] = 1;
+                        }
+                        return $form;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArrayOffset'],
+            ],
+            'shapeOfANonEmptyShapeIsNotHeldByTheShapeOfThePossiblyEmptyOne' => [
+                'code' => '<?php
+                    /** @return non-empty-array{a?: int, b?: int} */
+                    function n(): array {
+                        return ["a" => 1];
+                    }
+
+                    /** @return array{a?: int, b?: int} */
+                    function e(): array {
+                        return [];
+                    }
+
+                    /** @var bool $b */
+                    $b = true;
+                    /** @var bool $d */
+                    $d = true;
+                    $x = $b ? ["t" => 1, "k" => n()] : ($d ? ["t" => 1, "k" => e()] : ["u" => "z"]);',
+                'assertions' => [
+                    '$x===' => 'array{k: array{a?: int, b?: int}, t: 1}|array{u: \'z\'}',
+                ],
+            ],
+            'shapeOfAListIsNotHeldByTheShapeOfTheCallableArray' => [
+                'code' => '<?php
+                    /** @return callable-array{0: object, 1: non-empty-string} */
+                    function c(): array {
+                        return [new stdClass, "f"];
+                    }
+
+                    /** @return list{object, non-empty-string} */
+                    function l(): array {
+                        return [new stdClass, "f"];
+                    }
+
+                    /** @var bool $b */
+                    $b = true;
+                    /** @var bool $d */
+                    $d = true;
+                    $x = $b ? ["t" => 1, "k" => c()] : ($d ? ["t" => 1, "k" => l()] : ["u" => "z"]);',
+                'assertions' => [
+                    '$x===' => 'array{k: array{0: object, 1: non-empty-string}, t: 1}|array{u: \'z\'}',
+                ],
+            ],
+            'writeToANonLiteralOffsetMakesOneShapeOfTheUnion' => [
+                'code' => '<?php
+                    /** @return array{a: int}|array{b: string} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    /** @var string $k */
+                    $k = "c";
+                    $x = f();
+                    $x[$k] = 1;',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<string, int|string>',
+                ],
+            ],
+            'unsetOfALiteralOffsetRemovesItFromEachShape' => [
                 'code' => '<?php
                     /** @return array{a: int, c: int}|array{b: string, c: string} */
                     function f(): array {
@@ -605,6 +1021,60 @@ final class DisjointArrayShapesTest extends TestCase
 
                     $x = f();
                     unset($x["c"]);',
+                'assertions' => [
+                    '$x===' => 'array{a: int}|array{b: string}',
+                ],
+            ],
+            'unsetOfAnOffsetOfOneShapeKeepsTheShapesApart' => [
+                'code' => '<?php
+                    /** @return array{t: "a", a: int}|array{t: "b", b: string} */
+                    function f(): array {
+                        return ["t" => "a", "a" => 1];
+                    }
+
+                    $x = f();
+                    unset($x["a"]);',
+                'assertions' => [
+                    '$x===' => 'array{b: string, t: \'b\'}|array{t: \'a\'}',
+                ],
+            ],
+            'unsetOfALiteralOffsetOfAnItemKeepsItsShapesApart' => [
+                'code' => '<?php
+                    /** @return array{a: int, c: int}|array{b: string, c: string} */
+                    function f(): array {
+                        return ["a" => 1, "c" => 1];
+                    }
+
+                    $x = ["k" => f()];
+                    unset($x["k"]["c"]);',
+                'assertions' => [
+                    '$x===' => 'array{k: array{a: int}|array{b: string}}',
+                ],
+            ],
+            'nestedUnsetOfALiteralOffsetKeepsTheShapesApart' => [
+                'code' => '<?php
+                    /** @return array{k: array{t: "a", u: int}, a: int}|array{k: array{t: "b", u: int}, b: string} */
+                    function f(): array {
+                        return ["k" => ["t" => "a", "u" => 1], "a" => 1];
+                    }
+
+                    $x = f();
+                    unset($x["k"]["u"]);',
+                'assertions' => [
+                    '$x===' => 'array{a: int, k: array{t: \'a\'|\'b\'}}|array{b: string, k: array{t: \'a\'|\'b\'}}',
+                ],
+            ],
+            'unsetOfANonLiteralOffsetMakesOneShapeOfTheUnion' => [
+                'code' => '<?php
+                    /** @return array{a: int}|array{b: string} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    /** @var string $k */
+                    $k = "a";
+                    $x = f();
+                    unset($x[$k]);',
                 'assertions' => [
                     '$x===' => 'array{a?: int, b?: string}',
                 ],

@@ -3500,7 +3500,7 @@ final class FunctionCallTest extends TestCase
                     $r = preg_match("{foo}", "foo", $matches, PREG_OFFSET_CAPTURE);',
                 'assertions' => [
                     '$r===' => '0|1|false',
-                    '$matches===' => 'array<array-key, list{string, int<-1, max>}>',
+                    '$matches===' => "array<array-key, list{'', -1}|list{string, int<0, max>}>",
                 ],
             ],
             'pregMatchWithFlagUnmatchedAsNull' => [
@@ -3516,7 +3516,7 @@ final class FunctionCallTest extends TestCase
                     $r = preg_match("{foo}", "foo", $matches, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);',
                 'assertions' => [
                     '$r===' => '0|1|false',
-                    '$matches===' => 'array<array-key, list{null|string, int<-1, max>}>',
+                    '$matches===' => 'array<array-key, list{null, -1}|list{string, int<0, max>}>',
                 ],
             ],
             'pregReplaceCallback' => [
