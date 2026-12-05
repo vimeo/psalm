@@ -2443,6 +2443,24 @@ final class ClassTest extends TestCase
                     final class Runner implements \\Missing\\RunnerInterface {}',
                 'error_message' => 'UndefinedClass',
             ],
+            'classAfterAReturnGuardOfAnInterfaceDeclaredEarlierInTheFileIsDeclared' => [
+                'code' => '<?php
+                    namespace App;
+
+                    interface Known {}
+
+                    if (!interface_exists(Known::class)) {
+                        return;
+                    }
+
+                    final class Runner implements Known {
+                        public function f(): string {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\Runner::f',
+            ],
             'parentConstructorOfAClassDeclaredInAnIfInANamespaceDoesNotSetThePropertyOfTheChild' => [
                 'code' => '<?php
                     namespace Foo;
