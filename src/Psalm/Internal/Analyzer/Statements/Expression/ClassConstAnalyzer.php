@@ -290,16 +290,19 @@ final class ClassConstAnalyzer
                     $const_class_storage = $codebase->classlike_storage_provider->get(
                         $codebase->classlikes->getUnAliasedName($fq_class_name),
                     );
-                    $fq_class_name = $const_class_storage->name;
-
                     ClassLikeAnalyzer::checkClassReferenceProhibitions(
                         $statements_analyzer,
                         $context,
                         $const_class_storage,
-                        $fq_class_name,
+                        $const_class_storage->name,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                         false,
                     );
+
+                    // the literal keeps the spelling of an alias of an interface or an enum
+                    if (!$const_class_storage->is_interface && !$const_class_storage->is_enum) {
+                        $fq_class_name = $const_class_storage->name;
+                    }
                 }
 
                 if ($first_part_lc === 'static') {
