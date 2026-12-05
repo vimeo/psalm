@@ -1133,7 +1133,27 @@ final class FormulaGenerator
             return $clauses;
         }
 
-        // whether each mixed variable may be unset
+        $mixed_vars = self::getMixedVarsNotInClauses($clauses, $context);
+
+        if ($mixed_vars === []) {
+            return $clauses;
+        }
+
+        return array_map(
+            static fn(Clause $clause): Clause => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id),
+            $clauses,
+        );
+    }
+
+    /**
+     * The variables that are mixed in $context and that no clause is about, with whether each may be unset
+     *
+     * @param list<Clause> $clauses
+     * @return array<string, bool>
+     * @psalm-capabilities read-props
+     */
+    private static function getMixedVarsNotInClauses(array $clauses, Context $context): array
+    {
         $mixed_vars = [];
 
         foreach ($context->vars_in_scope as $var_id => $type) {
@@ -1146,13 +1166,38 @@ final class FormulaGenerator
             $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
         }
 
-        if ($mixed_vars === []) {
-            return $clauses;
+        return $mixed_vars;
+    }
+
+    /**
+     * Where the negation of a condition only holds if a mixed variable that may be unset is set
+     * (`while (!isset($a["k"]))`), clauses saying it is set, for a condition forgetItemsOfMixedVarsOf() was applied to
+     *
+     * @param list<Clause> $clauses the clauses of the condition, with those on mixed variables
+     * @return list<Clause>
+     */
+    public static function getNegatedSetMixedVarClausesOf(
+        array $clauses,
+        PhpParser\Node\Expr $conditional,
+        Context $context,
+        int $conditional_object_id,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): array {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return [];
         }
 
-        return array_map(
-            static fn(Clause $clause): Clause => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id),
+        return self::getNegatedSetMixedVarClauses(
             $clauses,
+            self::getMixedVarsNotInClauses($clauses, $context),
+            $conditional,
+            $conditional_object_id,
+            $context->self,
+            $source,
+            $codebase,
         );
     }
 

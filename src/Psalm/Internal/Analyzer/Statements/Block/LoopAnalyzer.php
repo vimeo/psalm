@@ -1009,6 +1009,32 @@ final class LoopAnalyzer
                 $negated_pre_condition_clauses = [];
             }
 
+            // what the condition says of an item of a mixed variable was forgotten, but once the condition is false
+            // the variable is set (`while (!isset($a["k"]))`), as after `if (!isset($a["k"])) return;`
+            if ($forgets_mixed_items && $deciding_condition) {
+                $deciding_condition_id = spl_object_id($deciding_condition);
+
+                $negated_pre_condition_clauses = [
+                    ...$negated_pre_condition_clauses,
+                    ...FormulaGenerator::getNegatedSetMixedVarClausesOf(
+                        FormulaGenerator::getFormula(
+                            $deciding_condition_id,
+                            $deciding_condition_id,
+                            $deciding_condition,
+                            $loop_context->self,
+                            $statements_analyzer,
+                            $codebase,
+                            cache: false,
+                        ),
+                        $deciding_condition,
+                        $loop_parent_context,
+                        $deciding_condition_id,
+                        $statements_analyzer,
+                        $codebase,
+                    ),
+                ];
+            }
+
             $negated_pre_condition_types = Algebra::getTruthsFromFormula($negated_pre_condition_clauses);
             $loop_scope->exit_truths = $negated_pre_condition_types;
 
