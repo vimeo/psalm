@@ -20,7 +20,7 @@ final class SealedStaticMethodProvider implements MethodExistenceProviderInterfa
     #[Override]
     public static function getClassLikeNames(): array
     {
-        return ['Ns\SealedStatic'];
+        return ['Ns\SealedStatic', 'Ns\NoMagic'];
     }
 
     /**

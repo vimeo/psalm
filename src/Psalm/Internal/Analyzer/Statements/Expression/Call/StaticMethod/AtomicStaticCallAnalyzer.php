@@ -758,10 +758,6 @@ final class AtomicStaticCallAnalyzer
                     }
                 }
 
-                if ($fake_method_exists) {
-                    return true;
-                }
-
                 // the call of a method the caller can't access is the call of __callStatic()
                 if ($forwarded_to_callstatic) {
                     $callstatic_self_class = null;
@@ -854,6 +850,20 @@ final class AtomicStaticCallAnalyzer
                     }
 
                     $statements_analyzer->node_data->setType($stmt, $method_call_type->freeze());
+                }
+
+                return true;
+            }
+
+            if ($fake_method_exists) {
+                if (!$args_analyzed && ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $args,
+                    null,
+                    null,
+                    $context,
+                ) === false) {
+                    return false;
                 }
 
                 return true;
