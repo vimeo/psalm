@@ -517,6 +517,7 @@ final class ForeachAnalyzer
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
 
         $loop_scope = new LoopScope($foreach_context, $context);
+        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
 
         $loop_scope->protected_var_ids = $context->protected_var_ids;
 

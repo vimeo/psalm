@@ -420,7 +420,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $deprecated = $doc_comment !== null
-                && isset(DocComment::parsePreservingLength($doc_comment)->tags['deprecated']);
+                && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['deprecated']);
             foreach ($node->attrGroups as $attr_group) {
                 foreach ($attr_group->attrs as $attr) {
                     $attr_name = $attr->name instanceof PhpParser\Node\Name\FullyQualified
