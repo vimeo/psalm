@@ -5552,6 +5552,30 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction'],
             ],
+            'arrayIsKeptWhenAnOffsetOfAnItemIsWrittenWhereTheItemCannotBe' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<int<0, max>, list{"", int}> $t
+                     * @param int<0, max> $i
+                     */
+                    function f(array $t, int $i): void {
+                        if ($t[$i][0] !== "") {
+                            $t[$i][0] = "g";
+                        }
+                        /** @psalm-check-type-exact $t = non-empty-array<int<0, max>, list{"", int}> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'offsetOfAnEmptyArrayIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = [];
+                        if (isset($a["k"])) {}
+                        $a["k"]["y"] = 1;
+                        /** @psalm-check-type-exact $a = array{k: array{y: 1}} */
+                    }',
+            ],
             'variableIsKeptWhenAnOffsetIsWrittenWhereItCannotBe' => [
                 'code' => '<?php
                     /** @param array{x: int} $a */

@@ -241,6 +241,34 @@ final class ArrayAssignmentAnalyzer
             }
         }
 
+        // so is an item a condition proved to have no value, where the array holds one under its offset (in an empty
+        // array, the offset is only not set): the write leaves the array as it is
+        $never_offset_ids = [];
+
+        foreach (array_slice($child_stmts, 1) as $child_stmt) {
+            $child_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $array_var_id = ExpressionIdentifier::getExtendedVarId(
+                $child_stmt->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($child_var_id !== null
+                && $array_var_id !== null
+                && ($context->vars_in_scope[$child_var_id] ?? null)?->isNever()
+                && isset($context->vars_in_scope[$array_var_id])
+                && self::holdsAnItemUnder($context->vars_in_scope[$array_var_id], $child_stmt->dim)
+            ) {
+                $never_offset_ids[] = $child_var_id;
+            }
+        }
+
+        $root_type_before_write = $root_type;
+
         $current_type = $root_type;
 
         $current_dim = $stmt->dim;
@@ -323,6 +351,12 @@ final class ArrayAssignmentAnalyzer
 
         if ($root_is_never) {
             $root_type = Type::getNever()->setParentNodes($new_child_type->parent_nodes);
+        } elseif ($never_offset_ids) {
+            $root_type = $root_type_before_write->setParentNodes($new_child_type->parent_nodes);
+
+            foreach ($never_offset_ids as $never_offset_id) {
+                $context->vars_in_scope[$never_offset_id] = Type::getNever();
+            }
         } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
             // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
@@ -496,6 +530,39 @@ final class ArrayAssignmentAnalyzer
      *
      * @psalm-mutation-free
      */
+    /**
+     * Whether the array has an item that isn't never under the offset, any offset where it isn't a literal.
+     *
+     * @psalm-mutation-free
+     */
+    private static function holdsAnItemUnder(Union $array_type, ?PhpParser\Node\Expr $dim): bool
+    {
+        $offset = $dim instanceof PhpParser\Node\Scalar\String_ || $dim instanceof PhpParser\Node\Scalar\Int_
+            ? $dim->value
+            : null;
+
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TArray && !$atomic_type->type_params[1]->isNever()) {
+                return true;
+            }
+
+            if (!$atomic_type instanceof TKeyedArray) {
+                continue;
+            }
+
+            if ($atomic_type->fallback_params && !$atomic_type->fallback_params[1]->isNever()) {
+                return true;
+            }
+
+            foreach ($atomic_type->properties as $key => $property) {
+                if (($offset === null || $key === $offset) && !$property->isNever()) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
     private static function getReferencedVarId(Context $context, string $var_id): string
     {
         $seen = [];
