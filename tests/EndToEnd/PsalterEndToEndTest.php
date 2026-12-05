@@ -21,6 +21,8 @@ use function unlink;
 use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
 use const PHP_EOL;
+use const PHP_MAJOR_VERSION;
+use const PHP_MINOR_VERSION;
 
 /**
  * Tests the psalter and psalm-refactor commands, and psalm --alter,
@@ -28,6 +30,11 @@ use const PHP_EOL;
  */
 final class PsalterEndToEndTest extends PsalmEndToEndTestCase
 {
+    private const A_F_CALLED_IN_MATCH = "function match(int \$a): int\n{\n    return \$a;\n}\n\n"
+        . "final class A\n{\n    public static function f(): int\n    {\n        return 1;\n    }\n}\n\n"
+        . "final class B\n{\n}\n\n"
+        . "function g(): int\n{\n    return match(A::f());\n}\n";
+
     public function testAlter(): void
     {
         $this->runPsalmInit();
@@ -834,7 +841,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
     #[DataProvider('provideProjectPhpVersions')]
     public function testPsalterAltersCodeForTheProjectPhpVersion(?string $php_version, array $args): void
     {
-        $this->writeAProjectWithAFunctionNamedMatch($php_version, "function match(int \$a) { return \$a; }\n");
+        $this->writeAProjectForPhp7($php_version, "function match(int \$a) { return \$a; }\n");
 
         $process = self::newProcess(
             [PHP_BINARY, $this->psalter, '--no-progress', '--issues=MissingReturnType', ...$args],
@@ -852,6 +859,25 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideProjectPhpVersions')]
+    public function testRefactorMovesCodeForTheProjectPhpVersion(?string $php_version, array $args): void
+    {
+        $this->writeAProjectForPhp7($php_version, self::A_F_CALLED_IN_MATCH);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalmRefactor, '--no-progress', '--move', 'App\A::f', '--into', 'App\B', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFMovedIntoBWithItsCall();
+    }
+
+    /**
      * @return iterable<string, array{?string, list<string>}>
      * @psalm-pure
      */
@@ -863,11 +889,76 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         yield '--php-version over the config' => ['8.0', ['--no-cache', '--php-version=7.4']];
     }
 
+    public function testPsalmRefactorMovesCodeForTheProjectPhpVersion(): void
+    {
+        $this->writeAProjectForPhp7('7.4', self::A_F_CALLED_IN_MATCH);
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--refactor', '--move', 'App\A::f', '--into', 'App\B'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertFMovedIntoBWithItsCall();
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideCommandsThatAlterCode')]
+    public function testTheCacheOfTheRuntimePhpVersionIsNotReused(
+        bool $refactor,
+        array $args,
+        string $return_type,
+        string $expected,
+    ): void {
+        $this->writeAProjectForPhp7(
+            '7.4',
+            "class match\n{\n}\n\n"
+                . "final class A extends match\n{\n    public static function f()$return_type\n    {\n        return 1;\n"
+                . "    }\n}\n\nfinal class B\n{\n}\n",
+        );
+
+        // the cache of the runtime PHP version, where match is a keyword, has no class A
+        self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-progress', '--php-version=' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        )->run();
+
+        $process = self::newProcess(
+            [PHP_BINARY, $refactor ? $this->psalmRefactor : $this->psalter, '--no-progress', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString($expected, (string) file_get_contents(self::$tmpDir . '/src/A.php'));
+    }
+
+    /**
+     * @return iterable<string, array{bool, list<string>, string, string}>
+     * @psalm-pure
+     */
+    public static function provideCommandsThatAlterCode(): iterable
+    {
+        yield 'psalter' => [false, ['--issues=MissingReturnType'], '', 'public static function f(): int'];
+        yield 'psalm-refactor' => [
+            true,
+            ['--move', 'App\A::f', '--into', 'App\B'],
+            ': int',
+            "final class B\n{\n\n    public static function f(): int",
+        ];
+    }
+
     /**
      * Writes src/A.php, which parses only for PHP 7: match is a keyword since PHP 8.0. Without $php_version, the
      * project is for PHP 7.1, the require.php of its composer.json
      */
-    private function writeAProjectWithAFunctionNamedMatch(?string $php_version, string $declarations): void
+    private function writeAProjectForPhp7(?string $php_version, string $declarations): void
     {
         $this->runPsalmInit(null, $php_version);
         $psalm_xml = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
@@ -877,5 +968,18 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         );
         unlink(self::$tmpDir . '/src/FileWithErrors.php');
         file_put_contents(self::$tmpDir . '/src/A.php', "<?php\n\nnamespace App;\n\n" . $declarations);
+    }
+
+    private function assertFMovedIntoBWithItsCall(): void
+    {
+        $contents = (string) file_get_contents(self::$tmpDir . '/src/A.php');
+
+        $this->assertSame(1, substr_count($contents, 'function f()'), $contents);
+        $this->assertGreaterThan(
+            (int) strpos($contents, 'final class B'),
+            (int) strpos($contents, 'function f()'),
+            $contents,
+        );
+        $this->assertStringContainsString('return match(B::f());', $contents);
     }
 }

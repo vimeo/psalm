@@ -6,20 +6,12 @@ namespace Psalm\Internal\Cli;
 
 use AssertionError;
 use Psalm\Exception\RefactorException;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
-use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Preloader;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
-use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ProjectCacheProvider;
-use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
 use Psalm\Report;
-use Psalm\Report\ReportOptions;
 
 use function array_key_exists;
 use function array_slice;
@@ -369,49 +361,12 @@ final class Refactor
             chdir($current_dir);
         }
 
-        $in_ci = CliUtils::runningInCI();
-
-        $threads = Psalm::getThreads($options, $config, false);
-        $scanThreads = Psalm::getThreads($options, $config, true);
-
-        if ($config->cache_directory === null) {
-            $providers = new Providers(
-                new FileProvider(),
-            );
-        } else {
-            $providers = new Providers(
-                new FileProvider(),
-                null,
-                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                null,
-                new ProjectCacheProvider(),
-            );
-        }
-
-        $progress = CliUtils::getAlterProgress($options, $in_ci);
-
-        if (array_key_exists('debug-emitted-issues', $options)) {
-            $config->debug_emitted_issues = true;
-        }
-
-        $report_options = new ReportOptions();
-        $report_options->use_color = CliUtils::useColor($options, true);
-        $report_options->in_ci = $in_ci;
-
-        $project_analyzer = new ProjectAnalyzer(
+        $project_analyzer = CliUtils::createAlterProjectAnalyzer(
             $config,
-            $providers,
-            $report_options,
-            [],
-            $threads,
-            $scanThreads,
-            $progress,
+            $options,
+            $current_dir,
+            CliUtils::runningInCI(),
         );
-
-        if (array_key_exists('debug-by-line', $options)) {
-            $project_analyzer->debug_lines = true;
-        }
 
         $project_analyzer->refactorCodeAfterCompletion($to_refactor);
 
