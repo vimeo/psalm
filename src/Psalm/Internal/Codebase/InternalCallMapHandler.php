@@ -72,7 +72,6 @@ final class InternalCallMapHandler
     /** see keepsStateBetweenCalls() */
     private const STATEFUL_FUNCTIONS = ['strtok' => true, 'inflate_add' => true];
 
-    private static ?int $loaded_php_version_id = null;
     private static ?int $loaded_php_major_version = null;
     private static ?int $loaded_php_minor_version = null;
 
@@ -86,12 +85,10 @@ final class InternalCallMapHandler
      */
     private static ?array $call_map_callables = [];
 
-    /**
-     * The signature return types of the CallMap loaded
-     *
-     * @var array<lowercase-string, ?Union>
-     */
+    /** @var array<lowercase-string, ?Union> */
     private static array $signature_return_types = [];
+    private static ?int $signature_return_types_major_version = null;
+    private static ?int $signature_return_types_minor_version = null;
 
     /**
      * @var non-empty-array<string, non-empty-list<int>>|null
@@ -437,12 +434,6 @@ final class InternalCallMapHandler
     public static function getCallMap(): array
     {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
-        $analysis_php_version_id = $codebase->analysis_php_version_id;
-
-        if (self::$call_map !== null && $analysis_php_version_id === self::$loaded_php_version_id) {
-            return self::$call_map;
-        }
-
         $analyzer_major_version = $codebase->getMajorAnalysisPhpVersion();
         $analyzer_minor_version = $codebase->getMinorAnalysisPhpVersion();
 
@@ -450,8 +441,6 @@ final class InternalCallMapHandler
             && $analyzer_major_version === self::$loaded_php_major_version
             && $analyzer_minor_version === self::$loaded_php_minor_version
         ) {
-            self::$loaded_php_version_id = $analysis_php_version_id;
-
             return self::$call_map;
         }
 
@@ -463,11 +452,9 @@ final class InternalCallMapHandler
         self::$call_map = $call_map;
         // the callables of the CallMap of another version
         self::$call_map_callables = [];
-        self::$signature_return_types = [];
 
         assert(!empty(self::$call_map));
 
-        self::$loaded_php_version_id = $analysis_php_version_id;
         self::$loaded_php_major_version = $analyzer_major_version;
         self::$loaded_php_minor_version = $analyzer_minor_version;
 
@@ -606,6 +593,14 @@ final class InternalCallMapHandler
     public static function getSignatureReturnType(string $method_id): ?Union
     {
         $call_map = self::getCallMap();
+        if (self::$signature_return_types_major_version !== self::$loaded_php_major_version
+            || self::$signature_return_types_minor_version !== self::$loaded_php_minor_version
+        ) {
+            self::$signature_return_types = [];
+            self::$signature_return_types_major_version = self::$loaded_php_major_version;
+            self::$signature_return_types_minor_version = self::$loaded_php_minor_version;
+        }
+
         $key = strtolower($method_id);
         if (array_key_exists($key, self::$signature_return_types)) {
             return self::$signature_return_types[$key];
