@@ -29,8 +29,10 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
+use function array_keys;
 use function array_map;
 use function file_get_contents;
 use function igbinary_serialize;
@@ -53,6 +55,7 @@ final class SerializationTest extends TestCase
         yield 'trait used by the parent and the class' => [
             static fn(): object => new SerializationFixtureUsingTraitAgain(1),
         ];
+        yield 'fixture with default values' => [static fn(): object => new SerializationFixtureDefaults()];
         yield 'MethodStorage' => [static function (): object {
             $storage = new MethodStorage();
             $storage->cased_name = 'foo';
@@ -69,6 +72,7 @@ final class SerializationTest extends TestCase
             $storage->properties['p'] = new PropertyStorage();
             return $storage;
         }];
+        yield 'ClassLikeStorage with default values' => [static fn(): object => new ClassLikeStorage('Foo')];
         yield 'FileStorage' => [static function (): object {
             $storage = new FileStorage('/a.php');
             $storage->classlikes_in_file = ['foo' => 'Foo'];
@@ -85,6 +89,7 @@ final class SerializationTest extends TestCase
             static fn(): object => new TaintedHtml('message', self::location(), [], 'journey'),
         ];
         yield 'atomic' => [static fn(): object => new TNamedObject('Foo', true)];
+        yield 'atomic with default values' => [static fn(): object => new TString()];
         yield 'assertion' => [static fn(): object => new IsType(new TLiteralString('a'))];
         yield 'Union' => [static function (): object {
             $type = new Union([new TInt(), new TLiteralString('a'), new TNamedObject('Foo')], ['by_ref' => true]);
@@ -94,6 +99,7 @@ final class SerializationTest extends TestCase
 
             return $type;
         }];
+        yield 'Union with default values' => [static fn(): object => new Union([new TString()])];
         yield 'array shape' => [static fn(): object => Type::parseString('array{a: int, b?: list<string>}')];
         yield 'assertion with a readonly property' => [static fn(): object => new HasArrayKey('a')];
     }
@@ -143,6 +149,7 @@ final class SerializationTest extends TestCase
     {
         yield 'trait used by the parent' => [new SerializationFixture(1)];
         yield 'trait used by the parent and the class' => [new SerializationFixtureUsingTraitAgain(1)];
+        yield 'default values' => [new SerializationFixtureDefaults()];
     }
 
     #[DataProvider('providerFixtures')]
@@ -153,6 +160,21 @@ final class SerializationTest extends TestCase
         $this->assertInstanceOf($fixture::class, $unserialized);
         $this->assertSame($fixture->describe(), $unserialized->describe());
         $this->assertFalse($unserialized->describe()['uninitialized_is_set']);
+    }
+
+    /**
+     * Each worker sends the storage it scans to the main process, which writes it to the cache: most properties
+     * of a type or a storage hold their default value, which unserialize() restores without being given it.
+     */
+    public function testSerializeLeavesOutDefaultValues(): void
+    {
+        $this->assertSame(["\0" . Union::class . "\0types"], array_keys((new Union([new TString()]))->__serialize()));
+        $this->assertSame(['name'], array_keys((new ClassLikeStorage('Foo'))->__serialize()));
+
+        $fixture_keys = array_keys((new SerializationFixtureDefaults())->__serialize());
+        $this->assertContains("\0*\0protected", $fixture_keys);
+        $this->assertContains('negative_zero', $fixture_keys);
+        $this->assertNotContains('kept_default', $fixture_keys);
     }
 
     /**
