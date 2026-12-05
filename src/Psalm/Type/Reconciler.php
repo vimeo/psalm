@@ -3137,6 +3137,33 @@ class Reconciler
     }
 
     /**
+     * Whether the type has a list that would be spelled out up to an offset past the size of a shaped array.
+     *
+     * @param list<int|string> $offsets
+     */
+    private static function hasAListTooShortFor(?Union $type, array $offsets): bool
+    {
+        if ($type === null) {
+            return false;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray || !$atomic_type->is_list) {
+                continue;
+            }
+
+            foreach ($offsets as $offset) {
+                $int_offset = ArrayAnalyzer::getLiteralArrayKeyInt($offset);
+                if ($int_offset !== false && $int_offset > Config::getInstance()->max_shaped_array_size) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param  string[]                  $key_parts
      * @param  array<string, Union>  $existing_types
      * @param  array<string, bool>       $changed_var_ids
@@ -3179,6 +3206,10 @@ class Reconciler
         }
 
         $base_key = implode('', $key_parts);
+
+        if (self::hasAListTooShortFor($existing_types[$base_key] ?? null, $array_key_offsets)) {
+            return;
+        }
 
         // a list that has an offset has all the offsets before it: when the offset can be several keys, a list has
         // all the offsets up to the smallest one it can have
@@ -3256,16 +3287,6 @@ class Reconciler
                             && $int_array_key_offset < 0
                         ) {
                             break;
-                        }
-
-                        // a list is not spelled out up to an offset past the size of a shaped array
-                        if ($base_atomic_type instanceof TKeyedArray
-                            && $base_atomic_type->is_list
-                            && ($int_array_key_offset = ArrayAnalyzer::getLiteralArrayKeyInt($array_key_offset))
-                                !== false
-                            && $int_array_key_offset > Config::getInstance()->max_shaped_array_size
-                        ) {
-                            continue;
                         }
 
                         $new_base_type = $existing_types[$base_key];
