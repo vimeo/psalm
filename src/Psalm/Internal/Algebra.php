@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Psalm\Exception\ComplicatedExpressionException;
+use Psalm\Internal\Perf;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
@@ -35,6 +36,18 @@ use function substr;
  */
 final class Algebra
 {
+    /**
+     * The most clauses of a formula that Psalm reasons about clause by clause: simplifyCNF() compares its clauses
+     * pairwise, so a condition that gives more is not carried forward
+     */
+    public const MAX_FORMULA_CLAUSES = 256;
+
+    /**
+     * The most clauses that combining formulas may create: a product of formulas, or the expansion of a negation.
+     * simplifyCNF() gives up on a formula of more.
+     */
+    public const MAX_COMBINATIONS = 20_000;
+
     /**
      * @param array<string, non-empty-list<non-empty-list<Assertion>>>  $all_types
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
@@ -90,13 +103,13 @@ final class Algebra
     {
         $clause_count = count($clauses);
 
-        //65536 seems to be a significant threshold, when put at 65537, the code https://psalm.dev/r/216f362ea6 goes
-        //from seconds in analysis to many minutes
-        if ($clause_count > 65_536) {
+        if ($clause_count > self::MAX_COMBINATIONS) {
+            Perf\Collector::cap('algebra.simplify_cnf.too_many_clauses');
+
             return [];
         }
 
-        if ($clause_count > 50) {
+        if ($clause_count > self::MAX_FORMULA_CLAUSES) {
             $all_has_unknown = true;
 
             foreach ($clauses as $clause) {
@@ -115,6 +128,8 @@ final class Algebra
             }
 
             if ($all_has_unknown) {
+                Perf\Collector::cap('algebra.simplify_cnf.unknown_clauses');
+
                 return $clauses;
             }
         }
@@ -283,11 +298,15 @@ final class Algebra
 
         $clause_count = count($simplified_clauses);
 
+        if ($clause_count > self::MAX_FORMULA_CLAUSES) {
+            Perf\Collector::cap('algebra.simplify_cnf.no_resolution_pass');
+        }
+
         // simplify (A || X) && (!A || Y) && (X || Y)
         // to
         // simplify (A || X) && (!A || Y)
         // where X and Y are sets of orred terms
-        if ($clause_count > 2 && $clause_count < 256) {
+        if ($clause_count > 2 && $clause_count <= self::MAX_FORMULA_CLAUSES) {
             $clauses = array_values($simplified_clauses);
 
             // two clauses on one variable resolve to a clause without possibilities, which would have made both
@@ -586,7 +605,9 @@ final class Algebra
 
             $complexity_upper_bound *= $i;
 
-            if ($complexity_upper_bound > 20_000) {
+            if ($complexity_upper_bound > self::MAX_COMBINATIONS) {
+                Perf\Collector::cap('algebra.group_impossibilities.upper_bound');
+
                 throw new ComplicatedExpressionException();
             }
         }
@@ -691,7 +712,9 @@ final class Algebra
 
                         ++$complexity;
 
-                        if ($complexity > 20_000) {
+                        if ($complexity > self::MAX_COMBINATIONS) {
+                            Perf\Collector::cap('algebra.group_impossibilities.complexity');
+
                             throw new ComplicatedExpressionException();
                         }
                     }
@@ -715,7 +738,10 @@ final class Algebra
         array $right_clauses,
         int $conditional_object_id,
     ): array {
-        if (count($left_clauses) > 60_000 || count($right_clauses) > 60_000) {
+        // each pair of clauses makes a clause, and simplifyCNF() gives up on more than MAX_COMBINATIONS of them
+        if (count($left_clauses) * count($right_clauses) > self::MAX_COMBINATIONS) {
+            Perf\Collector::cap('algebra.combine_ored_clauses');
+
             return [new Clause([], $conditional_object_id, $conditional_object_id, true)];
         }
 
