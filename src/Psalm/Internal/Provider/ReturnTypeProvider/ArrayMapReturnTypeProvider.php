@@ -865,7 +865,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getMappedArrayType(
         ?Atomic $array_arg_atomic_type,
