@@ -2802,16 +2802,10 @@ final class LoopAnalyzer
     }
 
     /**
-     * Types that read the same may still differ: closures made from different functions or methods do, and so do
-     * an empty array an unanalyzed include may have filled and what comes from a type variable
-     *
-     * @psalm-pure
-     */
-    /**
      * Whether a pass starting with either type goes the same way: each pass makes new data-flow nodes, with the
      * same ids
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function startTheSame(Union $type, Union $other_type): bool
     {
@@ -2820,6 +2814,12 @@ final class LoopAnalyzer
             && !array_diff_key($other_type->parent_nodes, $type->parent_nodes);
     }
 
+    /**
+     * Types that read the same may still differ: closures made from different functions or methods do, and so do
+     * an empty array an unanalyzed include may have filled and what comes from a type variable
+     *
+     * @psalm-pure
+     */
     private static function differ(Union $type, Union $other_type): bool
     {
         return $type->getId() !== $other_type->getId()
