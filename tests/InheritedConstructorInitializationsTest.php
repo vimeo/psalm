@@ -61,6 +61,34 @@ final class InheritedConstructorInitializationsTest extends TestCase
         );
     }
 
+    public function testDoesNotReuseTheResultOfASubclassNamedByAnAlias(): void
+    {
+        $this->analyze(
+            '<?php
+            namespace Ns;
+
+            use Ns\Parent1 as P;
+
+            abstract class Base {
+                /** @var string */
+                protected $a;
+                public function __construct() {
+                    if ($this instanceof P) {
+                        $this->a = "a";
+                    }
+                }
+            }
+            class Parent1 extends Base {}
+            class Other1 extends Base {}
+            class Other2 extends Base {}',
+        );
+
+        $this->assertSame(
+            1,
+            $this->project_analyzer->getCodebase()->analyzer->inherited_constructor_initializations->getReuseCount(),
+        );
+    }
+
     public function testRecordsTheReferencesOfAReusedResult(): void
     {
         $this->project_analyzer->getCodebase()->reportUnusedCode();

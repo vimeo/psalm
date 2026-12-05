@@ -390,8 +390,22 @@ final class InheritedConstructorInitializations
 
             preg_match_all('/[A-Za-z_\x80-\xff][A-Za-z0-9_\x80-\xff]*/', $contents, $matches);
 
+            // an imported alias stands for the short name of the class it imports
+            $file_storage = $codebase->file_storage_provider->get($file_path);
+            $uses = [];
+
+            foreach ([$file_storage->aliases, ...$file_storage->namespace_aliases] as $aliases) {
+                $uses += $aliases->uses ?? [];
+            }
+
             foreach ($matches[0] as $name) {
                 $names[$name] = true;
+
+                $imported = $uses[strtolower($name)] ?? null;
+
+                if ($imported !== null) {
+                    $names[substr($imported, (int) strrpos('\\' . $imported, '\\'))] = true;
+                }
             }
         }
 
