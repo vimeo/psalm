@@ -1218,6 +1218,7 @@ final class Codebase
             $this->analysis_php_version_id,
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
+            $this->scanner->isStubFile($file_path),
         );
     }
 
