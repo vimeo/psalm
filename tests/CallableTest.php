@@ -1662,6 +1662,65 @@ final class CallableTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
+            'invokeFirstClassCallableOfGenericMethodReturningStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u]; }
+                    }
+
+                    /** @template T */
+                    class OpenBox {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U, T}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u, $this->v]; }
+                    }
+
+                    class Plain {
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u]; }
+                    }
+
+                    /**
+                     * @param Box<int> $box
+                     * @param OpenBox<int> $open_box
+                     * @return list<mixed>
+                     */
+                    function f(Box $box, OpenBox $open_box, Plain $plain): array {
+                        $p = $box->withValue(...);
+                        $a = $p("x");
+                        /** @psalm-check-type-exact $a = list{Box<int>, \'x\'} */;
+                        $p = $open_box->withValue(...);
+                        $b = $p("x");
+                        /** @psalm-check-type-exact $b = list{OpenBox<int>, \'x\', int} */;
+                        $p = $plain->withValue(...);
+                        $c = $p("x");
+                        /** @psalm-check-type-exact $c = list{Plain, \'x\'} */;
+
+                        return [$a, $b, $c];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'invokeFirstClassCallableOfGenericMethodOfExtendedClass' => [
                 'code' => '<?php
                     /** @template T */
