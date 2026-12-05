@@ -1185,7 +1185,7 @@ final class AnnotationTest extends TestCase
                      * @var string $foo
                      */
 
-                    use StdClass;
+                    use stdClass;
 
                     echo strlen($foo);',
             ],
@@ -1196,7 +1196,7 @@ final class AnnotationTest extends TestCase
                     /**
                      * @var string $foo
                      */
-                    use StdClass;
+                    use stdClass;
 
                     echo strlen($foo);',
             ],
