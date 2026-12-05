@@ -622,7 +622,7 @@ final class TypeCombiner
             }
         }
 
-        if ($gathering && $literals !== null) {
+        if ($gathering) {
             $entry = self::getEntryWithLiterals($entry, $literals);
         }
 
@@ -663,7 +663,7 @@ final class TypeCombiner
         foreach ($atomics as $type_key => $atomic) {
             if ($atomic instanceof TLiteralString) {
                 $literals[0][$type_key] = $atomic;
-            } else {
+            } elseif ($atomic instanceof TLiteralInt) {
                 $literals[1][$type_key] = $atomic;
             }
         }
