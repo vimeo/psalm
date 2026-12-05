@@ -362,10 +362,6 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     $context->inside_assignment = $was_inside_assignment;
 
-                    $old_node_data = $statements_analyzer->node_data;
-
-                    $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                     ArrayAssignmentAnalyzer::analyze(
                         $statements_analyzer,
                         new VirtualArrayDimFetch(
@@ -377,8 +373,6 @@ final class ArrayFunctionArgumentsAnalyzer
                         $args[$i]->value,
                         $statements_analyzer->node_data->getType($args[$i]->value) ?? Type::getMixed(),
                     );
-
-                    $statements_analyzer->node_data = $old_node_data;
 
                     if ($i === 1 && $array_arg instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                         $evaluated_operands = ArrayAssignmentAnalyzer::getOperands($array_arg);
@@ -949,6 +943,25 @@ final class ArrayFunctionArgumentsAnalyzer
 
         if (!$closure_type instanceof TClosure) {
             if ($method_id === 'array_map') {
+                // array_map() has no callable type the callback is compared with: a callable type and an invokable
+                // object are checked as a closure is (a function name or a method array is called with the elements)
+                if ($closure_type instanceof TCallable || $closure_type instanceof TNamedObject) {
+                    $callable = self::getArrayWalkCallable($statements_analyzer, $context, $closure_type);
+
+                    if ($callable !== null && $callable->params !== null) {
+                        self::checkClosureTypeArgs(
+                            $statements_analyzer,
+                            $context,
+                            $method_id,
+                            $callable,
+                            $closure_arg,
+                            $min_closure_param_count,
+                            $max_closure_param_count,
+                            $array_arg_types,
+                        );
+                    }
+                }
+
                 return;
             }
 

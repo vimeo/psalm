@@ -794,10 +794,12 @@ class Imagick implements Iterator, Countable {
 
     public function commentImage(string $comment): bool {}
 
+    /** @return list{Imagick, float} */
     public function compareImageChannels(Imagick $reference, int $channel, int $metric): array {}
 
     public function compareImageLayers(int $metric): Imagick {}
 
+    /** @return list{Imagick, float} */
     public function compareImages(Imagick $reference, int $metric): array {}
 
     public function complexImages(int $complex_operator): Imagick {}
@@ -870,6 +872,7 @@ class Imagick implements Iterator, Countable {
 
     public function evaluateImages(int $evaluate): Imagick {}
 
+    /** @return list<float|int> */
     public function exportImagePixels(int $x, int $y, int $width, int $height, string $map, int $pixelstorage): array {}
 
     public function extentImage(int $width, int $height, int $x, int $y): bool {}
@@ -961,6 +964,7 @@ class Imagick implements Iterator, Countable {
 
     public function getImageBlob(): string {}
 
+    /** @return array{x: float, y: float, z?: float} */
     public function getImageBluePrimary(): array {}
 
     public function getImageBorderColor(): ImagickPixel {}
@@ -980,12 +984,16 @@ class Imagick implements Iterator, Countable {
      */
     public function getImageChannelExtrema(int $channel): array {}
 
+    /** @return array{kurtosis: float, skewness: float} */
     public function getImageChannelKurtosis(int $channel = Imagick::CHANNEL_DEFAULT): array {}
 
+    /** @return array{mean: float, standardDeviation: float} */
     public function getImageChannelMean(int $channel): array {}
 
+    /** @return array{maxima: float, minima: float} */
     public function getImageChannelRange(int $channel): array {}
 
+    /** @return array<int, array{depth: int, maxima: float, mean: float, minima: float, standardDeviation: float}> */
     public function getImageChannelStatistics(): array {}
 
     public function getImageClipMask(): Imagick {}
@@ -1021,14 +1029,17 @@ class Imagick implements Iterator, Countable {
 
     public function getImageGamma(): float {}
 
+    /** @return array{height: int, width: int} */
     public function getImageGeometry(): array {}
 
     public function getImageGravity(): int {}
 
+    /** @return array{x: float, y: float, z?: float} */
     public function getImageGreenPrimary(): array {}
 
     public function getImageHeight(): int {}
 
+    /** @return list<ImagickPixel> */
     public function getImageHistogram(): array {}
 
     public function getImageIndex(): int {}
@@ -1055,6 +1066,7 @@ class Imagick implements Iterator, Countable {
 
     public function getImageOrientation(): int {}
 
+    /** @return array{height: int, width: int, x: int, y: int} */
     public function getImagePage(): array {}
 
     public function getImagePixelColor(int $x, int $y): ImagickPixel {}
@@ -1063,18 +1075,21 @@ class Imagick implements Iterator, Countable {
 
     public function getImageProfiles(string $pattern = "*", bool $include_values = true): array {}
 
+    /** @return array<int|string, string> */
     public function getImageProperties(string $pattern = "*", bool $include_values = true): array {}
 
     public function getImageProperty(string $name): string {}
 
     public function getImageRange(): array {}
 
+    /** @return array{x: float, y: float, z?: float} */
     public function getImageRedPrimary(): array {}
 
     public function getImageRegion(int $width, int $height, int $x, int $y): Imagick {}
 
     public function getImageRenderingIntent(): int {}
 
+    /** @return array{x: float, y: float} */
     public function getImageResolution(): array {}
 
     public function getImagesBlob(): string {}
@@ -1095,6 +1110,7 @@ class Imagick implements Iterator, Countable {
 
     public function getImageVirtualPixelMethod(): int {}
 
+    /** @return array{x: float, y: float, z?: float} */
     public function getImageWhitePoint(): array {}
 
     public function getImageWidth(): int {}
@@ -1115,6 +1131,7 @@ class Imagick implements Iterator, Countable {
 
     public static function getPackageName(): string {}
 
+    /** @return array{height: int, width: int, x: int, y: int} */
     public function getPage(): array {}
 
     public function getPixelIterator(): ImagickPixelIterator {}
@@ -1125,8 +1142,10 @@ class Imagick implements Iterator, Countable {
 
     public static function getQuantum(): int {}
 
+    /** @return array{quantumDepthLong: int, quantumDepthString: string} */
     public static function getQuantumDepth(): array {}
 
+    /** @return array{quantumRangeLong: int, quantumRangeString: string} */
     public static function getQuantumRange(): array {}
 
     public static function getRegistry(string $key): false|string {}
@@ -1141,12 +1160,14 @@ class Imagick implements Iterator, Countable {
 
     public function getSamplingFactors(): array {}
 
+    /** @return array{columns: int, rows: int} */
     public function getSize(): array {}
 
     public function getSizeOffset(): int {}
 
     public function getType(): int {}
 
+    /** @return array{versionNumber: int, versionString: string} */
     public static function getVersion(): array {}
 
     public function haldClutImage(Imagick $clut, int $channel = Imagick::CHANNEL_DEFAULT): bool {}
@@ -1159,6 +1180,7 @@ class Imagick implements Iterator, Countable {
 
     public function identifyFormat(string $format): string {}
 
+    /** @return array<string, mixed> */
     public function identifyImage(bool $append_raw_output = false): array {}
 
     public function identifyImageType(): int {}
@@ -1352,6 +1374,7 @@ class Imagick implements Iterator, Countable {
 
     public static function queryFonts(string $pattern = "*"): array {}
 
+    /** @return list<string> */
     public static function queryFormats(string $pattern = "*"): array {}
 
     public function radialBlurImage(float $angle, int $channel = Imagick::CHANNEL_DEFAULT): bool {}
@@ -2064,10 +2087,12 @@ class ImagickKernel {
 
     public static function fromMatrix(array $matrix, ?array $origin = null): ImagickKernel {}
 
+    /** @return list<list<false|float>> */
     public function getMatrix(): array {}
 
     public function scale(float $scale, ?int $normalize_kernel = null): void {}
 
+    /** @return array<array-key, ImagickKernel> */
     public function separate(): array {}
 }
 
@@ -2078,6 +2103,7 @@ class ImagickPixel {
 
     public function destroy(): bool {}
 
+    /** @return array{a: float|int, b: float|int, g: float|int, r: float|int} */
     public function getColor(int $normalized = 0): array {}
 
     public function getColorAsString(): string {}
@@ -2090,6 +2116,7 @@ class ImagickPixel {
 
     public function getColorValueQuantum(int $color): float {}
 
+    /** @return array{hue: float, luminosity: float, saturation: float} */
     public function getHSL(): array {}
 
     public function getIndex(): int {}

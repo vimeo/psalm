@@ -14,10 +14,12 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
@@ -41,7 +43,6 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Issue\AbstractInstantiation;
-use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InterfaceInstantiation;
 use Psalm\Issue\InternalClass;
@@ -311,6 +312,16 @@ final class NewAnalyzer extends CallAnalyzer
                     $stmt->class,
                     $fq_class_name,
                     $context,
+                );
+            }
+
+            if ($stmt->class instanceof PhpParser\Node\Name) {
+                ConstFetchAnalyzer::checkClassDeclaredLater(
+                    $statements_analyzer,
+                    $context,
+                    $stmt,
+                    $fq_class_name,
+                    null,
                 );
             }
 
@@ -645,39 +656,20 @@ final class NewAnalyzer extends CallAnalyzer
         ClassLikeStorage $storage,
         string $fq_class_name,
     ): void {
-        if ($storage->deprecated && strtolower($fq_class_name) !== strtolower((string)$context->self)) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedClass(
-                    $fq_class_name . ' is marked deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
-        if (!$context->collect_initializations
-            && strtolower($fq_class_name) !== strtolower($context->self ?? '')
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
-                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
+        ClassLikeAnalyzer::checkClassReferenceProhibitions(
+            $statements_analyzer,
+            $context,
+            $storage,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        );
 
         CliOutput::checkInstantiation($statements_analyzer, $context, $storage, $stmt);
     }
 
     /**
-     * What the constructor leaves in the context: the globals it writes, then what it asserts
+     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, then
+     * what it asserts
      */
     private static function applyConstructorEffects(
         StatementsAnalyzer $statements_analyzer,
@@ -691,6 +683,15 @@ final class NewAnalyzer extends CallAnalyzer
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
         GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+
+        if (!$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
+        }
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
             return;
@@ -771,6 +772,22 @@ final class NewAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $statements_analyzer->getFilePath(),
         )) {
+            // a constructor added to a pre-existing class (GMP::__construct() in PHP 8.2) carries its own `@since`;
+            // one inheriting the `@since` of its class is already reported with the class
+            $declaring_constructor_id = $codebase->methods->getDeclaringMethodId($method_id);
+            if ($declaring_constructor_id
+                && $codebase->methods->getStorage($declaring_constructor_id)->since_php_version_id !== null
+            ) {
+                MethodAnalyzer::checkMethodAvailability(
+                    $codebase,
+                    $declaring_constructor_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $statements_analyzer->getSuppressedIssues(),
+                    false,
+                    $context,
+                );
+            }
+
             if ($codebase->store_node_types
                 && !$context->collect_initializations
             ) {
@@ -2583,6 +2600,15 @@ final class NewAnalyzer extends CallAnalyzer
                 = $generic_param_types[$template_offset++] ?? reset($other_type_map);
         }
 
+        foreach ($constraint->getTemplateTypes() as $named_template) {
+            if ($named_template->param_name === $template_name
+                && $named_template->defining_class === array_key_first($type_map)
+            ) {
+                $own_constraint = $constraint;
+                break;
+            }
+        }
+
         $constraint = TemplateInferredTypeReplacer::replace(
             $constraint,
             new TemplateResult([], $named_templates),
@@ -2603,14 +2629,26 @@ final class NewAnalyzer extends CallAnalyzer
             return $constraint;
         }
 
-        $type_variable_bounds = new TypeVariableBounds(
-            [],
-            [new TemplateBound($constraint, 0, null, null, new CodeLocation($statements_analyzer->getSource(), $stmt))],
-        );
-
+        $type_variable_bounds = new TypeVariableBounds();
         $type_variable_name = $statements_analyzer->type_variable_tracker->addVariable($type_variable_bounds);
+        $type_variable = new Union([new TTypeVariable($type_variable_name, $type_variable_bounds)]);
 
-        return new Union([new TTypeVariable($type_variable_name, $type_variable_bounds)]);
+        // a constraint naming its own template (`T of Comparable<T>`) bounds the variable by itself
+        if (isset($own_constraint)) {
+            $named_templates[$template_name] = [array_key_first($type_map) => $type_variable];
+
+            $constraint = TemplateInferredTypeReplacer::replace(
+                $own_constraint,
+                new TemplateResult([], $named_templates),
+                $statements_analyzer->getCodebase(),
+            );
+        }
+
+        $type_variable_bounds->upper_bounds = [
+            new TemplateBound($constraint, 0, null, null, new CodeLocation($statements_analyzer->getSource(), $stmt)),
+        ];
+
+        return $type_variable;
     }
 
     /**

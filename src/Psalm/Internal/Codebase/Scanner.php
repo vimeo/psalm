@@ -50,6 +50,7 @@ use function ksort;
 use function ltrim;
 use function min;
 use function realpath;
+use function str_contains;
 use function str_ends_with;
 use function strlen;
 use function strtolower;
@@ -89,6 +90,7 @@ use const SORT_STRING;
  *     taint_data: ?TaintFlowGraph,
  *     global_constants: array<string, Union>,
  *     unresolved_global_constants: array<string, UnresolvedConstantComponent>,
+ *     deprecated_global_constants: array<string, true>,
  *     global_functions: array<lowercase-string, FunctionStorage>,
  *     perf?: WorkerPerf,
  * }
@@ -641,6 +643,7 @@ final class Scanner
 
                 $this->codebase->addGlobalConstantTypes($pool_data['global_constants']);
                 $this->codebase->addUnresolvedGlobalConstants($pool_data['unresolved_global_constants']);
+                $this->codebase->addDeprecatedGlobalConstants($pool_data['deprecated_global_constants']);
                 $this->codebase->functions->addGlobalFunctions($pool_data['global_functions']);
 
                 Perf\Collector::mergeDone();
@@ -850,21 +853,27 @@ final class Scanner
                     }
                 }
             }
-            if ($this->codebase->register_autoload_files
-                || $this->codebase->all_constants_global
-            ) {
-                foreach ($file_storage->constants as $name => $type) {
-                    // like on a fresh scan (see ReflectorVisitor, ExpressionScanner), a declaration that doesn't tell
-                    // its type doesn't replace the constant defined in this process: native, or by the autoloader
-                    if ($type->isMixed() && defined($name)) {
-                        continue;
-                    }
+            $all_constants_global = $this->codebase->register_autoload_files
+                || $this->codebase->all_constants_global;
 
-                    $this->codebase->addGlobalConstantType($name, $type);
+            foreach ($file_storage->constants as $name => $type) {
+                // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
+                // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
+                // defined in this process (native, or by the autoloader)
+                if ((!$all_constants_global && !str_contains($name, '\\'))
+                    || ($type->isMixed() && defined($name))
+                ) {
+                    continue;
+                }
 
-                    if (isset($file_storage->unresolved_constants[$name])) {
-                        $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
-                    }
+                $this->codebase->addGlobalConstantType($name, $type);
+
+                if (isset($file_storage->deprecated_constants[$name])) {
+                    $this->codebase->addDeprecatedGlobalConstant($name);
+                }
+
+                if (isset($file_storage->unresolved_constants[$name])) {
+                    $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
                 }
             }
 
@@ -1125,13 +1134,14 @@ final class Scanner
         try {
             if (Perf\Collector::$enabled) {
                 $deep = isset($this->files_to_deep_scan[$file_path]);
-                $perf_start = Perf\Collector::fileStart();
+                $file_name = $this->config->shortenFileName($file_path);
+                $perf_start = Perf\Collector::fileStart($file_path, $file_name);
                 // what it stays at if the file is not scanned at all
                 Perf\Collector::setScan('cold', 0);
                 $this->scanFile($file_path, $this->config->getFiletypeScanners(), $deep);
                 Perf\Collector::scanEnd(
                     $file_path,
-                    $this->config->shortenFileName($file_path),
+                    $file_name,
                     $perf_start,
                     $deep,
                 );

@@ -149,6 +149,23 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'manyArmsLeaveTheOtherValuesToTheDefault' => [
+                'code' => '<?php
+                    $s = ["a", "b", "c", "d", "e", "f"][rand(0, 5)];
+
+                    $r = match ($s) {
+                        "a" => 1,
+                        "b" => 2,
+                        "c" => 3,
+                        "d" => 4,
+                        default => $s,
+                    };',
+                'assertions' => [
+                    '$r===' => '\'e\'|\'f\'|1|2|3|4',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nestedTernaryWithAThrowingBranchAssignsVarInTheParent' => [
                 'code' => '<?php
                     function pick(bool $a, bool $b): int {
@@ -631,6 +648,24 @@ final class MatchTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'notAllLiteralsMetAfterManyArms' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|"c"|"d"|"e"|"f" $s
+                     */
+                    function foo(string $s): int {
+                        return match ($s) {
+                            "a" => 1,
+                            "b" => 2,
+                            "c" => 3,
+                            "d" => 4,
+                            "f" => 6,
+                        };
+                    }',
+                'error_message' => 'UnhandledMatchCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:39 - This match expression is not exhaustive - consider values \'e',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'notAllConstEnumsMet' => [
                 'code' => '<?php
                     class Airport {
@@ -661,6 +696,22 @@ final class MatchTest extends TestCase
                         };
                     };',
                 'error_message' => 'ParadoxicalCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'paradoxWithDuplicateValueAfterManyArms' => [
+                'code' => '<?php
+                    function foo(string $s) : void {
+                        echo match ($s) {
+                            "a" => 0,
+                            "b" => 1,
+                            "c" => 2,
+                            "d" => 3,
+                            "b" => 4,
+                            default => 5,
+                        };
+                    };',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:8',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

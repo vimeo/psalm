@@ -79,6 +79,19 @@ final class TypeExpanderTest extends TestCase
         }
     }
 
+    public function testCombinesUnionOfValueTypesAndClassesWithNothingToExpand(): void
+    {
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php class A {} class B extends A {}');
+        $this->analyzeFile($file_path, new Context());
+
+        foreach (['B|null|A' => 'A|null', 'A|string|B' => 'A|string'] as $type_string => $expected) {
+            $expanded = TypeExpander::expandUnion($this->codebase, Type::parseString($type_string), null, null, null);
+
+            $this->assertSame($expected, $expanded->getId());
+        }
+    }
+
     public function testRebuildsTypeHoldingATypeVariableWithNewBounds(): void
     {
         $bounds = new TypeVariableBounds([new TemplateBound(Type::getInt())]);
