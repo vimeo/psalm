@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TString;
 
+use function array_keys;
 use function array_map;
 use function implode;
 use function intdiv;
@@ -589,6 +590,47 @@ final class AlgebraTest extends TestCase
         );
 
         $this->assertSame(['$a is 5'], self::clauseStrings($clauses));
+    }
+
+    public function testCalculateNegationReturnsTheSameNegatedClause(): void
+    {
+        $clause = self::clause([
+            '$a' => [new IsNotIdentical(new TLiteralInt(5)), new IsIdentical(new TString())],
+            '$b' => [new Falsy()],
+        ]);
+        $negated = $clause->calculateNegation();
+
+        $this->assertNotSame($clause, $negated);
+        $this->assertNull($clause->impossibilities);
+        $this->assertSame($negated, $clause->calculateNegation());
+        $this->assertSame($negated, $negated->calculateNegation());
+        $this->assertTrue($negated->partial_negation);
+        $this->assertSame(['$a', '$b'], array_keys($negated->impossibilities ?? []));
+        $this->assertSame($clause->getHash(), $negated->getHash());
+    }
+
+    public function testClauseHash(): void
+    {
+        $a_string = new IsType(new TString());
+        $a_int = new IsType(new TInt());
+        $b_falsy = new Falsy();
+
+        $clause = new Clause(['$a' => ['string' => $a_string, 'int' => $a_int], '$b' => ['falsy' => $b_falsy]], 1, 2);
+
+        $this->assertSame(
+            $clause->getHash(),
+            (new Clause(['$b' => ['falsy' => $b_falsy], '$a' => ['int' => $a_int, 'string' => $a_string]], 3, 4))
+                ->getHash(),
+        );
+        $this->assertNotSame(
+            $clause->getHash(),
+            (new Clause(['$a' => ['string' => $a_string, 'int' => $a_int]], 1, 2))->getHash(),
+        );
+        $this->assertSame(
+            'u2:' . $clause->getHash(),
+            (new Clause($clause->possibilities, 1, 2, false, false))->getHash(),
+        );
+        $this->assertSame('w2', (new Clause($clause->possibilities, 1, 2, true))->getHash());
     }
 
     /**

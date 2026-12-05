@@ -418,7 +418,7 @@ final class IfConditionalAnalyzer
             $already_reconciled_clauses
                 ? array_values(array_filter(
                     $entry_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $already_reconciled_clauses, true),
+                    static fn(Clause $c): bool => !in_array($c->getHash(), $already_reconciled_clauses, true),
                 ))
                 : $entry_clauses,
             $if_clauses,
@@ -441,7 +441,7 @@ final class IfConditionalAnalyzer
             $if_context->clauses = array_values(
                 array_filter(
                     $if_context->clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+                    static fn(Clause $c): bool => !in_array($c->getHash(), $reconciled_expression_clauses, true),
                 ),
             );
 
@@ -558,14 +558,14 @@ final class IfConditionalAnalyzer
         $pre_condition_hashes = [];
 
         foreach ($pre_condition_clauses as $clause) {
-            $pre_condition_hashes[$clause->hash] = true;
+            $pre_condition_hashes[$clause->getHash()] = true;
         }
 
         $always_assigned_var_ids = self::getAlwaysAssignedVarIds($cond);
 
         return array_values(array_filter(
             $clauses,
-            static fn(Clause $clause): bool => !isset($pre_condition_hashes[$clause->hash])
+            static fn(Clause $clause): bool => !isset($pre_condition_hashes[$clause->getHash()])
                 || array_intersect_key($clause->possibilities, $always_assigned_var_ids) !== [],
         ));
     }

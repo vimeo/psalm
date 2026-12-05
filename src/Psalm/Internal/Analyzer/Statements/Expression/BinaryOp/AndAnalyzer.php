@@ -140,7 +140,7 @@ final class AndAnalyzer
             $context_clauses = array_values(
                 array_filter(
                     $context_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+                    static fn(Clause $c): bool => !in_array($c->getHash(), $reconciled_expression_clauses, true),
                 ),
             );
 
@@ -308,7 +308,7 @@ final class AndAnalyzer
             // clauses simplification derived from the reconciled ones (a nullsafe call's receiver) are applied too
             $reconciled_hashes = array_map(
                 /** @return string|int */
-                static fn(Clause $c) => $c->hash,
+                static fn(Clause $c) => $c->getHash(),
                 [
                     ...$partitioned_clauses[1],
                     ...AlgebraAnalyzer::removeReconciledClauses(
@@ -325,7 +325,7 @@ final class AndAnalyzer
                 // they are about its old value, and the clauses with the same hash are about the new one
                 $old_value_hashes = array_map(
                     /** @return string|int */
-                    static fn(Clause $c) => $c->hash,
+                    static fn(Clause $c) => $c->getHash(),
                     array_filter(
                         [...$left_context->clauses, ...$left_clauses, ...$simplified_clauses],
                         static fn(Clause $c): bool => count(self::removeAssignedVarIds(

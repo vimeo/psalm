@@ -138,7 +138,7 @@ final class Algebra
 
         // avoid strict duplicates
         foreach ($clauses as $clause) {
-            $cloned_clauses[$clause->hash] = $clause;
+            $cloned_clauses[$clause->getHash()] = $clause;
         }
 
         // the loop below only removes possibilities: one that no clause has now is never found
@@ -196,8 +196,8 @@ final class Algebra
                                 continue 2;
                             }
 
-                            $cloned_clauses[$clause_a->hash] = $clause_a;
-                            $clause_a_hash = $clause_a->hash;
+                            $cloned_clauses[$clause_a->getHash()] = $clause_a;
+                            $clause_a_hash = $clause_a->getHash();
                             $clause_a_keys = array_keys($clause_a->possibilities);
                         }
                     }
@@ -237,7 +237,7 @@ final class Algebra
 
                             unset($cloned_clauses[$clause_b_hash]);
 
-                            $cloned_clauses[$updated_clause->hash] = $updated_clause;
+                            $cloned_clauses[$updated_clause->getHash()] = $updated_clause;
                         } else {
                             unset($cloned_clauses[$clause_b_hash]);
 
@@ -246,7 +246,7 @@ final class Algebra
                                 $clause_var_possibilities,
                             );
 
-                            $cloned_clauses[$updated_clause->hash] = $updated_clause;
+                            $cloned_clauses[$updated_clause->getHash()] = $updated_clause;
                         }
                     }
                 }
@@ -293,7 +293,7 @@ final class Algebra
                 }
             }
 
-            $simplified_clauses[$clause_a->hash] = $clause_a;
+            $simplified_clauses[$clause_a->getHash()] = $clause_a;
         }
 
         $clause_count = count($simplified_clauses);
@@ -320,7 +320,7 @@ final class Algebra
             for ($i = 0; $i < $clause_count; $i++) {
                 $clause_a = $clauses[$i];
 
-                if (!$clause_a->reconcilable || $clause_a->wedge || !isset($simplified_clauses[$clause_a->hash])) {
+                if (!$clause_a->reconcilable || $clause_a->wedge || !isset($simplified_clauses[$clause_a->getHash()])) {
                     continue;
                 }
 
@@ -334,7 +334,10 @@ final class Algebra
                     $clause_b = $clauses[$k];
 
                     // a clause that was removed as a resolvent is no parent of another resolvent
-                    if (!$clause_b->reconcilable || $clause_b->wedge || !isset($simplified_clauses[$clause_b->hash])) {
+                    if (!$clause_b->reconcilable
+                        || $clause_b->wedge
+                        || !isset($simplified_clauses[$clause_b->getHash()])
+                    ) {
                         continue;
                     }
 
@@ -392,7 +395,7 @@ final class Algebra
                                 [],
                             ));
 
-                            unset($simplified_clauses[$conflict_clause->hash]);
+                            unset($simplified_clauses[$conflict_clause->getHash()]);
                         }
                     }
                 }
@@ -842,8 +845,8 @@ final class Algebra
                     [],
                 );
 
-                if (!isset($clause_hashes[$clause->hash])) {
-                    $clause_hashes[$clause->hash] = true;
+                if (!isset($clause_hashes[$clause->getHash()])) {
+                    $clause_hashes[$clause->getHash()] = true;
                     $clauses[] = $clause;
                 }
             }

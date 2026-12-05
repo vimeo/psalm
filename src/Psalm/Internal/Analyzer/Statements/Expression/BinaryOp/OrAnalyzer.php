@@ -212,7 +212,7 @@ final class OrAnalyzer
             $negated_left_clauses = array_values(
                 array_filter(
                     $negated_left_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses),
+                    static fn(Clause $c): bool => !in_array($c->getHash(), $reconciled_expression_clauses),
                 ),
             );
 
@@ -294,13 +294,13 @@ final class OrAnalyzer
             $right_context->reconciled_expression_clauses = $context->reconciled_expression_clauses;
 
             foreach ($partitioned_clauses[1] as $clause) {
-                $right_context->reconciled_expression_clauses[] = $clause->hash;
+                $right_context->reconciled_expression_clauses[] = $clause->getHash();
             }
 
             $partitioned_clauses = Context::removeReconciledClauses($context->clauses, $changed_var_ids);
 
             foreach ($partitioned_clauses[1] as $clause) {
-                $context->reconciled_expression_clauses[] = $clause->hash;
+                $context->reconciled_expression_clauses[] = $clause->getHash();
             }
 
             // the clauses the context had about a variable the left operand assigns are stale, the other ones still

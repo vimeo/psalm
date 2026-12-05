@@ -536,11 +536,11 @@ final class SwitchCaseAnalyzer
         $entry_clause_hashes = [];
 
         foreach ($entry_formula as $clause) {
-            $entry_clause_hashes[$clause->hash] = true;
+            $entry_clause_hashes[$clause->getHash()] = true;
         }
 
         foreach (self::getSwitchVarNegationsSimplifying($switch_scope, $switch_var_id, $case_clauses) as $clause) {
-            if (!isset($entry_clause_hashes[$clause->hash])) {
+            if (!isset($entry_clause_hashes[$clause->getHash()])) {
                 $entry_formula[] = $clause;
             }
         }
@@ -585,7 +585,7 @@ final class SwitchCaseAnalyzer
             $clause_hashes = [];
 
             foreach ($case_context->clauses as $clause) {
-                $clause_hashes[$clause->hash] = true;
+                $clause_hashes[$clause->getHash()] = true;
             }
 
             foreach (FormulaGenerator::withoutClausesOfVarsAssignedIn(
@@ -594,7 +594,7 @@ final class SwitchCaseAnalyzer
                 $context->self,
                 $statements_analyzer->node_data,
             ) as $clause) {
-                if (!isset($clause_hashes[$clause->hash])) {
+                if (!isset($clause_hashes[$clause->getHash()])) {
                     $case_context->clauses[] = $clause;
                 }
             }

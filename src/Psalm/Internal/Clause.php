@@ -97,7 +97,9 @@ final class Clause implements Stringable
 
     public bool $reconcilable;
 
-    public string $hash;
+    private ?string $hash = null;
+
+    private ?self $negation = null;
 
     /**
      * @param array<string, non-empty-array<string, Assertion>>  $possibilities
@@ -112,31 +114,47 @@ final class Clause implements Stringable
         public bool $generated = false,
         public array $redefined_vars = [],
     ) {
-        if ($wedge) {
-            $this->hash = 'w' . $creating_object_id;
-        } else {
+        if (!$wedge) {
             ksort($possibilities);
-
-            $possibility_strings = [];
-
-            foreach ($possibilities as $i => $v) {
-                if (count($v) > 1) {
-                    ksort($v);
-                }
-                $possibility_strings[$i] = array_keys($v);
-            }
-
-            $data = serialize($possibility_strings);
-
-            // a clause that is not reconcilable is not the same as one with the same possibilities from another
-            // condition: it also holds what the condition says about its other disjuncts
-            $this->hash = ($reconcilable ? '' : 'u' . $creating_object_id . ':') . hash('xxh128', $data);
         }
 
         $this->possibilities = $possibilities;
         $this->wedge = $wedge;
         $this->reconcilable = $reconcilable;
         $this->creating_object_id = $creating_object_id;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function getHash(): string
+    {
+        if ($this->hash !== null) {
+            return $this->hash;
+        }
+
+        if ($this->wedge) {
+            $hash = 'w' . $this->creating_object_id;
+        } else {
+            $possibility_strings = [];
+
+            foreach ($this->possibilities as $i => $v) {
+                if (count($v) > 1) {
+                    ksort($v);
+                }
+                $possibility_strings[$i] = array_keys($v);
+            }
+
+            // a clause that is not reconcilable is not the same as one with the same possibilities from another
+            // condition: it also holds what the condition says about its other disjuncts
+            $hash = ($this->reconcilable ? '' : 'u' . $this->creating_object_id . ':')
+                . hash('xxh128', serialize($possibility_strings));
+        }
+
+        /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+        $this->hash = $hash;
+
+        return $hash;
     }
 
     /**
@@ -422,6 +440,10 @@ final class Clause implements Stringable
             return $this;
         }
 
+        if ($this->negation !== null) {
+            return $this->negation;
+        }
+
         $impossibilities = [];
         $partial_negation = false;
 
@@ -460,6 +482,9 @@ final class Clause implements Stringable
 
         $clause->impossibilities = $impossibilities;
         $clause->partial_negation = $partial_negation;
+
+        /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+        $this->negation = $clause;
 
         return $clause;
     }

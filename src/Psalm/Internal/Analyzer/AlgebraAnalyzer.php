@@ -305,7 +305,7 @@ final class AlgebraAnalyzer
         $formula_1_hashes = [];
 
         foreach ($formula_1 as $formula_1_clause) {
-            $formula_1_hashes[$formula_1_clause->hash] = true;
+            $formula_1_hashes[$formula_1_clause->getHash()] = true;
         }
 
         $formula_2_hashes = [];
@@ -321,7 +321,7 @@ final class AlgebraAnalyzer
         }
 
         foreach ($formula_2 as $formula_2_clause) {
-            $hash = $formula_2_clause->hash;
+            $hash = $formula_2_clause->getHash();
 
             $not_null_var_id = self::getNotNullVarId($formula_2_clause);
 

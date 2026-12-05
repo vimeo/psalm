@@ -865,7 +865,7 @@ final class FormulaGenerator
             $found = false;
 
             foreach ($clauses as $clause) {
-                if ($clause->hash === $receiver_clause->hash) {
+                if ($clause->getHash() === $receiver_clause->getHash()) {
                     $found = true;
                     break;
                 }

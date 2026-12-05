@@ -182,7 +182,7 @@ final class ElseIfAnalyzer
             $elseif_context->clauses = array_values(
                 array_filter(
                     $elseif_context->clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
+                    static fn(Clause $c): bool => !in_array($c->getHash(), $reconciled_expression_clauses, true),
                 ),
             );
         }
