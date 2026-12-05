@@ -319,6 +319,79 @@ final class ErrorAfterUpdateTest extends TestCase
                 ],
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'invalidateAfterChangeOfAConstantAnotherConstantRefersTo' => [
+                'file_stages' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            final class A {
+                                public const FOO = "bar";
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'C.php' => '<?php
+                            namespace Foo;
+
+                            final class C {
+                                public const BAR = A::FOO;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /**
+                             * @template T
+                             * @param T $v
+                             * @return T
+                             */
+                            function f($v = C::BAR) {
+                                return $v;
+                            }
+
+                            final class B {
+                                public function foo() : string {
+                                    return f();
+                                }
+                            }
+
+                            echo (new B)->foo();
+                            echo C::BAR;',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            namespace Foo;
+
+                            final class A {
+                                public const FOO = 5;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'C.php' => '<?php
+                            namespace Foo;
+
+                            final class C {
+                                public const BAR = A::FOO;
+                            }',
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'B.php' => '<?php
+                            namespace Foo;
+
+                            /**
+                             * @template T
+                             * @param T $v
+                             * @return T
+                             */
+                            function f($v = C::BAR) {
+                                return $v;
+                            }
+
+                            final class B {
+                                public function bar() : string {
+                                    return f();
+                                }
+                            }
+
+                            echo (new B)->bar();
+                            echo C::BAR;',
+                    ],
+                ],
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'invalidateAfterSkippedAnalysis' => [
                 'file_stages' => [
                     [

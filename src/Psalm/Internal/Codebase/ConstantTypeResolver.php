@@ -387,6 +387,8 @@ final class ConstantTypeResolver
         }
 
         if ($c instanceof Constant) {
+            $classlikes->addGlobalConstantResolution();
+
             if ($statements_analyzer) {
                 $found_type = ConstFetchAnalyzer::getConstType(
                     $statements_analyzer,

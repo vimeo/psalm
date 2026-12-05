@@ -194,6 +194,9 @@ final class Populator
 
         $this->progress->debug('FileStorage is populated' . "\n");
 
+        // the class-likes scanned since may give the constants other types
+        $this->classlikes->forgetResolvedConstants();
+
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
     }

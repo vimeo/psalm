@@ -907,6 +907,44 @@ final class ConstantTest extends TestCase
                     '$a===' => '10',
                 ],
             ],
+            'namespaceConstantInAClassConstantFetchedFromAnotherNamespaceFirst' => [
+                'code' => '<?php
+                    namespace Other {
+                        const JSON_THROW_ON_ERROR = 3;
+
+                        $b = \Lib\C::X;
+                    }
+
+                    namespace Lib {
+                        const JSON_THROW_ON_ERROR = 7;
+
+                        final class C {
+                            const X = JSON_THROW_ON_ERROR;
+                        }
+
+                        $a = C::X;
+                    }',
+                'assertions' => [
+                    '$a===' => '7',
+                ],
+            ],
+            'constantOfAnInheritedConstantFetchedWhileScanning' => [
+                'code' => '<?php
+                    class P {
+                        const Y = 5;
+                    }
+
+                    final class B extends P {
+                        const X = self::Y;
+                    }
+
+                    const Z = B::X;
+
+                    $a = B::X;',
+                'assertions' => [
+                    '$a===' => '5',
+                ],
+            ],
             'overrideNarrowingTheNativeTypeOfTheParentConstant' => [
                 'code' => '<?php
                     class A {

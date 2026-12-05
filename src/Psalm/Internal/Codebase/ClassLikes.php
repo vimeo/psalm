@@ -54,6 +54,7 @@ use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
 use UnexpectedValueException;
+use WeakMap;
 
 use function array_filter;
 use function array_merge;
@@ -166,12 +167,26 @@ final class ClassLikes
 
     private ?UnshippedCode $unshipped_code = null;
 
+    /**
+     * The constants resolved since the last population, of a type the file fetching them does not change: without a
+     * global constant, which resolves in the namespace of that file
+     *
+     * @var WeakMap<ClassConstantStorage, true>
+     */
+    private WeakMap $resolved_constants;
+
+    /**
+     * Counts the global constants resolved in constant expressions
+     */
+    private int $global_constant_resolutions = 0;
+
     public function __construct(
         private readonly Config $config,
         private readonly ClassLikeStorageProvider $classlike_storage_provider,
         public FileReferenceProvider $file_reference_provider,
         private readonly Scanner $scanner,
     ) {
+        $this->resolved_constants = new WeakMap();
         $this->collectPredefinedClassLikes();
     }
 
@@ -2927,6 +2942,25 @@ final class ClassLikes
         );
 
         $this->scanner->removeClassLike($fq_class_name_lc);
+
+        // a constant of another class-like may refer to one of this class-like
+        $this->forgetResolvedConstants();
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function forgetResolvedConstants(): void
+    {
+        $this->resolved_constants = new WeakMap();
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function addGlobalConstantResolution(): void
+    {
+        $this->global_constant_resolutions++;
     }
 
     /**
@@ -3047,7 +3081,9 @@ final class ClassLikes
                 continue;
             }
 
-            if ($constant_storage->unresolved_node) {
+            if ($constant_storage->unresolved_node && !isset($this->resolved_constants[$constant_storage])) {
+                $global_constant_resolutions = $this->global_constant_resolutions;
+
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
                 $constant_storage->inferred_type = new Union([ConstantTypeResolver::resolve(
                     $this,
@@ -3059,6 +3095,10 @@ final class ClassLikes
                 if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
                     /** @psalm-suppress InaccessibleProperty Lazy resolution */
                     $constant_storage->type = $constant_storage->inferred_type;
+                }
+
+                if ($global_constant_resolutions === $this->global_constant_resolutions) {
+                    $this->resolved_constants[$constant_storage] = true;
                 }
             }
 
