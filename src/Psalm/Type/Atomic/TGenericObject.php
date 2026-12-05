@@ -7,7 +7,9 @@ namespace Psalm\Type\Atomic;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
+use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
@@ -390,8 +392,15 @@ final class TGenericObject extends TNamedObject
         $type_params ??= $this->type_params;
 
         // a new `*` holds the bound of the template of this class, which resolve() computes from `mixed`; a new
-        // `covariant X` holds the type the arguments were replaced with
+        // `covariant X` holds the type the arguments were replaced with, and is a `*` when X contains that bound
         foreach ($star_bound_projections as $offset => $projection) {
+            if ($projection === TypeArgumentProjection::Covariant
+                && $codebase !== null
+                && $this->boundIsContainedBy($offset, $type_params, $codebase)
+            ) {
+                $projections[$offset] = $projection = TypeArgumentProjection::Star;
+            }
+
             if ($projection === TypeArgumentProjection::Star) {
                 $type_params[$offset] = Type::getMixed();
             }
@@ -409,11 +418,38 @@ final class TGenericObject extends TNamedObject
     }
 
     /**
+     * Whether the bound of the template at $offset, with the other arguments applied, is contained by the argument
+     * there
+     *
+     * @param array<int, Union> $type_params
+     */
+    private function boundIsContainedBy(int $offset, array $type_params, Codebase $codebase): bool
+    {
+        if ($type_params[$offset]->isMixed()) {
+            return true;
+        }
+
+        if (!$codebase->classlike_storage_provider->has($this->value)) {
+            return false;
+        }
+
+        $bound = StarProjection::boundStars(
+            $this,
+            array_values($type_params),
+            $codebase->classlike_storage_provider->get($this->value),
+            $codebase,
+            [$offset],
+        )[$offset] ?? null;
+
+        return $bound !== null && UnionTypeComparator::isContainedBy($codebase, $bound, $type_params[$offset]);
+    }
+
+    /**
      * The arguments that mention a template the receiver bound to a `*`, `covariant` or `contravariant` argument
      * (`Box<T>`, `Box<Box<T>>` read from a `Box<*>`): what is read from the receiver is as unknown as the receiver, at
      * the outermost such argument. A covariant argument reads the bound and needs no marker. An invariant argument
-     * that mentions only templates bound to a `covariant X` is `covariant` itself (`Box<covariant X>`); any other is
-     * a `*`.
+     * that mentions only templates bound to a `*` or a `covariant X` is `covariant` itself (`Box<covariant X>`, X
+     * being what the receiver's `*` holds); any other is a `*`.
      *
      * @return array<int, TypeArgumentProjection>
      * @psalm-mutation-free
@@ -452,7 +488,9 @@ final class TGenericObject extends TNamedObject
                     continue;
                 }
 
-                if ($binding !== TypeArgumentProjection::Covariant || $variance === TemplateVariance::Contravariant) {
+                if (($binding !== true && $binding !== TypeArgumentProjection::Covariant)
+                    || $variance === TemplateVariance::Contravariant
+                ) {
                     $projections[$offset] = TypeArgumentProjection::Star;
 
                     break;
