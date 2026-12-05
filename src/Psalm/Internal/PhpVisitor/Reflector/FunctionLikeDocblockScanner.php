@@ -2462,7 +2462,7 @@ final class FunctionLikeDocblockScanner
      * An unbounded template without default that only types parameters sharing one native type
      * can only hold values of that type
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      * @param array<string, non-empty-array<string, Union>> $template_types
      * @param list<FunctionLikeParameter> $params
      * @return array<string, non-empty-array<string, Union>>
@@ -2481,7 +2481,7 @@ final class FunctionLikeDocblockScanner
 
         foreach ($template_types as $template_name => $bounds) {
             if (!isset($bounds[$defining_id])
-                || !$bounds[$defining_id]->isMixed()
+                || !$bounds[$defining_id]->isVanillaMixed()
                 || isset($docblock_info->template_defaults[$template_name])
             ) {
                 continue;
