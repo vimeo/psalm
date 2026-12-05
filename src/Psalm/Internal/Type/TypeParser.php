@@ -98,7 +98,6 @@ use function array_key_exists;
 use function array_key_first;
 use function array_keys;
 use function array_map;
-use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_unique;
@@ -195,14 +194,15 @@ final class TypeParser
             $parsed_type = new Union([$parsed_type], ['from_docblock' => $from_docblock]);
         }
 
-        if (!$allow_purity_wildcard) {
-            foreach ($type_tokens as $type_token) {
-                if ($type_token[0] === PurityWildcard::NAME && PurityWildcard::contains($parsed_type)) {
-                    throw new TypeParseTreeException(
-                        'The purity `_` can only be used in the type of a parameter',
-                    );
-                }
-            }
+        // the type is traversed once, only if a token may be the `_` purity: one per `_` token, such as the `_` keys
+        // of the shapes of a large union, made parsing it quadratic in its size
+        if (!$allow_purity_wildcard
+            && array_any($type_tokens, static fn(array $type_token): bool => $type_token[0] === PurityWildcard::NAME)
+            && PurityWildcard::contains($parsed_type)
+        ) {
+            throw new TypeParseTreeException(
+                'The purity `_` can only be used in the type of a parameter',
+            );
         }
 
         return $parsed_type;
@@ -556,6 +556,11 @@ final class TypeParser
             throw new TypeParseTreeException('Invalid conditional, expected ? after is');
         }
 
+        // a callable param that isn't one of the params of a callable, e.g. `callable(...|int)`
+        if ($parse_tree instanceof CallableParamTree) {
+            throw new TypeParseTreeException('Unexpected callable parameter');
+        }
+
         if (!$parse_tree instanceof Value) {
             throw new InvalidArgumentException('Unrecognised parse tree type ' . $parse_tree::class);
         }
@@ -625,7 +630,7 @@ final class TypeParser
     /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function getGenericParamClass(
+    public static function getGenericParamClass(
         string $param_name,
         Union &$as,
         string $defining_class,
@@ -838,6 +843,16 @@ final class TypeParser
         /** @var array<int, TypeArgumentProjection> the `covariant` and `contravariant` arguments, by object id */
         $variance_params = [];
 
+        foreach ($parse_tree->projections as $i => $projection) {
+            $child_tree = $parse_tree->children[$i] ?? null;
+
+            if (!$child_tree || ($child_tree instanceof Value && $child_tree->value === StarProjection::NAME)) {
+                throw new TypeParseTreeException(
+                    'The ' . strtolower($projection->name) . ' keyword must be followed by a type argument',
+                );
+            }
+        }
+
         foreach ($parse_tree->children as $i => $child_tree) {
             if ($child_tree instanceof Value && $child_tree->value === StarProjection::NAME) {
                 // without the class there is no template bound to hold: see StarProjection::resolve()
@@ -914,6 +929,18 @@ final class TypeParser
             );
         }
 
+        // a builtin generic has no declared variance for a projection to narrow
+        if ($variance_params !== []
+            && isset(TypeTokenizer::PSALM_RESERVED_WORDS[$generic_type_value])
+            && $generic_type_value !== 'self'
+            && $generic_type_value !== 'static'
+        ) {
+            throw new TypeParseTreeException(
+                'The covariant and contravariant keywords are only for the type arguments of a class, not of '
+                . $generic_type_value,
+            );
+        }
+
         if ($purity_params !== []) {
             return self::getTypeWithPurityArguments(
                 $generic_type_value,
@@ -969,15 +996,24 @@ final class TypeParser
                 throw new TypeParseTreeException('Too many template parameters for '.$generic_type_value);
             }
 
-            if ($type_aliases !== []) {
-                $intersection_types = self::resolveTypeAliases(
-                    $codebase,
-                    $generic_params[0]->getAtomicTypes(),
-                );
+            if ($type_aliases !== [] && $generic_params[0]->hasTypeAlias()) {
+                $key_types = [];
 
-                if ($intersection_types !== []) {
-                    $generic_params[0] = $generic_params[0]->setTypes($intersection_types);
+                foreach ($generic_params[0]->getAtomicTypes() as $atomic_type) {
+                    $key_type = $atomic_type instanceof TTypeAlias
+                        ? self::resolveTypeAlias($codebase, $atomic_type)
+                        : $atomic_type;
+                    $atomic_key_types = $key_type instanceof Union
+                        ? array_values($key_type->getAtomicTypes())
+                        : [$key_type];
+
+                    // an alias of e.g. a class constant is expanded once the class is known
+                    $key_types = array_any($atomic_key_types, self::hasUnresolvedReference(...))
+                        ? [...$key_types, $atomic_type]
+                        : [...$key_types, ...$atomic_key_types];
                 }
+
+                $generic_params[0] = $generic_params[0]->setTypes($key_types);
             }
 
             foreach ($generic_params[0]->getAtomicTypes() as $key => $atomic_type) {
@@ -1419,6 +1455,10 @@ final class TypeParser
             throw new TypeParseTreeException('Cannot create generic object with reserved word');
         }
 
+        if (TypeTokenizer::hasInvalidHyphen($generic_type_value)) {
+            throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
+        }
+
         return (new TGenericObject($generic_type_value, $generic_params, false, false, [], $from_docblock))
             ->setProjections(self::getStarProjections($generic_params, $star_params, $variance_params));
     }
@@ -1540,6 +1580,10 @@ final class TypeParser
                 $generic_type_value . ' takes no purity arguments: only iterable, Closure, callable and'
                 . ' classes with purity templates do',
             );
+        }
+
+        if (TypeTokenizer::hasInvalidHyphen($generic_type_value)) {
+            throw new TypeParseTreeException('Unrecognized type ' . $generic_type_value);
         }
 
         $generic_type_value_lc = strtolower($generic_type_value);
@@ -1691,6 +1735,10 @@ final class TypeParser
                 $from_docblock,
             );
 
+            if ($type instanceof TTypeAlias) {
+                $type = self::resolveTypeAlias($codebase, $type);
+            }
+
             if ($type instanceof Union) {
                 // e.g. `(A|B)&C`, or an `int-mask<…>`
                 $only_object_types = false;
@@ -1704,7 +1752,6 @@ final class TypeParser
             if (!self::isObjectIntersectionMember($type)
                 && !$type instanceof TArray
                 && !$type instanceof TKeyedArray
-                && !$type instanceof TTypeAlias
             ) {
                 $only_object_types = false;
             }
@@ -2055,6 +2102,7 @@ final class TypeParser
 
     /**
      * @param list<Atomic> $atomic_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getUnionOrNever(array $atomic_types, bool $from_docblock): Union
     {
@@ -2423,6 +2471,43 @@ final class TypeParser
                 $codebase,
                 $from_docblock,
             );
+        }
+
+        // written as a class-string of both classes, as which of them extends the other is not known during the scan
+        if ($type_1::class === TClassString::class && $type_1->as_type
+            && $type_2::class === TClassString::class && $type_2->as_type
+        ) {
+            $class = self::intersectObjectTypes([$type_1->as_type, $type_2->as_type], $codebase, $from_docblock);
+
+            if (!$class instanceof TNamedObject) {
+                throw self::getUnrepresentableIntersectionException($type_1, $type_2);
+            }
+
+            return [
+                new TClassString(
+                    $class->value,
+                    $class,
+                    false,
+                    $type_1->is_interface || $type_2->is_interface,
+                    $type_1->is_enum || $type_2->is_enum,
+                    $from_docblock,
+                ),
+            ];
+        }
+
+        // `class-string<T>` with the class-string of a class, intersected once the class of T and the other are known
+        if ($type_1 instanceof TClassString && $type_1->as_type && $type_2 instanceof TClassString && $type_2->as_type
+            && (self::isUnpopulated($codebase, $type_1->as_type) || self::isUnpopulated($codebase, $type_2->as_type))
+        ) {
+            return [
+                new TIntersection(
+                    [
+                        new Union([$type_1], ['from_docblock' => $from_docblock]),
+                        new Union([$type_2], ['from_docblock' => $from_docblock]),
+                    ],
+                    $from_docblock,
+                ),
+            ];
         }
 
         if (AtomicTypeComparator::isContainedBy($codebase, $type_1, $type_2, false, false)) {
@@ -2798,6 +2883,11 @@ final class TypeParser
 
         $type = $parse_tree->value;
 
+        $non_empty = $type === 'non-empty-array' || $type === 'non-empty-list';
+        if ($non_empty) {
+            $type = substr($type, 10);
+        }
+
         $had_optional = false;
         $had_explicit = false;
         $had_implicit = false;
@@ -2825,6 +2915,14 @@ final class TypeParser
                 if ($i !== count($parse_tree->children) - 1) {
                     throw new TypeParseTreeException(
                         'Unexpected ...',
+                    );
+                }
+
+                // the types of the other keys are given as `...<TKey, TValue>` (`...<TValue>` for a list)
+                if ($property_branch->children !== []) {
+                    throw new TypeParseTreeException(
+                        'Unexpected type after ..., use ...<'
+                            . (strtolower($type) === 'list' ? '' : 'TKey, ') . 'TValue>',
                     );
                 }
 
@@ -2939,6 +3037,10 @@ final class TypeParser
 
         // `array{}` and `list{}` are empty, while `array{...}` and `list{...<T>}` have no fields but are open
         if (!$properties && $sealed && ($extra_params === null || $extra_params === [])) {
+            if ($non_empty) {
+                throw new TypeParseTreeException('A non-empty shape cannot be empty');
+            }
+
             return new TArray([Type::getNever($from_docblock), Type::getNever($from_docblock)], $from_docblock);
         }
 
@@ -2985,11 +3087,18 @@ final class TypeParser
                 Type::getMixed(false, $from_docblock),
             ];
 
+            if ($non_empty) {
+                return $is_list
+                    ? Type::getNonEmptyListAtomic($fallback_params[1], $from_docblock)
+                    : new TNonEmptyArray($fallback_params, null, null, 'non-empty-array', $from_docblock);
+            }
+
             return $is_list
                 ? Type::getListAtomic($fallback_params[1], $from_docblock)
                 : new TArray($fallback_params, $from_docblock);
         }
-        return $callable
+
+        $keyed_array = $callable
             ? TKeyedArray::makeCallable(
                 $properties,
                 $class_strings,
@@ -3004,8 +3113,18 @@ final class TypeParser
                 ),
                 $is_list,
                 $from_docblock,
-            )
-        ;
+            );
+
+        if (!$non_empty) {
+            return $keyed_array;
+        }
+
+        // a shape whose only key can't be set is the empty array
+        if (!$keyed_array instanceof TKeyedArray) {
+            throw new TypeParseTreeException('A non-empty shape cannot be empty');
+        }
+
+        return $keyed_array->setNonEmpty();
     }
 
     /**
@@ -3066,12 +3185,7 @@ final class TypeParser
         $callable_intersection = null;
         $any_object_type_found = $any_array_found = false;
 
-        $normalized_intersection_types = self::resolveTypeAliases(
-            $codebase,
-            $intersection_types,
-        );
-
-        foreach ($normalized_intersection_types as $intersection_type) {
+        foreach ($intersection_types as $intersection_type) {
             if ($intersection_type instanceof TKeyedArray
                 && !$intersection_type->is_callable
             ) {
@@ -3152,49 +3266,43 @@ final class TypeParser
     }
 
     /**
-     * @param array<Atomic> $intersection_types
-     * @return array<Atomic>
+     * Whether a class exists but its storage isn't there or complete yet, during the scan
      */
-    private static function resolveTypeAliases(Codebase $codebase, array $intersection_types): array
+    private static function isUnpopulated(Codebase $codebase, TNamedObject $class): bool
     {
-        $normalized_intersection_types = [];
-        $modified = false;
-        foreach ($intersection_types as $intersection_type) {
-            if (!$intersection_type instanceof TTypeAlias
-                || !$codebase->classlike_storage_provider->has(
-                    $codebase->classlikes->getUnAliasedName($intersection_type->declaring_fq_classlike_name),
-                )
-            ) {
-                $normalized_intersection_types[] = [$intersection_type];
-                continue;
+        return $codebase->classOrInterfaceOrEnumExists($class->value)
+            && !$codebase->classlikes->getStorageFor($class->value)?->populated;
+    }
+
+    /**
+     * The type an imported alias stands for, or the alias itself if the class declaring it is not scanned yet.
+     *
+     * The types in it are not expanded, as the class-likes they refer to may not be scanned (or populated) yet.
+     *
+     * @psalm-mutation-free
+     */
+    private static function resolveTypeAlias(Codebase $codebase, TTypeAlias $type_alias): Atomic|Union
+    {
+        $type = $type_alias;
+        $visited = [];
+
+        while ($type instanceof TTypeAlias) {
+            if (isset($visited[$type->getId()])) {
+                return $type_alias;
             }
 
-            $expanded_intersection_type = TypeExpander::expandAtomic(
-                $codebase,
-                $intersection_type,
-                null,
-                null,
-                null,
-                true,
-                false,
-                false,
-                true,
-                true,
-                true,
-            );
+            $visited[$type->getId()] = true;
+            $declaring_storage = $codebase->classlikes->getStorageFor($type->declaring_fq_classlike_name);
+            $atomic_types = $declaring_storage?->type_aliases[$type->alias_name]->replacement_atomic_types ?? null;
 
-            $modified = $modified || $expanded_intersection_type[0] !== $intersection_type;
-            $normalized_intersection_types[] = $expanded_intersection_type;
+            if ($atomic_types === null || $atomic_types === []) {
+                return $type_alias;
+            }
+
+            $type = count($atomic_types) === 1 ? $atomic_types[0] : new Union($atomic_types);
         }
 
-        if ($modified === false) {
-            return $intersection_types;
-        }
-
-        return self::resolveTypeAliases(
-            $codebase,
-            array_merge(...$normalized_intersection_types),
-        );
+        return $type;
     }
 
     /**

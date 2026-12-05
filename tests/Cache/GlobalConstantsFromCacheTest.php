@@ -96,6 +96,44 @@ final class GlobalConstantsFromCacheTest extends TestCase
         function favourite(): int { return FAVOURITE; }
         PHP;
 
+    private const READS_NAMESPACED_CONSTANTS = <<<'PHP'
+        <?php
+        namespace Lib;
+
+        /** @return 7 */
+        function unqualified(): int { return JSON_THROW_ON_ERROR; }
+
+        /** @return 7 */
+        function qualified(): int { return \Lib\JSON_THROW_ON_ERROR; }
+
+        /** @return 'd' */
+        function byDefine(): string { return DEFINED; }
+
+        function readOld(): int { return OLD; }
+        PHP;
+
+    private const DECLARES_NAMESPACED_CONSTANTS = <<<'PHP'
+        <?php
+        namespace Lib;
+
+        const JSON_THROW_ON_ERROR = 7;
+
+        define('Lib\DEFINED', 'd');
+
+        /** @deprecated */
+        const OLD = 1;
+        PHP;
+
+    private const READS_GLOBAL_CONSTANT = <<<'PHP'
+        <?php
+        function global_one(): int { return GLOBAL_ONE; }
+        PHP;
+
+    private const DECLARES_GLOBAL_CONSTANT = <<<'PHP'
+        <?php
+        const GLOBAL_ONE = 1;
+        PHP;
+
     #[Override]
     public static function setUpBeforeClass(): void
     {
@@ -187,15 +225,40 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
+     * The constants of a namespace are known in a file analysed before the file declaring them, in place of the
+     * global constants of the same name, and so is their deprecation.
+     */
+    public function testNamespacedConstantsOfAFileAnalysedLater(): void
+    {
+        $this->assertWarmScanMatchesColdScan(
+            ['a.php' => self::READS_NAMESPACED_CONSTANTS, 'b.php' => self::DECLARES_NAMESPACED_CONSTANTS],
+            ['a.php:DeprecatedConstant'],
+            false,
+        );
+    }
+
+    public function testGlobalConstantOfAnotherFileIsUnknownWithoutAllConstantsGlobal(): void
+    {
+        $this->assertWarmScanMatchesColdScan(
+            ['a.php' => self::READS_GLOBAL_CONSTANT, 'b.php' => self::DECLARES_GLOBAL_CONSTANT],
+            ['a.php:UndefinedConstant', 'a.php:MixedReturnStatement'],
+            false,
+        );
+    }
+
+    /**
      * @param array<string, string> $files the contents by name in `src`
      * @param list<string> $expected `file:type` of the issues
      */
-    private function assertWarmScanMatchesColdScan(array $files, array $expected): void
-    {
+    private function assertWarmScanMatchesColdScan(
+        array $files,
+        array $expected,
+        bool $all_constants_global = true,
+    ): void {
         $config = Config::loadFromXML(
             __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
             '<?xml version="1.0"?>'
-            . '<psalm allConstantsGlobal="true">'
+            . '<psalm allConstantsGlobal="' . ($all_constants_global ? 'true' : 'false') . '">'
             . '<projectFiles><directory name="src" /></projectFiles>'
             . '</psalm>',
         );
