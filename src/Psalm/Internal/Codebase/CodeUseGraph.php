@@ -19,6 +19,7 @@ use function array_unique;
 use function array_values;
 use function hash;
 use function str_contains;
+use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -523,7 +524,7 @@ final class CodeUseGraph
     /**
      * @psalm-external-mutation-free
      */
-    private function noteNodeFile(string $node_id, string $file_path): void
+    public function noteNodeFile(string $node_id, string $file_path): void
     {
         if (isset($this->node_files[$node_id])) {
             return;
@@ -985,6 +986,58 @@ final class CodeUseGraph
     }
 
     /**
+     * The files to invalidate when a referenced file changes, one edge at a time.
+     * References without a known source or target file do not contribute an edge.
+     *
+     * @param array<string, string> $classlike_files
+     * @return array<string, array<string, true>>
+     * @psalm-mutation-free
+     */
+    public function getReverseFileDependencies(array $classlike_files): array
+    {
+        $dependents = [];
+
+        foreach ($this->backward_edges as $target_node => $sources) {
+            $target_file = $this->getDependencyNodeFile($target_node, $classlike_files);
+            if ($target_file === null) {
+                continue;
+            }
+
+            foreach ($sources as $source_node => $_) {
+                $source_file = $this->getDependencyNodeFile($source_node, $classlike_files);
+                if ($source_file !== null && $source_file !== $target_file) {
+                    $dependents[$target_file][$source_file] = true;
+                }
+            }
+        }
+
+        return $dependents;
+    }
+
+    /**
+     * @param array<string, string> $classlike_files
+     * @psalm-mutation-free
+     */
+    private function getDependencyNodeFile(string $node_id, array $classlike_files): ?string
+    {
+        $node_file = $this->getNodeFile($node_id);
+        if ($node_file !== null) {
+            return $node_file;
+        }
+
+        if (self::getKind($node_id) === self::KIND_RETURN) {
+            // The return-value node has no definition of its own.
+            $node_id = self::KIND_FUNCTION_LIKE . substr($node_id, strlen(self::KIND_RETURN));
+        }
+
+        $owner_class = self::getOwnerClass($node_id);
+
+        return $this->node_files[$node_id]
+            ?? $this->mutation_info[$node_id]['location']->file_path
+            ?? ($owner_class === null ? null : ($classlike_files[$owner_class] ?? null));
+    }
+
+    /**
      * Returns, for each referenced class member id (in the statement differ
      * format), the ids of the function-likes referencing it. Used to find the
      * methods to re-analyse when a member changes.
@@ -1057,6 +1110,21 @@ final class CodeUseGraph
         }
 
         return $this->node_files[$node_id] ?? null;
+    }
+
+    /**
+     * @return list<string>
+     * @psalm-capabilities read-props
+     */
+    public function getReferencedFilePaths(): array
+    {
+        $paths = [];
+        foreach ($this->backward_edges as $target => $_) {
+            if (self::getKind($target) === self::KIND_FILE) {
+                $paths[] = substr($target, 5);
+            }
+        }
+        return $paths;
     }
 
     // Invalidation (--diff mode)

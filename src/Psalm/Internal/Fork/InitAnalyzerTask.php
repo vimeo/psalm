@@ -32,6 +32,11 @@ final class InitAnalyzerTask implements Task
     {
         $file_reference_provider = $codebase->file_reference_provider;
 
+        if ($codebase->analyzer->track_issue_handler_suppressions) {
+            $codebase->config->clearIssueHandlerSuppressions();
+            $codebase->analyzer->file_issue_handler_uses = [];
+        }
+
         if ($codebase->taint_flow_graph) {
             $codebase->taint_flow_graph = new TaintFlowGraph();
         }

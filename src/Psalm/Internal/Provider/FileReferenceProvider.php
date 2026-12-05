@@ -11,6 +11,7 @@ use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use UnexpectedValueException;
 
+use function array_diff;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -112,7 +113,10 @@ final class FileReferenceProvider
     {
         if (self::$deleted_files === null) {
             self::$deleted_files = array_filter(
-                array_keys(self::$file_references),
+                array_keys(
+                    self::$file_references + self::$issues + self::$analyzed_methods
+                        + self::$file_maps + self::$mixed_counts,
+                ),
                 fn(string $file_name): bool => !$this->file_provider->fileExists($file_name),
             );
         }
@@ -212,19 +216,23 @@ final class FileReferenceProvider
         return array_unique($referenced_files);
     }
 
-    public function removeDeletedFilesFromReferences(): void
+    private function removeDeletedFileResults(): void
     {
-        $deleted_files = $this->getDeletedReferencedFiles();
-
-        if ($deleted_files) {
-            foreach ($deleted_files as $file) {
-                unset(self::$file_references[$file]);
-            }
-
-            if ($this->cache) {
-                $this->cache->setCachedFileReferences(self::$file_references);
-            }
+        $deleted = $this->getDeletedReferencedFiles();
+        if (!$deleted) {
+            return;
         }
+
+        foreach ($deleted as $file) {
+            unset(
+                self::$file_references[$file],
+                self::$issues[$file],
+                self::$analyzed_methods[$file],
+                self::$file_maps[$file],
+                self::$mixed_counts[$file],
+            );
+        }
+        self::$classlike_files = array_diff(self::$classlike_files, $deleted);
     }
 
     /**
@@ -243,6 +251,15 @@ final class FileReferenceProvider
     public function getFilesInheritingFromFile(string $file): array
     {
         return self::$file_references[$file]['i'] ?? [];
+    }
+
+    /**
+     * @return array<string, array<string, true>>
+     * @psalm-capabilities read-props|read-globals
+     */
+    public function getReverseFileDependencies(): array
+    {
+        return $this->code_use_graph->getReverseFileDependencies(self::$classlike_files);
     }
 
     /**
@@ -356,11 +373,14 @@ final class FileReferenceProvider
                 return false;
             }
 
+            $file_maps = $this->cache->getFileMapCache();
+            if ($file_maps === false) {
+                return false;
+            }
+
             self::$classlike_files = $classlike_files;
-
             $this->code_use_graph->loadCacheData($code_use_graph_data);
-
-            self::$file_maps = $this->cache->getFileMapCache() ?: [];
+            self::$file_maps = $file_maps;
 
             return true;
         }
@@ -396,6 +416,8 @@ final class FileReferenceProvider
                 ];
             }
         }
+
+        $this->removeDeletedFileResults();
 
         // The language server reads these from memory, and its cache directory is removed when the next one starts
         if ($this->cache && !$codebase->server_mode) {

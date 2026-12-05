@@ -64,7 +64,8 @@ final class ShutdownAnalyzerTask implements Task
             'used_suppressions'                          => $codebase->track_unused_suppressions ? IssueBuffer::getUsedSuppressions() : [],
             'function_docblock_manipulators'             => FunctionDocblockManipulator::getManipulators(),
             'mutable_classes'                            => $codebase->analyzer->mutable_classes,
-            'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions()
+            'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions(),
+            'file_issue_handlers'                        => $analyzer->file_issue_handler_uses,
         ] + ($perf !== null ? ['perf' => $perf] : []);
         // @codingStandardsIgnoreEnd
     }

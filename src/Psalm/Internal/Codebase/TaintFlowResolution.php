@@ -4762,6 +4762,10 @@ final class TaintFlowResolution
 
                 $node = $this->table->decode($id, $row);
 
+                if ($predecessor === null && $node->code_location === null && isset($this->nodes[$id])) {
+                    $node = $node->withKnownLocationFrom($this->table->decode($id, $this->nodes[$id]));
+                }
+
                 $predecessor = $predecessor === null
                     ? $node
                     : $node->withFlow(

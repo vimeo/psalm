@@ -15,6 +15,10 @@ When `composer.json` has a script running Psalm (its config outside the root, e.
 of a bamarni-bin tool), use it wherever this skill says `vendor/bin/psalm`, with arguments after `--`:
 `composer psalm -- --output-format=compact src/Foo.php`.
 
+Use `--diff` for warm whole-project checks with compatible plugins. Plugins can declare external files
+and state through `IncrementalAnalysisPluginInterface`. Compare with a full `--no-diff` check when
+changing project inputs or investigating a difference in diagnostics.
+
 1. **Baseline.** Run the whole project once, with the report in the directory
    `php -r "echo sys_get_temp_dir();"` prints:
 

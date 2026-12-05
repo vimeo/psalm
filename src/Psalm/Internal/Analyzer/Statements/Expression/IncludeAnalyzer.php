@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -164,6 +165,11 @@ final class IncludeAnalyzer
 
         if ($path_to_file) {
             $path_to_file = self::normalizeFilePath($path_to_file);
+            $codebase->code_use_graph->addReference(
+                CodeUseGraph::fileNode($path_to_file),
+                $context,
+                file_path: $statements_analyzer->getFilePath(),
+            );
 
             // if the file is already included, we can't check much more
             if (in_array(realpath($path_to_file), get_included_files(), true)) {
