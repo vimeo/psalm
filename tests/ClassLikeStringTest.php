@@ -795,6 +795,43 @@ final class ClassLikeStringTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'classStringOfStaticOnATemplateReceiverIsOfTheTemplate' => [
+                'code' => '<?php
+                    class P {
+                        /** @return class-string<static> */
+                        public function cls(): string { return static::class; }
+                    }
+
+                    final class F {
+                        /** @return class-string<static> */
+                        public function cls(): string { return static::class; }
+                    }
+
+                    /**
+                     * @template T of P
+                     * @template U of F
+                     */
+                    final class Box {
+                        /**
+                         * @param T $t
+                         * @param U $u
+                         */
+                        public function __construct(private P $t, private F $u) {}
+
+                        /** @return class-string<T> */
+                        public function cls(): string {
+                            return $this->t->cls();
+                        }
+
+                        /** @return class-string<U> */
+                        public function finalCls(): string {
+                            return $this->u->cls();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'staticInAStaticCallNamingAClassIsThatClass' => [
                 'code' => '<?php
                     class Foo {
@@ -1959,6 +1996,28 @@ final class ClassLikeStringTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'numericStringIsNeverAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $x */
+                    function takesClassString($x): void {}
+
+                    /** @param numeric-string $v */
+                    function f($v): void {
+                        takesClassString($v);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Argument 1 of takesClassString expects class-string, but numeric-string provided',
+            ],
+            'traitStringIsNeverANumericString' => [
+                'code' => '<?php
+                    /** @param numeric-string $x */
+                    function takesNumericString($x): void {}
+
+                    /** @param trait-string $v */
+                    function f($v): void {
+                        takesNumericString($v);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44 - Argument 1 of takesNumericString expects numeric-string, but trait-string provided',
+            ],
             'templateClassStringIsNeverAClassThatDoesNotExist' => [
                 'code' => '<?php
                     /**

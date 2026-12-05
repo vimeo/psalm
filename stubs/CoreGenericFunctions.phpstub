@@ -489,6 +489,7 @@ function sodium_bin2base64(string $string, int $id): string {}
 
 /**
  * @psalm-pure
+ * @psalm-flow ($string) -> return
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)
@@ -1886,7 +1887,41 @@ function base64_decode(string $string, bool $strict = false) {}
 function base64_encode(string $string) : string {}
 
 /**
+ * Raw digests are bytes the input chooses by trial and error: the one of `ffifdyop` holds `'or'`
+ *
  * @psalm-pure
+ * @psalm-flow ($string) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-falsy-string
+ */
+function md5(string $string, bool $binary = false): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($string) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ */
+function sha1(string $string, bool $binary = false): string {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($data) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-empty-string|false
+ */
+function hash(string $algo, string $data, bool $binary = false) {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($data, $key) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @return non-empty-string|false
+ */
+function hash_hmac(string $algo, string $data, string $key, bool $binary = false) {}
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($string) -> return
  *
  * @template T as string
  * @param T $string

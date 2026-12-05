@@ -12,6 +12,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChunkReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayColumnReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayCombineReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayDiffKeyReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFillKeysReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFillReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFilterReturnTypeProvider;
@@ -44,6 +45,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\GetCalledClassReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetClassMethodsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetObjectVarsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\GetParentClassReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\HashReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\HexdecReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\HrtimeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ImplodeReturnTypeProvider;
@@ -100,6 +102,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(ArrayFindReturnTypeProvider::class);
         $this->registerClass(ArrayFirstLastReturnTypeProvider::class);
         $this->registerClass(ArrayIntersectKeyReturnTypeProvider::class);
+        $this->registerClass(ArrayDiffKeyReturnTypeProvider::class);
         $this->registerClass(ArrayKeyFirstLastReturnTypeProvider::class);
         $this->registerClass(ArrayMapReturnTypeProvider::class);
         $this->registerClass(ArrayMergeReturnTypeProvider::class);
@@ -150,6 +153,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(GetCalledClassReturnTypeProvider::class);
         $this->registerClass(GetParentClassReturnTypeProvider::class);
         $this->registerClass(HrtimeReturnTypeProvider::class);
+        $this->registerClass(HashReturnTypeProvider::class);
         $this->registerClass(MbStrtolowerReturnTypeProvider::class);
         $this->registerClass(IniGetReturnTypeProvider::class);
     }
@@ -197,7 +201,9 @@ final class FunctionReturnTypeProvider
         Context $context,
         CodeLocation $code_location,
     ): ?Union {
-        foreach (self::$handlers[strtolower($function_id)] ?? [] as $function_handler) {
+        $function_id = strtolower($function_id);
+
+        foreach (self::$handlers[$function_id] ?? [] as $function_handler) {
             $event = new FunctionReturnTypeProviderEvent(
                 $statements_source,
                 $function_id,

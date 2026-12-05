@@ -2198,6 +2198,94 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
     }
 
+    public function testPropertyNotSetInConstructorSuppressedForThePropertyOfTheClassTheMessageNames(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <issueHandlers>
+                        <PropertyNotSetInConstructor>
+                            <errorLevel type="suppress">
+                                <referencedProperty name="Child::$inherited" />
+                                <referencedProperty name="UsesTrait::$fromTrait" />
+                            </errorLevel>
+                        </PropertyNotSetInConstructor>
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class Base {
+                    protected string $inherited;
+                }
+
+                final class Child extends Base {
+                    public function __construct() {}
+                }
+
+                trait HasProperty {
+                    protected string $fromTrait;
+                }
+
+                final class UsesTrait {
+                    use HasProperty;
+
+                    public function __construct() {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testPropertyNotSetInConstructorSuppressedForOneClassIsReportedForAnother(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <issueHandlers>
+                        <PropertyNotSetInConstructor>
+                            <errorLevel type="suppress">
+                                <referencedProperty name="Child::$inherited" />
+                            </errorLevel>
+                        </PropertyNotSetInConstructor>
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class Base {
+                    protected string $inherited;
+                }
+
+                final class Child extends Base {
+                    public function __construct() {}
+                }
+
+                final class OtherChild extends Base {
+                    public function __construct() {}
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('somefile.php:10:29 - Property OtherChild::$inherited');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testMutableDependencySuppressedForAReferencedClass(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2348,6 +2436,51 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->addToAssertionCount(1);
     }
 
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{bool, bool}>
+     */
+    public static function providerFalseReturnOfDateIntervalCreateFromDateString(): iterable
+    {
+        yield 'ignored' => [true, false];
+        yield 'reported' => [false, true];
+    }
+
+    #[DataProvider('providerFalseReturnOfDateIntervalCreateFromDateString')]
+    public function testDateIntervalCreateFromDateStringReturnsFalseOnAnInvalidString(
+        bool $ignore_false_return,
+        bool $is_reported,
+    ): void {
+        if ($is_reported) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage('FalsableReturnStatement');
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm ignoreInternalFunctionFalseReturn="' . ($ignore_false_return ? 'true' : 'false') . '">
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function interval(string $s): DateInterval {
+                    return date_interval_create_from_date_string($s);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // an ignored issue: the analysis went through without an exception
+        $this->addToAssertionCount(1);
+    }
 
     public function testValidThrowInvalidCatch(): void
     {
@@ -3019,7 +3152,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $context = new Context();
         $this->analyzeFile($file_path, $context);
 
-        $this->assertSame('array<string, null|scalar>|false', $context->vars_in_scope['$row']->getId());
+        $this->assertSame('array<string, null|resource|scalar>|false', $context->vars_in_scope['$row']->getId());
     }
 
     /**

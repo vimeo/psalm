@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -34,6 +35,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateDefaults;
@@ -56,6 +58,7 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
@@ -72,6 +75,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
 use function array_keys;
@@ -165,8 +169,11 @@ final class ArgumentsAnalyzer
             $context->inside_assert = $was_inside_assert;
         }
 
-        // the callee may call a closure it is given, which may write what the closure captured by reference
+        // the callee may call a closure it is given, which may write properties of what the closure captured, and what
+        // it captured by reference
         foreach ($args as $arg) {
+            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $arg->value);
+
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
                 $statements_analyzer,
                 $context,
@@ -461,6 +468,8 @@ final class ArgumentsAnalyzer
 
             if (null !== $inferred_arg_type
                 && null !== $template_result
+                // only the callee's templates get bounds: the bindings of the receiver's class are read, not filled
+                && $template_result->template_types !== []
                 && null !== $param
                 && null !== $param->type
                 && !$arg->unpack
@@ -744,6 +753,37 @@ final class ArgumentsAnalyzer
                     $function_like_params,
                 ),
             ]);
+        } elseif ($argument_offset === 1
+            && ($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
+            && isset($args[0])
+            && !$args[0]->unpack
+            && $args[0]->name === null
+            && ($array_type = $statements_analyzer->node_data->getType($args[0]->value))
+            && ($element_types = ArrayFunctionArgumentsAnalyzer::getArrayWalkElementTypes(
+                $array_type,
+                $codebase,
+                $method_id === 'array_walk_recursive',
+            ))
+        ) {
+            // the callback receives the value, then the key; a value it takes by reference may be given any type
+            $callback_params = $arg->value instanceof PhpParser\Node\FunctionLike ? $arg->value->getParams() : [];
+            $by_ref_value = isset($callback_params[0]) && $callback_params[0]->byRef;
+            $value_type = $by_ref_value ? Type::getMixed() : $element_types[1];
+
+            $element_params = [
+                new FunctionLikeParameter('value', $by_ref_value, $value_type, $value_type),
+                new FunctionLikeParameter('key', false, $element_types[0], $element_types[0]),
+            ];
+
+            // a variadic parameter also takes the extra argument: give no type from it on
+            foreach (array_values($callback_params) as $offset => $callback_param) {
+                if ($callback_param->variadic) {
+                    $element_params = array_slice($element_params, 0, $offset);
+                    break;
+                }
+            }
+
+            $replaced_type = $element_params ? new Union([new TCallable($element_params)]) : $param->type;
         } else {
             $replaced_type = $param->type;
         }
@@ -1027,30 +1067,203 @@ final class ArgumentsAnalyzer
                 }
             }
 
+            if ($newly_inferred_type
+                && $method_id === 'array_map'
+                && self::takesElementsOfSeveralArrays($args, $closure_param_offset, $param_storage)
+            ) {
+                $newly_inferred_type = self::getElementTypeOfSeveralArrays(
+                    $statements_analyzer,
+                    $args,
+                    $closure_param_offset,
+                    $param_storage,
+                );
+            }
+
             if ($newly_inferred_type) {
                 $param_storage->type = $newly_inferred_type;
                 $param_storage->type_inferred = true;
             }
 
-            // array_map() gives each parameter of its callback the elements of the array after it in the call
-            $element_array = $method_id === 'array_map'
-                ? $args[1 + $closure_param_offset] ?? null
-                : $args[1 - $argument_offset] ?? null;
+            $element_array = $args[1 - $argument_offset] ?? null;
 
-            if ($element_array !== null
-                && ($method_id === 'array_map' || in_array($method_id, self::ARRAY_FILTERLIKE, true))
-            ) {
+            if ($method_id === 'array_map') {
+                self::taintArrayMapClosureParam(
+                    $statements_analyzer,
+                    $context,
+                    $args,
+                    $closure_param_offset,
+                    $param_storage,
+                );
+            } elseif ($element_array !== null && in_array($method_id, self::ARRAY_FILTERLIKE, true)) {
                 self::taintClosureParamWithArrayElements(
                     $statements_analyzer,
                     $element_array->value,
                     $param_storage,
-                    $method_id === 'array_map'
-                        ? ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args)
-                        : null,
+                    null,
                     // array_find(), array_find_key(), array_any() and array_all() pass the key second
-                    $closure_param_offset === 1 && $method_id !== 'array_map' && $method_id !== 'array_filter',
+                    $closure_param_offset === 1 && $method_id !== 'array_filter',
                 );
             }
+        }
+    }
+
+    /**
+     * Whether the parameter of the callback of array_map() takes the elements of other arrays than the one at its
+     * position: a variadic one those of the next arrays, and any those of the arrays of an unpacked argument
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-mutation-free
+     */
+    private static function takesElementsOfSeveralArrays(
+        array $args,
+        int $param_offset,
+        FunctionLikeParameter $param_storage,
+    ): bool {
+        if ($param_storage->is_variadic && count($args) > $param_offset + 2) {
+            return true;
+        }
+
+        return array_any(
+            $param_storage->is_variadic ? $args : array_slice($args, 0, $param_offset + 2),
+            static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack,
+        );
+    }
+
+    /**
+     * The type of what a parameter of the callback of array_map() takes from several arrays (see
+     * takesElementsOfSeveralArrays()), if it is known and the parameter accepts it
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    private static function getElementTypeOfSeveralArrays(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        int $param_offset,
+        FunctionLikeParameter $param_storage,
+    ): ?Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $element_type = null;
+
+        foreach ($args as $i => $arg) {
+            if ($i === 0
+                || (!$param_storage->is_variadic && $i > $param_offset + 1)
+                || (!$arg->unpack && $i < $param_offset + 1)
+            ) {
+                continue;
+            }
+
+            $type = $statements_analyzer->node_data->getType($arg->value);
+
+            foreach ($arg->unpack ? [0, 1] : [0] as $_) {
+                $type = $type !== null && $type->isSingleAtomic()
+                    ? ArrayType::infer($type->getSingleAtomic())?->value
+                    : null;
+            }
+
+            if ($type === null) {
+                return null;
+            }
+
+            $element_type = Type::combineUnionTypes($element_type, $type, $codebase);
+        }
+
+        return $element_type === null
+            || ($param_storage->signature_type
+                && !UnionTypeComparator::isContainedBy($codebase, $element_type, $param_storage->signature_type))
+            || ($param_storage->type
+                && !UnionTypeComparator::isContainedBy($codebase, $element_type, $param_storage->type))
+            ? null
+            : $element_type;
+    }
+
+    /**
+     * array_map() gives each parameter of its callback the elements of the array after it in the call: a variadic one,
+     * those of the arrays from it on. The values of an unpacked array are the arrays from its position on.
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     */
+    private static function taintArrayMapClosureParam(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $args,
+        int $param_offset,
+        FunctionLikeParameter $param_storage,
+    ): void {
+        $element_marker = ArrayMapReturnTypeProvider::getElementMarker($statements_analyzer, $context, $args);
+
+        foreach ($args as $i => $arg) {
+            if ($i === 0) {
+                continue;
+            }
+
+            if ($arg->unpack) {
+                if ($i <= $param_offset + 1 || $param_storage->is_variadic) {
+                    self::addNodesToClosureParam(
+                        $statements_analyzer,
+                        $param_storage,
+                        RekeyedArrayTaints::getElementNodesOfUnpacked($statements_analyzer, $arg),
+                        'arrayvalue-assignment-' . DataFlowGraph::INTEGER_KEY,
+                    );
+                }
+            } elseif ($param_storage->is_variadic) {
+                if ($i > $param_offset) {
+                    $element_type = Type::getMixed();
+                    $key_type = Type::getMixed();
+                    ArrayFetchAnalyzer::taintArrayFetch(
+                        $statements_analyzer,
+                        $arg->value,
+                        null,
+                        $element_type,
+                        $key_type,
+                    );
+                    self::addNodesToClosureParam(
+                        $statements_analyzer,
+                        $param_storage,
+                        $element_type->parent_nodes,
+                        'arrayvalue-assignment-\'' . ($i - 1 - $param_offset) . '\'',
+                    );
+                }
+            } elseif ($i === $param_offset + 1) {
+                self::taintClosureParamWithArrayElements(
+                    $statements_analyzer,
+                    $arg->value,
+                    $param_storage,
+                    $element_marker,
+                );
+            }
+        }
+    }
+
+    /**
+     * @param array<string, DataFlowNode> $nodes
+     * @param string $variadic_path_type the type of the paths into the array of a variadic parameter
+     */
+    private static function addNodesToClosureParam(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeParameter $param_storage,
+        array $nodes,
+        string $variadic_path_type,
+    ): void {
+        if ($nodes === []) {
+            return;
+        }
+
+        if ($param_storage->type && !$param_storage->is_variadic) {
+            $param_storage->type = $param_storage->type->addParentNodes($nodes);
+
+            return;
+        }
+
+        if (!$param_storage->location || !$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
+            return;
+        }
+
+        // see FunctionLikeAnalyzer::processParams()
+        $param_node = DataFlowNode::getForAssignment('$' . $param_storage->name, $param_storage->location);
+        $graph->addNode($param_node);
+
+        foreach ($nodes as $node) {
+            $graph->addPath($node, $param_node, $param_storage->is_variadic ? $variadic_path_type : '=');
         }
     }
 
@@ -1765,7 +1978,7 @@ final class ArgumentsAnalyzer
             }
         }
 
-        // the out type of these by-ref params reads templates that later params bind: handled once they are bound
+        // the type of these by-ref params names templates that later arguments bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
             if (self::handlePossiblyMatchingByRefParam(
                 $statements_analyzer,
@@ -1895,23 +2108,15 @@ final class ArgumentsAnalyzer
         $f = in_array($method_id, self::ARRAY_FILTERLIKE, true);
         if ($f || $method_id === 'array_map') {
             assert(is_string($method_id));
-            if (!$f && count($args) < 2) {
-                IssueBuffer::maybeAdd(
-                    new TooFewArguments(
-                        'Too few arguments for ' . $method_id,
-                        $code_location,
-                        $method_id,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            } elseif ($f
-                // the array is the first parameter: it is passed by any positional or unpacked argument, or by name
-                && !array_any(
-                    $args,
-                    static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack
-                        || $arg->name === null
-                        || $arg->name->name === 'array',
-                )
+            if (!array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
+                // only array_filter has an optional callback
+                && (count($args) < ($method_id === 'array_filter' ? 1 : 2)
+                    // the array is the first parameter: it is passed by any positional argument, or by name
+                    || ($f && !array_any(
+                        $args,
+                        static fn(PhpParser\Node\Arg $arg): bool => $arg->name === null
+                            || $arg->name->name === 'array',
+                    )))
             ) {
                 IssueBuffer::maybeAdd(
                     new TooFewArguments(
@@ -1996,8 +2201,8 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The offsets of the by-ref arguments whose out type reads templates that only a later parameter binds, and
-     * whose own parameter type doesn't (the `TOutput` of exec() is bound by the by-ref argument itself)
+     * The offsets of the by-ref arguments whose type after the call names templates that a later argument or parameter
+     * binds too
      *
      * @param array<int, non-empty-array<int, FunctionLikeParameter>> $arg_function_params
      * @param array<int, FunctionLikeParameter> $function_params
@@ -2017,17 +2222,14 @@ final class ArgumentsAnalyzer
 
         foreach ($arg_function_params as $argument_offset => $params) {
             $param = $params[array_key_first($params)];
-            $out_type = $param->by_ref ? $param->out_type : null;
 
-            if ($out_type === null) {
+            if (!$param->by_ref) {
                 continue;
             }
 
-            $out_template_names = self::getTemplateNames($out_type);
+            $template_names = self::getTemplateNames($param->out_type ?? $param->type);
 
-            if ($out_template_names === []
-                || array_intersect_key($out_template_names, self::getTemplateNames($param->type)) !== []
-            ) {
+            if ($template_names === []) {
                 continue;
             }
 
@@ -2042,7 +2244,16 @@ final class ArgumentsAnalyzer
                 }
             }
 
-            if (array_intersect_key($out_template_names, $later_template_names) !== []) {
+            // named arguments and those of a variadic parameter
+            foreach ($arg_function_params as $other_argument_offset => $other_params) {
+                if ($other_argument_offset > $argument_offset) {
+                    foreach ($other_params as $other_param) {
+                        $later_template_names += self::getTemplateNames($other_param->type);
+                    }
+                }
+            }
+
+            if (array_intersect_key($template_names, $later_template_names) !== []) {
                 $offsets[$argument_offset] = true;
             }
         }
@@ -2152,7 +2363,7 @@ final class ArgumentsAnalyzer
             [
                 'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
                 'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift',
-                'array_push', 'array_unshift', 'socket_select', 'array_splice', 'FFI::memcmp',
+                'array_push', 'array_unshift', 'socket_select', 'array_splice', 'FFI::memcmp', 'FFI::cast',
             ],
             true,
         )) {
@@ -3126,6 +3337,24 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * How many parameters an unpacked value passes at least
+     *
+     * @return 0|positive-int
+     * @psalm-pure
+     */
+    private static function getLeastUnpackedArgs(Atomic $unpacked_type): int
+    {
+        if ($unpacked_type instanceof TKeyedArray && $unpacked_type->is_list) {
+            return count(array_filter(
+                $unpacked_type->properties,
+                static fn(Union $property_type): bool => !$property_type->possibly_undefined,
+            ));
+        }
+
+        return $unpacked_type instanceof TNonEmptyArray && $unpacked_type->type_params[0]->isInt() ? 1 : 0;
+    }
+
+    /**
      * @param   array<int, PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
      */
@@ -3182,6 +3411,9 @@ final class ArgumentsAnalyzer
             || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
         ) {
             $all_function_params = $function_params;
+            // whether the arguments of an unpacked value may pass the parameters left
+            $may_be_passed = false;
+            $possibly_defaulted_params = [];
 
             //we're gonna loop over given args and unset them from the function_params.
             // If some mandatory params are left at the end, we'll throw an error
@@ -3193,7 +3425,8 @@ final class ArgumentsAnalyzer
                         $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
 
                         if (!$arg_value_type || !$arg_value_type->hasArray()) {
-                            return;
+                            $may_be_passed = true;
+                            continue;
                         }
 
                         if ($arg_value_type->isSingleAtomic()
@@ -3207,13 +3440,16 @@ final class ArgumentsAnalyzer
                         ) {
                             // the rest of an unsealed shape may hold any of the other parameters
                             if ($atomic_arg_type->fallback_params !== null) {
-                                return;
+                                $may_be_passed = true;
                             }
 
                             //if we have a single shape, we'll check param names
-                            foreach ($atomic_arg_type->properties as $property_name => $_property_type) {
+                            foreach ($atomic_arg_type->properties as $property_name => $property_type) {
                                 foreach ($function_params as $k => $param) {
-                                    if ($param->name === $property_name) {
+                                    if ($param->name === $property_name
+                                        // it has its default value when the key is missing
+                                        && (!$property_type->possibly_undefined || !$param->is_optional)
+                                    ) {
                                         unset($function_params[$k]);
                                     }
                                 }
@@ -3221,22 +3457,30 @@ final class ArgumentsAnalyzer
                             continue;
                         }
 
+                        $packed_sizes = [];
+
                         foreach ($arg_value_type->getAtomicTypes() as $atomic_arg_type) {
                             $packed_var_definite_args_tmp = [];
+                            $packed_var_definite_args = $arg_value_type->isSingleAtomic()
+                                ? self::getLeastUnpackedArgs($atomic_arg_type)
+                                : 0;
                             if ($atomic_arg_type instanceof TKeyedArray) {
                                 if ($atomic_arg_type->fallback_params !== null) {
-                                    return;
+                                    $may_be_passed = true;
+                                    break;
                                 }
 
                                 if (!$atomic_arg_type->allShapeKeysAlwaysDefined()) {
-                                    return;
+                                    $may_be_passed = true;
+                                    break;
                                 }
 
                                 //we did not return. The number of packed params is the number of properties
                                 $packed_var_definite_args_tmp[] = count($atomic_arg_type->properties);
                             } elseif ($atomic_arg_type instanceof TNonEmptyArray) {
                                 if ($atomic_arg_type->count === null) {
-                                    return;
+                                    $may_be_passed = true;
+                                    break;
                                 }
 
                                 $packed_var_definite_args_tmp[] = $atomic_arg_type->count;
@@ -3245,16 +3489,36 @@ final class ArgumentsAnalyzer
                             ) {
                                 $packed_var_definite_args_tmp[] = 0;
                             } else {
-                                return;
+                                $may_be_passed = true;
+                                break;
                             }
 
 
                             if (min($packed_var_definite_args_tmp) === max($packed_var_definite_args_tmp)) {
                                 //we have a stable number of params
                                 $packed_var_definite_args = $packed_var_definite_args_tmp[0];
+                                $packed_sizes[] = $packed_var_definite_args;
                             } else {
-                                return;
+                                $may_be_passed = true;
+                                break;
                             }
+                        }
+
+                        // a parameter only some of the arrays pass
+                        $least_args = $packed_sizes !== [] ? min($packed_sizes) : $packed_var_definite_args;
+
+                        if ($least_args < $packed_var_definite_args) {
+                            $possibly_defaulted_params = [
+                                ...$possibly_defaulted_params,
+                                ...array_filter(
+                                    array_slice(
+                                        $function_params,
+                                        $least_args,
+                                        $packed_var_definite_args - $least_args,
+                                    ),
+                                    static fn(FunctionLikeParameter $param): bool => $param->is_optional,
+                                ),
+                            ];
                         }
                     } else {
                         //if we're not unpacking, we remove the first param
@@ -3275,8 +3539,12 @@ final class ArgumentsAnalyzer
 
             //we're now left with an array of params that were not passed.
             // If they're mandatory, throw an error. Otherwise, we compute the default value
-            foreach ($function_params as $i => $param) {
+            foreach ([...$function_params, ...$possibly_defaulted_params] as $i => $param) {
                 if (!$param->is_optional && !$param->is_variadic) {
+                    if ($may_be_passed) {
+                        continue;
+                    }
+
                     IssueBuffer::maybeAdd(
                         new TooFewArguments(
                             'Too few arguments for ' . $callee

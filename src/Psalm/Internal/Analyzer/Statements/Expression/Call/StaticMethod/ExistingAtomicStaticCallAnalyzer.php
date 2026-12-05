@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
@@ -100,6 +101,79 @@ final class ExistingAtomicStaticCallAnalyzer
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 
+        $found_generic_params = self::collectClassTemplateParams(
+            $statements_analyzer,
+            $codebase,
+            $stmt,
+            $context,
+            $lhs_type_part,
+            $method_id,
+            $class_storage,
+            $class_storage,
+        );
+
+        $template_result = new TemplateResult([], $found_generic_params ?: []);
+
+        if ($inferred_template_result) {
+            $template_result->lower_bounds += $inferred_template_result->lower_bounds;
+        }
+
+        $method_storage = $codebase->methods->getUserMethodStorage($method_id);
+
+        $overload = null;
+
+        if ($method_storage && $method_storage->overloads !== [] && !$stmt->isFirstClassCallable()) {
+            $overload = OverloadSelector::selectOrReal(
+                $statements_analyzer,
+                $codebase,
+                $args,
+                $context,
+                $method_storage->overloads,
+                $method_storage,
+            );
+        }
+
+        // a static call naming a class does not forward the late static binding: `static` is that class
+        $static_is_called_class = $stmt->class instanceof PhpParser\Node\Name
+            && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+            && self::getMethodStorage($codebase, $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)
+                ?->is_static;
+
+        // the arguments, the hints of closure params and the conditionals of the return type are read with `static` of
+        // the call only when it is that class: forwarding calls and template classes keep `static` as declared
+        if ($static_is_called_class) {
+            $template_result->static_class_type = $method_id->fq_class_name;
+            $template_result->static_class_is_final = true;
+        }
+
+        $args_checked = CallAnalyzer::checkMethodArgs(
+            $method_id,
+            $args,
+            $template_result,
+            $context,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            $statements_analyzer,
+            $static_is_called_class,
+            $overload,
+        ) !== false;
+
+        // the arguments are evaluated before the body runs: `parent::__construct($this->name)` reads the property
+        // before the constructor of the parent sets it
+        if ($context->collect_initializations
+            && $context->self !== null
+            && $stmt_name->name === '__construct'
+            && $codebase->classExtends($context->self, $fq_class_name)
+            && isset($class_storage->declaring_method_ids['__construct'])
+        ) {
+            StaticCallAnalyzer::markInitializedByAncestorConstructor(
+                $codebase,
+                $context,
+                $codebase->classlike_storage_provider->get(
+                    $class_storage->declaring_method_ids['__construct']->fq_class_name,
+                ),
+            );
+        }
+
         if ($class_storage->user_defined
             && $context->self
             && $context->collect_initializations
@@ -154,61 +228,7 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        $found_generic_params = self::collectClassTemplateParams(
-            $statements_analyzer,
-            $codebase,
-            $stmt,
-            $context,
-            $lhs_type_part,
-            $method_id,
-            $class_storage,
-            $class_storage,
-        );
-
-        $template_result = new TemplateResult([], $found_generic_params ?: []);
-
-        if ($inferred_template_result) {
-            $template_result->lower_bounds += $inferred_template_result->lower_bounds;
-        }
-
-        $method_storage = $codebase->methods->getUserMethodStorage($method_id);
-
-        $overload = null;
-
-        if ($method_storage && $method_storage->overloads !== [] && !$stmt->isFirstClassCallable()) {
-            $overload = OverloadSelector::selectOrReal(
-                $statements_analyzer,
-                $codebase,
-                $args,
-                $context,
-                $method_storage->overloads,
-                $method_storage,
-            );
-        }
-
-        // a static call naming a class does not forward the late static binding: `static` is that class
-        $static_is_called_class = $stmt->class instanceof PhpParser\Node\Name
-            && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
-            && self::getMethodStorage($codebase, $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)
-                ?->is_static;
-
-        // the arguments, the hints of closure params and the conditionals of the return type are read with `static` of
-        // the call only when it is that class: forwarding calls and template classes keep `static` as declared
-        if ($static_is_called_class) {
-            $template_result->static_class_type = $method_id->fq_class_name;
-            $template_result->static_class_is_final = true;
-        }
-
-        if (CallAnalyzer::checkMethodArgs(
-            $method_id,
-            $args,
-            $template_result,
-            $context,
-            new CodeLocation($statements_analyzer->getSource(), $stmt),
-            $statements_analyzer,
-            $static_is_called_class,
-            $overload,
-        ) === false) {
+        if (!$args_checked) {
             return;
         }
 
@@ -222,8 +242,17 @@ final class ExistingAtomicStaticCallAnalyzer
         );
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
-        $static_property_mutations = self::getMethodStorage($codebase, $declaring_method_id)
-            ?->static_property_mutations;
+        $declaring_method_storage = self::getMethodStorage($codebase, $declaring_method_id);
+        $static_property_mutations = $declaring_method_storage?->static_property_mutations;
+
+        if ($declaring_method_storage !== null) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $declaring_method_storage,
+                $args,
+            );
+        }
 
         if ($static_property_mutations !== null
             && !$context->collect_initializations
@@ -373,6 +402,13 @@ final class ExistingAtomicStaticCallAnalyzer
                 $own_capabilities,
                 false,
                 $method_storage,
+            );
+
+            ObjectHandOffAnalyzer::analyzeCall(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
             );
 
             // the callee's level does not include what its purity templates are bound to here
@@ -597,8 +633,9 @@ final class ExistingAtomicStaticCallAnalyzer
             GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
         }
 
-        if ($method_storage?->has_yield && !$stmt->isFirstClassCallable()) {
-            // a generator method always returns a new generator: nothing else holds it
+        if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$stmt->isFirstClassCallable()) {
+            // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
+            // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 

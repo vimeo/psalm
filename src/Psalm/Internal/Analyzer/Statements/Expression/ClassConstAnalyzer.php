@@ -15,21 +15,20 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
-use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
-use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedConstant;
 use Psalm\Issue\InaccessibleClassConstant;
-use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClassConstantType;
 use Psalm\Issue\InvalidConstantAssignmentValue;
 use Psalm\Issue\InvalidOverride;
@@ -287,21 +286,22 @@ final class ClassConstAnalyzer
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->name === 'class') {
-                if ($codebase->classlikes->classExists($fq_class_name, null, $context)) {
+                if ($codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
                     $const_class_storage = $codebase->classlike_storage_provider->get(
                         $codebase->classlikes->getUnAliasedName($fq_class_name),
                     );
-                    $fq_class_name = $const_class_storage->name;
+                    ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                        $statements_analyzer,
+                        $context,
+                        $const_class_storage,
+                        $const_class_storage->name,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        false,
+                    );
 
-                    if ($const_class_storage->deprecated && $fq_class_name !== $context->self) {
-                        IssueBuffer::maybeAdd(
-                            new DeprecatedClass(
-                                'Class ' . $fq_class_name . ' is deprecated',
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                                $fq_class_name,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
+                    // the literal keeps the spelling of an alias of an interface or an enum
+                    if (!$const_class_storage->is_interface && !$const_class_storage->is_enum) {
+                        $fq_class_name = $const_class_storage->name;
                     }
                 }
 
@@ -353,9 +353,14 @@ final class ClassConstAnalyzer
 
                 $context->inside_general_use = true;
 
+                // the name is read even in isset mode
+                $was_inside_isset = $context->inside_isset;
+                $context->inside_isset = false;
+
                 $ret = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context);
 
                 $context->inside_general_use = $was_inside_general_use;
+                $context->inside_isset = $was_inside_isset;
 
                 return $ret && self::analyzeLiteralNamedFetch(
                     $statements_analyzer,
@@ -393,8 +398,11 @@ final class ClassConstAnalyzer
 
         if ($stmt->name instanceof PhpParser\Node\Expr) {
             $context->inside_general_use = true;
+            $was_inside_isset = $context->inside_isset;
+            $context->inside_isset = false;
             $name_analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context);
             $context->inside_general_use = $was_inside_general_use;
+            $context->inside_isset = $was_inside_isset;
 
             if ($name_analyzed === false) {
                 return false;
@@ -477,10 +485,6 @@ final class ClassConstAnalyzer
             }
         }
 
-        if (!$stmt->class instanceof PhpParser\Node\Expr\Variable) {
-            return true;
-        }
-
         $lhs_classes = self::getClassesOfAVariable($statements_analyzer, $codebase, $stmt->class, $lhs_type);
 
         if ($lhs_classes === null) {
@@ -489,12 +493,15 @@ final class ClassConstAnalyzer
 
         $stmt_types = [];
 
+        // any other expression spans more than a class name, and may hold references of its own
+        $lhs_names_the_class = $stmt->class instanceof PhpParser\Node\Expr\Variable;
+
         foreach ($lhs_classes as [$fq_class_name, $lhs_type_definite_class, $lhs_is_static]) {
             $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
             $moved_class = false;
 
-            if ($codebase->alter_code) {
+            if ($codebase->alter_code && $lhs_names_the_class) {
                 $moved_class = $codebase->classlikes->handleClassLikeReferenceInMigration(
                     $codebase,
                     $statements_analyzer,
@@ -513,6 +520,7 @@ final class ClassConstAnalyzer
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
+                && $lhs_names_the_class
             ) {
                 $codebase->analyzer->addNodeReference(
                     $statements_analyzer->getFilePath(),
@@ -746,6 +754,15 @@ final class ClassConstAnalyzer
             }
 
             if ($class_constant_type) {
+                if ($context->calling_method_id !== null) {
+                    $codebase->addReferenceToClassConstant(
+                        $fq_class_name_lc,
+                        $const_name,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        $context,
+                    );
+                }
+
                 IssueBuffer::maybeAdd(
                     new InaccessibleClassConstant(
                         'Constant ' . $const_id . ' is not visible in this context',
@@ -754,6 +771,15 @@ final class ClassConstAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
             } elseif ($context->check_consts) {
+                if ($context->calling_method_id !== null) {
+                    $codebase->addReferenceToMissingClassConstant(
+                        $fq_class_name_lc,
+                        $const_name,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        $context,
+                    );
+                }
+
                 IssueBuffer::maybeAdd(
                     new UndefinedConstant(
                         'Constant ' . $const_id . ' is not defined',
@@ -765,6 +791,14 @@ final class ClassConstAnalyzer
 
             return true;
         }
+
+        ConstFetchAnalyzer::checkClassDeclaredLater(
+            $statements_analyzer,
+            $context,
+            $stmt,
+            $fq_class_name,
+            $const_name,
+        );
 
         if ($context->calling_method_id) {
             $codebase->addReferenceToClassConstant(
@@ -785,6 +819,13 @@ final class ClassConstAnalyzer
                     $file_manipulations = [];
 
                     if (strtolower($new_fq_class_name) !== $fq_class_name_lc) {
+                        // an expression other than a variable (`$r->get()::C`) is more than a class name to replace
+                        if ($stmt->class instanceof PhpParser\Node\Expr
+                            && !$stmt->class instanceof PhpParser\Node\Expr\Variable
+                        ) {
+                            continue;
+                        }
+
                         $file_manipulations[] = new FileManipulation(
                             (int) $stmt->class->getAttribute('startFilePos'),
                             (int) $stmt->class->getAttribute('endFilePos') + 1,
@@ -808,59 +849,41 @@ final class ClassConstAnalyzer
             }
         }
 
-        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
-        if (!$context->collect_initializations
-            && strtolower($fq_class_name) !== strtolower($context->self ?? '')
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $const_class_storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to '
-                        . InternalClass::listToPhrase($const_class_storage->internal)
-                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        if ($const_class_storage->deprecated && $fq_class_name !== $context->self) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedClass(
-                    'Class ' . $fq_class_name . ' is deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif ($const_storage?->deprecated) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedConstant(
-                    'Constant ' . $const_id . ' is deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif (!$const_class_storage->user_defined) {
-            $builtin_message = PhpDeprecations::getClassConstantMessage(
-                [
-                    $const_class_storage->name,
-                    ...array_values($const_class_storage->parent_classes),
-                    ...array_values($const_class_storage->class_implements),
-                ],
-                $const_name,
-            );
-
-            if ($builtin_message !== null) {
+        // the deprecation of the class covers its constants
+        if (!ClassLikeAnalyzer::checkClassReferenceProhibitions(
+            $statements_analyzer,
+            $context,
+            $const_class_storage,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        )) {
+            if ($const_storage?->deprecated) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
-                        $builtin_message,
+                        'Constant ' . $const_id . ' is deprecated',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
+            } elseif (!$const_class_storage->user_defined) {
+                $builtin_message = PhpDeprecations::getClassConstantMessage(
+                    [
+                        $const_class_storage->name,
+                        ...array_values($const_class_storage->parent_classes),
+                        ...array_values($const_class_storage->class_implements),
+                    ],
+                    $const_name,
+                );
+
+                if ($builtin_message !== null) {
+                    IssueBuffer::maybeAdd(
+                        new DeprecatedConstant(
+                            $builtin_message,
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
             }
         }
 
@@ -892,7 +915,16 @@ final class ClassConstAnalyzer
             }
         }
 
+        $taint_source = self::addTaintSource($statements_analyzer, $stmt, $const_id, $const_storage);
+
         if ($may_be_overridden && !$is_declared) {
+            if ($taint_source !== null) {
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    Type::getMixed()->addParentNodes([$taint_source->id => $taint_source]),
+                );
+            }
+
             return true;
         }
 
@@ -913,9 +945,69 @@ final class ClassConstAnalyzer
             $context->vars_in_scope[$const_id] = $stmt_type;
         }
 
+        if ($taint_source !== null) {
+            $stmt_type = $stmt_type->addParentNodes([$taint_source->id => $taint_source]);
+        }
+
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         return true;
+    }
+
+    private static function addTaintSource(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ClassConstFetch $stmt,
+        string $const_id,
+        ?ClassConstantStorage $const_storage,
+    ): ?DataFlowNode {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($const_storage === null || $graph === null) {
+            return null;
+        }
+
+        $taints = self::getTaints($statements_analyzer->getCodebase(), $const_storage, []);
+
+        if ($taints === 0) {
+            return null;
+        }
+
+        $source = DataFlowNode::getForTaint(
+            $const_id,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            $taints,
+        );
+        $graph->addSource($source);
+
+        return $source;
+    }
+
+    /**
+     * The taints of the value of the constant, and of those of the constants it is made of
+     *
+     * @param array<string, true> $visited
+     * @psalm-capabilities read-props
+     */
+    private static function getTaints(Codebase $codebase, ClassConstantStorage $const_storage, array $visited): int
+    {
+        $taints = $const_storage->taint_source_types;
+
+        foreach ($const_storage->value_constants as [$class, $name]) {
+            $id = $class . '::' . $name;
+
+            if (isset($visited[$id])) {
+                continue;
+            }
+
+            $visited[$id] = true;
+            $value_storage = $codebase->classlikes->getStorageFor($class)?->constants[$name] ?? null;
+
+            if ($value_storage !== null) {
+                $taints |= self::getTaints($codebase, $value_storage, $visited);
+            }
+        }
+
+        return $taints;
     }
 
     public static function analyzeAssignment(
