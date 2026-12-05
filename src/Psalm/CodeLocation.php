@@ -6,6 +6,7 @@ namespace Psalm;
 
 use LogicException;
 use PhpParser;
+use PhpParser\Comment\Doc;
 use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\CodeLocation\ParseErrorLocation;
 use Psalm\CodeLocation\Raw;
@@ -16,6 +17,7 @@ use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function count;
 use function max;
 use function mb_strcut;
 use function min;
@@ -115,10 +117,12 @@ class CodeLocation
         ?string $selected_text = null,
         ?int $comment_line = null,
     ) {
+        // read once: the node's getters each look the attributes up again, for every location made
         /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->file_start = (int)$stmt->getAttribute('startFilePos');
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->file_end = (int)$stmt->getAttribute('endFilePos');
+        $attributes = $stmt->getAttributes();
+
+        $this->file_start = (int) ($attributes['startFilePos'] ?? 0);
+        $this->file_end = (int) ($attributes['endFilePos'] ?? 0);
         $this->raw_file_start = $this->file_start;
         $this->raw_file_end = $this->file_end;
         $this->file_path = $file_source->getFilePath();
@@ -128,15 +132,19 @@ class CodeLocation
         $this->previous_location = $previous_location;
         $this->text = $selected_text;
 
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $doc_comment = $stmt->getDocComment();
-
-        $this->docblock_start = $doc_comment ? $doc_comment->getStartFilePos() : null;
+        // the last doc comment, as PhpParser\Node::getDocComment() finds it
+        /** @var list<PhpParser\Comment> $comments */
+        $comments = $attributes['comments'] ?? [];
+        for ($i = count($comments) - 1; $i >= 0; $i--) {
+            if ($comments[$i] instanceof Doc) {
+                $this->docblock_start = $comments[$i]->getStartFilePos();
+                break;
+            }
+        }
 
         $this->preview_start = $this->docblock_start ?: $this->file_start;
 
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->raw_line_number = $stmt->getStartLine();
+        $this->raw_line_number = (int) ($attributes['startLine'] ?? -1);
 
         $this->docblock_line_number = $comment_line;
     }

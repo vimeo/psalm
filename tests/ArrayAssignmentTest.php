@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
@@ -190,12 +191,243 @@ final class ArrayAssignmentTest extends TestCase
     }
 
     /**
+     * Where a possibly undefined offset is read, the narrowing also tells whether it is set. Suppressing
+     * PossiblyUndefinedArrayOffset makes the read assume the offset is set, so these run with the issues reported.
+     *
+     * @param list<string> $expected_traces
+     */
+    #[DataProvider('providerNarrowingAnOffsetOfAPossiblyUndefinedOffset')]
+    public function testNarrowingAnOffsetOfAPossiblyUndefinedOffset(string $code, array $expected_traces): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $traces = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'Trace') {
+                $traces[] = $issue->message;
+            }
+        }
+
+        $this->assertSame($expected_traces, $traces);
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function providerNarrowingAnOffsetOfAPossiblyUndefinedOffset(): iterable
+    {
+        yield 'identical' => [
+            '<?php
+                /** @param array{a?: array{k: string, n: int}} $t */
+                function f(array $t): void {
+                    if ($t["a"]["k"] === "") {
+                        /** @psalm-trace $t */;
+                    } else {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+            [
+                '$t: array{a: array{k: \'\', n: int}}',
+                '$t: array{a?: array{k: non-empty-string, n: int}}',
+            ],
+        ];
+
+        yield 'not identical' => [
+            '<?php
+                /** @param array{a?: array{k: string, n: int}} $t */
+                function f(array $t): void {
+                    if ($t["a"]["k"] !== "") {
+                        /** @psalm-trace $t */;
+                    } else {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+            [
+                '$t: array{a?: array{k: non-empty-string, n: int}}',
+                '$t: array{a: array{k: \'\', n: int}}',
+            ],
+        ];
+
+        yield 'not identical, list item' => [
+            '<?php
+                /** @param array{0: string, 1: int} $u */
+                function f(array $u): void {
+                    $t = [$u];
+                    if (rand(0, 1)) {
+                        $t[] = $u;
+                    }
+                    if ($t[1][0] !== "") {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+            ['$t: list{0: array{0: string, 1: int}, 1?: array{0: non-empty-string, 1: int}}'],
+        ];
+
+        yield 'identical to null' => [
+            '<?php
+                /** @param array{a?: array{k: string, n: int}} $t */
+                function f(array $t): void {
+                    if ($t["a"]["k"] === null) {
+                        /** @psalm-trace $t */;
+                    } else {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+            [
+                '$t: array{a?: array{k: string, n: int}}',
+                '$t: array{a: array{k: string, n: int}}',
+            ],
+        ];
+
+        yield 'identical to null, nullable offset' => [
+            '<?php
+                /** @param array{a?: array{k: ?string, n: int}} $t */
+                function f(array $t): void {
+                    if ($t["a"]["k"] === null) {
+                        /** @psalm-trace $t */;
+                    } else {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+            [
+                '$t: array{a?: array{k: null, n: int}}',
+                '$t: array{a: array{k: string, n: int}}',
+            ],
+        ];
+
+        yield 'isset' => [
+            '<?php
+                /** @param array{a?: array{k: string, n: int}} $t */
+                function f(array $t): void {
+                    if (isset($t["a"]["k"])) {
+                        /** @psalm-trace $t */;
+                    } else {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+            [
+                '$t: array{a: array{k: string, n: int}}',
+                '$t: array{a?: array{k: string, n: int}}',
+            ],
+        ];
+
+        yield 'not identical, single level' => [
+            '<?php
+                /** @param array{k?: string} $t */
+                function f(array $t): void {
+                    if ($t["k"] !== "") {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+            ['$t: array{k?: non-empty-string}'],
+        ];
+
+        yield 'identical to null, single level nullable offset' => [
+            '<?php
+                /** @param array{k?: ?string} $t */
+                function f(array $t): void {
+                    if ($t["k"] === null) {
+                        /** @psalm-trace $t */;
+                    } else {
+                        /** @psalm-trace $t */;
+                    }
+                }',
+            [
+                '$t: array{k?: null}',
+                '$t: array{k: string}',
+            ],
+        ];
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'implicitKeyAfterANegativeKeyFollowsItFromPhp80' => [
+                'code' => '<?php
+                    $after_negative = [-42 => "x", "y"];
+                    $after_string_key = ["k" => 1, -5 => 2, 3];
+                    $smaller_negative_after = [-10 => "a", -20 => "b", "c"];
+                    $minus_one_first = [-1 => "a", -5 => "b", "c"];
+                    $implicit_first = ["a", -10 => "b", "c"];
+                    $positive_before = [5 => "a", -10 => "b", "c"];
+                    $consecutive_negatives = [-3 => "a", -2 => "b", "c"];
+                    $unpacked = [-3 => "a", ...[1, 2]];',
+                'assertions' => [
+                    '$after_negative===' => 'array{-41: \'y\', -42: \'x\'}',
+                    '$after_string_key===' => 'array{-4: 3, -5: 2, k: 1}',
+                    '$smaller_negative_after===' => 'array{-10: \'a\', -20: \'b\', -9: \'c\'}',
+                    '$minus_one_first===' => 'array{-1: \'a\', -5: \'b\', 0: \'c\'}',
+                    '$implicit_first===' => 'array{-10: \'b\', 0: \'a\', 1: \'c\'}',
+                    '$positive_before===' => 'array{-10: \'b\', 5: \'a\', 6: \'c\'}',
+                    '$consecutive_negatives===' => 'array{-1: \'c\', -2: \'b\', -3: \'a\'}',
+                    '$unpacked===' => 'array{-1: 2, -2: 1, -3: \'a\'}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implicitKeyAfterANegativeKeyIsZeroBeforePhp80' => [
+                'code' => '<?php
+                    $after_negative = [-42 => "x", "y"];
+                    $after_string_key = ["k" => 1, -5 => 2, 3];
+                    $smaller_negative_after = [-10 => "a", -20 => "b", "c"];
+                    $minus_one_first = [-1 => "a", -5 => "b", "c"];
+                    $implicit_first = ["a", -10 => "b", "c"];
+                    $positive_before = [5 => "a", -10 => "b", "c"];
+                    $consecutive_negatives = [-3 => "a", -2 => "b", "c"];
+                    $unpacked = [-3 => "a", ...[1, 2]];',
+                'assertions' => [
+                    '$after_negative===' => 'array{-42: \'x\', 0: \'y\'}',
+                    '$after_string_key===' => 'array{-5: 2, 0: 3, k: 1}',
+                    '$smaller_negative_after===' => 'array{-10: \'a\', -20: \'b\', 0: \'c\'}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'implicitKeyAfterANegativeKeyOfAClassConstantFollowsItFromPhp80' => [
+                'code' => '<?php
+                    class C {
+                        const A = [-42 => "x", "y"];
+                        const B = [-3 => "a", ...[1, 2]];
+                        const D = ["k" => 1, -5 => 2, 3];
+                    }
+                    $a = C::A;
+                    $b = C::B;
+                    $d = C::D;',
+                'assertions' => [
+                    '$a===' => 'array{-41: \'y\', -42: \'x\'}',
+                    '$b===' => 'array{-1: 2, -2: 1, -3: \'a\'}',
+                    '$d===' => 'array{-4: 3, -5: 2, k: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implicitKeyAfterANegativeKeyOfAClassConstantIsZeroBeforePhp80' => [
+                'code' => '<?php
+                    class C {
+                        const A = [-42 => "x", "y"];
+                        const D = ["k" => 1, -5 => 2, 3];
+                    }
+                    $a = C::A;
+                    $d = C::D;',
+                'assertions' => [
+                    '$a===' => 'array{-42: \'x\', 0: \'y\'}',
+                    '$d===' => 'array{-5: 2, 0: 3, k: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'writeUnderATemplateKeyWithASingleLiteralBoundIsAWriteUnderThatKey' => [
                 'code' => '<?php
                     /**
@@ -788,6 +1020,80 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'identicalOfAnOffsetNarrowsTheArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{type: string, n: int} $a */
+                    function f(array $a): void {
+                        if ($a["type"] === "e" || $a["type"] === "f") {
+                            /** @psalm-check-type-exact $a = array{n: int, type: 'e'|'f'} */
+                        }
+                        if (in_array($a["type"], ["p", "q"], true)) {
+                            /** @psalm-check-type-exact $a = array{n: int, type: 'p'|'q'} */
+                        }
+                    }
+                    PHP,
+            ],
+            'offsetOfAListPastTheSizeOfAShapedArrayKeepsTheList' => [
+                'code' => '<?php
+                    /** @param list<string> $xs */
+                    function f(array $xs): void {
+                        if ($xs[2147483647] === "x") {
+                            /** @psalm-check-type-exact $xs = list<string> */
+                        }
+                        if (isset($xs[2147483647])) {
+                            /** @psalm-check-type-exact $xs = list<string> */
+                        }
+                    }',
+            ],
+            'notIdenticalOfAnOffsetOfANullableOffsetKeepsTheNullOfTheOffset' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a: array{k: string, n: int}|null} $t */
+                    function f(array $t): void {
+                        if ($t["a"]["k"] !== "") {
+                            /** @psalm-check-type-exact $t = array{a: array{k: non-empty-string, n: int}|null} */
+                        } else {
+                            /** @psalm-check-type-exact $t = array{a: array{k: '', n: int}} */
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayAccess'],
+            ],
+            'identicalOfAnOffsetInALoopKeepsTheListItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<int, array{0: string, 1: int}> $tokens */
+                    function takes(array $tokens): void {}
+
+                    /** @param list<string> $chars */
+                    function tokenize(array $chars): void {
+                        $tokens = [["", 0]];
+                        $rtc = 0;
+                        for ($i = 0, $c = count($chars); $i < $c; ++$i) {
+                            $char = $chars[$i];
+                            if ($char === " ") {
+                                $tokens[++$rtc] = ["", $i];
+                            }
+                            if ($char === "(") {
+                                if ($tokens[$rtc][0] === "f") {
+                                    $tokens[$rtc][0] = "f()";
+                                    continue;
+                                }
+                                if ($tokens[$rtc][0] === "") {
+                                    $tokens[$rtc] = [$char, $i];
+                                } else {
+                                    $tokens[++$rtc] = [$char, $i];
+                                }
+                                continue;
+                            }
+                            takes($tokens);
+                            $tokens[$rtc][0] .= $char;
+                        }
+                    }
+                    PHP,
             ],
             'arrayKeyWithQuotesIsNotNestedOffset' => [
                 'code' => '<?php
@@ -4534,6 +4840,48 @@ final class ArrayAssignmentTest extends TestCase
                         $p["a"] = 3;
                     }',
             ],
+            'nonEmptyListStaysNonEmptyAfterAConditionalWriteUnderAnUnknownKeyAndALiteralKey' => [
+                'code' => '<?php
+                    /** @var non-empty-list<string> $p */
+                    $p = ["a"];
+                    /** @var int $j */
+                    $j = 0;
+                    if (rand(0, 1)) {
+                        $p[$j] = "x";
+                        $p[1] = "y";
+                    }',
+                'assertions' => [
+                    '$p===' => 'non-empty-array<int, string>',
+                ],
+            ],
+            'nonEmptyListStaysNonEmptyAfterAConditionalWriteInALoop' => [
+                'code' => '<?php
+                    /** @var non-empty-list<string> $pieces */
+                    $pieces = ["a"];
+                    for ($k = 1, $count = count($pieces); $k < $count; ++$k) {
+                        if (rand(0, 1)) {
+                            $pieces[$k - 1] .= "x";
+                            $pieces[$k] = strtoupper($pieces[$k]);
+                        }
+                    }',
+                'assertions' => [
+                    '$pieces===' => 'non-empty-array<int, string>',
+                ],
+            ],
+            'listThatMayBeEmptyStaysPossiblyEmptyAfterAConditionalWriteUnderAnUnknownKeyAndALiteralKey' => [
+                'code' => '<?php
+                    /** @var list<string> $q */
+                    $q = [];
+                    /** @var int $j */
+                    $j = 0;
+                    if (rand(0, 1)) {
+                        $q[$j] = "x";
+                        $q[1] = "y";
+                    }',
+                'assertions' => [
+                    '$q===' => 'array{0?: string, 1?: string, ...<int, string>}',
+                ],
+            ],
         ];
     }
 
@@ -5570,6 +5918,20 @@ final class ArrayAssignmentTest extends TestCase
                         $p["a"] = 3;
                     }',
                 'error_message' => 'MixedArrayAssignment',
+            ],
+            'shapeMergedWithANonEmptyListKeepsItsKeyAndValueAssociation' => [
+                'code' => '<?php
+                    /** @param array{a: int}|non-empty-list<string> $u */
+                    function takesU(array $u): void {}
+                    takesU(["a" => "not an int"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeMergedWithANonEmptyListRejectsAListOfTheWrongItem' => [
+                'code' => '<?php
+                    /** @param array{a: int}|non-empty-list<string> $u */
+                    function takesU(array $u): void {}
+                    takesU([5]);',
+                'error_message' => 'InvalidArgument',
             ],
         ];
     }

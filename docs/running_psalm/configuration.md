@@ -395,7 +395,7 @@ When `true`, Psalm will treat all functions declared in scanned files as availab
 >
 ```
 
-When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`.
+When `true`, Psalm will treat all constants declared in scanned files as available to all files, even if they aren't loaded by the Composer autoloader (useful for legacy codebases which make heavy use of `require`/`include`, instead of Composer's autoloader). Defaults to `false`. The constants of a namespace (`namespace Lib; const LIMIT = 5;`) are available to all files either way.
 
 #### findUnusedPsalmSuppress
 ```xml

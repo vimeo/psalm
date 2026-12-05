@@ -529,6 +529,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function load(string $filename, int $options = 0) {}
 
     /**
+     * @param non-empty-string $source
      * @return bool
      * @psalm-ignore-falsable-return
      */
@@ -544,7 +545,10 @@ class DOMDocument extends DOMNode implements DOMParentNode
      */
     public function save(string $filename, int $options = 0) {}
 
-    /** @return bool */
+    /**
+     * @param non-empty-string $source
+     * @return bool
+     */
     public function loadHTML(string $source, int $options = 0) {}
 
     /**

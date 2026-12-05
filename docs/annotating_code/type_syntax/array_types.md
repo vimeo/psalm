@@ -244,3 +244,15 @@ $callable = [$object, 'aMethod'];
 
 An array which is not allowed to be empty.
 [Generic syntax](#generic-arrays) is also supported: `non-empty-array<string, int>`.
+
+A shape whose keys are all optional can be non-empty too. Psalm infers it when it checks that such a shape has an item:
+
+```php
+<?php
+/** @param array{id?: int, ...<string, string>} $a */
+function f(array $a): void {
+    if ($a) {
+        /** @psalm-trace $a */; // non-empty-array{id?: int, ...<string, string>}
+    }
+}
+```

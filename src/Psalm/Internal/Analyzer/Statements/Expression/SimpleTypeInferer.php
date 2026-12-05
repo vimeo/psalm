@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\TypeCombiner;
@@ -712,14 +713,10 @@ final class SimpleTypeInferer
                 } elseif ($key_type->isSingleIntLiteral()) {
                     $item_key_value = $key_type->getSingleIntLiteral()->value;
 
-                    if ($item_key_value <= PHP_INT_MAX
-                        && $item_key_value > $array_creation_info->int_offset
-                    ) {
-                        if ($item_key_value - 1 === $array_creation_info->int_offset) {
-                            $item_is_list_item = true;
-                        }
-                        $array_creation_info->int_offset = $item_key_value;
-                    }
+                    $item_is_list_item = $array_creation_info->addExplicitIntKey(
+                        $item_key_value,
+                        $codebase->analysis_php_version_id >= 8_00_00,
+                    );
                 }
             }
         } else {
@@ -727,6 +724,7 @@ final class SimpleTypeInferer
                 return false;
             }
             $item_is_list_item = true;
+            $array_creation_info->int_key_seen = true;
             $item_key_value = ++$array_creation_info->int_offset;
             $array_creation_info->item_key_atomic_types[] = new TLiteralInt($item_key_value);
         }
@@ -758,6 +756,10 @@ final class SimpleTypeInferer
             ) {
                 $array_creation_info->property_types[$item_key_value] = $single_item_value_type;
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
             }
         } else {
@@ -771,6 +773,12 @@ final class SimpleTypeInferer
                 || $dim_type->hasMixed()
                 || count($array_creation_info->property_types) > $config->max_shaped_array_size
             ) {
+                if ($array_creation_info->can_create_objectlike
+                    && count($array_creation_info->property_types) > $config->max_shaped_array_size
+                ) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
             } else {
                 $atomic_type = $dim_type->getSingleAtomic();
@@ -808,6 +816,7 @@ final class SimpleTypeInferer
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;
                         }
+                        $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
                     }

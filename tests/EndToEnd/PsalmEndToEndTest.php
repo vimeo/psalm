@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\EndToEnd;
 
+use Composer\Autoload\ClassLoader;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Psalm\Tests\Config\Plugin\ReportableFilePlugin;
+use ReflectionClass;
 use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process;
 
@@ -31,6 +33,8 @@ use function strlen;
 use function substr_count;
 use function sys_get_temp_dir;
 use function tempnam;
+use function time;
+use function touch;
 use function unlink;
 use function var_export;
 
@@ -336,6 +340,116 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
 
         $this->assertConstantDeclarationInTraitReported([false, true], $results);
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function providerPluginDeclarations(): iterable
+    {
+        yield 'pluginClass' => ['<pluginClass class="Acme\Plugin"/>', []];
+        yield 'plugin filename' => ['<plugin filename="plugin/Visitor.php"/>', []];
+        yield '--plugin' => ['', ['--plugin=plugin/Visitor.php']];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('providerPluginDeclarations')]
+    public function testTheStorageCachesFollowAChangeOfAPlugin(string $plugins, array $args): void
+    {
+        $project_dir = tempnam(sys_get_temp_dir(), 'PsalmEndToEndPluginChange_');
+        assert($project_dir !== false);
+        unlink($project_dir);
+        mkdir($project_dir);
+
+        $visitor = static fn(string $hook_body): string => <<<PHP
+            <?php
+            namespace Acme;
+
+            use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+            use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
+
+            final class Visitor implements AfterClassLikeVisitInterface
+            {
+                public static function afterClassLikeVisit(AfterClassLikeVisitEvent \$event): void
+                {
+                    $hook_body
+                }
+            }
+
+            PHP;
+
+        try {
+            mkdir($project_dir . '/vendor');
+            file_put_contents(
+                $project_dir . '/vendor/autoload.php',
+                '<?php require_once ' . var_export((new ReflectionClass(ClassLoader::class))->getFileName(), true)
+                    . ";\n" . <<<'PHP'
+                    $loader = new \Composer\Autoload\ClassLoader();
+                    $loader->addPsr4('Acme\\', dirname(__DIR__) . '/plugin');
+                    $loader->register();
+                    return $loader;
+
+                    PHP,
+            );
+            mkdir($project_dir . '/plugin');
+            file_put_contents(
+                $project_dir . '/plugin/Plugin.php',
+                <<<'PHP'
+                    <?php
+                    namespace Acme;
+
+                    use Psalm\Plugin\PluginEntryPointInterface;
+                    use Psalm\Plugin\RegistrationInterface;
+                    use SimpleXMLElement;
+
+                    final class Plugin implements PluginEntryPointInterface
+                    {
+                        public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
+                        {
+                            class_exists(Visitor::class);
+                            $registration->registerHooksFromClass(Visitor::class);
+                        }
+                    }
+
+                    PHP,
+            );
+            file_put_contents($project_dir . '/plugin/Visitor.php', $visitor(''));
+            mkdir($project_dir . '/src');
+            file_put_contents($project_dir . '/src/User.php', "<?php\nfinal class User\n{\n    public int \$id;\n}\n");
+            file_put_contents(
+                $project_dir . '/psalm.xml',
+                '<?xml version="1.0"?><psalm errorLevel="1" cacheDirectory="cache" findUnusedCode="false">'
+                    . '<projectFiles><directory name="src"/></projectFiles>'
+                    . '<plugins>' . $plugins . '</plugins></psalm>',
+            );
+
+            $results = [];
+
+            foreach (['', '$event->getStorage()->suppressed_issues[] = \'MissingConstructor\';'] as $hook_body) {
+                if ($hook_body !== '') {
+                    file_put_contents($project_dir . '/plugin/Visitor.php', $visitor($hook_body));
+                    // a later mtime than the first run saw, whatever the resolution of the file system
+                    touch($project_dir . '/plugin/Visitor.php', time() + 10);
+                }
+
+                $analysis = self::newProcess(
+                    [PHP_BINARY, $this->psalm, '--no-progress', '--threads=1', ...$args],
+                    $project_dir,
+                    self::agentEnvVarsToUnset(),
+                );
+                $analysis->run();
+                $results[] = [$analysis->getExitCode(), $analysis->getOutput() . $analysis->getErrorOutput()];
+            }
+        } finally {
+            self::recursiveRemoveDirectory($project_dir);
+        }
+
+        $this->assertSame(2, $results[0][0], $results[0][1]);
+        $this->assertStringContainsString('MissingConstructor', $results[0][1]);
+        $this->assertSame(0, $results[1][0], $results[1][1]);
     }
 
     /**

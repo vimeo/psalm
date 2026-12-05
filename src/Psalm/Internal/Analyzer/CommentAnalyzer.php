@@ -755,6 +755,7 @@ final class CommentAnalyzer
                     $statements_analyzer,
                     new CodeLocation($statements_analyzer->getSource(), $var),
                     $statements_analyzer->getSuppressedIssues(),
+                    $context,
                 );
 
                 $var_comment_type = TypeExpander::expandUnion(

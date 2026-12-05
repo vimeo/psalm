@@ -72,6 +72,11 @@ final class ProjectBootstrap
 
     public static function initProviders(array $options, Config $config, string $current_dir): Providers
     {
+        if (self::shouldRunTaintAnalysis($options)) {
+            // the storage caches are keyed on it
+            $config->run_taint_analysis = true;
+        }
+
         if ($config->cache_directory === null || isset($options['i'])) {
             $providers = new Providers(
                 new FileProvider,
@@ -101,7 +106,6 @@ final class ProjectBootstrap
      * @param list<ReportOptions> $file_report_options
      * @param int<1, max> $threads
      * @param int<1, max> $scan_threads
-     * @param array<mixed> $plugins paths to plugin files
      */
     public static function createProjectAnalyzer(
         array $options,
@@ -112,7 +116,6 @@ final class ProjectBootstrap
         int $threads,
         int $scan_threads,
         Progress $progress,
-        array $plugins,
         ?string $find_references_to,
         bool $run_taint_analysis,
     ): ProjectAnalyzer {
@@ -139,11 +142,6 @@ final class ProjectBootstrap
             isset($options['find-unused-variables']),
             $run_taint_analysis,
         );
-
-        /** @var string $plugin_path */
-        foreach ($plugins as $plugin_path) {
-            $config->addPluginPath($plugin_path);
-        }
 
         return $project_analyzer;
     }

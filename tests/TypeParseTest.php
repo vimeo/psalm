@@ -372,6 +372,57 @@ final class TypeParseTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerNonEmptyShape(): iterable
+    {
+        yield 'unsealed shape with only optional keys' => [
+            'non-empty-array{a?: int, ...<string, string>}',
+            'non-empty-array{a?: int, ...<string, string>}',
+        ];
+        yield 'sealed shape with several optional keys' => [
+            'non-empty-array{a?: int, b?: string}',
+            'non-empty-array{a?: int, b?: string}',
+        ];
+        yield 'sealed shape with one optional key' => ['non-empty-array{a?: int}', 'array{a: int}'];
+        yield 'shape with a required key' => [
+            'non-empty-array{a: int, b?: int, ...}',
+            'array{a: int, b?: int, ...<array-key, mixed>}',
+        ];
+        yield 'list shape' => ['non-empty-list{0?: int, 1?: string}', 'list{0: int, 1?: string}'];
+        yield 'unsealed shape without keys' => ['non-empty-array{...<string, int>}', 'non-empty-array<string, int>'];
+        yield 'unsealed list shape without keys' => ['non-empty-list{...<int>}', 'non-empty-list<int>'];
+    }
+
+    #[DataProvider('providerNonEmptyShape')]
+    public function testNonEmptyShape(string $type, string $id): void
+    {
+        $this->assertSame($id, Type::parseString($type)->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerEmptyNonEmptyShape(): iterable
+    {
+        yield 'array shape without keys' => ['non-empty-array{}'];
+        yield 'list shape without keys' => ['non-empty-list{}'];
+        yield 'shape whose only key is never' => ['non-empty-array{a?: never}'];
+        yield 'unsealed shape whose key and fallback are never' => ['non-empty-array{a?: never, ...<string, never>}'];
+    }
+
+    #[DataProvider('providerEmptyNonEmptyShape')]
+    public function testEmptyNonEmptyShapeIsRejected(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('A non-empty shape cannot be empty');
+
+        Type::parseString($type);
+    }
+
+    /**
      * @return iterable<string, array{string}>
      * @psalm-pure
      */
@@ -1186,6 +1237,30 @@ final class TypeParseTest extends TestCase
             'callable[impure](string, int &...$_):void',
             Type::parseString('callable(string $bar, int &...$baz) : void')->toNamespacedString(null, [], null, false),
         );
+    }
+
+    public function testCallableWithASpaceAfterTheByReferenceMarkerIsTheSameAsWithout(): void
+    {
+        $expected = (string) Type::parseString('callable(I1 &$x):void');
+
+        $this->assertSame('callable[impure](I1 &$_):void', $expected);
+        $this->assertSame($expected, (string) Type::parseString('callable(I1 & $x):void'));
+        $this->assertSame(
+            (string) Type::parseString('callable(I1 &...$x):void'),
+            (string) Type::parseString('callable(I1 & ...$x):void'),
+        );
+    }
+
+    public function testCallableParamWithAByReferenceMarkerInAnUnclosedGeneric(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(array<int &$x>):void');
+    }
+
+    public function testCallableParamWithAByReferenceMarkerInAnUnclosedShape(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(array{a: int &$x}):void');
     }
 
     public function testCallableWithByReferenceOptionalParam(): void

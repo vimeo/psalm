@@ -45,6 +45,8 @@ final class AndAnalyzer
         Context $context,
         bool $from_stmt = false,
     ): bool {
+        $statements_analyzer->node_data->forgetFormula($stmt);
+
         if ($from_stmt) {
             $fake_if_stmt = new VirtualIf(
                 $stmt->left,

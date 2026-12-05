@@ -22,11 +22,26 @@ use function is_string;
 trait UnserializeMemoryUsageSuppressionTrait
 {
     /**
+     * The initialized properties that don't hold their default value
+     *
      * @psalm-mutation-free
      */
     public function __serialize(): array
     {
-        return (array) $this;
+        $properties = (array) $this;
+
+        /** @psalm-suppress ImpureStaticProperty Used for caching */
+        $defaults = SerializedProperties::$defaults[static::class]
+            ??= SerializedProperties::findDefaults(static::class);
+
+        /** @psalm-suppress MixedAssignment */
+        foreach ($defaults as $key => $default) {
+            if (($properties[$key] ?? null) === $default) {
+                unset($properties[$key]);
+            }
+        }
+
+        return $properties;
     }
 
     /**

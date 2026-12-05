@@ -24,6 +24,7 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Symfony\Component\Filesystem\Path;
@@ -62,7 +63,9 @@ final class ExpressionScanner
             self::scanGlobalWrites($codebase, $node, $aliases, $functionlike_storage);
             self::scanObjectHandOffs($node, $aliases, $functionlike_storage);
 
-            if ($functionlike_storage->params) {
+            if ($functionlike_storage->params
+                || ($functionlike_storage instanceof FunctionStorage && $functionlike_storage->captured_vars)
+            ) {
                 self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage);
             }
         }
@@ -293,8 +296,8 @@ final class ExpressionScanner
     }
 
     /**
-     * Records the calls the function-like of $storage passes its parameters to, or calls methods of its parameters
-     * with (see FunctionLikeStorage::$param_calls)
+     * Records the calls the function-like of $storage passes its parameters and captured variables to, or calls
+     * methods of them with (see FunctionLikeStorage::$param_calls)
      */
     private static function scanParamCalls(
         Codebase $codebase,
@@ -314,7 +317,7 @@ final class ExpressionScanner
             && $node->var->name !== 'this'
             && $node->name instanceof PhpParser\Node\Identifier
         ) {
-            if (!self::isParam($storage, $node->var->name)) {
+            if (!self::isParamOrCapture($storage, $node->var->name)) {
                 return;
             }
 
@@ -326,7 +329,7 @@ final class ExpressionScanner
             && $node->name instanceof PhpParser\Node\Identifier
         ) {
             // a static method of the class of a parameter has no `$this`: only its arguments may be written
-            if (!self::isParam($storage, $node->class->name)) {
+            if (!self::isParamOrCapture($storage, $node->class->name)) {
                 return;
             }
 
@@ -347,7 +350,7 @@ final class ExpressionScanner
 
             if (!$arg->value instanceof PhpParser\Node\Expr\Variable
                 || !is_string($arg->value->name)
-                || !self::isParam($storage, $arg->value->name)
+                || !self::isParamOrCapture($storage, $arg->value->name)
             ) {
                 continue;
             }
@@ -359,10 +362,17 @@ final class ExpressionScanner
     }
 
     /**
+     * Whether $name is a parameter of the function-like, other than a variadic one, or a variable it captures as a
+     * closure
+     *
      * @psalm-capabilities read-props
      */
-    private static function isParam(FunctionLikeStorage $storage, string $name): bool
+    public static function isParamOrCapture(FunctionLikeStorage $storage, string $name): bool
     {
+        if ($storage instanceof FunctionStorage && isset($storage->captured_vars[$name])) {
+            return true;
+        }
+
         foreach ($storage->params as $param) {
             if ($param->name === $name && !$param->is_variadic) {
                 return true;
@@ -506,16 +516,20 @@ final class ExpressionScanner
                         $const_type,
                     );
 
-                    if ($functionlike_storage && !$config->hoist_constants) {
-                        $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
-                    } else {
+                    $defined_in_file = !$functionlike_storage || $config->hoist_constants;
+
+                    if ($defined_in_file) {
                         $file_storage->constants[$const_name] = $stored_const_type;
                         $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
+                    } else {
+                        $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
                     }
 
+                    // the constants of a namespace are known in every file, like its classes
                     if (($codebase->register_stub_files
                         || $codebase->register_autoload_files
                         || $codebase->all_constants_global
+                        || ($defined_in_file && str_contains($const_name, '\\'))
                         ) && (!defined($const_name) || !$const_type->isMixed())
                     ) {
                         $codebase->addGlobalConstantType($const_name, $stored_const_type);
