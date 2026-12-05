@@ -272,7 +272,6 @@ final class LoopAnalyzer
             // with a break starts over.
             $loop_id = $outermost_loop_scope !== $loop_scope
                 && $first_node
-                && !$is_do
                 && !in_array(ScopeAnalyzer::ACTION_BREAK, $final_actions, true)
                     ? spl_object_id($first_node)
                     : null;
@@ -397,13 +396,12 @@ final class LoopAnalyzer
 
                 foreach ($continue_context->vars_in_scope as $var_id => $type) {
                     if (in_array($var_id, $always_assigned_before_loop_body_vars, true)) {
-                        // set the vars to whatever the while/foreach loop expects them to be
-                        if (!isset($pre_loop_context->vars_in_scope[$var_id])
-                            || !$type->equals($pre_loop_context->vars_in_scope[$var_id])
-                        ) {
-                            $has_changes = true;
-                        }
-                    } elseif (isset($original_parent_context->vars_in_scope[$var_id])
+                        // the next pass starts with what the loop assigns them (see below), whatever this one left in
+                        // them (a foreach value narrowed by `if (!$v) break;`)
+                        continue;
+                    }
+
+                    if (isset($original_parent_context->vars_in_scope[$var_id])
                         // what assigning the loop variables forgot (`$a[$k]` for a foreach key `$k`, `$v['k']` for a
                         // foreach value `$v`) is not restored
                         && isset($pre_loop_context->vars_in_scope[$var_id])

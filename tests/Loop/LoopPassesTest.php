@@ -210,6 +210,60 @@ final class LoopPassesTest extends TestCase
                 }',
             4,
         ];
+        yield 'foreachValueNarrowedByABreak' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<int> $list */
+                function f(array $list): void {
+                    $found = null;
+                    foreach ($list as $s) {
+                        counted();
+                        if ($s > 5) {
+                            $found = $s;
+                            break;
+                        }
+                    }
+                }',
+            1,
+        ];
+        yield 'nestedSearchLoops' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<list<list<int>>> $list */
+                function f(array $list): void {
+                    foreach ($list as $l) {
+                        foreach ($l as $m) {
+                            $found = null;
+                            foreach ($m as $s) {
+                                counted();
+                                if ($s > 5) {
+                                    $found = $s;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }',
+            3,
+        ];
+        yield 'nestedDoWhileDefiningAVariable' => [
+            '<?php
+                function counted(): void {}
+
+                function f(): void {
+                    do {
+                        do {
+                            do {
+                                counted();
+                                $previous = rand(0, 1);
+                            } while ($previous);
+                        } while (rand(0, 1));
+                    } while (rand(0, 1));
+                }',
+            20,
+        ];
         yield 'bitwiseOrOfOneFlagTakesNoMorePasses' => [
             '<?php
                 function counted(): void {}
