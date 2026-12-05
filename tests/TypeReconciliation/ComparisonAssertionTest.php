@@ -117,6 +117,63 @@ final class ComparisonAssertionTest extends TestCase
                     '$kept===' => 'iterable<int, string>|null',
                 ],
             ],
+            'identicalIterableAndArrayOfUnrelatedInterfacesKeepBothValueTypes' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Writer {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var array<Writer> $writers */
+                    $writers = [];
+
+                    if ($readers === $writers) {
+                        $a = $readers;
+                        $b = $writers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'array<array-key, Reader&Writer>',
+                    '$b===' => 'array<array-key, Reader&Writer>',
+                ],
+            ],
+            'identicalIterableAndListOfUnrelatedInterfacesKeepBothValueTypes' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Writer {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var list<Writer> $writers */
+                    $writers = [];
+
+                    if ($readers === $writers) {
+                        $a = $readers;
+                        $b = $writers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'list<Reader&Writer>',
+                    '$b===' => 'list<Reader&Writer>',
+                ],
+            ],
+            'identicalIterableAndArrayOfASubInterfaceKeepsTheSubInterface' => [
+                'code' => '<?php
+                    interface Reader {}
+                    interface Seeker extends Reader {}
+
+                    /** @var iterable<Reader> $readers */
+                    $readers = [];
+                    /** @var array<Seeker> $seekers */
+                    $seekers = [];
+
+                    if ($readers === $seekers) {
+                        $a = $readers;
+                        $b = $seekers;
+                    }',
+                'assertions' => [
+                    '$a===' => 'array<array-key, Seeker>',
+                    '$b===' => 'array<array-key, Seeker>',
+                ],
+            ],
             'instanceofAnInterfaceOfACallableIsNotAContradiction' => [
                 'code' => '<?php
                     interface ResetInterface {}
