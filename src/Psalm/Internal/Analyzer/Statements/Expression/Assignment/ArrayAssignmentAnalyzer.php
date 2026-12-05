@@ -1447,8 +1447,7 @@ final class ArrayAssignmentAnalyzer
         $code_use_graph->record_edges = false;
 
         $read_expr = clone $expr;
-        $old_node_data = $statements_analyzer->node_data;
-        $statements_analyzer->node_data = clone $old_node_data;
+        $statements_analyzer->node_data->startTrial();
 
         // the assignment reports what is wrong with the property
         IssueBuffer::startRecording();
@@ -1460,7 +1459,7 @@ final class ArrayAssignmentAnalyzer
         } finally {
             IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
-            $statements_analyzer->node_data = $old_node_data;
+            $statements_analyzer->node_data->rollbackTrial();
             $code_use_graph->record_edges = $record_edges;
         }
     }

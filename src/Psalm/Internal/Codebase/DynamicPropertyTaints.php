@@ -445,13 +445,13 @@ final class DynamicPropertyTaints
         array $args,
         Context $context,
     ): ?Union {
-        $old_data_provider = $statements_analyzer->node_data;
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
+        $node_data = $statements_analyzer->node_data;
+        $node_data->startTrial();
 
         // it is called on this part of the type of the object only
-        $statements_analyzer->node_data->setType(
+        $node_data->setType(
             $stmt->var,
-            $old_data_provider->getType($stmt->var)?->setTypes([$object_type]) ?? new Union([$object_type]),
+            $node_data->getType($stmt->var)?->setTypes([$object_type]) ?? new Union([$object_type]),
         );
 
         $call = new VirtualMethodCall(
@@ -469,7 +469,7 @@ final class DynamicPropertyTaints
         } finally {
             IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
-            $statements_analyzer->node_data = $old_data_provider;
+            $node_data->rollbackTrial();
         }
 
         return $return_type;

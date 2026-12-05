@@ -560,8 +560,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $context,
         );
 
-        $old_node_data = $statements_analyzer->node_data;
-
         $return_type_candidate = ExistingAtomicMethodCallAnalyzer::analyze(
             $statements_analyzer,
             $stmt,
@@ -583,8 +581,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 [...$intersection_siblings, ...array_values($intersection_types)],
             ),
         );
-
-        $statements_analyzer->node_data = $old_node_data;
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 

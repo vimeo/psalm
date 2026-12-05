@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use Closure;
 use Override;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
@@ -23,6 +24,10 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Possibilities;
 use Psalm\Type\Union;
 use SplObjectStorage;
+use UnexpectedValueException;
+
+use function array_pop;
+use function count;
 
 /**
  * @internal
@@ -91,6 +96,20 @@ final class NodeDataProvider implements NodeTypeProvider
     public bool $cache_assertions = true;
 
     /**
+     * What restores each entry a trial analysis overwrote: see startTrial()
+     *
+     * @var list<Closure(): void>|null
+     */
+    private ?array $trial_log = null;
+
+    /**
+     * Where each trial in progress starts in $trial_log
+     *
+     * @var list<int>
+     */
+    private array $trial_starts = [];
+
+    /**
      * @psalm-capabilities read-props
      */
     public function __construct()
@@ -111,11 +130,66 @@ final class NodeDataProvider implements NodeTypeProvider
     }
 
     /**
+     * Starts a trial analysis: what is written until rollbackTrial() is undone then, so that analysing nodes again
+     * in another context leaves what their real analysis recorded
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function startTrial(): void
+    {
+        $this->trial_log ??= [];
+        $this->trial_starts[] = count($this->trial_log);
+    }
+
+    public function rollbackTrial(): void
+    {
+        $start = array_pop($this->trial_starts);
+
+        if ($start === null || $this->trial_log === null) {
+            throw new UnexpectedValueException('No trial analysis to roll back');
+        }
+
+        for ($i = count($this->trial_log) - 1; $i >= $start; $i--) {
+            ($this->trial_log[$i])();
+            array_pop($this->trial_log);
+        }
+
+        if ($this->trial_starts === []) {
+            $this->trial_log = null;
+        }
+    }
+
+    /**
+     * @template TNode of object
+     * @template TValue
+     * @param SplObjectStorage<TNode, TValue> $storage
+     * @param TNode $node
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function logWrite(SplObjectStorage $storage, object $node): void
+    {
+        if ($storage->offsetExists($node)) {
+            $value = $storage[$node];
+            $this->trial_log[] = static function () use ($storage, $node, $value): void {
+                $storage[$node] = $value;
+            };
+        } else {
+            $this->trial_log[] = static function () use ($storage, $node): void {
+                unset($storage[$node]);
+            };
+        }
+    }
+
+    /**
      * Records whether the conditions of an if without an else matched every value of a variable, so that nothing
      * goes past the if without going through one of its branches
      */
     public function setImplicitElseImpossible(If_ $node, bool $impossible): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->impossible_implicit_elses, $node);
+        }
+
         if ($impossible) {
             $this->impossible_implicit_elses[$node] = true;
         } else {
@@ -137,6 +211,10 @@ final class NodeDataProvider implements NodeTypeProvider
     #[Override]
     public function setType(NodeAbstract $node, Union $type): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_types, $node);
+        }
+
         $this->node_types[$node] = $type;
     }
 
@@ -157,6 +235,10 @@ final class NodeDataProvider implements NodeTypeProvider
     {
         if (!$this->cache_assertions) {
             return;
+        }
+
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_assertions, $node);
         }
 
         $this->node_assertions[$node] = $assertions;
@@ -180,6 +262,10 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function setFormula(Expr $node, int $conditional_object_id, bool $inside_negation, array $clauses): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->formulas, $node);
+        }
+
         $this->formulas[$node] = [$conditional_object_id, $inside_negation, $clauses];
     }
 
@@ -197,11 +283,19 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function forgetFormula(Expr $node): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->formulas, $node);
+        }
+
         unset($this->formulas[$node]);
     }
 
     public function setNegatedLeftReconciliation(Expr $node, NegatedLeftReconciliation $reconciliation): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->negated_left_reconciliations, $node);
+        }
+
         $this->negated_left_reconciliations[$node] = $reconciliation;
     }
 
@@ -215,6 +309,10 @@ final class NodeDataProvider implements NodeTypeProvider
 
     public function forgetNegatedLeftReconciliation(Expr $node): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->negated_left_reconciliations, $node);
+        }
+
         unset($this->negated_left_reconciliations[$node]);
     }
 
@@ -224,6 +322,10 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function setIfTrueAssertions(Expr $node, array $assertions): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_if_true_assertions, $node);
+        }
+
         $this->node_if_true_assertions[$node] = $assertions;
     }
 
@@ -243,6 +345,10 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function setIfFalseAssertions(Expr $node, array $assertions): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_if_false_assertions, $node);
+        }
+
         $this->node_if_false_assertions[$node] = $assertions;
     }
 
@@ -264,6 +370,10 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function setLiteralPrefixes(Expr $node, array $prefixes): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_literal_prefixes, $node);
+        }
+
         $this->node_literal_prefixes[$node] = $prefixes;
     }
 
@@ -281,6 +391,10 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function setStringContext(Expr $node, StringContext $context): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_string_contexts, $node);
+        }
+
         $this->node_string_contexts[$node] = $context;
     }
 
@@ -297,6 +411,10 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function markWrittenByReference(Expr $node): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->written_by_reference, $node);
+        }
+
         $this->written_by_reference[$node] = true;
     }
 
@@ -316,6 +434,10 @@ final class NodeDataProvider implements NodeTypeProvider
      */
     public function setVarIdsWrittenByCall(Expr $callable, array $var_ids): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->vars_written_by_call, $callable);
+        }
+
         if ($var_ids) {
             $this->vars_written_by_call[$callable] = $var_ids;
         } else {
@@ -341,6 +463,10 @@ final class NodeDataProvider implements NodeTypeProvider
     public function markEvaluated(array $nodes): void
     {
         foreach ($nodes as $node) {
+            if ($this->trial_log !== null) {
+                $this->logWrite($this->evaluated, $node);
+            }
+
             $this->evaluated[$node] = ($this->evaluated[$node] ?? 0) + 1;
         }
     }
@@ -352,6 +478,10 @@ final class NodeDataProvider implements NodeTypeProvider
     {
         foreach ($nodes as $node) {
             $count = $this->evaluated[$node] ?? 0;
+
+            if ($this->trial_log !== null) {
+                $this->logWrite($this->evaluated, $node);
+            }
 
             if ($count > 1) {
                 $this->evaluated[$node] = $count - 1;
@@ -379,6 +509,14 @@ final class NodeDataProvider implements NodeTypeProvider
 
     public function clearNodeOfTypeAndAssertions(Expr $node): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->node_types, $node);
+            $this->logWrite($this->node_assertions, $node);
+            $this->logWrite($this->node_literal_prefixes, $node);
+            $this->logWrite($this->node_string_contexts, $node);
+            $this->logWrite($this->offset_checked, $node);
+        }
+
         unset(
             $this->node_types[$node],
             $this->node_assertions[$node],
@@ -390,6 +528,10 @@ final class NodeDataProvider implements NodeTypeProvider
 
     public function markOffsetChecked(Expr $node): void
     {
+        if ($this->trial_log !== null) {
+            $this->logWrite($this->offset_checked, $node);
+        }
+
         $this->offset_checked[$node] = true;
     }
 

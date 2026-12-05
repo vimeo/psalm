@@ -2953,10 +2953,6 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->node_data->getType($stmt->dim),
             )) !== null
         ) {
-            $old_data_provider = $statements_analyzer->node_data;
-
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             $fake_method_call = new VirtualMethodCall(
                 $stmt->var,
                 new VirtualIdentifier($offset_method, $stmt->var->getAttributes()),
@@ -3003,8 +2999,6 @@ final class ArrayFetchAnalyzer
             }
 
             $call_array_access_type = $statements_analyzer->node_data->getType($fake_method_call) ?? Type::getMixed();
-
-            $statements_analyzer->node_data = $old_data_provider;
         } else {
             $suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
@@ -3023,10 +3017,11 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->addSuppressedIssues(['PossiblyNullReference']);
             }
 
-            $outer_node_data = $statements_analyzer->node_data;
+            // the calls are made on this part of the receiver's type only
+            $outer_receiver_type = null;
 
             if ($receiver_type !== null) {
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
+                $outer_receiver_type = $statements_analyzer->node_data->getType($stmt->var);
                 $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
             }
 
@@ -3034,10 +3029,6 @@ final class ArrayFetchAnalyzer
                 // PHP does not call offsetSet() for an item modified in place, passed by reference or written into:
                 // the call is analysed for what calling the method implies, but has no arguments to check
                 $arg_attributes = $in_place ? [ArgumentAnalyzer::NOT_PASSED => true] : [];
-
-                $old_node_data = $statements_analyzer->node_data;
-
-                $statements_analyzer->node_data = clone $statements_analyzer->node_data;
 
                 // the value of a destructured item or of a `foreach` target is not that of the expression the
                 // assignment was given: the call has no value to check
@@ -3089,19 +3080,13 @@ final class ArrayFetchAnalyzer
                     $receiver_type === null,
                     receiver_analyzed: true,
                 );
-
-                $statements_analyzer->node_data = $old_node_data;
             }
 
             // an item written directly is only passed to offsetSet()
             if ($stmt->dim && (!$in_assignment || $in_place)) {
-                $old_node_data = $statements_analyzer->node_data;
-
                 // `unset($a[$k])` calls offsetUnset, `isset($a[$k])` and `$a[$k] ?? ...` call
                 // offsetExists (the latter then offsetGet), everything else calls offsetGet
                 if ($context->inside_unset) {
-                    $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                     $fake_unset_method_call = new VirtualMethodCall(
                         $stmt->var,
                         new VirtualIdentifier('offsetUnset', $stmt->var->getAttributes()),
@@ -3119,13 +3104,9 @@ final class ArrayFetchAnalyzer
                         $receiver_type === null,
                         receiver_analyzed: true,
                     );
-
-                    $statements_analyzer->node_data = $old_node_data;
                 }
 
                 if ($context->inside_isset) {
-                    $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                     $fake_exists_method_call = new VirtualMethodCall(
                         $stmt->var,
                         new VirtualIdentifier('offsetExists', $stmt->var->getAttributes()),
@@ -3143,8 +3124,6 @@ final class ArrayFetchAnalyzer
                         $receiver_type === null,
                         receiver_analyzed: true,
                     );
-
-                    $statements_analyzer->node_data = $old_node_data;
                 }
 
                 if ($context->inside_unset) {
@@ -3180,8 +3159,6 @@ final class ArrayFetchAnalyzer
                         }
                     }
                 } else {
-                    $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
                     $fake_get_method_call = new VirtualMethodCall(
                         $stmt->var,
                         new VirtualIdentifier('offsetGet', $stmt->var->getAttributes()),
@@ -3202,14 +3179,14 @@ final class ArrayFetchAnalyzer
 
                     $call_array_access_type =
                         $statements_analyzer->node_data->getType($fake_get_method_call) ?? Type::getMixed();
-
-                    $statements_analyzer->node_data = $old_node_data;
                 }
             } else {
                 $call_array_access_type = Type::getVoid();
             }
 
-            $statements_analyzer->node_data = $outer_node_data;
+            if ($outer_receiver_type !== null) {
+                $statements_analyzer->node_data->setType($stmt->var, $outer_receiver_type);
+            }
 
             $has_array_access = true;
 

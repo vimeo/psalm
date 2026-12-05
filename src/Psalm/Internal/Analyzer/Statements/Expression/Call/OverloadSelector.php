@@ -95,22 +95,21 @@ final class OverloadSelector
         $trial_context = clone $context;
         $trial_context->inside_call = true;
 
-        $old_node_data = $statements_analyzer->node_data;
-        $statements_analyzer->node_data = clone $old_node_data;
-
+        $statements_analyzer->node_data->startTrial();
         IssueBuffer::startRecording();
 
         $types = [];
 
-        foreach ($args as $arg) {
-            ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $trial_context);
-            $types[] = $statements_analyzer->node_data->getType($arg->value);
+        try {
+            foreach ($args as $arg) {
+                ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $trial_context);
+                $types[] = $statements_analyzer->node_data->getType($arg->value);
+            }
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data->rollbackTrial();
         }
-
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
-
-        $statements_analyzer->node_data = $old_node_data;
 
         return $types;
     }
