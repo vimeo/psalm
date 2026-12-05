@@ -222,6 +222,9 @@ final class ArrayFunctionCallTest extends TestCase
         $this->assertSame($expected, self::sortedIntLiterals($context->vars_in_scope['$a']));
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function sortedIntLiterals(Union $type): string
     {
         $values = [];

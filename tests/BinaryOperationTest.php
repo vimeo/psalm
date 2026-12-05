@@ -837,6 +837,9 @@ final class BinaryOperationTest extends TestCase
         }
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function sortedIntLiterals(Union $type): string
     {
         $values = [];
