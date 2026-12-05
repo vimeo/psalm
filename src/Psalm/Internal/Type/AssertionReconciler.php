@@ -94,6 +94,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -1200,12 +1201,10 @@ final class AssertionReconciler extends Reconciler
             $acceptable_atomic_types = [];
 
             foreach ($existing_var_type->getAtomicTypes() as $existing_var_type_part) {
-                if (AtomicTypeComparator::isContainedBy(
-                    $codebase,
-                    $existing_var_type_part,
-                    $new_type_part,
-                )) {
-                    $acceptable_atomic_types[] = $existing_var_type_part;
+                $contained_part = self::getPartWithin($codebase, $existing_var_type_part, $new_type_part);
+
+                if ($contained_part !== null) {
+                    $acceptable_atomic_types[] = $contained_part;
                     continue;
                 }
 
@@ -2109,6 +2108,44 @@ final class AssertionReconciler extends Reconciler
         }
 
         return null;
+    }
+
+    /**
+     * What is left of a part of the existing type that the asserted one keeps whole: the part when it is within the
+     * asserted type, or the asserted type when it only narrows the type arguments of the part (see
+     * narrowsTypeArguments())
+     */
+    private static function getPartWithin(Codebase $codebase, Atomic $existing_part, Atomic $new_part): ?Atomic
+    {
+        if (AtomicTypeComparator::isContainedBy($codebase, $existing_part, $new_part)) {
+            return $existing_part;
+        }
+
+        return self::narrowsTypeArguments($codebase, $existing_part, $new_part) ? $new_part : null;
+    }
+
+    /**
+     * Whether $new_type is the generic class $existing_type is with type arguments each within those of $existing_type
+     * (`Foo<stdClass>` of a `Foo<object>`): asserting it narrows them, rather than intersecting the class with itself
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function narrowsTypeArguments(Codebase $codebase, Atomic $existing_type, Atomic $new_type): bool
+    {
+        return $existing_type instanceof TGenericObject
+            && $new_type instanceof TGenericObject
+            && strtolower($existing_type->value) === strtolower($new_type->value)
+            && !$existing_type->extra_types
+            && !$new_type->extra_types
+            && count($existing_type->type_params) === count($new_type->type_params)
+            && array_all(
+                $new_type->type_params,
+                static fn(Union $type_param, int $offset): bool => UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $type_param,
+                    $existing_type->type_params[$offset],
+                ),
+            );
     }
 
     /**

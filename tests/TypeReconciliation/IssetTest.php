@@ -737,6 +737,129 @@ final class IssetTest extends TestCase
                     '$item===' => 'Item',
                 ],
             ],
+            'isTypeCheckOfACoalesceToNullNarrowsAPossiblyUndefinedVariable' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f() {
+                        return 1;
+                    }
+                    if (rand(0, 1)) {
+                        $a = f();
+                    }
+                    $string = is_string($a ?? null) ? $a : "";',
+                'assertions' => [
+                    '$string===' => 'string',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsAPropertyOfANullableProperty' => [
+                'code' => '<?php
+                    final class X {
+                        public ?Y $y = null;
+                    }
+
+                    final class Y {
+                        /** @var X|array<X>|scalar|null */
+                        public $z = [];
+                    }
+
+                    /** @return array<X> */
+                    function f(X $x): array {
+                        if (!is_array($x->y->z ?? null)) {
+                            return [];
+                        }
+                        return $x->y->z;
+                    }',
+            ],
+            'negatedIsTypeCheckOfACoalesceToNullNarrowsTheOffset' => [
+                'code' => '<?php
+                    /** @param array{k?: int|string} $a */
+                    function f(array $a): int {
+                        if (!is_int($a["k"] ?? null)) {
+                            throw new Exception();
+                        }
+                        return $a["k"];
+                    }',
+            ],
+            'isNullCheckOfACoalesceToNullIsNotIsset' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f() {
+                        return 1;
+                    }
+                    if (rand(0, 1)) {
+                        $a = f();
+                    }
+                    $value = is_null($a ?? null) ? 0 : $a;',
+                'assertions' => [
+                    '$value===' => 'int|string',
+                ],
+            ],
+            'instanceofCheckOfACoalesceToNullNarrowsTheOffset' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<array-key, mixed> $a */
+                    function f(array $a): A {
+                        if (is_string($a[0] ?? null)) {
+                            return new A();
+                        } elseif (($a[0] ?? null) instanceof A) {
+                            return $a[0];
+                        }
+                        throw new Exception();
+                    }',
+            ],
+            'instanceofCheckOfACoalesceToNullOfInstancesIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        public ?A $a = null;
+
+                        public function f(): A {
+                            return ($this->a ?? null) instanceof A ? $this->a : $this;
+                        }
+                    }',
+            ],
+            'isTypeCheckOfACoalesceToNullOfValuesOfTheTypeIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function offset(array $a): string {
+                        return is_string($a["k"] ?? null) ? $a["k"] : "";
+                    }
+
+                    /** @param array{k?: string} $a */
+                    function shapeOffset(array $a): string {
+                        return is_string($a["k"] ?? null) ? $a["k"] : "";
+                    }
+
+                    final class A {
+                        public ?string $s = null;
+
+                        public function property(): string {
+                            return is_string($this->s ?? null) ? $this->s : "";
+                        }
+                    }
+
+                    /** @param list<int>|null $l */
+                    function nullable(?array $l): int {
+                        return is_array($l ?? null) ? count($l) : 0;
+                    }
+
+                    function nullableCountable(?array $l): int {
+                        return is_countable($l ?? null) ? count($l) : 0;
+                    }
+
+                    /** @param array<string, list<int>> $a */
+                    function countableOffset(array $a): int {
+                        return is_countable($a["k"] ?? null) ? count($a["k"]) : 0;
+                    }
+
+                    if (rand(0, 1)) {
+                        $b = "x";
+                    }
+                    $string = is_string($b ?? null) ? $b : "";',
+                'assertions' => [
+                    '$string===' => '\'\'|\'x\'',
+                ],
+            ],
             'coalesceOfASetNonNullVariableIsTheVariable' => [
                 'code' => '<?php
                     function f(?int $i): ?int {
