@@ -270,6 +270,17 @@ final class DocCommentTest extends BaseTestCase
         $this->assertSame(['int $a'], array_values($second->combined_tags['param']));
     }
 
+    public function testParsingAnotherDocblockInBetweenReturnsTheRightOne(): void
+    {
+        $a = new Doc('/** @return int */');
+        $b = new Doc('/** @return string */');
+
+        DocComment::parsePreservingLength($a);
+
+        $this->assertSame(['string'], array_values(DocComment::parsePreservingLength($b)->tags['return']));
+        $this->assertSame(['int'], array_values(DocComment::parsePreservingLength($a)->tags['return']));
+    }
+
     public function testUnrecognisedPsalmTagIsReportedOnEveryParse(): void
     {
         $doc = new Doc('/** @psalm-foo */');

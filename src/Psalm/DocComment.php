@@ -47,8 +47,8 @@ final class DocComment
     ];
 
     /**
-     * The scanners parse the docblock of a node several times in a row; remembering only the last one keeps no
-     * memory
+     * The scanners parse the docblock of a node several times in a row; remembering only the last one keeps memory
+     * flat
      */
     private static ?Doc $last_docblock = null;
 
