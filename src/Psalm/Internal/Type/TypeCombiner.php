@@ -24,6 +24,8 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TDependentGetDebugType;
+use Psalm\Type\Atomic\TDependentGetType;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
@@ -1852,27 +1854,7 @@ final class TypeCombiner
         ?Codebase $codebase,
         int $literal_limit,
     ): void {
-        // beside other strings, the class name `get_class()` gives is a non-falsy string
-        $existing_string = $combination->value_types['string'] ?? null;
-        $is_class_string = $type instanceof TClassString || $type instanceof TLiteralClassString;
-
-        if ($existing_string instanceof TDependentGetClass
-            && !$type instanceof TDependentGetClass
-            && !$is_class_string
-        ) {
-            $combination->value_types['string'] = new TNonFalsyString();
-        }
-
-        if ($type instanceof TDependentGetClass
-            && (($existing_string !== null && !$existing_string instanceof TDependentGetClass)
-                || array_any(
-                    $combination->strings ?? [],
-                    static fn(TLiteralString $string): bool => !$string instanceof TLiteralClassString,
-                ))
-        ) {
-            $type = new TNonFalsyString();
-            $type_key = 'string';
-        }
+        $type = self::untieDependentStrings($type, $combination);
 
         if ($type instanceof TCallableString && isset($combination->value_types['callable[impure]'])) {
             return;
@@ -2178,6 +2160,57 @@ final class TypeCombiner
                 }
             }
         }
+    }
+
+    /**
+     * The result of gettype(), get_debug_type() or get_class() beside another string is no longer tied to its
+     * variable: replaces it by the string it stands for, in the combination and in the returned type
+     */
+    private static function untieDependentStrings(Atomic $type, TypeCombination $combination): Atomic
+    {
+        $existing_string = $combination->value_types['string'] ?? null;
+
+        $is_same_dependent = ($type instanceof TDependentGetType || $type instanceof TDependentGetDebugType)
+            && $existing_string !== null
+            && $existing_string::class === $type::class
+            && ($existing_string instanceof TDependentGetType || $existing_string instanceof TDependentGetDebugType)
+            && $existing_string->typeof === $type->typeof;
+
+        if (!$is_same_dependent) {
+            if (($type instanceof TDependentGetType || $type instanceof TDependentGetDebugType)
+                && $existing_string !== null
+            ) {
+                $type = $type->getReplacement();
+            }
+
+            if (($existing_string instanceof TDependentGetType || $existing_string instanceof TDependentGetDebugType)
+                && !$type instanceof TLiteralString
+            ) {
+                $combination->value_types['string'] = $existing_string->getReplacement();
+            }
+        }
+
+        // beside other strings, the class name `get_class()` gives is a non-falsy string
+        $is_class_string = $type instanceof TClassString || $type instanceof TLiteralClassString;
+
+        if ($existing_string instanceof TDependentGetClass
+            && !$type instanceof TDependentGetClass
+            && !$is_class_string
+        ) {
+            $combination->value_types['string'] = new TNonFalsyString();
+        }
+
+        if ($type instanceof TDependentGetClass
+            && (($existing_string !== null && !$existing_string instanceof TDependentGetClass)
+                || array_any(
+                    $combination->strings ?? [],
+                    static fn(TLiteralString $string): bool => !$string instanceof TLiteralClassString,
+                ))
+        ) {
+            $type = new TNonFalsyString();
+        }
+
+        return $type;
     }
 
     /**
