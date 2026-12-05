@@ -3414,6 +3414,22 @@ final class MethodCallTest extends TestCase
                         return $sth->fetch(PDO::FETCH_COLUMN);
                     }',
             ],
+            'pdoErrorInfoReturnsItsCallMapShape' => [
+                'code' => '<?php
+                    $pdo = new PDO("sqlite::memory:");
+                    $info = $pdo->errorInfo();',
+                'assertions' => [
+                    '$info===' => 'array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed}',
+                ],
+            ],
+            'simpleXmlElementGetNamespacesReturnsItsCallMapType' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement("<a/>");
+                    $namespaces = $xml->getNamespaces(true);',
+                'assertions' => [
+                    '$namespaces===' => 'array<string, string>',
+                ],
+            ],
             'pdoStatementFetchAllColumn' => [
                 'code' => '<?php
                     /** @return list<scalar|null> */

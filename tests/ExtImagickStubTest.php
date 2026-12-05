@@ -92,6 +92,37 @@ final class ExtImagickStubTest extends TestCase
                     }
                     PHP,
             ],
+            'array methods return their CallMap shapes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function size(Imagick $im): int {
+                        $size = $im->getImageGeometry();
+                        return $size['width'];
+                    }
+                    function f(Imagick $im, ImagickKernel $kernel, ImagickPixel $pixel): void {
+                        $geometry = $im->getImageGeometry();
+                        $page = $im->getImagePage();
+                        $resolution = $im->getImageResolution();
+                        $formats = Imagick::queryFormats();
+                        $histogram = $im->getImageHistogram();
+                        $comparison = $im->compareImages($im, Imagick::METRIC_MEANSQUAREERROR);
+                        $properties = $im->getImageProperties();
+                        $version = Imagick::getVersion();
+                        $matrix = $kernel->getMatrix();
+                        $hsl = $pixel->getHSL();
+                        /** @psalm-check-type-exact $geometry = array{height: int, width: int} */
+                        /** @psalm-check-type-exact $page = array{height: int, width: int, x: int, y: int} */
+                        /** @psalm-check-type-exact $resolution = array{x: float, y: float} */
+                        /** @psalm-check-type-exact $formats = list<string> */
+                        /** @psalm-check-type-exact $histogram = list<ImagickPixel> */
+                        /** @psalm-check-type-exact $comparison = list{Imagick, float} */
+                        /** @psalm-check-type-exact $properties = array<int|string, string> */
+                        /** @psalm-check-type-exact $version = array{versionNumber: int, versionString: string} */
+                        /** @psalm-check-type-exact $matrix = list<list<false|float>> */
+                        /** @psalm-check-type-exact $hsl = array{hue: float, luminosity: float, saturation: float} */
+                    }
+                    PHP,
+            ],
             'optional parameters and defaults' => [
                 'code' => <<<'PHP'
                     <?php
