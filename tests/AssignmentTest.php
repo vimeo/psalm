@@ -122,6 +122,88 @@ final class AssignmentTest extends TestCase
                     '$a' => 'int',
                 ],
             ],
+            'assignmentForgetsTheOffsetsOfTheVariableButNotOfAVariableItsNamePrefixes' => [
+                'code' => '<?php
+                    /** @return array{k: int|null} */
+                    function f(): array { return ["k" => null]; }
+
+                    $ab = f();
+                    $a = f();
+
+                    if ($ab["k"] !== null && $a["k"] !== null) {
+                        $a = f();
+                        $abk = $ab["k"];
+                        $ak = $a["k"];
+                    }',
+                'assertions' => [
+                    '$abk' => 'int',
+                    '$ak' => 'int|null',
+                ],
+            ],
+            'assignmentForgetsThePropertiesOfTheVariableButNotOfAVariableItsNamePrefixes' => [
+                'code' => '<?php
+                    final class O {
+                        public ?int $p = null;
+                    }
+
+                    function o(): O { return new O(); }
+
+                    $ab = o();
+                    $a = o();
+
+                    if ($ab->p !== null && $a->p !== null) {
+                        $a = o();
+                        $abp = $ab->p;
+                        $ap = $a->p;
+                    }',
+                'assertions' => [
+                    '$abp' => 'int',
+                    '$ap' => 'int|null',
+                ],
+            ],
+            'assignmentForgetsTheClausesOnTheOffsetsOfTheVariableButNotOfAVariableItsNamePrefixes' => [
+                'code' => '<?php
+                    /** @return array{k: int|null} */
+                    function f(): array { return ["k" => null]; }
+
+                    function y(): ?int { return null; }
+
+                    $ab = f();
+                    $a = f();
+                    $y = y();
+
+                    if (($ab["k"] !== null || $y !== null) && ($a["k"] !== null || $y !== null)) {
+                        $a = f();
+
+                        if ($y === null) {
+                            $abk = $ab["k"];
+                            $ak = $a["k"];
+                        }
+                    }',
+                'assertions' => [
+                    '$abk' => 'int',
+                    '$ak' => 'int|null',
+                ],
+            ],
+            'assignmentReplacesTheTypesDependingOnTheVariable' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function ab(): A|B { return new A(); }
+
+                    $ab = ab();
+                    $a = ab();
+                    $abc = get_class($ab);
+                    $ac = get_class($a);
+                    $a = new A();',
+                'assertions' => [
+                    '$abc' => 'class-string<A|B>',
+                    '$ac' => 'class-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assignmentInByRefParams' => [
                 'code' => '<?php
                     function foo(?string $s, ?string $t): void {}

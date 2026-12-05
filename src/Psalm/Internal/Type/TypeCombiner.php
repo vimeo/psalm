@@ -481,8 +481,11 @@ final class TypeCombiner
     }
 
     /**
+     * Gives what combineRelated() gives for value types that can't merge and, with a codebase, at most one class, or
+     * null for other types
+     *
      * @param non-empty-list<Atomic> $types
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
     private static function combineUnrelated(array $types, ?Codebase $codebase): ?Union
     {
@@ -492,16 +495,42 @@ final class TypeCombiner
 
         foreach ($types as $type) {
             $class = $type::class;
+            $from_docblock = $from_docblock || $type->from_docblock;
 
             if ($type instanceof TNamedObject && $class === TNamedObject::class) {
-                if ($codebase !== null
-                    || $type->extra_types
+                if ($type->extra_types
                     // The general combiner sets explicit_never for this legacy class name.
                     || $type->value === 'never'
                     || isset($value_types[$type->value])
-                    || isset($named_object_types[$type->value])
                 ) {
                     return null;
+                }
+
+                $existing = $named_object_types[$type->value] ?? null;
+
+                if ($existing !== null) {
+                    // combineRelated() keeps the first, with the staticness all of them share
+                    if ($existing->is_static !== $type->is_static
+                        || $existing->is_static_resolved !== $type->is_static_resolved
+                    ) {
+                        return null;
+                    }
+
+                    continue;
+                }
+
+                // with a codebase, a class drops its subclasses and an unknown class joins the value types
+                if ($codebase !== null) {
+                    if ($named_object_types !== []) {
+                        return null;
+                    }
+
+                    /** @psalm-suppress ImpureMethodCall */
+                    $class_exists = $codebase->classlikes->classOrInterfaceOrEnumExists($type->value);
+
+                    if (!$class_exists) {
+                        return null;
+                    }
                 }
 
                 $named_object_types[$type->value] = $type;
@@ -514,16 +543,22 @@ final class TypeCombiner
             ) {
                 $type_key = $type->getKey();
 
-                if (isset($value_types[$type_key]) || isset($named_object_types[$type_key])) {
+                if (isset($named_object_types[$type_key])) {
                     return null;
                 }
 
-                $value_types[$type_key] = $type;
+                // combineRelated() keeps the last of equal types in the first one/x27s place, but the first string
+                if ($class !== TString::class || !isset($value_types[$type_key])) {
+                    $value_types[$type_key] = $type;
+                }
             } else {
                 return null;
             }
+        }
 
-            $from_docblock = $from_docblock || $type->from_docblock;
+        // `false|false` becomes a new `false`
+        if (count($value_types) === 1 && !$named_object_types && isset($value_types['false'])) {
+            return null;
         }
 
         if (isset($value_types['bool'])
