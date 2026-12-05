@@ -12,9 +12,15 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Union;
 
 use function array_map;
 use function function_exists;
+use function implode;
+use function range;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
@@ -181,6 +187,50 @@ final class ArrayFunctionCallTest extends TestCase
         );
 
         self::assertSame(['DeprecatedConstant 8:40', 'InvalidArgument 8:30'], $issues);
+    }
+
+    public function testArrayFunctionsKeepUpToTheLiteralLimit(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var array{a?: ' . implode('|', range(0, 299)) . '} */
+                $optional = $GLOBALS["optional"];
+                /** @var array{a: ' . implode('|', range(300, 509)) . '} */
+                $shape = $GLOBALS["shape"];
+                /** @var array{a: ' . implode('|', range(0, 299)) . ', ...<string, ' . implode('|', range(300, 509)) . '>} */
+                $unsealed = $GLOBALS["unsealed"];
+                /** @var ' . implode('|', range(300, 509)) . ' */
+                $a = $GLOBALS["a"];
+
+                $merged = array_merge(...[$shape, $optional]);
+                $values = array_values($unsealed);
+                extract($optional);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $merged = $context->vars_in_scope['$merged']->getSingleAtomic();
+        $this->assertInstanceOf(TKeyedArray::class, $merged);
+        $values = $context->vars_in_scope['$values']->getSingleAtomic();
+        $this->assertInstanceOf(TKeyedArray::class, $values);
+
+        $expected = implode('|', range(0, 509));
+        $this->assertSame($expected, self::sortedIntLiterals($merged->properties['a']));
+        $this->assertSame($expected, self::sortedIntLiterals($values->fallback_params[1] ?? Type::getNever()));
+        $this->assertSame($expected, self::sortedIntLiterals($context->vars_in_scope['$a']));
+    }
+
+    private static function sortedIntLiterals(Union $type): string
+    {
+        $values = [];
+        foreach ($type->getAtomicTypes() as $atomic) {
+            $values[] = $atomic instanceof TLiteralInt ? $atomic->value : $atomic->getId();
+        }
+        sort($values);
+
+        return implode('|', $values);
     }
 
     /**
