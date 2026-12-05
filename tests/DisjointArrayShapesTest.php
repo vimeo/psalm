@@ -814,6 +814,58 @@ final class DisjointArrayShapesTest extends TestCase
                         return 0;
                     }',
             ],
+            'eachShapeIsAcceptedByAUnionOfShapes' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int}|array{c: int} $x */
+                    function takesUnion(array $x): void {}
+
+                    /** @param array{a: int, b: int}|array{c: int} $either */
+                    function f(int $i, array $either): void {
+                        takesUnion(["a" => $i, "b" => $i]);
+                        takesUnion(["c" => $i]);
+                        takesUnion($either);
+                    }',
+            ],
+            'unionOfShapesIsAcceptedByATypeEachShapeFits' => [
+                'code' => '<?php
+                    /** @param array<string, int> $x */
+                    function takesArray(array $x): void {}
+
+                    /** @param array{a?: int, b?: int, c?: int} $x */
+                    function takesOptionalKeys(array $x): void {}
+
+                    /** @param array{a: int, b: int}|array{c: int} $either */
+                    function f(array $either): void {
+                        takesArray($either);
+                        takesOptionalKeys($either);
+                    }',
+            ],
+            'unionOfShapesIsAcceptedByAWiderUnionOfShapes' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int}|array{c: int}|array{d: string} $x */
+                    function takesUnion(array $x): void {}
+
+                    /** @param array{a: int, b: int}|array{c: int} $either */
+                    function f(array $either): void {
+                        takesUnion($either);
+                    }',
+            ],
+            'templateIsInferredFromTheShapeTheArgumentFits' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{v: T}|array{w: T, x: int} $x
+                     * @return T
+                     */
+                    function value(array $x) {
+                        return array_key_exists("v", $x) ? $x["v"] : $x["w"];
+                    }
+
+                    $v = value(["v" => "s"]);',
+                'assertions' => [
+                    '$v===' => '\'s\'',
+                ],
+            ],
         ];
     }
 
@@ -899,6 +951,60 @@ final class DisjointArrayShapesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:47',
+            ],
+            'shapeOfTheKeysOfNoneOfTheShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int}|array{c: int} $x */
+                    function takesUnion(array $x): void {}
+
+                    /** @param array{a: int} $a */
+                    function f(array $a): void {
+                        takesUnion($a);
+                    }',
+                'error_message' => 'Argument 1 of takesUnion expects array{a: int, b: int}|array{c: int}, but array{a: int} provided',
+            ],
+            'shapeWithKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int}|array{c: int} $x */
+                    function takesUnion(array $x): void {}
+
+                    takesUnion(["a" => 1, "c" => 2]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeWithValuesOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int}|array{a: string, b: string} $x */
+                    function takesUnion(array $x): void {}
+
+                    takesUnion(["a" => 1, "b" => "s"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'returnedShapeOfNoneOfTheShapesIsReported' => [
+                'code' => '<?php
+                    /** @return array{a: int, b: int}|array{c: int} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'listOfAShapeOfNoneOfTheShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param list<array{a: int, b: int}|array{c: int}> $x */
+                    function takesList(array $x): void {}
+
+                    takesList([["a" => 1]]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeOfAParentTypeOfAShapesValueIsACoercion' => [
+                'code' => '<?php
+                    /** @param array{e: RuntimeException}|array{c: int} $x */
+                    function takesUnion(array $x): void {}
+
+                    /** @param array{e: Exception} $e */
+                    function f(array $e): void {
+                        takesUnion($e);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
         ];
     }

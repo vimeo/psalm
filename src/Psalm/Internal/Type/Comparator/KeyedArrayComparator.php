@@ -44,6 +44,19 @@ final class KeyedArrayComparator
             return false;
         }
 
+        if ($input_type_part instanceof TKeyedArray
+            && $container_type_part instanceof TKeyedArray
+            && ($input_type_part->disjoint_shapes !== null || $container_type_part->disjoint_shapes !== null)
+        ) {
+            return self::areDisjointShapesContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         $container_sealed = $container_type_part instanceof TKeyedArray
             && $container_type_part->fallback_params === null;
 
@@ -205,6 +218,58 @@ final class KeyedArrayComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * Every shape the input may be must fit one of the container's: their merged shape, with the keys of each
+     * optional, accepts arrays that none of them does.
+     */
+    private static function areDisjointShapesContainedBy(
+        Codebase $codebase,
+        TKeyedArray $input_type_part,
+        TKeyedArray $container_type_part,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $all_shapes_contained = true;
+
+        foreach ($input_type_part->getDisjointShapes() as $input_shape) {
+            $failed_shape_comparison = null;
+
+            foreach ($container_type_part->getDisjointShapes() as $container_shape) {
+                $shape_comparison = new TypeComparisonResult();
+
+                if (self::isContainedBy(
+                    $codebase,
+                    $input_shape,
+                    $container_shape,
+                    $allow_interface_equality,
+                    $shape_comparison,
+                )) {
+                    $atomic_comparison_result?->addTypeVariableBounds($shape_comparison);
+                    continue 2;
+                }
+
+                // the input shape may fit if it may fit one of the container's
+                if ($failed_shape_comparison === null
+                    || ($shape_comparison->type_coerced && !$failed_shape_comparison->type_coerced)
+                ) {
+                    $failed_shape_comparison = $shape_comparison;
+                }
+            }
+
+            $all_shapes_contained = false;
+
+            if ($atomic_comparison_result && $failed_shape_comparison) {
+                $atomic_comparison_result->mergeFailedPart($failed_shape_comparison);
+
+                if ($failed_shape_comparison->missing_shape_fields) {
+                    $atomic_comparison_result->missing_shape_fields = $failed_shape_comparison->missing_shape_fields;
+                }
+            }
+        }
+
+        return $all_shapes_contained;
     }
 
     /**
