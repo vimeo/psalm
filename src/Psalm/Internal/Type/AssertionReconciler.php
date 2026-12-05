@@ -161,7 +161,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         $result_type = null;
-        $shapes = $array_type->getDisjointShapes();
+        $shapes = $array_type->getDisjointMembers();
         $changed = false;
         $asserted_shapes = self::getAssertedSealedShapes($assertion);
 
@@ -172,7 +172,9 @@ final class AssertionReconciler extends Reconciler
                 $shares_a_key = false;
                 $both_may_be_empty = false;
                 foreach ($asserted_shapes as $asserted_shape) {
-                    if (array_intersect_key($shape->properties, $asserted_shape->properties)) {
+                    if ($shape instanceof TKeyedArray
+                        && array_intersect_key($shape->properties, $asserted_shape->properties)
+                    ) {
                         $shares_a_key = true;
                         break;
                     }
@@ -293,8 +295,12 @@ final class AssertionReconciler extends Reconciler
     /**
      * @psalm-pure
      */
-    private static function mayBeEmpty(TKeyedArray $shape): bool
+    private static function mayBeEmpty(TKeyedArray|TArray $shape): bool
     {
+        if ($shape instanceof TArray) {
+            return $shape->isEmptyArray();
+        }
+
         foreach ($shape->properties as $property) {
             if (!$property->possibly_undefined) {
                 return false;

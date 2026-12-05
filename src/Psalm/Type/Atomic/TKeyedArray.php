@@ -84,6 +84,14 @@ final class TKeyedArray extends Atomic
     public ?array $disjoint_shapes = null;
 
     /**
+     * The shapes this one is a union of besides the empty array, when one shape cannot say what they say together.
+     * The properties are then those of all of them, combined, every key optional, and `$disjoint_shapes` is null.
+     *
+     * @var non-empty-list<TKeyedArray>|null
+     */
+    public ?array $disjoint_shapes_beside_empty = null;
+
+    /**
      * Whether the array has an item though none of its keys is always defined, as in
      * `non-empty-array{a?: int, ...<string, int>}`. Only set on a shape that is not a list, has no required key, has
      * no disjoint shapes and, when sealed, has several keys: in the others, the keys say it.
@@ -117,20 +125,58 @@ final class TKeyedArray extends Atomic
     public function setDisjointShapes(array $disjoint_shapes): self
     {
         $disjoint_shapes = count($disjoint_shapes) > 1 ? $disjoint_shapes : null;
-        if ($disjoint_shapes === $this->disjoint_shapes) {
+        if ($disjoint_shapes === $this->disjoint_shapes && $this->disjoint_shapes_beside_empty === null) {
             return $this;
         }
         $cloned = clone $this;
         $cloned->disjoint_shapes = $disjoint_shapes;
+        $cloned->disjoint_shapes_beside_empty = null;
         return $cloned;
     }
 
     /**
+     * @param list<TKeyedArray> $shapes
+     */
+    public function setDisjointShapesBesideEmpty(array $shapes): self
+    {
+        $shapes = $shapes ?: null;
+        if ($shapes === $this->disjoint_shapes_beside_empty && $this->disjoint_shapes === null) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->disjoint_shapes = null;
+        $cloned->disjoint_shapes_beside_empty = $shapes;
+        return $cloned;
+    }
+
+    /**
+     * The shapes kept apart, or the shape itself when none are or when the empty array is one of them (see
+     * getDisjointMembers())
+     *
      * @return non-empty-list<TKeyedArray>
      */
     public function getDisjointShapes(): array
     {
         return $this->disjoint_shapes ?? [$this];
+    }
+
+    /**
+     * The arrays this one is a union of: its disjoint shapes, and the empty array when it is one of them
+     *
+     * @return non-empty-list<TKeyedArray|TArray>
+     */
+    public function getDisjointMembers(): array
+    {
+        if ($this->disjoint_shapes_beside_empty !== null) {
+            return [...$this->disjoint_shapes_beside_empty, Type::getEmptyArrayAtomic()];
+        }
+
+        return $this->getDisjointShapes();
+    }
+
+    public function hasDisjointMembers(): bool
+    {
+        return $this->disjoint_shapes !== null || $this->disjoint_shapes_beside_empty !== null;
     }
 
     #[Override]
@@ -204,6 +250,7 @@ final class TKeyedArray extends Atomic
         }
         $cloned = clone $this;
         $cloned->disjoint_shapes = null;
+        $cloned->disjoint_shapes_beside_empty = null;
         $cloned->is_callable = $is_callable;
         return $cloned;
     }
@@ -227,6 +274,7 @@ final class TKeyedArray extends Atomic
         }
         $cloned = clone $this;
         $cloned->disjoint_shapes = null;
+        $cloned->disjoint_shapes_beside_empty = null;
         $cloned->properties = $properties;
         if ($cloned->is_list) {
             $last_k = -1;
@@ -256,8 +304,15 @@ final class TKeyedArray extends Atomic
         if ($this->isNonEmpty()) {
             return $this;
         }
+        if ($this->disjoint_shapes_beside_empty !== null) {
+            $non_empty = TypeCombiner::combine($this->disjoint_shapes_beside_empty)->getAtomicTypes()['array'] ?? null;
+            if ($non_empty instanceof self) {
+                return $non_empty;
+            }
+        }
         $cloned = clone $this;
         $cloned->disjoint_shapes = null;
+        $cloned->disjoint_shapes_beside_empty = null;
         $cloned->is_non_empty = true;
         return $cloned->normalizeNonEmpty();
     }
@@ -309,6 +364,7 @@ final class TKeyedArray extends Atomic
         }
         $cloned = clone $this;
         $cloned->disjoint_shapes = null;
+        $cloned->disjoint_shapes_beside_empty = null;
         $cloned->fallback_params = null;
         return $cloned->normalizeNonEmpty();
     }
@@ -333,10 +389,10 @@ final class TKeyedArray extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
-        if ($this->disjoint_shapes !== null) {
+        if ($this->hasDisjointMembers()) {
             $ids = array_map(
-                static fn(TKeyedArray $shape): string => $shape->getId($exact),
-                $this->disjoint_shapes,
+                static fn(TKeyedArray|TArray $member): string => $member->getId($exact),
+                $this->getDisjointMembers(),
             );
             sort($ids);
             return implode('|', $ids);
@@ -367,15 +423,15 @@ final class TKeyedArray extends Atomic
             );
         }
 
-        if ($this->disjoint_shapes !== null) {
+        if ($this->hasDisjointMembers()) {
             $shapes = array_map(
-                static fn(TKeyedArray $shape): string => $shape->toNamespacedString(
+                static fn(TKeyedArray|TArray $member): string => $member->toNamespacedString(
                     $namespace,
                     $aliased_classes,
                     $this_class,
                     false,
                 ),
-                $this->disjoint_shapes,
+                $this->getDisjointMembers(),
             );
             sort($shapes);
             return implode('|', $shapes);
@@ -678,9 +734,10 @@ final class TKeyedArray extends Atomic
         if ($this->fallback_params) {
             return null;
         }
-        if ($this->disjoint_shapes !== null) {
+        $shapes = $this->disjoint_shapes ?? $this->disjoint_shapes_beside_empty;
+        if ($shapes !== null) {
             $max_count = 1;
-            foreach ($this->disjoint_shapes as $shape) {
+            foreach ($shapes as $shape) {
                 $shape_max_count = $shape->getMaxCount();
                 if ($shape_max_count === null) {
                     return null;
@@ -764,6 +821,7 @@ final class TKeyedArray extends Atomic
             }
             $cloned = clone $this;
             $cloned->disjoint_shapes = null;
+            $cloned->disjoint_shapes_beside_empty = null;
             $cloned->properties = [$replaced_list_type];
             $cloned->fallback_params = [$this->fallback_params[0], $replaced_list_type];
 
@@ -842,7 +900,7 @@ final class TKeyedArray extends Atomic
         // add the types of the other shapes. A template replaced by its input records no bound, and without the
         // input would become its bound: such a shape is replaced once by each input shape it may be.
         $disjoint_shapes = [];
-        foreach ($this->disjoint_shapes ?? [] as $shape) {
+        foreach ($this->disjoint_shapes ?? $this->disjoint_shapes_beside_empty ?? [] as $shape) {
             $input_shapes = $add_lower_bound ? $shape->getInputShapes($input_type) : [];
 
             foreach ($input_shapes ?: [null] as $input_shape) {
@@ -860,7 +918,8 @@ final class TKeyedArray extends Atomic
                 );
             }
         }
-        $cloned->disjoint_shapes = self::getReplacedDisjointShapes($disjoint_shapes);
+        [$cloned->disjoint_shapes, $cloned->disjoint_shapes_beside_empty]
+            = $this->getReplacedDisjointShapes($disjoint_shapes);
         $cloned->properties = $properties;
         $cloned->fallback_params = $fallback_params;
         return $cloned;
@@ -901,10 +960,11 @@ final class TKeyedArray extends Atomic
                 ], $this->from_docblock);
             }
             $disjoint_shapes = [];
-            foreach ($this->disjoint_shapes ?? [] as $shape) {
+            foreach ($this->disjoint_shapes ?? $this->disjoint_shapes_beside_empty ?? [] as $shape) {
                 $disjoint_shapes[] = $shape->replaceTemplateTypesWithArgTypes($template_result, $codebase);
             }
-            $cloned->disjoint_shapes = self::getReplacedDisjointShapes($disjoint_shapes);
+            [$cloned->disjoint_shapes, $cloned->disjoint_shapes_beside_empty]
+                = $this->getReplacedDisjointShapes($disjoint_shapes);
             $cloned->properties = $properties;
             $cloned->fallback_params = $fallback_params;
             return $cloned;
@@ -1026,28 +1086,34 @@ final class TKeyedArray extends Atomic
     }
 
     /**
-     * The disjoint shapes once their templates are replaced, without the shapes that became the same, or null if one
-     * of them is no longer a shape
+     * The disjoint shapes, and those beside the empty array, once their templates are replaced, without the shapes
+     * that became the same; none if one of them is no longer a shape
      *
      * @param list<TKeyedArray|TArray> $shapes
-     * @return non-empty-list<TKeyedArray>|null
-     * @psalm-pure
+     * @return array{non-empty-list<TKeyedArray>|null, non-empty-list<TKeyedArray>|null}
+     * @psalm-mutation-free
      */
-    private static function getReplacedDisjointShapes(array $shapes): ?array
+    private function getReplacedDisjointShapes(array $shapes): array
     {
         $kept_shapes = [];
 
         foreach ($shapes as $shape) {
             if (!$shape instanceof self) {
-                return null;
+                return [null, null];
             }
 
             $kept_shapes[$shape->getId()] = $shape;
         }
 
-        return count($kept_shapes) > 1 && count($kept_shapes) <= TypeCombiner::MAX_DISJOINT_SHAPES
-            ? array_values($kept_shapes)
-            : null;
+        if (!$kept_shapes || count($kept_shapes) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+            return [null, null];
+        }
+
+        if ($this->disjoint_shapes_beside_empty !== null) {
+            return [null, array_values($kept_shapes)];
+        }
+
+        return [count($kept_shapes) > 1 ? array_values($kept_shapes) : null, null];
     }
 
     /**
@@ -1056,7 +1122,27 @@ final class TKeyedArray extends Atomic
     #[Override]
     protected function getChildNodeKeys(): array
     {
-        return ['properties', 'fallback_params', 'disjoint_shapes'];
+        return ['properties', 'fallback_params', 'disjoint_shapes', 'disjoint_shapes_beside_empty'];
+    }
+
+    /**
+     * @param list<TKeyedArray>|null $shapes
+     * @param list<TKeyedArray>|null $other_shapes
+     * @psalm-mutation-free
+     */
+    private static function shapesEqual(?array $shapes, ?array $other_shapes, bool $ensure_source_equality): bool
+    {
+        if (count($shapes ?? []) !== count($other_shapes ?? [])) {
+            return false;
+        }
+
+        foreach ($shapes ?? [] as $i => $shape) {
+            if (!isset($other_shapes[$i]) || !$shape->equals($other_shapes[$i], $ensure_source_equality)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     #[Override]
@@ -1088,16 +1174,14 @@ final class TKeyedArray extends Atomic
             }
         }
 
-        if (count($this->disjoint_shapes ?? []) !== count($other_type->disjoint_shapes ?? [])) {
+        if (!self::shapesEqual($this->disjoint_shapes, $other_type->disjoint_shapes, $ensure_source_equality)
+            || !self::shapesEqual(
+                $this->disjoint_shapes_beside_empty,
+                $other_type->disjoint_shapes_beside_empty,
+                $ensure_source_equality,
+            )
+        ) {
             return false;
-        }
-
-        foreach ($this->disjoint_shapes ?? [] as $i => $shape) {
-            if (!isset($other_type->disjoint_shapes[$i])
-                || !$shape->equals($other_type->disjoint_shapes[$i], $ensure_source_equality)
-            ) {
-                return false;
-            }
         }
 
         foreach ($this->properties as $property_name => $property_type) {

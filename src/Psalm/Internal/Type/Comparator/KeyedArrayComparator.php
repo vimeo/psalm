@@ -50,13 +50,28 @@ final class KeyedArrayComparator
         }
 
         if ($container_type_part instanceof TKeyedArray
-            && $container_type_part->disjoint_shapes !== null
+            && $container_type_part->hasDisjointMembers()
             && $input_type_part instanceof TKeyedArray
         ) {
+            $container_shapes = $container_type_part->disjoint_shapes
+                ?? $container_type_part->disjoint_shapes_beside_empty
+                ?? [$container_type_part];
+            $container_holds_empty = $container_type_part->disjoint_shapes_beside_empty !== null;
+            foreach ($container_shapes as $container_shape) {
+                $container_holds_empty = $container_holds_empty || $container_shape->getMinCount() === 0;
+            }
+
+            if ($input_type_part->disjoint_shapes_beside_empty !== null && !$container_holds_empty) {
+                $atomic_comparison_result?->mergeFailedPart(new TypeComparisonResult());
+
+                return false;
+            }
+
             return self::areShapesContainedBy(
                 $codebase,
-                $input_type_part->getDisjointShapes(),
-                $container_type_part->disjoint_shapes,
+                $input_type_part->disjoint_shapes_beside_empty ?? $input_type_part->getDisjointShapes(),
+                $container_shapes,
+                $container_holds_empty,
                 $allow_interface_equality,
                 $atomic_comparison_result,
             );
@@ -230,11 +245,13 @@ final class KeyedArrayComparator
      *
      * @param non-empty-list<TKeyedArray> $input_shapes
      * @param list<TKeyedArray> $container_shapes
+     * @param bool $container_holds_empty whether the empty array is one of the container's arrays
      */
     private static function areShapesContainedBy(
         Codebase $codebase,
         array $input_shapes,
         array $container_shapes,
+        bool $container_holds_empty,
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
@@ -319,6 +336,7 @@ final class KeyedArrayComparator
                 $codebase,
                 $input_shape,
                 $container_shapes,
+                $container_holds_empty,
                 $allow_interface_equality,
                 $split_comparison,
                 self::MAX_OPTIONAL_KEY_SPLITS,
@@ -361,11 +379,15 @@ final class KeyedArrayComparator
         Codebase $codebase,
         TKeyedArray $input_shape,
         array $container_shapes,
+        bool $container_holds_empty,
         bool $allow_interface_equality,
         TypeComparisonResult $split_comparison,
         int $splits_left,
     ): bool {
-        if ($splits_left === 0 || $input_shape->is_list || count($input_shape->properties) < 2) {
+        if ($splits_left === 0
+            || $input_shape->is_list
+            || (count($input_shape->properties) < 2 && !$container_holds_empty)
+        ) {
             return false;
         }
 
@@ -390,12 +412,16 @@ final class KeyedArrayComparator
             $properties[$key] = $property->setPossiblyUndefined(false);
             $with_key = $input_shape->setProperties($properties);
             unset($properties[$key]);
-            if (!$properties) {
+            if ($properties) {
+                $parts = [$with_key, $input_shape->setProperties($properties)];
+            } elseif ($container_holds_empty) {
+                // the arrays without the key are empty
+                $parts = [$with_key];
+            } else {
                 return false;
             }
-            $without_key = $input_shape->setProperties($properties);
 
-            foreach ([$with_key, $without_key] as $part) {
+            foreach ($parts as $part) {
                 if (!$part instanceof TKeyedArray) {
                     return false;
                 }
@@ -411,6 +437,7 @@ final class KeyedArrayComparator
                         $codebase,
                         $part,
                         $container_shapes,
+                        $container_holds_empty,
                         $allow_interface_equality,
                         $split_comparison,
                         $splits_left - 1,

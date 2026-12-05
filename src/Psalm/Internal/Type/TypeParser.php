@@ -2311,7 +2311,7 @@ final class TypeParser
         Codebase $codebase,
         bool $from_docblock,
     ): array {
-        if ($keyed_array->is_list || $keyed_array->disjoint_shapes !== null) {
+        if ($keyed_array->is_list || $keyed_array->hasDisjointMembers()) {
             if (self::isMixedArray($array)) {
                 return [$keyed_array];
             }
