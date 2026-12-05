@@ -535,6 +535,40 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'virtualSetOnlyPropertyIsNotReadableInIsset' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function issetIt(Box $b): bool {
+                        return isset($b->value);
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'writingInsideVirtualSetOnlyPropertyReadsIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public array $value {
+                            set(array $v) { $this->stored = $v; }
+                        }
+
+                        private array $stored = [];
+                    }
+
+                    function appendIt(Box $b): void {
+                        $b->value[] = 1;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'getLazyInitializerWithBadType' => [
                 'code' => '<?php
                     class Foo {}
