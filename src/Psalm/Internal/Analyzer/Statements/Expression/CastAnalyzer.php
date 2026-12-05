@@ -9,7 +9,6 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
-use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -96,6 +95,11 @@ final class CastAnalyzer
         'GMP',
         'Decimal\Decimal',
     ];
+
+    /**
+     * The widest bounded int range a cast turns into one literal per value
+     */
+    private const MAX_RANGE_LITERALS = 128;
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -552,7 +556,7 @@ final class CastAnalyzer
         if ($atomic_type instanceof TIntRange
             && $atomic_type->min_bound !== null
             && $atomic_type->max_bound !== null
-            && ($atomic_type->max_bound - $atomic_type->min_bound) < ConcatAnalyzer::MAX_LITERALS
+            && ($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS
         ) {
             $floats = [];
 
@@ -897,7 +901,7 @@ final class CastAnalyzer
             if ($atomic_type instanceof TIntRange
                 && $atomic_type->min_bound !== null
                 && $atomic_type->max_bound !== null
-                && ($atomic_type->max_bound - $atomic_type->min_bound) < ConcatAnalyzer::MAX_LITERALS
+                && ($atomic_type->max_bound - $atomic_type->min_bound) < self::MAX_RANGE_LITERALS
             ) {
                 $strings = [];
                 foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {

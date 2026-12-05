@@ -70,10 +70,7 @@ use function substr;
  */
 final class ConcatAnalyzer
 {
-    /**
-     * The most literals a concatenation, or a cast of a bounded int range, produces
-     */
-    public const MAX_LITERALS = 64;
+    private const MAX_LITERALS = 64;
 
     /**
      * The taints a value can't have once appended to $prefix, if $prefix is the start of a URL fixing its origin: a

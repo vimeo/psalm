@@ -426,8 +426,8 @@ final class CastTest extends TestCase
         yield 'castIntRangeKeepsLiteralsUpToTheLiteralLimit' => [
             'code' => '<?php
                 /**
-                 * @var int<1, 64> $widest
-                 * @var int<1, 65> $tooWide
+                 * @var int<1, 128> $widest
+                 * @var int<1, 129> $tooWide
                  */
                 $string = (string) $widest;
                 $wideString = (string) $tooWide;
@@ -435,9 +435,9 @@ final class CastTest extends TestCase
                 $wideFloat = (float) $tooWide;
             ',
             'assertions' => [
-                '$string===' => self::sortedLiteralUnion(range(1, 64), "'", "'"),
+                '$string===' => self::sortedLiteralUnion(range(1, 128), "'", "'"),
                 '$wideString===' => 'decimal-int-string',
-                '$float===' => self::sortedLiteralUnion(range(1, 64), 'float(', ')'),
+                '$float===' => self::sortedLiteralUnion(range(1, 128), 'float(', ')'),
                 '$wideFloat===' => 'float',
             ],
         ];
