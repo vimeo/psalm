@@ -13,12 +13,14 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -244,6 +246,20 @@ final class TypeCombinationTest extends TestCase
         $this->assertTrue($entry->properties['a']->possibly_undefined);
         $this->assertNotNull($result);
         $this->assertSame([], $result['caps']);
+    }
+
+    public function testClassStringKeyOfADocblockShapeCombinedWithAnArrayIsAnIndefiniteDocblockClassString(): void
+    {
+        $shape = TKeyedArray::make(['Exception' => Type::getInt()], ['Exception' => true], null, false, true);
+        $array = new TArray([Type::getInt(), Type::getInt()], true);
+
+        $combined = TypeCombiner::combine([$shape, $array])->getSingleAtomic();
+
+        $this->assertInstanceOf(TArray::class, $combined);
+        $key = $combined->type_params[0]->getAtomicTypes()['class-string(Exception)'];
+        $this->assertInstanceOf(TLiteralClassString::class, $key);
+        $this->assertFalse($key->definite_class);
+        $this->assertTrue($key->from_docblock);
     }
 
     public function testStaticIsKeptOnlyWhenEveryCombinedObjectIsStatic(): void
