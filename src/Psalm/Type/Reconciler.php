@@ -327,6 +327,18 @@ class Reconciler
                 : [];
             $offset_cannot_exist = false;
 
+            // the isset() of a key read through a receiver that was null before an assertion of this same condition
+            // narrowed it (`isset($a?->b)`) also asks whether the receiver is set: it is no redundant isset of the
+            // property, which was read from the narrowed receiver
+            if (!$did_type_exist
+                && $has_isset
+                && $result_type
+                && !$result_type->ignore_isset
+                && self::hasReceiverUnsetBeforeReconciling($key, $types_before_reconciling)
+            ) {
+                $result_type = $result_type->setProperties(['ignore_isset' => true]);
+            }
+
             // the remembered result of a function call that this context never made (the call was in the
             // condition of an `if`): nothing is known to refine
             if ($result_type === null && !$did_type_exist && ExpressionIdentifier::isFunctionCallId($key)) {
@@ -2291,6 +2303,32 @@ class Reconciler
         $offsets_are_set = $all_offsets_are_set;
 
         return $existing_keys[$base_key];
+    }
+
+    /**
+     * Whether a receiver along a key (`$a` and `$a->b` of `$a->b->c`) could be null or undefined before the
+     * reconciliation
+     *
+     * @param array<string, Union> $types_before_reconciling
+     * @psalm-pure
+     */
+    private static function hasReceiverUnsetBeforeReconciling(string $key, array $types_before_reconciling): bool
+    {
+        $offset = 0;
+
+        while (($position = strpos($key, '->', $offset)) !== false) {
+            $receiver = substr($key, 0, $position);
+            $offset = $position + 2;
+
+            if (isset($types_before_reconciling[$receiver])
+                && ($types_before_reconciling[$receiver]->isNullable()
+                    || $types_before_reconciling[$receiver]->possibly_undefined)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
