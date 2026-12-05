@@ -529,6 +529,65 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
                 'safe_types' => true,
             ],
+            'dontRemovePossiblyUnusedPropertyOnTheLineOfAUsedProperty' => [
+                'input' => '<?php
+                    final class A {
+                        public int $foo = 0; public int $bar = 0;
+                    }
+
+                    echo (new A)->foo;',
+                'output' => '<?php
+                    final class A {
+                        public int $foo = 0; public int $bar = 0;
+                    }
+
+                    echo (new A)->foo;',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemovePossiblyUnusedPromotedProperty' => [
+                'input' => '<?php
+                    final class A {
+                        public function __construct(public int $foo, public int $bar) {}
+                    }
+
+                    echo (new A(1, 2))->foo;',
+                'output' => '<?php
+                    final class A {
+                        public function __construct(public int $foo, public int $bar) {}
+                    }
+
+                    echo (new A(1, 2))->foo;',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
+            'dontRemoveUnusedPromotedProperty' => [
+                'input' => '<?php
+                    final class A {
+                        public function __construct(private int $foo, private int $bar) {}
+
+                        public function getFoo(): int {
+                            return $this->foo;
+                        }
+                    }
+
+                    echo (new A(1, 2))->getFoo();',
+                'output' => '<?php
+                    final class A {
+                        public function __construct(private int $foo, private int $bar) {}
+
+                        public function getFoo(): int {
+                            return $this->foo;
+                        }
+                    }
+
+                    echo (new A(1, 2))->getFoo();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedProperty'],
+                'safe_types' => true,
+            ],
             'removePossiblyUnusedPropertyWithDocblock' => [
                 'input' => '<?php
                     class A {

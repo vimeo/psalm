@@ -348,6 +348,7 @@ final class UnusedCodeTest extends TestCase
     public function testUnusedMembersThatPsalterCanRemoveAreFixable(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
 
         $this->addFile(
@@ -361,6 +362,12 @@ final class UnusedCodeTest extends TestCase
                     private function privateMethod(): void {}
                 }
 
+                final class C {
+                    public int $used = 0; public int $same_line = 0;
+
+                    public function __construct(public int $promoted = 0) {}
+                }
+
                 final class B {
                     public int $fetched_property = 0;
                 }
@@ -371,6 +378,7 @@ final class UnusedCodeTest extends TestCase
                 }
 
                 new A();
+                echo (new C())->used;
             ',
         );
         $this->analyzeFile($file_path, new Context(), false);
@@ -386,7 +394,9 @@ final class UnusedCodeTest extends TestCase
             [
                 'PossiblyUnusedMethod publicMethod' => true,
                 'PossiblyUnusedProperty $fetched_property' => false,
+                'PossiblyUnusedProperty $promoted' => false,
                 'PossiblyUnusedProperty $public_property' => true,
+                'PossiblyUnusedProperty $same_line' => false,
                 'UnusedMethod privateMethod' => true,
                 'UnusedProperty $private_property' => true,
             ],
