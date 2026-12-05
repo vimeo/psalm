@@ -83,7 +83,7 @@ profile_blocker() {
 # because the head checkout is shallow. profile-support.json tells the report why a run was not profiled.
 BASE_REASON="$(profile_blocker "$BASE_DIR")"
 HEAD_REASON="$(profile_blocker "$HEAD_DIR")"
-if false && [ -z "$BASE_REASON$HEAD_REASON" ] \
+if [ -z "$BASE_REASON$HEAD_REASON" ] \
     && ! diff -rq "$BASE_DIR/src/Psalm/Internal/Perf" "$HEAD_DIR/src/Psalm/Internal/Perf" > /dev/null 2>&1; then
     HEAD_REASON='src/Psalm/Internal/Perf changed'
 fi
