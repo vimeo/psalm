@@ -4306,6 +4306,15 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Type int for $i is never null',
             ],
+            'negatedIssetOfANonNullableVariableBeforeAnotherOneIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i, ?string $s): void {
+                        if (!isset($i, $s)) {
+                            echo "unset";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Type int for $i is never null',
+            ],
             'variableNotSetByTheEmptyBranchOfAnIssetCheckIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
 

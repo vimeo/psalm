@@ -152,7 +152,7 @@ final class IssetAnalyzer
             $changed_var_ids,
             array_fill_keys(array_keys($assertions), true),
             $statements_analyzer,
-            $statements_analyzer->getTemplateTypeMap() ?: [],
+            $statements_analyzer->getTemplateTypeMap() ?? [],
             $context->inside_loop,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
             $context->inside_negation,
@@ -172,6 +172,7 @@ final class IssetAnalyzer
     /**
      * @param array<string, Type\Union> $narrowed_types
      * @param array<string, Type\Union|null> $types_before_narrowing
+     * @psalm-capabilities read-props
      */
     private static function forgetChangedNarrowings(
         Context $context,
