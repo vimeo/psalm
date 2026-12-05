@@ -201,6 +201,125 @@ final class TypeVariableTest extends TestCase
                 }',
             'expected_issues' => [],
         ];
+
+        yield 'untypedCallbackBeforeAWideningAdd' => [
+            'code' => $coll . '
+                function f(): void {
+                    $c = new Coll([1]);
+                    $c->each(function ($x): void {});
+                    $c->add("x");
+                }',
+            'expected_issues' => [],
+        ];
+
+        yield 'untypedCallbackBeforeAWideningAddInALoop' => [
+            'code' => $coll . '
+                function f(array $xs): void {
+                    $c = new Coll([1]);
+                    foreach ($xs as $_) {
+                        $c->each(function ($x): void {});
+                        $c->add("x");
+                    }
+                }',
+            'expected_issues' => [],
+        ];
+
+        yield 'typedCallbackBeforeAWideningAdd' => [
+            'code' => $coll . '
+                function f(): void {
+                    $c = new Coll([1]);
+                    $c->each(function (int $x): void {});
+                    $c->add("x");
+                }',
+            'expected_issues' => [
+                'IncompatibleTypeParameters 21:29: Type \'x\' should be a subtype of 1',
+            ],
+        ];
+
+        yield 'untypedCallbackOfAMethodTemplateBoundByAnArgument' => [
+            'code' => $coll . '
+                /**
+                 * @template U
+                 * @param U $u
+                 * @param callable(U): void $f
+                 */
+                function g(mixed $u, callable $f): void {}
+
+                function f(): void {
+                    g(1, function ($x): void {});
+                    g(1, function (string $x): void {});
+                }',
+            'expected_issues' => [
+                'InvalidScalarArgument 27:21: Type 1 should be a subtype of string',
+            ],
+        ];
+
+        yield 'untypedCallbackOfAConstrainedTemplateBoundByAnArgument' => [
+            'code' => '<?php
+                final class Response {}
+
+                /**
+                 * @template T of object
+                 * @param T $v
+                 * @param callable(T): void $f
+                 */
+                function withObject(object $v, callable $f): void {}
+
+                /**
+                 * @template K of array-key
+                 * @template V
+                 * @param array<K, V> $a
+                 * @param callable(V, K): void $f
+                 */
+                function walk(array $a, callable $f): void {}
+
+                /** @param array<string, int> $m */
+                function f(Response $r, array $m): void {
+                    withObject($r, function ($x): void {});
+                    walk($m, function ($v, $k): void {});
+                }',
+            'expected_issues' => [],
+        ];
+
+        yield 'callbackNarrowerThanATemplateTheReceiverBinds' => [
+            'code' => '<?php
+                /** @template T of object */
+                final class Box
+                {
+                    /** @param Closure(T): void $callback */
+                    public function each(Closure $callback): void {}
+                }
+
+                /** @param Box<object> $box */
+                function f(Box $box): void
+                {
+                    $box->each(function (stdClass $_item): void {});
+                }',
+            'expected_issues' => [
+                'ArgumentTypeCoercion 12:32: Argument 1 of Box::each expects Closure[impure](object):void, '
+                    . 'but parent type Closure[pure](stdClass):void provided',
+            ],
+        ];
+
+        yield 'untypedCallbackOfATemplateTheReceiverBinds' => [
+            'code' => '<?php
+                /** @template T of object */
+                final class Box
+                {
+                    /** @param Closure(T): void $callback */
+                    public function each(Closure $callback): void {}
+                }
+
+                /** @param Box<stdClass> $box */
+                function f(Box $box): void
+                {
+                    $box->each(function ($item): void {
+                        /** @psalm-check-type-exact $item = stdClass */
+                    });
+                    $box->each(function (object $_item): void {});
+                }',
+            'expected_issues' => [],
+        ];
     }
 
     /**
