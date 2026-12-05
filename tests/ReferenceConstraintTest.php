@@ -941,6 +941,7 @@ final class ReferenceConstraintTest extends TestCase
 
                     function memoized(): stdClass {
                         static $value = make();
+                        /** @psalm-check-type-exact $value = stdClass */
 
                         return $value;
                     }
@@ -958,6 +959,7 @@ final class ReferenceConstraintTest extends TestCase
 
                         public function get(): string {
                             static $value = ($this->callable)();
+                            /** @psalm-check-type-exact $value = string */
 
                             return $value;
                         }
@@ -1170,6 +1172,86 @@ final class ReferenceConstraintTest extends TestCase
                         extract(["value" => "a"]);
 
                         return 0;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableOfAFunctionReturningByReferenceIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    function &batch_get(): int {
+                        static $batch = 1;
+
+                        return $batch;
+                    }
+
+                    function batch_set(): void {
+                        $b = &batch_get();
+                        $b = 2;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableInitializedWithATemplateOfTheClassIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class LazyValue {
+                        /** @param Closure(): T $callable */
+                        public function __construct(private Closure $callable) {}
+
+                        /** @return T */
+                        public function getValue(): mixed {
+                            static $value = ($this->callable)();
+
+                            return $value;
+                        }
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableInitializedWithATemplateOfTheFunctionIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function first(mixed $x): mixed {
+                        static $value = $x;
+
+                        return $value;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableInitializedWithANestedTemplateIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return list<T>
+                     */
+                    function first(mixed $x): array {
+                        static $value = [$x];
+
+                        return $value;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticVariableInitializedWithStaticIsNotOfTheTypeOfItsInitializer' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class Base {
+                        public static function instance(): static {
+                            static $instance = new static();
+
+                            return $instance;
+                        }
                     }',
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => [],

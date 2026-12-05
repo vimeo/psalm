@@ -15,6 +15,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\ImpureStaticVariable;
 use Psalm\Issue\ReferenceConstraintViolation;
 use Psalm\IssueBuffer;
@@ -129,7 +131,11 @@ final class StaticAnalyzer
     /**
      * A static variable holds what an earlier call left in it, so it is only of the type of its initializer when
      * the function-like never writes it: no assignment, increment, unset, reference, by-reference use or iteration,
-     * and no call it is an argument of, which may take it by reference.
+     * and no call it is an argument of, which may take it by reference. A function-like returning by reference may
+     * hand it to a caller that writes it.
+     *
+     * The initializer runs once, and its value is shared by every instance and (from PHP 8.1) every subclass
+     * inheriting the method, so a type naming a template or `static` holds for the first call only.
      */
     private static function getTypeOfUnwrittenStaticVariable(
         StatementsAnalyzer $statements_analyzer,
@@ -138,7 +144,20 @@ final class StaticAnalyzer
         $source = $statements_analyzer->getSource();
         $default_type = $var->default ? $statements_analyzer->node_data->getType($var->default) : null;
 
-        if (!$default_type || !$source instanceof FunctionLikeAnalyzer || !is_string($var->var->name)) {
+        if (!$default_type
+            || !$source instanceof FunctionLikeAnalyzer
+            || !is_string($var->var->name)
+            || $source->getFunctionLikeNode()->returnsByRef()
+        ) {
+            return null;
+        }
+
+        $template_collector = new TemplateTypeCollector(true);
+        $template_collector->traverse($default_type);
+        $static_visitor = new ContainsStaticVisitor();
+        $static_visitor->traverse($default_type);
+
+        if ($template_collector->getTemplateTypes() !== [] || $static_visitor->matches()) {
             return null;
         }
 
