@@ -634,6 +634,264 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'propertyACaseForgetsByNarrowingItsObjectIsNotPossiblyUndefinedAfterTheSwitch' => [
+                'code' => '<?php
+                    interface I {}
+
+                    abstract class A {
+                        public function __construct(public string $s) {}
+                    }
+
+                    function takesString(string $s): void {}
+
+                    function f(A $a): void {
+                        echo $a->s;
+
+                        $x = $y = 0;
+                        while (rand(0, 1)) {
+                            $x = $y;
+                            $y = 1;
+
+                            takesString($a->s);
+
+                            switch (rand(0, 1)) {
+                                case 1:
+                                    if (!$a instanceof I) {
+                                        break;
+                                    }
+                                    break;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'caseNarrowingTheObjectOfANarrowedPropertyKeepsItWithDefault' => [
+                'code' => '<?php
+                    class B { public ?string $p = null; }
+                    final class C extends B {}
+                    interface I {}
+
+                    function takesString(string $s): void {}
+
+                    function f(B $b): void {
+                        if ($b->p !== null) {
+                            switch (true) {
+                                case $b instanceof C:
+                                    echo 1;
+                                    break;
+                                default:
+                                    break;
+                            }
+
+                            takesString($b->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'caseNarrowingTheObjectWithAnInterfaceKeepsTheNarrowedProperty' => [
+                'code' => '<?php
+                    class B { public ?string $p = null; }
+                    final class C extends B {}
+                    interface I {}
+
+                    function takesString(string $s): void {}
+
+                    function f(B $b): void {
+                        if ($b->p !== null) {
+                            switch (true) {
+                                case $b instanceof I:
+                                    echo 1;
+                                    break;
+                                default:
+                                    break;
+                            }
+
+                            takesString($b->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'caseNarrowingTheObjectWithoutDefaultKeepsTheNarrowedProperty' => [
+                'code' => '<?php
+                    class B { public ?string $p = null; }
+                    final class C extends B {}
+                    interface I {}
+
+                    function takesString(string $s): void {}
+
+                    function f(B $b): void {
+                        if ($b->p !== null) {
+                            switch (true) {
+                                case $b instanceof C:
+                                    echo 1;
+                                    break;
+                            }
+
+                            takesString($b->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'caseBreakingOutOfANegatedInstanceofKeepsTheNarrowedProperty' => [
+                'code' => '<?php
+                    class B { public ?string $p = null; }
+                    final class C extends B {}
+                    interface I {}
+
+                    function takesString(string $s): void {}
+
+                    function f(B $b, int $x): void {
+                        if ($b->p !== null) {
+                            switch ($x) {
+                                case 1:
+                                    if (!$b instanceof C) {
+                                        break;
+                                    }
+
+                                    break;
+                            }
+
+                            takesString($b->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'forgottenOffsetBoundByReferenceLeavesNoDanglingReference' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function offsetIsTheReference(array $a, string $k, int $c): void {
+                        if (is_int($a[$k])) {
+                            $r = &$a[$k];
+                            switch ($c) {
+                                case 1:
+                                    $k = "zz";
+                                    break;
+                                default:
+                                    break;
+                            }
+                            if ($c === 2) {
+                                echo $r;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function offsetIsReferenced(array $a, string $k, int $c): void {
+                        $x = 1;
+                        $a[$k] = &$x;
+                        $y = &$a[$k];
+                        switch ($c) {
+                            case 1:
+                                $k = "zz";
+                                break;
+                            default:
+                                break;
+                        }
+                        if ($c === 2) {
+                            echo $x, $y;
+                        }
+                    }',
+            ],
+            'caseWritingOtherOffsetsOfTheArrayKeepsTheNarrowedOffset' => [
+                'code' => '<?php
+                    /** @param array{x: array<string, mixed>, z: array{y: mixed}} $a */
+                    function f(array $a, string $k, bool $c): string {
+                        if (is_string($a["z"]["y"])) {
+                            switch ($k) {
+                                case "a":
+                                    $a["x"]["y"] = 1;
+                                    break;
+                                case "b":
+                                    $a["z"]["w"] = 1;
+                                    if ($c) {
+                                        break;
+                                    }
+                                    $a["z"]["u"]["t"] = 2;
+                                    break;
+                                default:
+                                    break;
+                            }
+                            return $a["z"]["y"];
+                        }
+                        return "";
+                    }',
+            ],
+            'caseNotChangingTheKeyOfANarrowedOffsetKeepsTheNarrowing' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function caseThatReturns(array $a, string $k, int $c): void {
+                        if (is_int($a[$k])) {
+                            switch ($c) {
+                                case 1:
+                                    $k = "zz";
+                                    return;
+                                default:
+                                    break;
+                            }
+                            /** @psalm-check-type-exact $a[$k] = int */;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function caseThatLeavesTheLoop(array $a, string $k): void {
+                        if (is_int($a[$k])) {
+                            foreach ([1, 2] as $c) {
+                                switch ($c) {
+                                    case 1:
+                                        $k = "zz";
+                                        break 2;
+                                    default:
+                                        break;
+                                }
+                                /** @psalm-check-type-exact $a[$k] = int */;
+                                return;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function caseThatContinuesTheLoop(array $a, string $k): void {
+                        foreach ([1, 2] as $c) {
+                            if (!is_int($a[$k])) {
+                                continue;
+                            }
+                            switch ($c) {
+                                case 1:
+                                    $k = "zz";
+                                    continue 2;
+                                default:
+                                    break;
+                            }
+                            /** @psalm-check-type-exact $a[$k] = int */;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $a */
+                    function caseOnlyComparingTheKey(array $a, string $k, int $c): void {
+                        if (is_int($a[$k])) {
+                            switch ($c) {
+                                case 1:
+                                    if ($k === "x") {
+                                        echo 1;
+                                    }
+                                    break;
+                                default:
+                                    break;
+                            }
+                            /** @psalm-check-type-exact $a[$k] = int */;
+                        }
+                    }',
+            ],
             'switchWithoutDefaultNarrowsTheSubjectWhenEveryCaseReturns' => [
                 'code' => '<?php
                     /** @param "a"|"b"|"c" $letter */
@@ -2647,6 +2905,103 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'caseWritingADynamicKeyOfTheArrayForgetsTheNarrowedOffset' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a, string $k, string $j): string {
+                        if (isset($a["z"]) && is_string($a["z"])) {
+                            switch ($k) {
+                                case "a":
+                                    $a[$j] = 1;
+                                    break;
+                                default:
+                                    break;
+                            }
+                            return $a["z"];
+                        }
+                        return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - The inferred type \'1|string\' does not match',
+            ],
+            'lastCaseFallingOffTheEndAssigningTheKeyOfANarrowedOffsetForgetsTheNarrowing' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param array<string, mixed> $a */
+                    function f(array $a, string $k, int $c): void {
+                        if (is_int($a[$k])) {
+                            switch ($c) {
+                                case 1:
+                                    break;
+                                case 2:
+                                    $k = "zz";
+                            }
+
+                            takesInt($a[$k]);
+                        }
+                    }',
+                'error_message' => 'MixedArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'caseAssigningTheKeyOfANarrowedOffsetForgetsTheNarrowing' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param array<string, mixed> $a */
+                    function f(array $a, string $k, int $c): void {
+                        if (is_int($a[$k])) {
+                            switch ($c) {
+                                case 1:
+                                    $k = "zz";
+                                    break;
+                                default:
+                                    break;
+                            }
+                            takesInt($a[$k]);
+                        }
+                    }',
+                'error_message' => 'MixedArgument',
+            ],
+            'caseAssigningTheKeyOfANarrowedOffsetBeforeANestedBreakForgetsTheNarrowing' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param array<string, mixed> $a */
+                    function f(array $a, string $k, int $c, bool $b): void {
+                        if (is_int($a[$k])) {
+                            switch ($c) {
+                                case 1:
+                                    $k = "zz";
+                                    if ($b) {
+                                        break;
+                                    }
+                                    return;
+                                default:
+                                    break;
+                            }
+                            takesInt($a[$k]);
+                        }
+                    }',
+                'error_message' => 'MixedArgument',
+            ],
+            'caseOfASwitchWithoutDefaultAssigningTheKeyOfANarrowedOffsetForgetsTheNarrowing' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {}
+
+                    /** @param array<string, mixed> $a */
+                    function f(array $a, string $k, int $c): void {
+                        if (is_int($a[$k])) {
+                            switch ($c) {
+                                case 1:
+                                    $k = "zz";
+                                    break;
+                            }
+                            takesInt($a[$k]);
+                        }
+                    }',
+                'error_message' => 'MixedArgument',
+            ],
             'defaultOfASwitchOnNumericStringsEqualToTheCasesIsImpossible' => [
                 'code' => '<?php
                     /** @param "01"|"1" $a */
