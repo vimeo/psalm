@@ -845,6 +845,26 @@ final class ArgTest extends TestCase
                     function test(iterable $value): void { accept($value); }
                     PHP,
             ],
+            'untypedArgumentToUnboundedTemplateIsNotMixedArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function f($x): void {}
+                    /** @template T */
+                    class C {
+                        /** @param T $x */
+                        public function f($x): void {}
+                    }
+                    class A {}
+                    function g(C $c): void {
+                        f((new A)->undefined());
+                        $c->f((new A)->undefined());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMethod'],
+            ],
         ];
     }
 
@@ -1390,6 +1410,56 @@ final class ArgTest extends TestCase
                     f(eval(\'return "42";\'));',
                 'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:23 - Argument 1 of'
                     . ' f cannot be mixed, expecting numeric-string',
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfGeneratedTemplate' => [
+                'code' => '<?php
+                    class A {}
+                    trim((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:26 - Argument 1 of'
+                    . ' trim cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfConditionalParam' => [
+                'code' => '<?php
+                    /** @return ($s is non-empty-string ? int : bool) */
+                    function f(string $s): int|bool {
+                        return $s !== "" ? 1 : false;
+                    }
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $s
+                     */
+                    function f(string $s): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsClassTemplateBoundByReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    class C {
+                        /** @param T $x */
+                        public function f($x): void {}
+                    }
+                    class A {}
+                    /** @param C<int> $c */
+                    function g(C $c): void {
+                        $c->f((new A)->undefined());
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:31 - Argument 1 of'
+                    . ' C::f cannot be mixed, expecting int',
+                'error_levels' => ['UndefinedMethod'],
             ],
             'arrayWithoutAllNamedParametersSuppressMixed' => [
                 'code' => '<?php

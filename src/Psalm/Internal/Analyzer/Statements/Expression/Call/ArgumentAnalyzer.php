@@ -240,11 +240,26 @@ final class ArgumentAnalyzer
                     }
                 }
 
-                if ($param_type && !$param_type->hasMixed()) {
+                // as for a `mixed` argument, the class templates are bound by the receiver and the others are at
+                // their bounds
+                $expected_type = $param_type
+                    ? self::atBounds($codebase, self::bindClassTemplates(
+                        $statements_analyzer,
+                        $codebase,
+                        $context,
+                        $param_type,
+                        Type::getMixed(),
+                        $argument_offset,
+                        $class_generic_params,
+                        $template_result,
+                    )[0])
+                    : null;
+
+                if ($expected_type && !$expected_type->hasMixed()) {
                     IssueBuffer::maybeAdd(
                         new MixedArgument(
                             'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
-                                . ' cannot be mixed, expecting ' . $param_type->getId(),
+                                . ' cannot be mixed, expecting ' . $expected_type->getId(),
                             new CodeLocation($statements_analyzer->getSource(), $arg->value),
                             $cased_method_id,
                         ),
