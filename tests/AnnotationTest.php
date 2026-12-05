@@ -3171,6 +3171,23 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
+            'unrecognisedPsalmAnnotationOnGlobalConst' => [
+                'code' => '<?php
+                    /** @psalm-foo */
+                    const X = 1;',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'unrecognisedPsalmAnnotationOnDeprecatedNamespacedConst' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @deprecated
+                     * @psalm-foo
+                     */
+                    const X = 1;',
+                'error_message' => 'InvalidDocblock',
+            ],
             'intMaskOfAPartiallyQualifiedConstantDoesNotFallBackToTheGlobalOne' => [
                 'code' => '<?php
                     namespace Foo;
