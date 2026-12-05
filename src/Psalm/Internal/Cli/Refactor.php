@@ -76,7 +76,7 @@ final class Refactor
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'root:', 'monochrome',
         'scan-threads:', 'threads:', 'memory-limit:', 'use-ini-defaults', 'move:', 'into:', 'rename:', 'to:',
-        'no-progress', 'no-cache', 'dry-run',
+        'no-progress', 'no-cache', 'dry-run', 'php-version:',
     ];
 
     /** @param array<int,string> $argv */
@@ -171,6 +171,10 @@ final class Refactor
 
                 --no-cache
                     Runs Psalm without using cache
+
+                --php-version=PHP_MAJOR_VERSION.PHP_MINOR_VERSION
+                    The PHP version of the code. Defaults to the phpVersion of the config, else to the
+                    require.php of composer.json
 
                 --dry-run
                     Prints the diff of the changes and doesn't write them. Exits with code 2 if there are any.
