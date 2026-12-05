@@ -17,6 +17,7 @@ use function array_map;
 use function array_merge;
 use function array_shift;
 use function array_slice;
+use function array_values;
 use function assert;
 use function count;
 use function explode;
@@ -707,16 +708,19 @@ class FileFilter
      */
     public function getSelectors(): array
     {
-        return [
-            ...$this->files,
-            ...$this->directories,
-            ...$this->fq_classlike_names,
-            ...$this->fq_classlike_pattern_names,
-            ...$this->method_ids,
-            ...$this->property_ids,
-            ...$this->class_constant_ids,
-            ...$this->var_names,
-        ];
+        return array_values(array_filter(
+            [
+                ...$this->files,
+                ...$this->directories,
+                ...$this->fq_classlike_names,
+                ...$this->fq_classlike_pattern_names,
+                ...$this->method_ids,
+                ...$this->property_ids,
+                ...$this->class_constant_ids,
+                ...$this->var_names,
+            ],
+            static fn(string $selector): bool => $selector !== '',
+        ));
     }
 
     /**

@@ -177,6 +177,28 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     . '</UndefinedClass>',
                 'Suppressed issue type "UndefinedClass" for app\\* was not thrown.',
             ],
+            'referenced class without a name' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name=""/></errorLevel>'
+                    . '</UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for an errorLevel without paths or references was not thrown.',
+            ],
+            'referenced property without a name' => [
+                '<UndefinedPropertyFetch><errorLevel type="suppress"><referencedProperty name=""/></errorLevel>'
+                    . '</UndefinedPropertyFetch>',
+                'Suppressed issue type "UndefinedPropertyFetch" for an errorLevel without paths or references was'
+                    . ' not thrown.',
+            ],
+            'referenced variable without a name' => [
+                '<UndefinedGlobalVariable><errorLevel type="suppress"><referencedVariable name=""/></errorLevel>'
+                    . '</UndefinedGlobalVariable>',
+                'Suppressed issue type "UndefinedGlobalVariable" for an errorLevel without paths or references was'
+                    . ' not thrown.',
+            ],
+            'referenced class beside one without a name' => [
+                '<UndefinedClass><errorLevel type="suppress"><referencedClass name=""/>'
+                    . '<referencedClass name="Foo\\Bar"/></errorLevel></UndefinedClass>',
+                'Suppressed issue type "UndefinedClass" for foo\\bar was not thrown.',
+            ],
             'existing directory' => [
                 '<InvalidGlobal><errorLevel type="suppress"><directory name="src"/></errorLevel></InvalidGlobal>',
                 'Suppressed issue type "InvalidGlobal" for ' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
