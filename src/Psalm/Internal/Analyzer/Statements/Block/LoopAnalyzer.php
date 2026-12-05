@@ -5,10 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Block;
 
 use PhpParser;
-use PhpParser\Node\Stmt\Do_;
-use PhpParser\Node\Stmt\For_;
-use PhpParser\Node\Stmt\Foreach_;
-use PhpParser\Node\Stmt\While_;
 use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Context;
@@ -46,6 +42,7 @@ use function array_diff_key;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
+use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -75,23 +72,25 @@ use const PHP_INT_MAX;
 final class LoopAnalyzer
 {
     /**
-     * The assignment maps of the parts of each loop, by part and class of `$this`. They only depend on the syntax of
-     * the loop, which every pass of an enclosing loop analyses again.
+     * The assignment maps of the parts of the loops, by the first node of the part, the name of the part and the
+     * class of `$this`. They only depend on the syntax of the loop, which every pass of an enclosing loop analyses
+     * again.
      *
-     * @var ?WeakMap<PhpParser\Node\Stmt, array<string, AssignmentMapVisitor>>
+     * @var ?WeakMap<PhpParser\Node, array<string, AssignmentMapVisitor>>
      */
     private static ?WeakMap $assignment_mappers = null;
 
     /**
-     * Checks the statements of a loop
+     * Checks an array of statements in a loop
      *
+     * @param  list<PhpParser\Node\Stmt>    $stmts
      * @param  list<PhpParser\Node\Expr>    $pre_conditions
      * @param  PhpParser\Node\Expr[]        $post_expressions
      * @return false|null
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
-        Do_|For_|Foreach_|While_ $loop_stmt,
+        array $stmts,
         array $pre_conditions,
         array $post_expressions,
         LoopScope $loop_scope,
@@ -100,7 +99,6 @@ final class LoopAnalyzer
         bool $always_enters_loop = false,
         bool $only_last_condition_decides = false,
     ): ?bool {
-        $stmts = $loop_stmt->stmts;
         $loop_context = $loop_scope->loop_context;
         $loop_parent_context = $loop_scope->loop_parent_context;
 
@@ -111,7 +109,6 @@ final class LoopAnalyzer
         );
 
         $assignment_mapper = self::getAssignmentMapper(
-            $loop_stmt,
             'loop',
             [...$pre_conditions, ...$stmts, ...$post_expressions],
             $loop_context->self,
@@ -727,7 +724,6 @@ final class LoopAnalyzer
                             array_flip($always_assigned_before_loop_body_vars),
                         );
                         $vars_at_end = self::getVarsStartingNextIteration(
-                            $loop_stmt,
                             $continue_context,
                             $loop_scope,
                             $post_expressions,
@@ -770,12 +766,7 @@ final class LoopAnalyzer
                     $changed_feeding_var_ids = self::getChangedVarIds(
                         $feeding_var_ids,
                         $vars_at_iteration_start,
-                        self::getVarsStartingNextIteration(
-                            $loop_stmt,
-                            $continue_context,
-                            $loop_scope,
-                            $post_expressions,
-                        ),
+                        self::getVarsStartingNextIteration($continue_context, $loop_scope, $post_expressions),
                     );
 
                     if ($changed_feeding_var_ids
@@ -795,12 +786,7 @@ final class LoopAnalyzer
                     && self::getChangedVarIds(
                         $bitwise_var_ids,
                         $vars_at_iteration_start,
-                        self::getVarsStartingNextIteration(
-                            $loop_stmt,
-                            $continue_context,
-                            $loop_scope,
-                            $post_expressions,
-                        ),
+                        self::getVarsStartingNextIteration($continue_context, $loop_scope, $post_expressions),
                     )
                 ) {
                     ++$max_passes;
@@ -978,7 +964,6 @@ final class LoopAnalyzer
         $loop_scope->condition_written_vars = $condition_written_var_ids;
 
         self::markVarsUnsetAtJumpsPossiblyUndefined(
-            $loop_stmt,
             $loop_parent_context,
             $loop_scope,
             $pre_conditions,
@@ -1114,7 +1099,6 @@ final class LoopAnalyzer
      * @param array<PhpParser\Node\Expr> $post_expressions
      */
     private static function markVarsUnsetAtJumpsPossiblyUndefined(
-        PhpParser\Node\Stmt $loop_stmt,
         Context $loop_parent_context,
         LoopScope $loop_scope,
         array $pre_conditions,
@@ -1124,7 +1108,6 @@ final class LoopAnalyzer
 
         if ($loop_scope->vars_at_continues !== null && ($pre_conditions || $post_expressions)) {
             $assigned_after_continue = self::getAssignmentMapper(
-                $loop_stmt,
                 'after continue',
                 [...$pre_conditions, ...$post_expressions],
                 $loop_parent_context->self,
@@ -1268,7 +1251,7 @@ final class LoopAnalyzer
 
         if (self::analyze(
             $statements_analyzer,
-            $stmt,
+            $stmt->stmts,
             $pre_conditions,
             $post_expressions,
             $loop_scope,
@@ -2467,7 +2450,6 @@ final class LoopAnalyzer
      * @return array<string, Union>
      */
     private static function getVarsStartingNextIteration(
-        PhpParser\Node\Stmt $loop_stmt,
         Context $continue_context,
         LoopScope $loop_scope,
         array $post_expressions,
@@ -2482,36 +2464,42 @@ final class LoopAnalyzer
 
         return array_intersect_key(
             $continue_context->vars_in_scope,
-            self::getAssignmentMapper($loop_stmt, 'post', $post_expressions, $continue_context->self)
-                ->getAssignedVarIds(),
+            self::getAssignmentMapper('post', $post_expressions, $continue_context->self)->getAssignedVarIds(),
         )
             + $loop_scope->possibly_redefined_loop_vars
             + $loop_scope->possibly_defined_loop_vars;
     }
 
     /**
-     * @param array<PhpParser\Node> $nodes the part of `$loop_stmt` named `$part`
+     * The first node of a part of a loop is in no other loop's part of that name: it stands for the whole part
+     *
+     * @param array<PhpParser\Node> $nodes
      */
     private static function getAssignmentMapper(
-        PhpParser\Node\Stmt $loop_stmt,
         string $part,
         array $nodes,
         ?string $this_class_name,
     ): AssignmentMapVisitor {
-        /** @var WeakMap<PhpParser\Node\Stmt, array<string, AssignmentMapVisitor>> */
-        $assignment_mappers = self::$assignment_mappers ??= new WeakMap();
-
-        $loop_mappers = $assignment_mappers[$loop_stmt] ?? [];
-        $key = $part . ' ' . ($this_class_name ?? '');
-
-        if (!isset($loop_mappers[$key])) {
-            $loop_mappers[$key] = new AssignmentMapVisitor($this_class_name);
-            (new PhpParser\NodeTraverser($loop_mappers[$key]))->traverse($nodes);
-
-            $assignment_mappers[$loop_stmt] = $loop_mappers;
+        if (!$nodes) {
+            return new AssignmentMapVisitor($this_class_name);
         }
 
-        return $loop_mappers[$key];
+        $first_node = $nodes[array_key_first($nodes)];
+
+        /** @var WeakMap<PhpParser\Node, array<string, AssignmentMapVisitor>> */
+        $assignment_mappers = self::$assignment_mappers ??= new WeakMap();
+
+        $part_mappers = $assignment_mappers[$first_node] ?? [];
+        $key = $part . ' ' . ($this_class_name ?? '');
+
+        if (!isset($part_mappers[$key])) {
+            $part_mappers[$key] = new AssignmentMapVisitor($this_class_name);
+            (new PhpParser\NodeTraverser($part_mappers[$key]))->traverse($nodes);
+
+            $assignment_mappers[$first_node] = $part_mappers;
+        }
+
+        return $part_mappers[$key];
     }
 
     /**

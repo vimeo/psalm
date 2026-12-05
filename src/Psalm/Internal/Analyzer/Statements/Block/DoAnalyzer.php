@@ -72,7 +72,7 @@ final class DoAnalyzer
         try {
             $loop_result = LoopAnalyzer::analyze(
                 $statements_analyzer,
-                $stmt,
+                $stmt->stmts,
                 WhileAnalyzer::getAndExpressions($stmt->cond),
                 [],
                 $loop_scope,
