@@ -1538,10 +1538,32 @@ final class InstancePropertyAssignmentAnalyzer
                         );
                     }
 
+                    // a value the property can't be read as isn't what a read gives: `__set()` stored something else
+                    $read_type = null;
+                    if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
+                        $declared_read_type = TypeExpander::expandUnion(
+                            $codebase,
+                            $class_storage->pseudo_property_get_types['$' . $prop_name],
+                            $fq_class_name,
+                            $fq_class_name,
+                            $class_storage->parent_class,
+                        );
+
+                        if (!UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $assignment_value_type,
+                            $declared_read_type,
+                        )) {
+                            $read_type = $declared_read_type;
+                        }
+                    }
+
                     return new AssignedProperty(
                         $class_property_type,
                         $property_id,
                         $assignment_value_type,
+                        $read_type !== null,
+                        $read_type,
                     );
                 }
             }
