@@ -524,16 +524,24 @@ final class ForeachAnalyzer
 
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
 
-        $loop_result = LoopAnalyzer::analyze(
-            $statements_analyzer,
-            $stmt->stmts,
-            [],
-            [],
-            $loop_scope,
-            $inner_loop_context,
-            false,
-            $always_non_empty_array,
+        $outer_next_block_start = $statements_analyzer->setNextBlockStart(
+            (int) ($stmt->keyVar ?? $stmt->valueVar)->getAttribute('startFilePos'),
         );
+
+        try {
+            $loop_result = LoopAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->stmts,
+                [],
+                [],
+                $loop_scope,
+                $inner_loop_context,
+                false,
+                $always_non_empty_array,
+            );
+        } finally {
+            $statements_analyzer->setNextBlockStart($outer_next_block_start);
+        }
 
         if ($iterates_nothing) {
             self::reportWhatIsNotDueToANeverItem();

@@ -11,7 +11,6 @@ use Psalm\Context;
 use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
-use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseIfAnalyzer;
@@ -23,7 +22,6 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
@@ -38,6 +36,7 @@ use function array_keys;
 use function array_merge;
 use function array_slice;
 use function array_unique;
+use function array_values;
 use function count;
 use function in_array;
 use function preg_match;
@@ -46,7 +45,6 @@ use function str_contains;
 use function str_starts_with;
 use function strpbrk;
 use function strtolower;
-use function substr;
 
 /**
  * @internal
@@ -516,6 +514,8 @@ final class IfElseAnalyzer
             }
         }
 
+        self::addBranchAssignmentOffsets($context, $if_scope);
+
         if (!$stmt->else && !$stmt->elseifs) {
             self::addConditionallyDefinedVarClauses($context, $if_context, $if_scope, $pre_if_vars);
         }
@@ -730,6 +730,41 @@ final class IfElseAnalyzer
     }
 
     /**
+     * Each branch reaching the end of the if may hold the value of another assignment of a mixed variable
+     */
+    private static function addBranchAssignmentOffsets(Context $context, IfScope $if_scope): void
+    {
+        foreach ($if_scope->possibly_assigned_var_ids as $var_id => $_) {
+            unset($context->branch_assigned_var_offsets[$var_id]);
+
+            if (!isset($context->vars_in_scope[$var_id])
+                || !$context->vars_in_scope[$var_id]->hasMixed()
+                || count($if_scope->end_contexts) < 2
+            ) {
+                continue;
+            }
+
+            $offsets = [];
+
+            foreach ($if_scope->end_contexts as $end_context) {
+                $branch_offsets = StatementsAnalyzer::getAssignmentOffsets($end_context, $var_id);
+
+                if (!$branch_offsets) {
+                    continue 2;
+                }
+
+                $offsets = [...$offsets, ...$branch_offsets];
+            }
+
+            $offsets = array_values(array_unique($offsets));
+
+            if (count($offsets) > 1 && in_array($context->assigned_var_ids[$var_id] ?? null, $offsets, true)) {
+                $context->branch_assigned_var_offsets[$var_id] = $offsets;
+            }
+        }
+    }
+
+    /**
      * A mixed variable that is narrowed by the conditions it is checked against is not reported where it is
      * assigned: the first use of the variable is the check.
      *
@@ -741,30 +776,11 @@ final class IfElseAnalyzer
         array $narrowed_vars,
     ): void {
         foreach ($narrowed_vars as $var_id => $reconciled_type) {
-            $first_appearance = $statements_analyzer->getFirstAppearance($var_id);
-
-            if ($first_appearance
-                && isset($post_if_context->vars_in_scope[$var_id])
+            if (isset($post_if_context->vars_in_scope[$var_id])
                 && $post_if_context->vars_in_scope[$var_id]->hasMixed()
                 && !$reconciled_type->hasMixed()
             ) {
-                if ($statements_analyzer->shouldCountMixed($post_if_context)) {
-                    $parent_source = $statements_analyzer->getSource();
-
-                    if (!$parent_source instanceof FunctionLikeAnalyzer
-                        || !isset($parent_source->getFunctionLikeStorage($statements_analyzer)
-                            ->param_lookup[substr($var_id, 1)])
-                    ) {
-                        $codebase = $statements_analyzer->getCodebase();
-                        $codebase->analyzer->decrementMixedCount($statements_analyzer->getFilePath());
-                    }
-                }
-
-                IssueBuffer::remove(
-                    $statements_analyzer->getFilePath(),
-                    'MixedAssignment',
-                    $post_if_context->assigned_var_ids[$var_id] ?? $first_appearance->raw_file_start,
-                );
+                $statements_analyzer->removeMixedAssignments($post_if_context, $var_id);
             }
         }
     }

@@ -83,6 +83,7 @@ use UnexpectedValueException;
 use function array_change_key_case;
 use function array_column;
 use function array_combine;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_search;
@@ -90,6 +91,8 @@ use function assert;
 use function count;
 use function explode;
 use function fwrite;
+use function in_array;
+use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_replace;
@@ -186,6 +189,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public array $foreach_var_locations = [];
 
     private int $depth = 0;
+
+    /**
+     * Where the statements being analysed start: the code before them may not run them
+     */
+    private int $block_start = 0;
+
+    /**
+     * Where the statements analysed next start, when code before the first of them runs before every run of them
+     */
+    private ?int $next_block_start = null;
 
     /**
      * The first statement of a method guarding the instances of a class with `@psalm-cli-only-instances`, or of a
@@ -303,6 +316,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return null;
         }
         $this->depth++;
+        $outer_block_start = $this->block_start;
+        $outer_next_block_start = $this->next_block_start;
+        $block_start = $this->next_block_start ?? $stmts[0]->getAttribute('startFilePos');
+        $this->next_block_start = null;
+
+        if (is_int($block_start)) {
+            $this->block_start = $block_start;
+        }
+
         try {
             // hoist functions to the top
             $this->hoistFunctions($stmts, $context);
@@ -366,6 +388,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return null;
         } finally {
             $this->depth--;
+            $this->block_start = $outer_block_start;
+            $this->next_block_start = $outer_next_block_start;
         }
     }
 
@@ -1451,6 +1475,72 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getBranchPoint(string $var_id): ?int
     {
         return $this->var_branch_points[$var_id] ?? null;
+    }
+
+    /**
+     * A foreach assigns its key and value before every run of its statements
+     *
+     * @return ?int the previous start
+     * @psalm-external-mutation-free
+     */
+    public function setNextBlockStart(?int $offset): ?int
+    {
+        $previous = $this->next_block_start;
+        $this->next_block_start = $offset;
+
+        return $previous;
+    }
+
+    /**
+     * The offsets of the assignments whose value the variable may hold
+     *
+     * @return list<int>
+     * @psalm-mutation-free
+     */
+    public static function getAssignmentOffsets(Context $context, string $var_id): array
+    {
+        if (!isset($context->assigned_var_ids[$var_id])) {
+            return [];
+        }
+
+        $offsets = $context->branch_assigned_var_offsets[$var_id] ?? [];
+
+        return in_array($context->assigned_var_ids[$var_id], $offsets, true)
+            ? $offsets
+            : [$context->assigned_var_ids[$var_id]];
+    }
+
+    /**
+     * The mixed variable is typed from here on: the assignments whose value it holds are not reported, unless they
+     * were made before the statements being analysed, which they may not reach
+     */
+    public function removeMixedAssignments(Context $context, string $var_id): void
+    {
+        $first_appearance = $this->getFirstAppearance($var_id);
+
+        if (!$first_appearance) {
+            return;
+        }
+
+        $assignment_offsets = array_filter(
+            self::getAssignmentOffsets($context, $var_id) ?: [$first_appearance->raw_file_start],
+            fn(int $offset): bool => $offset >= $this->block_start,
+        );
+
+        if (!$assignment_offsets) {
+            return;
+        }
+
+        if ($this->shouldCountMixed($context)
+            && (!$this->source instanceof FunctionLikeAnalyzer
+                || !isset($this->source->getFunctionLikeStorage($this)->param_lookup[substr($var_id, 1)]))
+        ) {
+            $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
+        }
+
+        foreach ($assignment_offsets as $offset) {
+            IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset);
+        }
     }
 
     /**
