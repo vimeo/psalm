@@ -22,6 +22,67 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'generatorWhoseEndIsUnreachableNeverReturns' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, never> */
+                    function forever(): Generator {
+                        while (true) {
+                            yield 1;
+                        }
+                    }
+
+                    $a = function () {
+                        while (true) {
+                            yield 1;
+                        }
+                    };
+
+                    $c = function (bool $x) {
+                        if ($x) {
+                            return 1;
+                        }
+
+                        yield 2;
+                    };',
+                'assertions' => [
+                    '$a===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, never>',
+                    '$c===' => 'Closure[pure](bool):Generator[pure]<int, 2, mixed, 1|null>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'generatorInAnInfiniteDoWhileOrForNeverReturns' => [
+                'code' => '<?php
+                    $a = function () {
+                        do {
+                            yield 1;
+                        } while (true);
+                    };
+
+                    $b = function () {
+                        for (;;) {
+                            yield 1;
+                        }
+                    };',
+                'assertions' => [
+                    '$a===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, never>',
+                    '$b===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, never>',
+                ],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'generatorWhoseExhaustiveIfElseIfBranchesAllReturnDoesNotReturnNull' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, int> */
+                    function g(bool $b): Generator {
+                        yield 0;
+                        if ($b === true) {
+                            return 10;
+                        } elseif ($b === false) {
+                            return 20;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'writingAnObjectAClosureOnlyRead' => [
                 'code' => '<?php
                     final class Counter {

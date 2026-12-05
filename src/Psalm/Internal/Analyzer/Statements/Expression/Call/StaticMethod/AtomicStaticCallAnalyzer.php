@@ -870,6 +870,20 @@ final class AtomicStaticCallAnalyzer
                 return true;
             }
 
+            if ($fake_method_exists) {
+                if (!$args_analyzed && ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $args,
+                    null,
+                    null,
+                    $context,
+                ) === false) {
+                    return false;
+                }
+
+                return true;
+            }
+
             if (!$context->check_methods) {
                 if (!$args_analyzed && ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
