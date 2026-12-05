@@ -1263,6 +1263,78 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{a?: int, b?: string}',
                 ],
             ],
+            'arrayMapKeepsTheKeysOfEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b?: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $x = array_map(fn($i) => $i, f());',
+                'assertions' => [
+                    '$x===' => 'array{a: int|string, type: int|string}|array{b?: int|string, type: int|string}',
+                ],
+            ],
+            'arrayMapOfANamedFunctionKeepsTheKeysOfEachShape' => [
+                'code' => '<?php
+                    /** @return array{a: int}|array{b: float} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = array_map("strval", f());',
+                'assertions' => [
+                    '$x===' => 'array{a: non-empty-string}|array{b: non-empty-string}',
+                ],
+            ],
+            'arrayMapOfShapesAndAnotherArrayIsAList' => [
+                'code' => '<?php
+                    /** @return array{a: int}|array{b: string} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = array_map(fn($i, $j) => $i, f(), [1]);',
+                'assertions' => [
+                    '$x===' => 'non-empty-list<int|string>',
+                ],
+            ],
+            'arrayMapOfListShapesKeepsEachList' => [
+                'code' => '<?php
+                    /** @return list{int}|list{int, int, int} */
+                    function f(): array {
+                        return [1];
+                    }
+
+                    $x = array_map(fn(int $i): string => (string) $i, f());',
+                'assertions' => [
+                    '$x===' => 'list{decimal-int-string, decimal-int-string, decimal-int-string}|list{decimal-int-string}',
+                ],
+            ],
+            'arrayFilterKeepsTheKeysOfEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $x = array_filter(f());',
+                'assertions' => [
+                    '$x===' => 'array{a?: int, type: \'a\'}|array{b?: non-falsy-string, type: \'b\'}',
+                ],
+            ],
+            'arrayFilterOfAShapeOfFalsyValuesIsTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return array{a: 0}|array{b: 1} */
+                    function f(): array {
+                        return ["a" => 0];
+                    }
+
+                    $x = array_filter(f());',
+                'assertions' => [
+                    '$x===' => 'array{b?: 1}',
+                ],
+            ],
             'unionOfShapesIsAcceptedWhereTheSameUnionIsExpected' => [
                 'code' => '<?php
                     /**
