@@ -496,61 +496,13 @@ final class ArrayAnalyzer
             return;
         }
 
-        $item_key_value = null;
-        $item_key_type = null;
-        $key_type = null;
-        $key_is_int_literal = false;
-        $key_is_class_string = false;
+        $item_key_info = self::analyzeItemKey($statements_analyzer, $context, $array_creation_info, $item);
 
-        if ($item->key) {
-            $was_inside_general_use = $context->inside_general_use;
-            $context->inside_general_use = true;
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $item->key, $context) === false) {
-                $context->inside_general_use = $was_inside_general_use;
-
-                return;
-            }
-            $context->inside_general_use = $was_inside_general_use;
-
-            if ($item_key_type = $statements_analyzer->node_data->getType($item->key)) {
-                $key_type = $item_key_type;
-
-                if ($item_key_type->isFromTypeVariable()) {
-                    $array_creation_info->has_key_from_type_variable = true;
-                }
-
-                // null is what a nullable type that is asked to be ignored (e.g. a return type) doesn't have
-                if ($key_type->ignore_nullable_issues && $key_type->isNullable() && !$key_type->isNull()) {
-                    $key_type_without_null = $key_type->getBuilder();
-                    $key_type_without_null->removeType('null');
-                    $key_type = $key_type_without_null->freeze();
-                }
-
-                if ($key_type->isNull()) {
-                    $key_type = Type::getString('');
-                }
-
-                $key_type = self::castArrayKeyType($key_type);
-
-                if ($item->key instanceof PhpParser\Node\Scalar\String_
-                    && self::getLiteralArrayKeyInt($item->key->value) !== false
-                ) {
-                    $key_type = Type::getInt(false, (int) $item->key->value);
-                }
-
-                if ($key_type->isSingleStringLiteral()) {
-                    $item_key_literal_type = $key_type->getSingleStringLiteral();
-                    $string_to_int = self::getLiteralArrayKeyInt($item_key_literal_type->value);
-                    $item_key_value = $string_to_int === false ? $item_key_literal_type->value : $string_to_int;
-                    $key_is_class_string = $item_key_literal_type instanceof TLiteralClassString;
-                } elseif ($key_type->isSingleIntLiteral()) {
-                    $item_key_value = $key_type->getSingleIntLiteral()->value;
-                    $key_is_int_literal = true;
-                }
-            } else {
-                $key_type = Type::getArrayKey();
-            }
+        if ($item_key_info === null) {
+            return;
         }
+
+        [$item_key_type, $key_type, $item_key_value, $key_is_int_literal, $key_is_class_string] = $item_key_info;
 
         $explicit_key_type = $key_type;
         $explicit_key_value = $item_key_value;
@@ -726,6 +678,78 @@ final class ArrayAnalyzer
                 $codebase,
             );
         }
+    }
+
+    /**
+     * Analyses the key of an item that isn't unpacked
+     *
+     * @return array{?Union, ?Union, int|string|null, bool, bool}|null the type of the key expression, the type of
+     *     the key once cast (null when the item has no key), its literal value, whether it is an int literal, whether
+     *     it is a class-string literal; null when the key can't be analysed
+     */
+    private static function analyzeItemKey(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ArrayCreationInfo $array_creation_info,
+        PhpParser\Node\ArrayItem $item,
+    ): ?array {
+        $item_key_value = null;
+        $item_key_type = null;
+        $key_type = null;
+        $key_is_int_literal = false;
+        $key_is_class_string = false;
+
+        if ($item->key) {
+            $was_inside_general_use = $context->inside_general_use;
+            $context->inside_general_use = true;
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $item->key, $context) === false) {
+                $context->inside_general_use = $was_inside_general_use;
+
+                return null;
+            }
+            $context->inside_general_use = $was_inside_general_use;
+
+            if ($item_key_type = $statements_analyzer->node_data->getType($item->key)) {
+                $key_type = $item_key_type;
+
+                if ($item_key_type->isFromTypeVariable()) {
+                    $array_creation_info->has_key_from_type_variable = true;
+                }
+
+                // null is what a nullable type that is asked to be ignored (e.g. a return type) doesn't have
+                if ($key_type->ignore_nullable_issues && $key_type->isNullable() && !$key_type->isNull()) {
+                    $key_type_without_null = $key_type->getBuilder();
+                    $key_type_without_null->removeType('null');
+                    $key_type = $key_type_without_null->freeze();
+                }
+
+                if ($key_type->isNull()) {
+                    $key_type = Type::getString('');
+                }
+
+                $key_type = self::castArrayKeyType($key_type);
+
+                if ($item->key instanceof PhpParser\Node\Scalar\String_
+                    && self::getLiteralArrayKeyInt($item->key->value) !== false
+                ) {
+                    $key_type = Type::getInt(false, (int) $item->key->value);
+                }
+
+                if ($key_type->isSingleStringLiteral()) {
+                    $item_key_literal_type = $key_type->getSingleStringLiteral();
+                    $string_to_int = self::getLiteralArrayKeyInt($item_key_literal_type->value);
+                    $item_key_value = $string_to_int === false ? $item_key_literal_type->value : $string_to_int;
+                    $key_is_class_string = $item_key_literal_type instanceof TLiteralClassString;
+                } elseif ($key_type->isSingleIntLiteral()) {
+                    $item_key_value = $key_type->getSingleIntLiteral()->value;
+                    $key_is_int_literal = true;
+                }
+            } else {
+                $key_type = Type::getArrayKey();
+            }
+        }
+
+        return [$item_key_type, $key_type, $item_key_value, $key_is_int_literal, $key_is_class_string];
     }
 
     /**
