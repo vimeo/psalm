@@ -27,7 +27,6 @@ use SplObjectStorage;
 use UnexpectedValueException;
 
 use function array_pop;
-use function array_slice;
 use function count;
 
 /**
@@ -152,9 +151,12 @@ final class NodeDataProvider implements NodeTypeProvider
 
         for ($i = count($this->trial_log) - 1; $i >= $start; $i--) {
             ($this->trial_log[$i])();
+            array_pop($this->trial_log);
         }
 
-        $this->trial_log = $this->trial_starts === [] ? null : array_slice($this->trial_log, 0, $start);
+        if ($this->trial_starts === []) {
+            $this->trial_log = null;
+        }
     }
 
     /**
