@@ -222,6 +222,21 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'backedPropertySetHookCanReadTheBackingValue' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "" {
+                            set(string $v) { $this->value = trim($this->value . $v); }
+                        }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->value = "a";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyWithGetHookIsReadable' => [
                 'code' => '<?php
                     final class Box {
@@ -530,6 +545,42 @@ final class Php84Test extends TestCase
 
                     function readIt(Box $b): mixed {
                         return $b->value;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadableInsideClass' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadableInsideSubclass' => [
+                'code' => '<?php
+                    class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    final class ChildBox extends Box {
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
                     }',
                 'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],
