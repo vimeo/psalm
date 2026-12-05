@@ -57,43 +57,56 @@ final class ElseAnalyzer
             return null;
         }
 
-        $else_context->clauses = Algebra::simplifyCNF(
-            [...$else_context->clauses, ...$if_scope->negated_clauses],
-        );
+        $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         $else_types = Algebra::getTruthsFromFormula($else_context->clauses);
 
         $original_context = clone $else_context;
 
         if ($else_types) {
-            $changed_var_ids = [];
+            $reconciliation = $if_scope->negated_types_reconciliation;
 
-            [$else_context->vars_in_scope, $else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                $else_types,
-                [],
-                $else_context->vars_in_scope,
-                $else_context->references_in_scope,
-                $changed_var_ids,
-                [],
-                $statements_analyzer,
-                $statements_analyzer->getTemplateTypeMap() ?: [],
-                $else_context->inside_loop,
-                match (true) {
-                    $else !== null => new CodeLocation(
-                        $statements_analyzer->getSource(),
-                        $else,
-                        $outer_context->include_location,
-                    ),
-                    // no else: the code after the if where its condition is false, like the else IfElseAnalyzer
-                    // reconciles first
-                    $if_cond !== null && $outer_context->check_variables => new CodeLocation(
-                        $statements_analyzer->getSource(),
-                        $if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond,
-                        $outer_context->include_location,
-                    ),
-                    default => null,
-                },
-            );
+            if (!$else
+                && $if_cond !== null
+                && $reconciliation !== null
+                && $else_types === $if_scope->negated_types
+                && $reconciliation[0] === $else_context->vars_in_scope
+                && $reconciliation[1] === $else_context->references_in_scope
+                && $reconciliation[2] === $else_context->inside_loop
+                && $reconciliation[3] === $outer_context->check_variables
+            ) {
+                [, , , , $else_context->vars_in_scope, $else_context->references_in_scope, $changed_var_ids] =
+                    $reconciliation;
+            } else {
+                $changed_var_ids = [];
+
+                [$else_context->vars_in_scope, $else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
+                    $else_types,
+                    [],
+                    $else_context->vars_in_scope,
+                    $else_context->references_in_scope,
+                    $changed_var_ids,
+                    [],
+                    $statements_analyzer,
+                    $statements_analyzer->getTemplateTypeMap() ?: [],
+                    $else_context->inside_loop,
+                    match (true) {
+                        $else !== null => new CodeLocation(
+                            $statements_analyzer->getSource(),
+                            $else,
+                            $outer_context->include_location,
+                        ),
+                        // no else: the code after the if where its condition is false, like the else
+                        // IfElseAnalyzer reconciles first
+                        $if_cond !== null && $outer_context->check_variables => new CodeLocation(
+                            $statements_analyzer->getSource(),
+                            $if_cond instanceof PhpParser\Node\Expr\BooleanNot ? $if_cond->expr : $if_cond,
+                            $outer_context->include_location,
+                        ),
+                        default => null,
+                    },
+                );
+            }
 
             // a native type left without any value proves the conditions matched every value (an offset or a
             // property that may be unset, or is not set, is left as never where it is not set, which is no proof)
