@@ -34,6 +34,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\ImpurePropertyFetch;
+use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\NoInterfaceProperties;
 use Psalm\IssueBuffer;
@@ -553,6 +554,22 @@ final class AtomicPropertyFetchAnalyzer
         $is_readonly = $property_storage !== null
             && $property_storage->readonly
             && !$property_storage->allow_private_mutation;
+
+        if ($property_storage !== null
+            && $property_storage->is_virtual
+            && $property_storage->hook_set !== null
+            && $property_storage->hook_get === null
+            && !$property_storage->is_abstract
+            && !$declaring_class_storage->is_interface
+        ) {
+            IssueBuffer::maybeAdd(
+                new InaccessibleProperty(
+                    'Cannot read write-only property ' . $property_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
 
         if ($property_storage !== null) {
             PropertyAccessAnalyzer::checkDeprecation(
