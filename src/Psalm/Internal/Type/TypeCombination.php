@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -16,6 +17,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -76,6 +78,14 @@ final class TypeCombination
     /** @var array<string|int, Union> */
     public array $objectlike_entries = [];
 
+    /**
+     * The literal strings and ints of the entries of objectlike_entries that only hold literals, as combining
+     * them so far gives them, keyed by type key. The type of such an entry holds its flags, not its literals.
+     *
+     * @var array<string|int, array{array<string, TLiteralString>, array<string, TLiteralInt>}>
+     */
+    public array $objectlike_entry_literals = [];
+
     /** @var array<string, bool> */
     public array $objectlike_class_string_keys = [];
 
@@ -101,6 +111,11 @@ final class TypeCombination
      * Whether a sealed keyed array was combined.
      */
     public bool $objectlike_some_sealed = false;
+
+    /**
+     * Whether a keyed array that is a list was combined.
+     */
+    public bool $objectlike_some_list = false;
 
     /**
      * Keys that a keyed array does not declare, mapped to whether every keyed array lacking the key is unsealed.
@@ -152,6 +167,13 @@ final class TypeCombination
      * @var array<string, TNamedObject|TTemplateParam|TIterable|TObject>
      */
     public array $extra_types = [];
+
+    /**
+     * What the generic objects and the iterables combined under a key are intersected with: only what all of them are
+     *
+     * @var array<string, array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>>
+     */
+    public array $extra_types_by_key = [];
 
     public ?bool $all_arrays_lists = null;
 

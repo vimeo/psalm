@@ -169,8 +169,11 @@ final class ArgumentsAnalyzer
             $context->inside_assert = $was_inside_assert;
         }
 
-        // the callee may call a closure it is given, which may write what the closure captured by reference
+        // the callee may call a closure it is given, which may write properties of what the closure captured, and what
+        // it captured by reference
         foreach ($args as $arg) {
+            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $arg->value);
+
             $written_var_ids = ClosureAnalyzer::analyzeVarIdsWrittenByCall(
                 $statements_analyzer,
                 $context,
@@ -465,6 +468,8 @@ final class ArgumentsAnalyzer
 
             if (null !== $inferred_arg_type
                 && null !== $template_result
+                // only the callee's templates get bounds: the bindings of the receiver's class are read, not filled
+                && $template_result->template_types !== []
                 && null !== $param
                 && null !== $param->type
                 && !$arg->unpack
@@ -748,6 +753,37 @@ final class ArgumentsAnalyzer
                     $function_like_params,
                 ),
             ]);
+        } elseif ($argument_offset === 1
+            && ($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
+            && isset($args[0])
+            && !$args[0]->unpack
+            && $args[0]->name === null
+            && ($array_type = $statements_analyzer->node_data->getType($args[0]->value))
+            && ($element_types = ArrayFunctionArgumentsAnalyzer::getArrayWalkElementTypes(
+                $array_type,
+                $codebase,
+                $method_id === 'array_walk_recursive',
+            ))
+        ) {
+            // the callback receives the value, then the key; a value it takes by reference may be given any type
+            $callback_params = $arg->value instanceof PhpParser\Node\FunctionLike ? $arg->value->getParams() : [];
+            $by_ref_value = isset($callback_params[0]) && $callback_params[0]->byRef;
+            $value_type = $by_ref_value ? Type::getMixed() : $element_types[1];
+
+            $element_params = [
+                new FunctionLikeParameter('value', $by_ref_value, $value_type, $value_type),
+                new FunctionLikeParameter('key', false, $element_types[0], $element_types[0]),
+            ];
+
+            // a variadic parameter also takes the extra argument: give no type from it on
+            foreach (array_values($callback_params) as $offset => $callback_param) {
+                if ($callback_param->variadic) {
+                    $element_params = array_slice($element_params, 0, $offset);
+                    break;
+                }
+            }
+
+            $replaced_type = $element_params ? new Union([new TCallable($element_params)]) : $param->type;
         } else {
             $replaced_type = $param->type;
         }
@@ -2327,7 +2363,7 @@ final class ArgumentsAnalyzer
             [
                 'ksort', 'asort', 'krsort', 'arsort', 'natcasesort', 'natsort',
                 'reset', 'end', 'next', 'prev', 'array_pop', 'array_shift',
-                'array_push', 'array_unshift', 'socket_select', 'array_splice', 'FFI::memcmp',
+                'array_push', 'array_unshift', 'socket_select', 'array_splice', 'FFI::memcmp', 'FFI::cast',
             ],
             true,
         )) {

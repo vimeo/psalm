@@ -2346,6 +2346,11 @@ final class ClassLikes
                             );
                         }
                     }
+                } elseif ($method_name === '__construct'
+                    && $method_storage->has_empty_body
+                    && !$method_storage->params
+                ) {
+                    // a private constructor that does nothing is there to forbid `new`: removing it changes the class
                 } elseif (!isset($classlike_storage->declaring_method_ids['__call'])) {
                     $has_variable_calls = $codebase->analyzer->hasMixedMemberName(
                         strtolower($classlike_storage->name . '::'),
