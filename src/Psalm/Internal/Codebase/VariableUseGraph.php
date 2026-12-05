@@ -10,7 +10,6 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
 
 use function abs;
-use function count;
 use function str_starts_with;
 
 /**
@@ -116,7 +115,7 @@ final class VariableUseGraph extends DataFlowGraph
 
         $sources = [$this->taint_flow_graph?->withoutSpeculativeSpecialization($assignment_node) ?? $assignment_node];
 
-        for ($i = 0; count($sources) && $i < 200; $i++) {
+        while ($sources) {
             $new_child_nodes = [];
 
             foreach ($sources as $source) {
@@ -156,7 +155,7 @@ final class VariableUseGraph extends DataFlowGraph
 
         $child_nodes = [$assignment_node];
 
-        for ($i = 0; count($child_nodes) && $i < 200; $i++) {
+        while ($child_nodes) {
             $new_parent_nodes = [];
 
             foreach ($child_nodes as $child_node) {
@@ -245,8 +244,8 @@ final class VariableUseGraph extends DataFlowGraph
 
     /**
      * @param array<string, bool> $visited_source_ids
-     * @param list<DataFlowNode> $new_parent_nodes
-     * @param-out list<DataFlowNode> $new_parent_nodes
+     * @param array<string, DataFlowNode> $new_parent_nodes
+     * @param-out array<string, DataFlowNode> $new_parent_nodes
      * @psalm-capabilities write-refs|read-props
      */
     private function getParentNodes(
@@ -265,7 +264,7 @@ final class VariableUseGraph extends DataFlowGraph
             }
 
             if (isset($this->nodes[$from_id])) {
-                $new_parent_nodes[] = $this->nodes[$from_id];
+                $new_parent_nodes[$from_id] = $this->nodes[$from_id];
                 $had = true;
             }
         }

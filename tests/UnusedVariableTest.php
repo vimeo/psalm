@@ -12,6 +12,8 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
+use function implode;
+use function range;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -58,6 +60,17 @@ final class UnusedVariableTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'assignmentChainLongerThan200NodesIsUsed' => [
+                'code' => '<?php
+                    function f(): int {
+                        $v0 = rand(0, 1);
+                        ' . implode("\n                        ", array_map(
+                    static fn(int $i): string => '$v' . $i . ' = $v' . ($i - 1) . ' + 1;',
+                    range(1, 250),
+                )) . '
+                        return $v250;
+                    }',
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -4734,6 +4747,28 @@ final class UnusedVariableTest extends TestCase
                         foreach ($arr as $a) {}
                     }',
                 'error_message' => 'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:42 - Unable to determine the type that $a is being assigned to. Consider improving the type at src' . DIRECTORY_SEPARATOR . 'somefile.php:2:47',
+            ],
+            'warnAboutOriginalBadArrayThroughAChainLongerThan200Nodes' => [
+                'code' => '<?php
+                    function takesArray(array $arr) : void {
+                        $v0 = $arr;
+                        ' . implode("\n                        ", array_map(
+                    static fn(int $i): string => '$v' . $i . ' = $v' . ($i - 1) . ';',
+                    range(1, 250),
+                )) . '
+                        foreach ($v250 as $a) {}
+                    }',
+                'error_message' => 'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:254:43 - Unable to determine the type that $a is being assigned to. Consider improving the type at src' . DIRECTORY_SEPARATOR . 'somefile.php:2:47',
+            ],
+            'warnAboutOriginalBadArrayReachedThroughTwoVariables' => [
+                'code' => '<?php
+                    function takesArray(array $arr) : void {
+                        $b = $arr;
+                        $c = $arr;
+                        $d = rand(0, 1) ? $b : $c;
+                        foreach ($d as $a) {}
+                    }',
+                'error_message' => 'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40 - Unable to determine the type that $a is being assigned to. Consider improving the type at src' . DIRECTORY_SEPARATOR . 'somefile.php:2:47',
             ],
             'warnAboutOriginalBadFunctionCall' => [
                 'code' => '<?php
