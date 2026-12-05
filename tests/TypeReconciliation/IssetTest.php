@@ -737,6 +737,63 @@ final class IssetTest extends TestCase
                     '$item===' => 'Item',
                 ],
             ],
+            'isTypeCheckOfACoalesceToNullNarrowsAPossiblyUndefinedVariable' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f() {
+                        return 1;
+                    }
+                    if (rand(0, 1)) {
+                        $a = f();
+                    }
+                    $string = is_string($a ?? null) ? $a : "";',
+                'assertions' => [
+                    '$string===' => 'string',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsAPropertyOfANullableProperty' => [
+                'code' => '<?php
+                    final class X {
+                        public ?Y $y = null;
+                    }
+
+                    final class Y {
+                        /** @var X|array<X>|scalar|null */
+                        public $z = [];
+                    }
+
+                    /** @return array<X> */
+                    function f(X $x): array {
+                        if (!is_array($x->y->z ?? null)) {
+                            return [];
+                        }
+                        return $x->y->z;
+                    }',
+            ],
+            'negatedIsTypeCheckOfACoalesceToNullNarrowsTheOffset' => [
+                'code' => '<?php
+                    /** @param array{k?: int|string} $a */
+                    function f(array $a): int {
+                        if (!is_int($a["k"] ?? null)) {
+                            throw new Exception();
+                        }
+                        return $a["k"];
+                    }',
+            ],
+            'isNullCheckOfACoalesceToNullIsNotIsset' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f() {
+                        return 1;
+                    }
+                    if (rand(0, 1)) {
+                        $a = f();
+                    }
+                    $value = is_null($a ?? null) ? 0 : $a;',
+                'assertions' => [
+                    '$value' => 'int|string',
+                ],
+            ],
             'coalesceOfASetNonNullVariableIsTheVariable' => [
                 'code' => '<?php
                     function f(?int $i): ?int {

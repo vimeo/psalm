@@ -1040,6 +1040,9 @@ final class AssertionFinder
             $first_var_type,
             $expr,
             $negate,
+            $first_arg !== null
+                ? self::getNullCoalescedVarId($first_arg->value, $this_class_name, $source)
+                : null,
         )) {
             $if_types = $tmp_if_types;
         } elseif ($source instanceof StatementsAnalyzer && self::hasIsACheck($args, $function_id, $source)) {
@@ -2690,6 +2693,7 @@ final class AssertionFinder
         ?Union $first_var_type,
         PhpParser\Node\Expr\FuncCall $expr,
         bool $negate,
+        ?string $coalesced_var_name,
     ): array {
         $if_types = [];
         if ($function_id !== null
@@ -2698,6 +2702,11 @@ final class AssertionFinder
         ) {
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[$assertion_type]];
+            } elseif ($coalesced_var_name !== null) {
+                // `is_string($a ?? null)` is `isset($a) && is_string($a)`, and `is_null($a ?? null)` is `!isset($a)`
+                $if_types[$coalesced_var_name] = $function_id === 'is_null'
+                    ? [[new IsNotIsset()]]
+                    : [[new IsIsset()], [$assertion_type]];
             } elseif ($first_var_type
                 && $codebase
                 && $assertion_type instanceof IsType
@@ -2714,6 +2723,24 @@ final class AssertionFinder
         }
 
         return $if_types;
+    }
+
+    /**
+     * The id of `$a` in `$a ?? null`, which is null exactly where `isset($a)` doesn't hold
+     */
+    private static function getNullCoalescedVarId(
+        PhpParser\Node\Expr $expr,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?string {
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            || !$expr->right instanceof PhpParser\Node\Expr\ConstFetch
+            || strtolower($expr->right->name->getFirst()) !== 'null'
+        ) {
+            return null;
+        }
+
+        return ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source);
     }
 
     /**
@@ -3032,11 +3059,8 @@ final class AssertionFinder
                 $negated,
             )]];
         } elseif ($strict
-            && $base_conditional instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            && $base_conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($base_conditional->right->name->getFirst()) === 'null'
-            && ($coalesced_var_name = ExpressionIdentifier::getExtendedVarId(
-                $base_conditional->left,
+            && ($coalesced_var_name = self::getNullCoalescedVarId(
+                $base_conditional,
                 $this_class_name,
                 $source,
             )) !== null
