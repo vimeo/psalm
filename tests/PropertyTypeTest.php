@@ -6331,6 +6331,29 @@ final class PropertyTypeTest extends TestCase
                     '$p===' => '1',
                 ],
             ],
+            'castObjectPropertyMissingFromItsShapeReadAfterAssignmentHasTheAssignedType' => [
+                'code' => '<?php
+                    $o = (object) ["p" => 1];
+                    $o->q = "a";
+                    $q = $o->q;
+                    $o->f = static fn(): int => 1;
+                    $f = $o->f;',
+                'assertions' => [
+                    '$q===' => '\'a\'',
+                    '$f===' => 'Closure[pure]():1',
+                ],
+            ],
+            'objectShapePropertyMissingFromTheShapeReadAfterAssignmentIsMixed' => [
+                'code' => '<?php
+                    /** @param object{p: int} $o */
+                    function f(object $o): void {
+                        $o->q = "a";
+                        $q = $o->q;
+                        /** @psalm-check-type-exact $q = mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
         ];
     }
 

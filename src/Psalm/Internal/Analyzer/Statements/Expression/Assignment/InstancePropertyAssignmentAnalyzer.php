@@ -1263,8 +1263,22 @@ final class InstancePropertyAssignmentAnalyzer
             )
         ) {
             if ($var_id) {
-                if (($lhs_type_part instanceof TNamedObject
-                        && strtolower($lhs_type_part->value) === 'stdclass')
+                $is_std_class = $lhs_type_part instanceof TNamedObject
+                    && strtolower($lhs_type_part->value) === 'stdclass';
+
+                // a shape of `(object) [...]` describes a stdClass, which holds any property as assigned
+                if ($lhs_type_part instanceof TObjectWithProperties) {
+                    foreach ($lhs_type_part->getIntersectionTypes() as $intersection_type) {
+                        if ($intersection_type instanceof TNamedObject
+                            && strtolower($intersection_type->value) === 'stdclass'
+                        ) {
+                            $is_std_class = true;
+                            break;
+                        }
+                    }
+                }
+
+                if ($is_std_class
                     || ($lhs_type_part instanceof TObjectWithProperties
                         && isset($lhs_type_part->properties[$prop_name]))
                 ) {
