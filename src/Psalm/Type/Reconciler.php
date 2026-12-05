@@ -318,6 +318,15 @@ class Reconciler
                 $statements_analyzer,
             );
 
+            // a sealed shape has no key it doesn't list (the first pass of a loop doesn't have all keys yet)
+            $array_without_offset = !$did_type_exist && !$inside_loop && ($has_isset || $has_inverted_key_exists)
+                ? self::getSealedShapesWithoutOffset($key, $types_before_reconciling, $existing_types)
+                : null;
+            $array_key_parts = $array_without_offset !== null
+                ? array_slice(self::breakUpPathIntoParts($key), 0, -3)
+                : [];
+            $offset_cannot_exist = false;
+
             // the remembered result of a function call that this context never made (the call was in the
             // condition of an `if`): nothing is known to refine
             if ($result_type === null && !$did_type_exist && ExpressionIdentifier::isFunctionCallId($key)) {
@@ -437,6 +446,30 @@ class Reconciler
                             $new_type_part_part instanceof IsIsset,
                             $negated,
                             $report_location,
+                            $suppressed_issues,
+                        );
+                    }
+
+                    $asserts_absent_offset = $array_without_offset !== null
+                        && count($new_type_part_parts) === 1
+                        && $new_type_part_part instanceof ArrayKeyExists;
+                    $offset_cannot_exist = $offset_cannot_exist || $asserts_absent_offset;
+
+                    // what array_key_exists() refers to is the array
+                    if ($array_without_offset !== null
+                        && $code_location
+                        && isset($referenced_var_ids[implode('', $array_key_parts)])
+                        && isset($active_new_types[$key][$offset])
+                        && count($new_type_part_parts) === 1
+                        && ($asserts_absent_offset
+                            || ($new_type_part_part instanceof ArrayKeyDoesNotExist && !$negated))
+                    ) {
+                        self::triggerIssueForAbsentOffset(
+                            $array_without_offset,
+                            $key,
+                            $new_type_part_part instanceof ArrayKeyDoesNotExist,
+                            $negated,
+                            $code_location,
                             $suppressed_issues,
                         );
                     }
@@ -837,6 +870,22 @@ class Reconciler
                     $reference_key_parts[0] = $reference;
                     $reference_key = implode("", $reference_key_parts);
                     $existing_types[$reference_key] = &$existing_types[$key];
+                }
+            }
+
+            // like a shape of a union that doesn't have the offset, the array is left out
+            if ($offset_cannot_exist) {
+                $array_key = implode('', $array_key_parts);
+                $existing_types[$array_key] = Type::getNever();
+                $changed_var_ids[$array_key] = true;
+
+                if (str_ends_with($array_key, ']')) {
+                    self::adjustTKeyedArrayType(
+                        $array_key_parts,
+                        $existing_types,
+                        $changed_var_ids,
+                        $existing_types[$array_key],
+                    );
                 }
             }
         }
@@ -2244,6 +2293,85 @@ class Reconciler
         }
 
         return true;
+    }
+
+    /**
+     * The type of the array of an offset key with a literal key, when it is only sealed shapes that don't list that
+     * key
+     *
+     * @param array<string, Union> $types_before_reconciling
+     * @param array<string, Union> $existing_types
+     * @psalm-external-mutation-free
+     */
+    private static function getSealedShapesWithoutOffset(
+        string $key,
+        array $types_before_reconciling,
+        array $existing_types,
+    ): ?Union {
+        if (!str_ends_with($key, ']')) {
+            return null;
+        }
+
+        $key_parts = self::breakUpPathIntoParts($key);
+        $array_key = $key_parts[count($key_parts) - 2];
+
+        if ($array_key[0] === '\'' || $array_key[0] === '"') {
+            $offset = ExpressionIdentifier::unquoteOffset($array_key);
+        } elseif (($offset = ArrayAnalyzer::getLiteralArrayKeyInt($array_key)) === false) {
+            return null;
+        }
+
+        $base_key = implode('', array_slice($key_parts, 0, -3));
+        $array_type = $types_before_reconciling[$base_key] ?? $existing_types[$base_key] ?? null;
+
+        if ($array_type === null
+            || $array_type->possibly_undefined
+            || $array_type->possibly_undefined_from_try
+            || $array_type->possibly_filled_by_include
+        ) {
+            return null;
+        }
+
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray
+                || $atomic_type->fallback_params !== null
+                || isset($atomic_type->properties[$offset])
+            ) {
+                return null;
+            }
+        }
+
+        return $array_type;
+    }
+
+    /**
+     * @param string[] $suppressed_issues
+     */
+    private static function triggerIssueForAbsentOffset(
+        Union $array_type,
+        string $key,
+        bool $redundant,
+        bool $negated,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $key_parts = self::breakUpPathIntoParts($key);
+        $message = ($array_type->from_docblock ? 'Docblock-defined type ' : 'Type ')
+            . $array_type->getId() . ' for ' . implode('', array_slice($key_parts, 0, -3))
+            . ' has no key ' . $key_parts[count($key_parts) - 2];
+        $dupe_key = $array_type->getId() . ' ' . $key_parts[count($key_parts) - 2];
+
+        if ($redundant !== $negated) {
+            $issue = $array_type->from_docblock
+                ? new RedundantConditionGivenDocblockType($message, $code_location, $dupe_key)
+                : new RedundantCondition($message, $code_location, $dupe_key);
+        } else {
+            $issue = $array_type->from_docblock
+                ? new DocblockTypeContradiction($message, $code_location, $dupe_key)
+                : new TypeDoesNotContainType($message, $code_location, $dupe_key);
+        }
+
+        IssueBuffer::maybeAdd($issue, $suppressed_issues);
     }
 
     private static function getStaticPropertyType(
