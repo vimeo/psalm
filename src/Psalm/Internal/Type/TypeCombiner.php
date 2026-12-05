@@ -1249,9 +1249,10 @@ final class TypeCombiner
             }
 
             // only sealed shapes are kept apart: an unsealed one may hold what another says, and so may a list
-            // that can end before its last item
+            // that can end before its last item or a shape that is non-empty without a required key
             if ($type->is_callable
                 || $type->fallback_params !== null
+                || $type->is_non_empty
                 || ($type->is_list && !$type->allShapeKeysAlwaysDefined())
             ) {
                 $combination->objectlike_shapes = null;
@@ -1375,7 +1376,7 @@ final class TypeCombiner
                 );
             }
 
-            if (!$has_defined_keys) {
+            if (!$has_defined_keys && !$type->is_non_empty) {
                 $combination->array_always_filled = false;
             }
 
@@ -2880,6 +2881,10 @@ final class TypeCombiner
                     && !$combination->all_arrays_callable
                 ) {
                     $objectlike = $objectlike->setDisjointShapes($combination->objectlike_shapes);
+                }
+
+                if ($objectlike instanceof TKeyedArray && $combination->array_always_filled) {
+                    $objectlike = $objectlike->setNonEmpty();
                 }
 
                 $new_types[] = $objectlike;
