@@ -9,8 +9,7 @@ use Psalm\Exception\ConfigException;
 use SimpleXMLElement;
 
 use function str_starts_with;
-use function strlen;
-use function strncasecmp;
+use function stripos;
 
 /** @internal */
 final class ProjectFileFilter extends FileFilter
@@ -76,7 +75,7 @@ final class ProjectFileFilter extends FileFilter
                     return false;
                 }
             } else {
-                if (strncasecmp($file_name, $exclude_dir, strlen($exclude_dir)) === 0) {
+                if (stripos($file_name, $exclude_dir) === 0) {
                     return false;
                 }
             }
@@ -96,7 +95,7 @@ final class ProjectFileFilter extends FileFilter
                     return true;
                 }
             } else {
-                if (strncasecmp($file_name, $exclude_dir, strlen($exclude_dir)) === 0) {
+                if (stripos($file_name, $exclude_dir) === 0) {
                     return true;
                 }
             }

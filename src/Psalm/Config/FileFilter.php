@@ -35,11 +35,10 @@ use function rtrim;
 use function set_error_handler;
 use function str_contains;
 use function str_replace;
-use function str_starts_with;
 use function stripos;
-use function strlen;
-use function strncasecmp;
+use function strpos;
 use function strtolower;
+use function substr;
 
 use const DIRECTORY_SEPARATOR;
 use const E_WARNING;
@@ -106,6 +105,26 @@ class FileFilter
      * @var array<string, bool>
      */
     protected array $declare_strict_types = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $file_set = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $file_set_lowercase = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $directory_set = [];
+
+    /**
+     * @var array<string, true>
+     */
+    private array $directory_set_lowercase = [];
 
     /**
      * @psalm-mutation-free
@@ -535,56 +554,41 @@ class FileFilter
      */
     public function allows(string $file_name, bool $case_sensitive = false): bool
     {
-        if ($this->inclusive) {
-            foreach ($this->directories as $include_dir) {
-                if ($case_sensitive) {
-                    if (str_starts_with($file_name, $include_dir)) {
-                        return true;
-                    }
-                } else {
-                    if (strncasecmp($file_name, $include_dir, strlen($include_dir)) === 0) {
-                        return true;
-                    }
-                }
-            }
+        if ($case_sensitive) {
+            $listed = isset($this->file_set[$file_name])
+                || self::isInDirectories($file_name, $this->directory_set);
+        } else {
+            $file_name = strtolower($file_name);
+            $listed = isset($this->file_set_lowercase[$file_name])
+                || self::isInDirectories($file_name, $this->directory_set_lowercase);
+        }
 
-            if ($case_sensitive) {
-                if (in_array($file_name, $this->files, true)) {
-                    return true;
-                }
-            } else {
-                if ($this->files_lowercase && in_array(strtolower($file_name), $this->files_lowercase, true)) {
-                    return true;
-                }
-            }
+        return $listed === $this->inclusive;
+    }
 
+    /**
+     * Directories end with a separator, so only the prefixes of the path that end with one can match.
+     *
+     * @param array<string, true> $directories
+     * @psalm-pure
+     */
+    private static function isInDirectories(string $file_name, array $directories): bool
+    {
+        if (!$directories) {
             return false;
         }
 
-        // exclusive
-        foreach ($this->directories as $exclude_dir) {
-            if ($case_sensitive) {
-                if (str_starts_with($file_name, $exclude_dir)) {
-                    return false;
-                }
-            } else {
-                if (strncasecmp($file_name, $exclude_dir, strlen($exclude_dir)) === 0) {
-                    return false;
-                }
+        $offset = 0;
+
+        while (($offset = strpos($file_name, DIRECTORY_SEPARATOR, $offset)) !== false) {
+            ++$offset;
+
+            if (isset($directories[substr($file_name, 0, $offset)])) {
+                return true;
             }
         }
 
-        if ($case_sensitive) {
-            if (in_array($file_name, $this->files, true)) {
-                return false;
-            }
-        } else {
-            if ($this->files_lowercase && in_array(strtolower($file_name), $this->files_lowercase, true)) {
-                return false;
-            }
-        }
-
-        return true;
+        return false;
     }
 
     /**
@@ -682,6 +686,8 @@ class FileFilter
     {
         $this->files[] = $file_name;
         $this->files_lowercase[] = strtolower($file_name);
+        $this->file_set[$file_name] = true;
+        $this->file_set_lowercase[strtolower($file_name)] = true;
     }
 
     /**
@@ -689,7 +695,10 @@ class FileFilter
      */
     public function addDirectory(string $dir_name): void
     {
-        $this->directories[] = self::slashify($dir_name);
+        $dir_name = self::slashify($dir_name);
+        $this->directories[] = $dir_name;
+        $this->directory_set[$dir_name] = true;
+        $this->directory_set_lowercase[strtolower($dir_name)] = true;
     }
 
     /**
