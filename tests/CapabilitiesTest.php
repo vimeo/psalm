@@ -4472,6 +4472,24 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'pureFunctionsMayReadAttributesOfEveryReflector' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function attributeCount(
+                        ReflectionFunction $function,
+                        ReflectionProperty $property,
+                        ReflectionClassConstant $constant,
+                        ReflectionParameter $parameter,
+                    ): int {
+                        return count($function->getAttributes())
+                            + count($property->getAttributes())
+                            + count($constant->getAttributes())
+                            + count($parameter->getAttributes());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'closureCallingAnImpureInstanceMethodIsInferredWithWriteRefs' => [
                 'code' => '<?php
                     final class Impure {

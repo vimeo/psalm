@@ -7,6 +7,9 @@ namespace Psalm\Tests\Storage;
 use Psalm\Internal\NotSerialized;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
+/**
+ * @psalm-immutable
+ */
 final class SerializationFixtureNotSerialized
 {
     use UnserializeMemoryUsageSuppressionTrait;
@@ -17,14 +20,10 @@ final class SerializationFixtureNotSerialized
     #[NotSerialized]
     private ?string $private_memo = null;
 
-    public function __construct(public string $kept)
+    public function __construct(public string $kept, string $memo)
     {
-    }
-
-    public function fill(): void
-    {
-        $this->public_memo = 'public';
-        $this->private_memo = 'private';
+        $this->public_memo = $memo;
+        $this->private_memo = $memo;
     }
 
     /**

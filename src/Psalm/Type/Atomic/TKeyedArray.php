@@ -378,10 +378,8 @@ final class TKeyedArray extends Atomic
         }
 
         if ($exact) {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
             $this->exact_id = $id;
         } else {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
             $this->id = $id;
         }
 

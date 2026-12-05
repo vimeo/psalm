@@ -55,6 +55,7 @@ use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 use ReflectionClass;
 
+use function assert;
 use function basename;
 use function class_exists;
 use function glob;
@@ -199,7 +200,9 @@ final class AtomicIdTest extends TestCase
             new TIterable([Type::getInt(), $five], [], false, $pure),
         ];
 
-        $shape = self::withIds(TKeyedArray::make(['a' => $five], null, [Type::getString(), Type::getInt()]));
+        $shape = TKeyedArray::make(['a' => $five], null, [Type::getString(), Type::getInt()]);
+        assert($shape instanceof TKeyedArray);
+        $shape = self::withIds($shape);
         yield 'keyed array properties' => [
             $shape,
             $shape->setProperties(['a' => Type::getString()]),
@@ -238,13 +241,15 @@ final class AtomicIdTest extends TestCase
      */
     private static function withIds(Atomic $atomic): Atomic
     {
-        self::getIds($atomic);
+        // reads the ids, which the type memoizes
+        self::assertCount(4, self::getIds($atomic));
 
         return $atomic;
     }
 
     /**
      * @return array{string, string, string, string}
+     * @psalm-pure
      */
     private static function getIds(Atomic $atomic): array
     {

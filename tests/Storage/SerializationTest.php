@@ -190,8 +190,7 @@ final class SerializationTest extends TestCase
 
     public function testSerializeLeavesOutNotSerializedProperties(): void
     {
-        $fixture = new SerializationFixtureNotSerialized('a');
-        $fixture->fill();
+        $fixture = new SerializationFixtureNotSerialized('a', 'memo');
 
         $this->assertSame(['kept'], array_keys($fixture->__serialize()));
 
@@ -256,6 +255,7 @@ final class SerializationTest extends TestCase
 
     /**
      * @return array{string, string, string, string}
+     * @psalm-pure
      */
     private static function getIds(Atomic $atomic): array
     {
