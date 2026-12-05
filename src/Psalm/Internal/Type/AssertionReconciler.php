@@ -2595,18 +2595,28 @@ final class AssertionReconciler extends Reconciler
         if ($asserted instanceof TKeyedArray
             && ($existing instanceof TArray || $existing instanceof TIterable)
             && !AtomicTypeComparator::isContainedBy($codebase, $asserted, $existing)
+            && !$existing->type_params[0]->hasTemplate()
+            && !$existing->type_params[1]->hasTemplate()
         ) {
             $any_scalar_type_match_found = false;
 
             return self::filterKeyedArrayWithIterable($codebase, $asserted, $existing, $any_scalar_type_match_found);
         }
 
-        if (!($asserted instanceof TGenericObject || $asserted instanceof TArray || $asserted instanceof TIterable)
-            || !($existing instanceof TGenericObject || $existing instanceof TArray || $existing instanceof TIterable)
-            || count($asserted->type_params) !== count($existing->type_params)
+        // only `array` and `iterable` share the `<K, V>` order: a class's params map to `Traversable<K, V>` through its
+        // `@implements`/`@extends`, so lining them up by index is wrong for an object
+        if (!($asserted instanceof TArray || $asserted instanceof TIterable)
+            || !($existing instanceof TArray || $existing instanceof TIterable)
             || AtomicTypeComparator::isContainedBy($codebase, $asserted, $existing)
         ) {
             return null;
+        }
+
+        // a template on the existing side stays with the old result, which keeps the asserted param
+        foreach ($existing->type_params as $existing_param) {
+            if ($existing_param->hasTemplate()) {
+                return null;
+            }
         }
 
         $params = $asserted->type_params;
@@ -2621,7 +2631,6 @@ final class AssertionReconciler extends Reconciler
             $params[$i] = $narrowed_param;
         }
 
-        /** @psalm-suppress ArgumentTypeCoercion */
         return $asserted->setTypeParams($params);
     }
 
