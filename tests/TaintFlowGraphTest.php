@@ -590,7 +590,8 @@ final class TaintFlowGraphTest extends TestCase
 
     /**
      * linkGeneratorSends() walks back from what a send reaches, looking for generators. It only walks the nodes a
-     * generator's return node or what a generator receives flows into: from any other node it can't find one.
+     * generator's return node flows into: from any other node it can't find one. What a generator receives only gets a
+     * path from what is sent to it, so the nodes it flows into count once a generator flows into what is sent.
      */
     public function testGeneratorSendWalkSkipsNodesNoGeneratorFlowsInto(): void
     {
@@ -620,6 +621,16 @@ final class TaintFlowGraphTest extends TestCase
 
         /** @var array<string, array<string, true>> $reverse */
         $reverse = (new ReflectionMethod(TaintFlowGraph::class, 'getReverseEdges'))->invoke($graph);
+        /** @var array<string, true> $reaching */
+        $reaching = (new ReflectionMethod(TaintFlowGraph::class, 'getNodesReachingGeneratorSentNodes'))
+            ->invoke($graph, $reverse);
+
+        $ids = array_keys($reaching);
+        sort($ids);
+        $this->assertSame(['gen', 'target'], $ids);
+
+        $graph->addGeneratorSend($node('target'), ['gen' => $generator]);
+
         /** @var array<string, true> $reaching */
         $reaching = (new ReflectionMethod(TaintFlowGraph::class, 'getNodesReachingGeneratorSentNodes'))
             ->invoke($graph, $reverse);
