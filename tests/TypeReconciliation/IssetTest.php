@@ -2691,6 +2691,20 @@ final class IssetTest extends TestCase
                         echo $foo->bar->baz;
                     }',
             ],
+            'identicalOfAPropertyNarrowsTheObjectShape' => [
+                'code' => '<?php
+                    /** @param object{p: ?object{q: string}} $o */
+                    function f(object $o): void {
+                        if ($o->p->q === "x") {
+                            /** @psalm-check-type-exact $o = object{p: object{q: "x"}} */
+                        }
+                        if ($o->p->q !== "") {
+                            /** @psalm-check-type-exact $o = object{p: null|object{q: non-empty-string}} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullPropertyFetch'],
+            ],
             'issetRemovesNullFromTheBoundOfATemplateProperty' => [
                 'code' => '<?php
                     interface Item {

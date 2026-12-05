@@ -103,6 +103,7 @@ use function explode;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
+use function filemtime;
 use function flock;
 use function fopen;
 use function function_exists;
@@ -2182,6 +2183,90 @@ final class Config
     public function getPluginClasses(): array
     {
         return $this->plugin_classes;
+    }
+
+    /**
+     * What keys the storage caches on the plugins, known before they are loaded:
+     * - each plugin file;
+     * - for each plugin class, the files under the directory of its file, where its hooks usually are, and the
+     *   installed.json of the Composer vendor directory that provides it, which Composer writes when it installs or
+     *   updates a package there.
+     *
+     * @internal
+     * @return list<string>
+     */
+    public function getPluginCacheDependencies(): array
+    {
+        $dependencies = [];
+        $base_dir = realpath($this->base_dir);
+        if ($base_dir === false) {
+            $base_dir = $this->base_dir;
+        }
+
+        foreach ($this->plugin_paths as $path) {
+            $dependencies[] = $path . "\0" . (int) filemtime($path);
+        }
+
+        foreach ($this->plugin_classes as $plugin_entry) {
+            $class = ltrim($plugin_entry['class'], '\\');
+            // the autoloaders loadPlugin() tries, in the same order
+            $file = $this->getComposerFilePathForClassLike($class);
+            foreach (ClassLoader::getRegisteredLoaders() as $loader) {
+                if ($file !== false) {
+                    break;
+                }
+                $file = $loader->findFile($class);
+            }
+
+            $dependencies[] = $class;
+            if ($file === false) {
+                continue;
+            }
+
+            // the paths of Composer's autoloader go through vendor/composer/../.., and a directory can have a short
+            // name on Windows
+            $real_file = realpath($file);
+            if ($real_file !== false) {
+                $file = $real_file;
+            }
+
+            $plugin_files = [$file];
+            // with a plugin class among the files of the project, or at its root, every change to the project, or to
+            // the cache, would be a change to the plugin
+            if (!$this->isInProjectDirs($file) && !Path::isBasePath(dirname($file), $base_dir)) {
+                $plugin_files = [];
+                /** @var RecursiveDirectoryIterator */
+                $iterator = new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator(dirname($file), FilesystemIterator::SKIP_DOTS),
+                    RecursiveIteratorIterator::LEAVES_ONLY,
+                    RecursiveIteratorIterator::CATCH_GET_CHILD,
+                );
+                $iterator->rewind();
+
+                while ($iterator->valid()) {
+                    if ($iterator->isFile()) {
+                        $plugin_files[] = $iterator->getPathname();
+                    }
+
+                    $iterator->next();
+                }
+                sort($plugin_files);
+            }
+
+            foreach ($plugin_files as $plugin_file) {
+                $dependencies[] = $plugin_file . "\0" . (int) filemtime($plugin_file);
+            }
+
+            for ($dir = dirname($file); dirname($dir) !== $dir; $dir = dirname($dir)) {
+                $installed = $dir . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'installed.json';
+                if (is_file($installed)) {
+                    $dependencies[] = $installed . "\0" . (int) filemtime($installed);
+                    break;
+                }
+            }
+        }
+
+        return $dependencies;
     }
 
     /**
