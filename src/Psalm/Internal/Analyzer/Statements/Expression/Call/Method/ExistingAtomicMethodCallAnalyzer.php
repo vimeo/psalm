@@ -165,14 +165,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($stmt->var instanceof PhpParser\Node\Expr\Variable
-            && $context->collect_initializations
-            && $stmt->var->name === 'this'
-            && $source instanceof FunctionLikeAnalyzer
-        ) {
-            self::collectSpecialInformation($source, $stmt_name->name, $context);
-        }
-
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
@@ -306,7 +298,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if (!$is_first_class_callable && self::checkMethodArgs(
+        $args_checked = $is_first_class_callable || self::checkMethodArgs(
             $method_id,
             $args,
             $template_result,
@@ -316,7 +308,19 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             false,
             $overload,
             $intersection_method_ids,
-        ) === false) {
+        ) !== false;
+
+        // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
+        // sets it
+        if ($stmt->var instanceof PhpParser\Node\Expr\Variable
+            && $context->collect_initializations
+            && $stmt->var->name === 'this'
+            && $source instanceof FunctionLikeAnalyzer
+        ) {
+            self::collectSpecialInformation($source, $stmt_name->name, $context);
+        }
+
+        if (!$args_checked) {
             return Type::getMixed();
         }
 

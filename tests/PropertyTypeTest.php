@@ -1170,6 +1170,29 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertyAMethodSetsReadInAnArgumentOfALaterCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+                        public string $q;
+
+                        public function __construct() {
+                            $this->setP("a");
+                            $this->setQ($this->p);
+                            echo $this->q;
+                        }
+
+                        private function setP(string $p): void {
+                            $this->p = $p;
+                        }
+
+                        private function setQ(string $q): void {
+                            $this->q = $q;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'staticInThePropertyTypeOfAParentIsTheClassOfTheObjectRead' => [
                 'code' => '<?php
                     class Node {
@@ -6165,6 +6188,60 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyAPrivateMethodSetsReadInAnArgumentOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            $this->init($this->p);
+                        }
+
+                        private function init(string $p): void {
+                            $this->p = $p;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => [],
+            ],
+            'propertyAMethodSetsReadInANestedArgumentOfTheCall' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        public function __construct() {
+                            $this->init(strtoupper($this->p) . "x");
+                        }
+
+                        private function init(string $p): void {
+                            $this->p = $p;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:52',
+                'error_levels' => [],
+            ],
+            'propertyAMethodSetsReadInTheArgumentOfACallBeforeItIsCalled' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+                        public string $q;
+
+                        public function __construct() {
+                            $this->setP("a");
+                            $this->setQ($this->q);
+                        }
+
+                        private function setP(string $p): void {
+                            $this->p = $p;
+                        }
+
+                        private function setQ(string $q): void {
+                            $this->q = $q;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+                'error_levels' => [],
+            ],
             'promotedPropertyOfTheParentReadInAnArgumentOfItsConstructor' => [
                 'code' => '<?php
                     class A {
