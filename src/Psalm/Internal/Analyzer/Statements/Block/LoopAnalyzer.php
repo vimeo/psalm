@@ -127,6 +127,10 @@ final class LoopAnalyzer
         // only the last of the comma separated conditions of a for decides whether the loop goes on
         $first_deciding_condition = $only_last_condition_decides ? count($pre_conditions) - 1 : 0;
 
+        // as for an `if`, a condition of several (`while ($a && $b)`) keeps what it says of an item of a mixed
+        // variable (see FormulaGenerator::forgetItemsOfMixedVarsOf())
+        $forgets_mixed_items = count($pre_conditions) === 1;
+
         if ($pre_conditions) {
             foreach ($pre_conditions as $i => $pre_condition) {
                 if ($i < $first_deciding_condition) {
@@ -189,6 +193,7 @@ final class LoopAnalyzer
                         $is_do,
                         written_var_ids: $condition_written_var_ids,
                         decides: $condition_offset >= $first_deciding_condition,
+                        forgets_mixed_items: $forgets_mixed_items,
                     );
                 }
             }
@@ -219,6 +224,7 @@ final class LoopAnalyzer
                         $is_do,
                         $vars_after_condition,
                         written_var_ids: $condition_written_var_ids,
+                        forgets_mixed_items: $forgets_mixed_items,
                     );
 
                     self::applyVarsAfterCondition($inner_do_context, $vars_after_condition, $condition_offset > 0);
@@ -313,6 +319,7 @@ final class LoopAnalyzer
                         $is_do,
                         written_var_ids: $first_condition_written_var_ids,
                         decides: $condition_offset >= $first_deciding_condition,
+                        forgets_mixed_items: $forgets_mixed_items,
                     );
                 }
             }
@@ -349,6 +356,7 @@ final class LoopAnalyzer
                         $is_do,
                         $vars_after_condition,
                         $first_condition_written_var_ids,
+                        forgets_mixed_items: $forgets_mixed_items,
                     ), ...$always_assigned_before_loop_body_vars];
 
                     self::applyVarsAfterCondition($inner_do_context, $vars_after_condition, $condition_offset > 0);
@@ -619,6 +627,7 @@ final class LoopAnalyzer
                             false,
                             written_var_ids: $condition_written_var_ids,
                             decides: $condition_offset >= $first_deciding_condition,
+                            forgets_mixed_items: $forgets_mixed_items,
                         );
                     }
                 }
@@ -676,6 +685,7 @@ final class LoopAnalyzer
                             $is_do,
                             $vars_after_condition,
                             written_var_ids: $condition_written_var_ids,
+                            forgets_mixed_items: $forgets_mixed_items,
                         );
 
                         self::applyVarsAfterCondition(
@@ -2271,6 +2281,7 @@ final class LoopAnalyzer
         array &$vars_after_condition = [],
         array &$written_var_ids = [],
         bool $decides = true,
+        bool $forgets_mixed_items = false,
     ): array {
         $vars_before_condition = self::copyWithoutReferences($loop_context->vars_in_scope);
         $pre_referenced_var_ids = $loop_context->cond_referenced_var_ids;
@@ -2313,6 +2324,15 @@ final class LoopAnalyzer
                 $statements_analyzer->getCodebase(),
                 cache: false,
             );
+
+            if ($forgets_mixed_items) {
+                $pre_condition_clauses = FormulaGenerator::forgetItemsOfMixedVarsOf(
+                    $pre_condition_clauses,
+                    $pre_condition,
+                    $loop_context,
+                    spl_object_id($pre_condition),
+                );
+            }
         }
 
         // the variables as the condition leaves them, before the truths of the condition narrow them
