@@ -2198,6 +2198,10 @@ final class Config
     public function getPluginCacheDependencies(): array
     {
         $dependencies = [];
+        $base_dir = realpath($this->base_dir);
+        if ($base_dir === false) {
+            $base_dir = $this->base_dir;
+        }
 
         foreach ($this->plugin_paths as $path) {
             $dependencies[] = $path . "\0" . (int) filemtime($path);
@@ -2219,7 +2223,8 @@ final class Config
                 continue;
             }
 
-            // the paths of Composer's autoloader go through vendor/composer/../..
+            // the paths of Composer's autoloader go through vendor/composer/../.., and a directory can have a short
+            // name on Windows
             $real_file = realpath($file);
             if ($real_file !== false) {
                 $file = $real_file;
@@ -2228,7 +2233,7 @@ final class Config
             $plugin_files = [$file];
             // with a plugin class among the files of the project, or at its root, every change to the project, or to
             // the cache, would be a change to the plugin
-            if (!$this->isInProjectDirs($file) && !Path::isBasePath(dirname($file), $this->base_dir)) {
+            if (!$this->isInProjectDirs($file) && !Path::isBasePath(dirname($file), $base_dir)) {
                 $plugin_files = [];
                 /** @var RecursiveDirectoryIterator */
                 $iterator = new RecursiveIteratorIterator(
