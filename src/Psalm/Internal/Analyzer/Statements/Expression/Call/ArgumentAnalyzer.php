@@ -240,11 +240,38 @@ final class ArgumentAnalyzer
                     }
                 }
 
-                if ($param_type && !$param_type->hasMixed()) {
+                $expected_type = null;
+
+                // the class templates are bound by the receiver, the others by the previous arguments or else at
+                // their bounds
+                if ($param_type) {
+                    [$expected_type] = self::bindClassTemplates(
+                        $statements_analyzer,
+                        $codebase,
+                        $context,
+                        $param_type,
+                        Type::getMixed(),
+                        $argument_offset,
+                        $class_generic_params,
+                        $template_result,
+                    );
+
+                    if ($template_result) {
+                        $expected_type = TemplateInferredTypeReplacer::replace(
+                            $expected_type,
+                            self::bindUnboundTemplatesToTheirBounds($codebase, $template_result),
+                            $codebase,
+                        );
+                    }
+
+                    $expected_type = self::atBounds($codebase, $expected_type);
+                }
+
+                if ($expected_type && !$expected_type->hasMixed()) {
                     IssueBuffer::maybeAdd(
                         new MixedArgument(
                             'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
-                                . ' cannot be mixed, expecting ' . $param_type->getId(),
+                                . ' cannot be mixed, expecting ' . $expected_type->getId(),
                             new CodeLocation($statements_analyzer->getSource(), $arg->value),
                             $cased_method_id,
                         ),
@@ -1086,6 +1113,28 @@ final class ArgumentAnalyzer
         }
 
         return true;
+    }
+
+    private static function bindUnboundTemplatesToTheirBounds(
+        Codebase $codebase,
+        TemplateResult $template_result,
+    ): TemplateResult {
+        $types = [];
+
+        foreach ($template_result->getLowerBounds() as $template_name => $defining_classes) {
+            foreach ($defining_classes as $defining_class => $bounds) {
+                $types[$template_name][$defining_class]
+                    = TemplateStandinTypeReplacer::getReadTypeFromBounds($bounds, $codebase);
+            }
+        }
+
+        foreach ($template_result->template_types as $template_name => $defining_classes) {
+            foreach ($defining_classes as $defining_class => $as_type) {
+                $types[$template_name][$defining_class] ??= $as_type;
+            }
+        }
+
+        return new TemplateResult($template_result->template_types, $types);
     }
 
     private static function atBounds(Codebase $codebase, Union $type): Union
