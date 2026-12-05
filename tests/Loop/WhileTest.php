@@ -538,6 +538,28 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whileStaticPropertyOfATraitIsWidenedInEachUsingClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait T {
+                        private static int $c = 0;
+
+                        public static function f(): int {
+                            self::$c = 0;
+                            while (rand(0, 1)) {
+                                self::$c = self::$c + 1;
+                            }
+                            if (self::$c === 100) {
+                                return 1;
+                            }
+                            return 2;
+                        }
+                    }
+
+                    final class A { use T; }
+                    final class B { use T; }
+                    PHP,
+            ],
             'whileTypeGoingIntoAByReferenceArgumentReachesTheVariablesItFeeds' => [
                 'code' => <<<'PHP'
                     <?php
