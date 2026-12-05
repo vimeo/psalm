@@ -103,6 +103,7 @@ use function explode;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
+use function filemtime;
 use function flock;
 use function fopen;
 use function function_exists;
@@ -2182,6 +2183,71 @@ final class Config
     public function getPluginClasses(): array
     {
         return $this->plugin_classes;
+    }
+
+    /**
+     * What keys the storage caches on the plugins, known before they are loaded:
+     * - each plugin file;
+     * - for each plugin class, the files of the directory of its file, where its hooks usually are, and the
+     *   installed.json of the Composer vendor directory that provides it, which Composer writes when it installs or
+     *   updates a package there.
+     *
+     * @internal
+     * @return list<string>
+     */
+    public function getPluginCacheDependencies(): array
+    {
+        $dependencies = [];
+
+        foreach ($this->plugin_paths as $path) {
+            $dependencies[] = $path . "\0" . (int) filemtime($path);
+        }
+
+        foreach ($this->plugin_classes as $plugin_entry) {
+            $class = ltrim($plugin_entry['class'], '\\');
+            // the autoloaders loadPlugin() tries, in the same order
+            $file = $this->getComposerFilePathForClassLike($class);
+            foreach (ClassLoader::getRegisteredLoaders() as $loader) {
+                if ($file !== false) {
+                    break;
+                }
+                $file = $loader->findFile($class);
+            }
+
+            if ($file === false) {
+                $dependencies[] = $class;
+                continue;
+            }
+
+            $dependencies[] = $class;
+            $plugin_files = [$file];
+            // with a plugin class at the root of the project, every file of the project, the cache included, would be
+            // a file of the plugin
+            if (!Path::isBasePath(dirname($file), $this->base_dir)) {
+                $plugin_files = [];
+                foreach (new RecursiveIteratorIterator(
+                    new RecursiveDirectoryIterator(dirname($file), FilesystemIterator::SKIP_DOTS),
+                ) as $plugin_file) {
+                    assert($plugin_file instanceof SplFileInfo);
+                    $plugin_files[] = $plugin_file->getPathname();
+                }
+                sort($plugin_files);
+            }
+
+            foreach ($plugin_files as $plugin_file) {
+                $dependencies[] = $plugin_file . "\0" . (int) filemtime($plugin_file);
+            }
+
+            for ($dir = dirname($file); dirname($dir) !== $dir; $dir = dirname($dir)) {
+                $installed = $dir . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR . 'installed.json';
+                if (is_file($installed)) {
+                    $dependencies[] = $installed . "\0" . (int) filemtime($installed);
+                    break;
+                }
+            }
+        }
+
+        return $dependencies;
     }
 
     /**
