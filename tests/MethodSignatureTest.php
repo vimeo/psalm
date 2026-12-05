@@ -535,6 +535,20 @@ final class MethodSignatureTest extends TestCase
 
                 final class CtorImpl extends Ctor {
                     public function __construct(int $x) {}
+                }
+
+                abstract class C {
+                    /** @param int $x */
+                    abstract public function f($x): void;
+                }
+
+                final class D extends C {
+                    public function f(string $x): void {}
+                }
+
+                final class E extends C {
+                    /** @psalm-suppress ImplementedParamTypeMismatch */
+                    public function f(string $x): void {}
                 }',
         );
 
@@ -557,6 +571,10 @@ final class MethodSignatureTest extends TestCase
                     . ' by T::t',
                 "ConstructorSignatureMismatch: Argument 1 of CtorImpl::__construct has wrong type 'int', expecting"
                     . " 'mixed' as defined by Ctor::__construct",
+                "MethodSignatureMismatch: Argument 1 of D::f has wrong type 'string', expecting 'mixed' as defined by"
+                    . ' C::f',
+                "MethodSignatureMismatch: Argument 1 of E::f has wrong type 'string', expecting 'mixed' as defined by"
+                    . ' C::f',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,

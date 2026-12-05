@@ -1162,13 +1162,11 @@ final class MethodComparator
             }
         }
 
-        $wrong_docblock_type = false;
-
         if ($implementer_param->type
             && $guide_param->type
             && $implementer_param->type->getId() !== $guide_param->type->getId()
         ) {
-            $wrong_docblock_type = self::compareMethodDocblockParams(
+            self::compareMethodDocblockParams(
                 $codebase,
                 $i,
                 $guide_classlike_storage,
@@ -1186,9 +1184,8 @@ final class MethodComparator
         }
 
         // a param that PHP code declares without a type takes anything (a stub may only leave the type out), so a
-        // type on the overriding param is a fatal error: reported unless its type was reported against the docblock
+        // type on the overriding param is a fatal error
         if ($prevent_method_signature_mismatch
-            && !$wrong_docblock_type
             && $implementer_param->signature_type
             && !$guide_param->signature_type
             && $guide_classlike_storage->user_defined
@@ -1401,7 +1398,7 @@ final class MethodComparator
         Union $implementer_param_type,
         CodeLocation $code_location,
         array $suppressed_issues,
-    ): bool {
+    ): void {
         $implementer_method_storage_param_type = TypeExpander::expandUnion(
             $codebase,
             $implementer_param_type,
@@ -1559,13 +1556,9 @@ final class MethodComparator
                         ),
                         $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
                     );
-
-                    return true;
                 }
             }
         }
-
-        return false;
     }
 
     /**
