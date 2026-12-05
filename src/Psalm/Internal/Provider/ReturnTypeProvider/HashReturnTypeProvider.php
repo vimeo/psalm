@@ -8,6 +8,8 @@ use Override;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
@@ -15,7 +17,8 @@ use function in_array;
 use function strtolower;
 
 /**
- * Before PHP 8.0, hash() and hash_hmac() return false only for an algorithm they don't support.
+ * Before PHP 8.0, hash(), hash_hmac() and hash_pbkdf2() return false for an algorithm they don't support, and
+ * hash_pbkdf2() also for a non-positive $iterations or a negative $length.
  *
  * @internal
  */
@@ -46,7 +49,7 @@ final class HashReturnTypeProvider implements FunctionReturnTypeProviderInterfac
     #[Override]
     public static function getFunctionIds(): array
     {
-        return ['hash', 'hash_hmac'];
+        return ['hash', 'hash_hmac', 'hash_pbkdf2'];
     }
 
     #[Override]
@@ -63,7 +66,25 @@ final class HashReturnTypeProvider implements FunctionReturnTypeProviderInterfac
             return null;
         }
 
-        $algo_type = $event->getStatementsSource()->getNodeTypeProvider()->getType($call_args[0]->value);
+        $node_type_provider = $event->getStatementsSource()->getNodeTypeProvider();
+        $function_id = $event->getFunctionId();
+
+        if ($function_id === 'hash_pbkdf2') {
+            foreach ($call_args as $arg) {
+                if ($arg->name !== null || $arg->unpack) {
+                    return null;
+                }
+            }
+
+            if (!isset($call_args[3])
+                || !self::isIntAtLeast($node_type_provider->getType($call_args[3]->value), 1)
+                || (isset($call_args[4]) && !self::isIntAtLeast($node_type_provider->getType($call_args[4]->value), 0))
+            ) {
+                return null;
+            }
+        }
+
+        $algo_type = $node_type_provider->getType($call_args[0]->value);
 
         if ($algo_type === null) {
             return null;
@@ -73,7 +94,7 @@ final class HashReturnTypeProvider implements FunctionReturnTypeProviderInterfac
             if (!$atomic_type instanceof TLiteralString
                 || !self::isSupported(
                     strtolower($atomic_type->value),
-                    $event->getFunctionId() === 'hash' || $analysis_php_version_id < 7_02_00,
+                    $function_id === 'hash' || ($function_id === 'hash_hmac' && $analysis_php_version_id < 7_02_00),
                     $analysis_php_version_id,
                 )
             ) {
@@ -82,6 +103,28 @@ final class HashReturnTypeProvider implements FunctionReturnTypeProviderInterfac
         }
 
         return Type::getNonEmptyString();
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isIntAtLeast(?Union $type, int $min): bool
+    {
+        if ($type === null) {
+            return false;
+        }
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!($atomic_type instanceof TLiteralInt && $atomic_type->value >= $min)
+                && !($atomic_type instanceof TIntRange
+                    && $atomic_type->min_bound !== null
+                    && $atomic_type->min_bound >= $min)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
