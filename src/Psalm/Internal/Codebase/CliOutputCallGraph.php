@@ -28,6 +28,7 @@ use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\TaintAnalysisCacheProvider;
 use Psalm\Type\Atomic\TNamedObject;
 
 use function array_diff_key;
@@ -88,10 +89,15 @@ final class CliOutputCallGraph
 
     /**
      * @param array<string, string> $files
+     * @param array<string, string> $hashes
      * @return array<string, true>
      */
-    public static function infer(Codebase $codebase, array $files): array
-    {
+    public static function infer(
+        Codebase $codebase,
+        array $files,
+        ?TaintAnalysisCacheProvider $cache = null,
+        array $hashes = [],
+    ): array {
         $graph = new self($codebase);
         $graph->collectMethods($files);
         $graph->collectFunctions($files);
@@ -101,16 +107,23 @@ final class CliOutputCallGraph
         }
 
         foreach ($files as $file) {
-            $statements = $codebase->getStatementsForFile($file);
-            if (isset($codebase->statements_provider->getErrors()[$file])) {
-                return [];
-            }
-
-            $facts = ['calls' => [], 'ambiguous' => [], 'classes_with_property_hooks' => []];
-            foreach ($statements as $statement) {
-                self::scan($statement, self::UNKNOWN, self::UNKNOWN, $facts);
-                if (isset($facts['ambiguous']['*'])) {
+            $hash = $hashes[$file] ?? null;
+            $facts = $hash === null ? null : $cache?->getCliFacts($file, $hash);
+            if ($facts === null) {
+                $statements = $codebase->getStatementsForFile($file);
+                if (isset($codebase->statements_provider->getErrors()[$file])) {
                     return [];
+                }
+
+                $facts = ['calls' => [], 'ambiguous' => [], 'classes_with_property_hooks' => []];
+                foreach ($statements as $statement) {
+                    self::scan($statement, self::UNKNOWN, self::UNKNOWN, $facts);
+                    if (isset($facts['ambiguous']['*'])) {
+                        break;
+                    }
+                }
+                if ($hash !== null) {
+                    $cache?->saveCliFacts($file, $hash, $facts);
                 }
             }
 
