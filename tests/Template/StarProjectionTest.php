@@ -1630,7 +1630,7 @@ final class StarProjectionTest extends TestCase
                 'assertions' => [
                     '$first===' => 'Model',
                     '$self===' => 'Builder<*>',
-                    '$boxed===' => 'Box<*>',
+                    '$boxed===' => 'Box<covariant Model>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
