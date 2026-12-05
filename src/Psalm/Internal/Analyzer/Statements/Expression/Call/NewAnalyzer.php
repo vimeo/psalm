@@ -14,11 +14,14 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -26,6 +29,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
+use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -38,7 +43,6 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Issue\AbstractInstantiation;
-use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InterfaceInstantiation;
 use Psalm\Issue\InternalClass;
@@ -308,6 +312,16 @@ final class NewAnalyzer extends CallAnalyzer
                     $stmt->class,
                     $fq_class_name,
                     $context,
+                );
+            }
+
+            if ($stmt->class instanceof PhpParser\Node\Name) {
+                ConstFetchAnalyzer::checkClassDeclaredLater(
+                    $statements_analyzer,
+                    $context,
+                    $stmt,
+                    $fq_class_name,
+                    null,
                 );
             }
 
@@ -642,39 +656,20 @@ final class NewAnalyzer extends CallAnalyzer
         ClassLikeStorage $storage,
         string $fq_class_name,
     ): void {
-        if ($storage->deprecated && strtolower($fq_class_name) !== strtolower((string)$context->self)) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedClass(
-                    $fq_class_name . ' is marked deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
-        if (!$context->collect_initializations
-            && strtolower($fq_class_name) !== strtolower($context->self ?? '')
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
-                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
+        ClassLikeAnalyzer::checkClassReferenceProhibitions(
+            $statements_analyzer,
+            $context,
+            $storage,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        );
 
         CliOutput::checkInstantiation($statements_analyzer, $context, $storage, $stmt);
     }
 
     /**
-     * What the constructor leaves in the context: the globals it writes, then what it asserts
+     * What the constructor leaves in the context: the globals and the properties of its arguments it writes, then
+     * what it asserts
      */
     private static function applyConstructorEffects(
         StatementsAnalyzer $statements_analyzer,
@@ -688,6 +683,15 @@ final class NewAnalyzer extends CallAnalyzer
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
         GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+
+        if (!$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
+        }
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
             return;
@@ -768,6 +772,22 @@ final class NewAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $statements_analyzer->getFilePath(),
         )) {
+            // a constructor added to a pre-existing class (GMP::__construct() in PHP 8.2) carries its own `@since`;
+            // one inheriting the `@since` of its class is already reported with the class
+            $declaring_constructor_id = $codebase->methods->getDeclaringMethodId($method_id);
+            if ($declaring_constructor_id
+                && $codebase->methods->getStorage($declaring_constructor_id)->since_php_version_id !== null
+            ) {
+                MethodAnalyzer::checkMethodAvailability(
+                    $codebase,
+                    $declaring_constructor_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $statements_analyzer->getSuppressedIssues(),
+                    false,
+                    $context,
+                );
+            }
+
             if ($codebase->store_node_types
                 && !$context->collect_initializations
             ) {
@@ -926,7 +946,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        self::taintNewObject($statements_analyzer, $stmt, $method_id, $fq_class_name, $storage);
+        self::taintNewObject($statements_analyzer, $stmt, $method_id, $fq_class_name, $storage, $context);
     }
 
     /**
@@ -1015,6 +1035,7 @@ final class NewAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         string $fq_class_name,
         ClassLikeStorage $storage,
+        Context $context,
     ): void {
         $stmt_type = $statements_analyzer->node_data->getType($stmt);
 
@@ -1115,6 +1136,47 @@ final class NewAnalyzer extends CallAnalyzer
             $stmt_type->setParentNodes($parent_nodes),
             $code_location,
         );
+        FunctionCallReturnTypeFetcher::taintPhpInputSource(
+            $statements_analyzer,
+            $stmt,
+            (string) ($declaring_method_id ?? $method_id),
+            $stmt_type,
+            $context,
+        );
+
+        // what the constructor's `@psalm-flow` annotations say the callables given to it return into the new object,
+        // and what it stores and reads in keyed stores, as for the calls of other methods
+        if ($method_storage && !$stmt->isFirstClassCallable()) {
+            $specialization_location = TaintFlowGraph::isCallSpecialized(
+                $statements_analyzer->taint_flow_graph,
+                $codebase,
+                $method_storage,
+                $code_location,
+            ) ? $code_location : null;
+
+            FunctionCallReturnTypeFetcher::taintUsingCallableFlows(
+                $codebase,
+                $method_storage,
+                $statements_analyzer->taint_flow_graph,
+                $cased_constructor_id,
+                $method_id,
+                $specialization_location,
+                $method_source,
+                $method_storage->removed_taints,
+            );
+
+            $stmt_type = TaintStore::taintCall(
+                $statements_analyzer,
+                $statements_analyzer->taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $code_location,
+                $stmt_type,
+                $cased_constructor_id,
+                $method_id,
+                $specialization_location,
+            );
+        }
 
         // what the constructor's `@psalm-flow` annotations say it sets to the properties of the new object
         if ($method_storage && !$stmt->isFirstClassCallable()) {
@@ -1186,6 +1248,11 @@ final class NewAnalyzer extends CallAnalyzer
                     $path_type,
                     $method_storage->added_taints,
                     $method_storage->removed_taints,
+                    0,
+                    FunctionCallReturnTypeFetcher::getRestoredTaints(
+                        ($method_storage->defining_fqcln ?? '') . '::__construct',
+                        $stmt->getArgs(),
+                    ),
                 );
             }
         }
@@ -1257,6 +1324,13 @@ final class NewAnalyzer extends CallAnalyzer
         $resolved_capabilities = $template_capabilities
             | ($own_capabilities & ~(Capabilities::READ_PROPS | Capabilities::WRITE_THIS_PROPS));
 
+        // what it writes to the new object after handing it over
+        $hands_over_this = ObjectHandOffAnalyzer::handsOverThis($statements_analyzer, $method_storage);
+
+        if ($hands_over_this && ($own_capabilities & Capabilities::WRITE_THIS_PROPS) !== 0) {
+            $resolved_capabilities |= Capabilities::WRITE_PROPS;
+        }
+
         $args = $stmt->getArgs();
 
         $constructor_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
@@ -1302,7 +1376,9 @@ final class NewAnalyzer extends CallAnalyzer
             $cased_method_id,
         );
 
-        return ($resolved_capabilities
+        ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args);
+
+        return !$hands_over_this && ($resolved_capabilities
             & (Capabilities::WRITE_PROPS | Capabilities::WRITE_GLOBALS | Capabilities::WRITE_REFS)) === 0;
     }
 
@@ -1955,6 +2031,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             $bound_template_result->static_class_type = $template_result->static_class_type;
+            $bound_template_result->self_class = $template_result->self_class;
             $template_result = $bound_template_result;
         } else {
             return null;
@@ -2523,6 +2600,15 @@ final class NewAnalyzer extends CallAnalyzer
                 = $generic_param_types[$template_offset++] ?? reset($other_type_map);
         }
 
+        foreach ($constraint->getTemplateTypes() as $named_template) {
+            if ($named_template->param_name === $template_name
+                && $named_template->defining_class === array_key_first($type_map)
+            ) {
+                $own_constraint = $constraint;
+                break;
+            }
+        }
+
         $constraint = TemplateInferredTypeReplacer::replace(
             $constraint,
             new TemplateResult([], $named_templates),
@@ -2543,14 +2629,26 @@ final class NewAnalyzer extends CallAnalyzer
             return $constraint;
         }
 
-        $type_variable_bounds = new TypeVariableBounds(
-            [],
-            [new TemplateBound($constraint, 0, null, null, new CodeLocation($statements_analyzer->getSource(), $stmt))],
-        );
-
+        $type_variable_bounds = new TypeVariableBounds();
         $type_variable_name = $statements_analyzer->type_variable_tracker->addVariable($type_variable_bounds);
+        $type_variable = new Union([new TTypeVariable($type_variable_name, $type_variable_bounds)]);
 
-        return new Union([new TTypeVariable($type_variable_name, $type_variable_bounds)]);
+        // a constraint naming its own template (`T of Comparable<T>`) bounds the variable by itself
+        if (isset($own_constraint)) {
+            $named_templates[$template_name] = [array_key_first($type_map) => $type_variable];
+
+            $constraint = TemplateInferredTypeReplacer::replace(
+                $own_constraint,
+                new TemplateResult([], $named_templates),
+                $statements_analyzer->getCodebase(),
+            );
+        }
+
+        $type_variable_bounds->upper_bounds = [
+            new TemplateBound($constraint, 0, null, null, new CodeLocation($statements_analyzer->getSource(), $stmt)),
+        ];
+
+        return $type_variable;
     }
 
     /**
