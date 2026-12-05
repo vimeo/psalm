@@ -1543,13 +1543,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $constructor_class_storage = $classlike_storage_provider->get($constructor_declaring_fqcln);
 
-            // ignore oldstyle constructors and classes without any declared properties
-            if ($constructor_class_storage->user_defined
-                && !$constructor_class_storage->stubbed
-                && isset($constructor_class_storage->methods['__construct'])
-            ) {
-                $constructor_storage = $constructor_class_storage->methods['__construct'];
+            $constructor_storage = $constructor_class_storage->methods['__construct'] ?? null;
+            $constructor_declared_by_project_stub = $constructor_storage !== null
+                && $constructor_storage->stubbed
+                && $constructor_storage->location !== null
+                && $config->hasProjectStubFile($constructor_storage->location->file_path);
 
+            // ignore oldstyle constructors and classes without any declared properties
+            if ($constructor_storage !== null
+                && (($constructor_class_storage->user_defined && !$constructor_class_storage->stubbed)
+                    || $constructor_declared_by_project_stub)
+            ) {
                 $fake_constructor_params = array_map(
                     static function (FunctionLikeParameter $param): PhpParser\Node\Param {
                         $fake_param = (new PhpParser\Builder\Param($param->name));
