@@ -170,6 +170,8 @@ final class Session
 
         $codebase = new Codebase($config, $providers, $progress);
         $codebase->language_server = true;
+        // psalm_trace runs the taint analysis whatever the config says
+        $codebase->record_string_starts = true;
         $codebase->collectLocations();
 
         if ($config->find_unused_variables) {
