@@ -325,9 +325,16 @@ final class ParseTreeCreator
             $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
         }
 
-        if (!$current_token || $current_token[0][0] !== '$') {
-            throw new TypeParseTreeException('Unexpected token after space');
+        if (!$current_token || !self::isParamName($current_token[0]) || $current_token[0] === '$this') {
+            throw new TypeParseTreeException('Invalid method parameter name');
         }
+
+        $next_token = $this->nextSignificantToken();
+
+        $unexpected_token_after_name = $next_token !== null
+            && $next_token[0] !== ','
+            && $next_token[0] !== ')'
+            && $next_token[0] !== '=';
 
         $new_parent_leaf = new MethodParamTree(
             $current_token[0],
@@ -358,6 +365,10 @@ final class ParseTreeCreator
             if ($j === $this->type_token_count - 1) {
                 throw new TypeParseTreeException('Unterminated method');
             }
+        }
+
+        if ($unexpected_token_after_name) {
+            throw new TypeParseTreeException('Unexpected token after method parameter name');
         }
 
         $new_parent_leaf->default = $default;
