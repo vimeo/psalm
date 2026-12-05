@@ -61,6 +61,27 @@ final class InheritedConstructorInitializationsTest extends TestCase
         );
     }
 
+    public function testDoesNotReuseResultsWithAFileBasedPlugin(): void
+    {
+        $this->project_analyzer->getConfig()->plugin_paths = [__DIR__ . '/fixtures/plugin.php'];
+
+        $this->analyze(
+            '<?php
+            class Base {
+                /** @var string */
+                protected $a;
+                public function __construct() {}
+            }
+            class Plain1 extends Base {}
+            class Plain2 extends Base {}',
+        );
+
+        $this->assertSame(
+            0,
+            $this->project_analyzer->getCodebase()->analyzer->inherited_constructor_initializations->getReuseCount(),
+        );
+    }
+
     public function testDoesNotReuseTheResultOfASubclassNamedByAnAlias(): void
     {
         $this->analyze(
@@ -361,6 +382,34 @@ final class InheritedConstructorInitializationsTest extends TestCase
                 'PropertyNotSetInConstructor:10 Property Parent1::$a',
                 'InvalidArgument:7 Argument 1 of takesParent expects Parent1, but Other&static provided',
                 'PropertyNotSetInConstructor:11 Property Other::$a',
+            ],
+        ];
+
+        yield 'methodCalledByACast' => [
+            '<?php
+            abstract class Base {
+                /** @var "yes" */
+                protected $a;
+                public function __construct() {
+                    $this->a = (string) $this;
+                }
+            }
+            class Valid extends Base {
+                /** @return "yes" */
+                public function __toString(): string {
+                    return "yes";
+                }
+            }
+            class Invalid extends Base {
+                /** @return "no" */
+                public function __toString(): string {
+                    return "no";
+                }
+            }',
+            [
+                'InvalidCast:6 Base&static cannot be cast to string',
+                'PropertyTypeCoercion:6 $this->a expects \'\'yes\'\',  parent type \'string\' provided',
+                'InvalidPropertyAssignmentValue:6 $this->a with declared type \'\'yes\'\' cannot be assigned type \'\'no\'\'',
             ],
         ];
 

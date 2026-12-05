@@ -55,6 +55,13 @@ final class InheritedConstructorInitializations
 {
     private const MAGIC_METHODS = ['__get', '__set', '__isset', '__unset', '__call', '__callstatic'];
 
+    /** Methods the code can call without naming them (casts, `clone`, `foreach`, array access, serialization) */
+    private const IMPLICIT_METHODS = [
+        '__toString', '__invoke', '__clone', '__serialize', '__unserialize', '__sleep', '__wakeup', '__destruct',
+        '__debugInfo', 'getIterator', 'current', 'key', 'next', 'rewind', 'valid', 'offsetGet', 'offsetSet',
+        'offsetExists', 'offsetUnset', 'count', 'jsonSerialize',
+    ];
+
     /** Subclasses that resolve the names differently each add a result: past this, they are analysed */
     private const MAX_RESULTS_PER_INPUT = 32;
 
@@ -139,6 +146,7 @@ final class InheritedConstructorInitializations
             && !$codebase->store_node_types
             && !IssueBuffer::isRecording()
             && Config::getInstance()->getPluginClasses() === []
+            && Config::getInstance()->plugin_paths === []
                 ? self::getInputKey($method_id, $context, $subject_lc)
                 : null;
 
@@ -407,6 +415,10 @@ final class InheritedConstructorInitializations
                     $names[substr($imported, (int) strrpos('\\' . $imported, '\\'))] = true;
                 }
             }
+        }
+
+        foreach (self::IMPLICIT_METHODS as $name) {
+            $names[$name] = true;
         }
 
         $names = array_keys($names);
