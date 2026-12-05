@@ -37,6 +37,8 @@ use function str_contains;
 use function str_replace;
 use function str_starts_with;
 use function stripos;
+use function strlen;
+use function strncasecmp;
 use function strtolower;
 
 use const DIRECTORY_SEPARATOR;
@@ -540,7 +542,7 @@ class FileFilter
                         return true;
                     }
                 } else {
-                    if (stripos($file_name, $include_dir) === 0) {
+                    if (strncasecmp($file_name, $include_dir, strlen($include_dir)) === 0) {
                         return true;
                     }
                 }
@@ -551,7 +553,7 @@ class FileFilter
                     return true;
                 }
             } else {
-                if (in_array(strtolower($file_name), $this->files_lowercase, true)) {
+                if ($this->files_lowercase && in_array(strtolower($file_name), $this->files_lowercase, true)) {
                     return true;
                 }
             }
@@ -566,7 +568,7 @@ class FileFilter
                     return false;
                 }
             } else {
-                if (stripos($file_name, $exclude_dir) === 0) {
+                if (strncasecmp($file_name, $exclude_dir, strlen($exclude_dir)) === 0) {
                     return false;
                 }
             }
@@ -577,7 +579,7 @@ class FileFilter
                 return false;
             }
         } else {
-            if (in_array(strtolower($file_name), $this->files_lowercase, true)) {
+            if ($this->files_lowercase && in_array(strtolower($file_name), $this->files_lowercase, true)) {
                 return false;
             }
         }
