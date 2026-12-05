@@ -272,6 +272,32 @@ final class StatementsProviderTest extends TestCase
         $this->assertEquals($stmts, $codebase->getStatementsForFile($file_path));
     }
 
+    /**
+     * In memory, eviction drops the only copy; on disk it would stay
+     */
+    #[TestWith([false, false])]
+    #[TestWith([true, true])]
+    public function testScannedStubStatementsAreEvictedUnlessTheyAreNeededAgain(
+        bool $language_server,
+        bool $kept,
+    ): void {
+        $file_path = self::vendorFilePath();
+        $contents = '<?php class Acme { public function f(): void {} }';
+        $this->file_provider->registerFile($file_path, $contents);
+        $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->statements_provider = new StatementsProvider($this->file_provider, $cache);
+        $codebase->language_server = $language_server;
+
+        $codebase->scanner->addStubFileToDeepScan($file_path);
+        $codebase->register_stub_files = true;
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        $this->assertTrue($codebase->classlike_storage_provider->has('acme'));
+        $this->assertSame($kept, $cache->loadStatementsFromCache($file_path, $contents) !== null);
+    }
+
     public function testWithoutAParserCacheProviderGetsTheCurrentStatements(): void
     {
         $file_path = self::$src_dir_path . 'Acme.php';
