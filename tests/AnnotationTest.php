@@ -3014,38 +3014,6 @@ final class AnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'foreachVarCommentOfOtherVariableIsUnnecessary' => [
-                'code' => '<?php
-                    function f(string $a): void {
-                        /** @var string $a */
-                        foreach ([1] as $_) {
-                            echo $a;
-                        }
-                    }',
-                'error_message' => 'UnnecessaryVarAnnotation',
-            ],
-            'foreachInvalidVarCommentIsReportedWhenTheLoopIsNotAnalyzed' => [
-                'code' => '<?php
-                    function f(): void {
-                        $a = 1;
-                        /**
-                         * @var array< $a
-                         * @psalm-suppress NullIterator
-                         */
-                        foreach (null as $_) {}
-                        echo $a;
-                    }',
-                'error_message' => 'InvalidDocblock',
-            ],
-            'foreachVarCommentOfOtherVariableIsADocblockType' => [
-                'code' => '<?php
-                    function f(): void {
-                        $x = rand(0, 1) ? "a" : 1;
-                        /** @var string $x */
-                        foreach ($x === null ? [] : [1] as $_) {}
-                    }',
-                'error_message' => 'DocblockTypeContradiction',
-            ],
             'nonEmptyMixedParamDoesNotTakeNull' => [
                 'code' => '<?php
                     /** @param non-empty-mixed $x */
@@ -3746,6 +3714,38 @@ final class AnnotationTest extends TestCase
                         $myVar->otherMethod();
                     }',
                 'error_message' => 'MissingDocblockType',
+            ],
+            'foreachVarCommentOfOtherVariableIsUnnecessary' => [
+                'code' => '<?php
+                    function f(string $a): void {
+                        /** @var string $a */
+                        foreach ([1] as $_) {
+                            echo $a;
+                        }
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'foreachInvalidVarCommentIsReportedWhenTheLoopIsNotAnalyzed' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        /**
+                         * @var array< $a
+                         * @psalm-suppress NullIterator
+                         */
+                        foreach (null as $_) {}
+                        echo $a;
+                    }',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'foreachVarCommentOfOtherVariableIsADocblockType' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = rand(0, 1) ? "a" : 1;
+                        /** @var string $x */
+                        foreach ($x === null ? [] : [1] as $_) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'dontOverrideSameType' => [
                 'code' => '<?php
