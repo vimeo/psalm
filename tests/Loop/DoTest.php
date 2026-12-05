@@ -44,6 +44,17 @@ final class DoTest extends TestCase
                         }
                     }',
             ],
+            'doWhileConditionSeesWhatTheBodyNarrowed' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        do {
+                            if ($a === null) {
+                                return;
+                            }
+                        } while ($a->n < 5);
+                    }',
+            ],
             'doWhileInsideADoWhileKeepsWhatItsVariablesEndWith' => [
                 'code' => '<?php
                     function f(): void {
@@ -1511,6 +1522,22 @@ final class DoTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'doWhileConditionAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        do {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a === null) {
+                                return;
+                            }
+                        } while ($a->n < 5);
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
             'doWhileConditionOnAnOffsetOfATypedArrayStillHoldsAfterTheLoop' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $m */
