@@ -2334,8 +2334,10 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $send_node = $this->table->decode($send_id, $this->nodes[$send_id]);
 
-            // [node id, specialization keys of the calls entered through their returns, innermost last]
+            // [node id, specialization keys of the calls entered through their returns, innermost last, those keys
+            // joined by "\0"]
             $queue = [];
+            // node id => joined specialization keys => true
             $visited = [];
             $stacks_per_node = [];
             $searched = [];
@@ -2345,12 +2347,12 @@ final class TaintFlowGraph extends DataFlowGraph
                     continue;
                 }
 
-                $queue[] = [$generator_id, []];
-                $visited[$generator_id . "\0"] = true;
+                $queue[] = [$generator_id, [], ''];
+                $visited[$generator_id][''] = true;
             }
 
             while ($queue) {
-                [$id, $calls] = array_pop($queue);
+                [$id, $calls, $calls_key] = array_pop($queue);
                 $searched[$id] = true;
 
                 [$unspecialized_id, $specialization_key] = self::splitSpecializedId($id);
@@ -2365,23 +2367,30 @@ final class TaintFlowGraph extends DataFlowGraph
 
                     foreach ($new_predecessors as $linked_id => $from_id) {
                         // reached from $linked_id with any of its call stacks: any call matches
-                        if (isset($searched[$linked_id]) && !isset($visited[$from_id . "\0"])) {
-                            $visited[$from_id . "\0"] = true;
+                        if (isset($searched[$linked_id]) && !isset($visited[$from_id][''])) {
+                            $visited[$from_id][''] = true;
                             $stacks_per_node[$from_id] = ($stacks_per_node[$from_id] ?? 0) + 1;
-                            $queue[] = [$from_id, []];
+                            $queue[] = [$from_id, [], ''];
                         }
                     }
 
                     continue;
                 }
 
+                $call_prefix = $specialization_key === null ? $id . self::SPECIALIZATION_SEPARATOR : null;
+
                 foreach ($reverse[$id] ?? [] as $from_id => $_) {
-                    // a specialization linked during the walk isn't in $reaching
-                    if (!isset($reaching[$from_id]) && !isset($reaching[self::splitSpecializedId($from_id)[0]])) {
-                        continue;
+                    if (!isset($reaching[$from_id])) {
+                        // a specialization linked during the walk isn't in $reaching
+                        $separator = strpos($from_id, self::SPECIALIZATION_SEPARATOR);
+
+                        if ($separator === false || !isset($reaching[substr($from_id, 0, $separator)])) {
+                            continue;
+                        }
                     }
 
                     $from_calls = $calls;
+                    $from_key = $calls_key;
 
                     if ($specialization_key !== null && $from_id === $unspecialized_id) {
                         // into the body of a call through its return
@@ -2390,37 +2399,37 @@ final class TaintFlowGraph extends DataFlowGraph
                         if (count($from_calls) > self::GENERATOR_SEND_CALL_DEPTH) {
                             // too deep (recursion): any call matches
                             $from_calls = [];
+                            $from_key = '';
+                        } else {
+                            $from_key = $calls === [] ? $specialization_key : $calls_key . "\0" . $specialization_key;
                         }
-                    } elseif ($specialization_key === null
-                        && str_starts_with($from_id, $id . self::SPECIALIZATION_SEPARATOR)
-                    ) {
+                    } elseif ($call_prefix !== null && str_starts_with($from_id, $call_prefix)) {
                         // out of a body through the arguments of a call: the one entered, if any
-                        $from_specialization_key = substr($from_id, strlen($id . self::SPECIALIZATION_SEPARATOR));
+                        $from_specialization_key = substr($from_id, strlen($call_prefix));
 
                         if ($from_calls && end($from_calls) !== $from_specialization_key) {
                             continue;
                         }
 
                         array_pop($from_calls);
+                        $from_key = implode("\0", $from_calls);
                     }
 
-                    $state_key = $from_id . "\0" . implode("\0", $from_calls);
-
-                    if (!isset($visited[$state_key])
+                    if (!isset($visited[$from_id][$from_key])
                         && ($stacks_per_node[$from_id] ?? 0) >= self::GENERATOR_SEND_STACKS
                     ) {
                         // a new call stack at a node with too many: any call matches
                         $from_calls = [];
-                        $state_key = $from_id . "\0";
+                        $from_key = '';
                     }
 
-                    if (isset($visited[$state_key])) {
+                    if (isset($visited[$from_id][$from_key])) {
                         continue;
                     }
 
-                    $visited[$state_key] = true;
+                    $visited[$from_id][$from_key] = true;
                     $stacks_per_node[$from_id] = ($stacks_per_node[$from_id] ?? 0) + 1;
-                    $queue[] = [$from_id, $from_calls];
+                    $queue[] = [$from_id, $from_calls, $from_key];
                 }
             }
         }
