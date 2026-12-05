@@ -17,6 +17,7 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
 use function assert;
+use function count;
 
 /**
  * @internal
@@ -135,7 +136,10 @@ final class ArrayTypeComparator
         $input_values = null;
 
         // each value fits on its own: combined, the values may merge shapes the container keeps apart
-        if ($keyed_input !== null && self::containsDisjointShapes($container_type_part->type_params[1])) {
+        if ($keyed_input !== null
+            && count($keyed_input->properties) + ($keyed_input->fallback_params === null ? 0 : 1) > 1
+            && self::containsDisjointShapes($container_type_part->type_params[1])
+        ) {
             $input_values = [];
             foreach ($keyed_input->properties as $property) {
                 $input_values[] = $property->setPossiblyUndefined(false);

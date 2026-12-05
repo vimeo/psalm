@@ -18,6 +18,7 @@ use Psalm\Type\Union;
 
 use function array_keys;
 use function count;
+use function in_array;
 use function is_string;
 
 /**
@@ -240,6 +241,11 @@ final class KeyedArrayComparator
         $all_contained = true;
 
         foreach ($input_shapes as $input_shape) {
+            // the same union of shapes handed on as it is
+            if (in_array($input_shape, $container_shapes, true)) {
+                continue;
+            }
+
             $input_shape_comparison = new TypeComparisonResult();
             $all_missing_shape_fields = true;
             $cast_comparison = null;
