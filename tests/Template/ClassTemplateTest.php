@@ -7234,6 +7234,39 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'indexedAccessOfClassTemplatesIsWithinTheValuesOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of non-empty-array<lowercase-string, string>
+                     * @template DefaultKey of key-of<Values>
+                     */
+                    final class SortableList {
+                        /**
+                         * @param Values $values
+                         * @param DefaultKey $defaultKey
+                         */
+                        public function __construct(
+                            private array $values,
+                            private string $defaultKey,
+                        ) {}
+
+                        /** @return Values[DefaultKey] */
+                        public function getDefaultValue(): string {
+                            return $this->values[$this->defaultKey];
+                        }
+
+                        public function getLength(): int {
+                            return strlen($this->values[$this->defaultKey]);
+                        }
+                    }
+
+                    $value = (new SortableList(["a" => "1", "b" => "2"], "b"))->getDefaultValue();',
+                'assertions' => [
+                    '$value===' => "'2'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -8877,6 +8910,30 @@ final class ClassTemplateTest extends TestCase
                     /** @extends Base<string, A<int>> */
                     class Child extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'indexedAccessOfClassTemplatesIsNotWithinAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of non-empty-array<lowercase-string, string>
+                     * @template DefaultKey of key-of<Values>
+                     */
+                    final class SortableList {
+                        /**
+                         * @param Values $values
+                         * @param DefaultKey $defaultKey
+                         */
+                        public function __construct(
+                            private array $values,
+                            private string $defaultKey,
+                        ) {}
+
+                        public function getDefaultValue(): int {
+                            return $this->values[$this->defaultKey];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
