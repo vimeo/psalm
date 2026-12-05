@@ -5592,6 +5592,16 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAssignment'],
             ],
+            'offsetThatDoesNotExistIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"]["n"]) && !array_key_exists("k", $a)) {
+                            $a["k"]["x"] = "y";
+                            /** @psalm-check-type-exact $a = array{k: array{x: "y"}, ...<string, array<string, string>>} */
+                        }
+                    }',
+            ],
             'variableIsKeptWhenAnOffsetIsWrittenWhereItCannotBe' => [
                 'code' => '<?php
                     /** @param array{x: int} $a */

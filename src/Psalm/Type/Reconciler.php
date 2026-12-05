@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
@@ -816,6 +817,8 @@ class Reconciler
             if ((!$did_type_exist && $has_inverted_isset && count($key_parts) === 1 && $key[0] === '$')
                 // an offset the array may not have is read from the array, which reports it
                 || $offset_possibly_unset
+                // an offset the array doesn't have is not set, as after a negated isset()
+                || ($is_surely_absent && $result_type->isNever())
             ) {
                 $result_type = $result_type->setPossiblyUndefined(true);
             }
@@ -3253,6 +3256,16 @@ class Reconciler
                             && $int_array_key_offset < 0
                         ) {
                             break;
+                        }
+
+                        // a list is not spelled out up to an offset past the size of a shaped array
+                        if ($base_atomic_type instanceof TKeyedArray
+                            && $base_atomic_type->is_list
+                            && ($int_array_key_offset = ArrayAnalyzer::getLiteralArrayKeyInt($array_key_offset))
+                                !== false
+                            && $int_array_key_offset > Config::getInstance()->max_shaped_array_size
+                        ) {
+                            continue;
                         }
 
                         $new_base_type = $existing_types[$base_key];

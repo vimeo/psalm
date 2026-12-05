@@ -961,6 +961,18 @@ final class ArrayAssignmentTest extends TestCase
                     }
                     PHP,
             ],
+            'offsetOfAListPastTheSizeOfAShapedArrayKeepsTheList' => [
+                'code' => '<?php
+                    /** @param list<string> $xs */
+                    function f(array $xs): void {
+                        if ($xs[2147483647] === "x") {
+                            /** @psalm-check-type-exact $xs = list<string> */
+                        }
+                        if (isset($xs[2147483647])) {
+                            /** @psalm-check-type-exact $xs = list<string> */
+                        }
+                    }',
+            ],
             'notIdenticalOfAnOffsetOfANullableOffsetKeepsTheNullOfTheOffset' => [
                 'code' => <<<'PHP'
                     <?php
