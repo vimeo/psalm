@@ -724,9 +724,10 @@ final class VariableFetchAnalyzer
         );
         $graph->addSource($taint_source);
 
-        $type = $type->setParentNodes([
-            $taint_source->id => $taint_source,
-        ]);
+        // a superglobal read starts a flow of its own, any other variable keeps where its value came from
+        $type = self::isSuperGlobal($var_name)
+            ? $type->setParentNodes([$taint_source->id => $taint_source])
+            : $type->addParentNodes([$taint_source->id => $taint_source]);
     }
 
     /**

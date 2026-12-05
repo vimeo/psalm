@@ -1040,6 +1040,9 @@ final class AssertionFinder
             $first_var_type,
             $expr,
             $negate,
+            $first_arg !== null
+                ? self::getNullCoalescedVarId($first_arg->value, $this_class_name, $source)
+                : null,
         )) {
             $if_types = $tmp_if_types;
         } elseif ($source instanceof StatementsAnalyzer && self::hasIsACheck($args, $function_id, $source)) {
@@ -2690,6 +2693,7 @@ final class AssertionFinder
         ?Union $first_var_type,
         PhpParser\Node\Expr\FuncCall $expr,
         bool $negate,
+        ?string $coalesced_var_name,
     ): array {
         $if_types = [];
         if ($function_id !== null
@@ -2698,6 +2702,17 @@ final class AssertionFinder
         ) {
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[$assertion_type]];
+            } elseif ($coalesced_var_name !== null
+                && ($coalesced_assertions = self::getNullCoalescedAssertions(
+                    $first_var_type,
+                    [$assertion_type],
+                    $codebase,
+                )) !== null
+            ) {
+                // `is_null($a ?? null)` is `!isset($a)`
+                $if_types[$coalesced_var_name] = $function_id === 'is_null'
+                    ? [[new IsNotIsset()]]
+                    : $coalesced_assertions;
             } elseif ($first_var_type
                 && $codebase
                 && $assertion_type instanceof IsType
@@ -2714,6 +2729,66 @@ final class AssertionFinder
         }
 
         return $if_types;
+    }
+
+    /**
+     * The id of `$a` in `$a ?? null`, which is null exactly where `isset($a)` doesn't hold
+     */
+    private static function getNullCoalescedVarId(
+        PhpParser\Node\Expr $expr,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?string {
+        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+            || !$expr->right instanceof PhpParser\Node\Expr\ConstFetch
+            || strtolower($expr->right->name->getFirst()) !== 'null'
+        ) {
+            return null;
+        }
+
+        return ExpressionIdentifier::getExtendedVarId($expr->left, $this_class_name, $source);
+    }
+
+    /**
+     * What a check of `$a ?? null` that null fails (`is_string($a ?? null)`, `($a ?? null) instanceof A`) says of `$a`:
+     * `isset($a)` and the check, or only `isset($a)` where every set value of `$a` passes it. Null where `$a ?? null`
+     * is never null, as `$a` is then set and the check is the one of `$a ?? null`.
+     *
+     * @param non-empty-list<Assertion> $assertions
+     * @return non-empty-list<non-empty-list<Assertion>>|null
+     */
+    private static function getNullCoalescedAssertions(
+        ?Union $coalesce_type,
+        array $assertions,
+        ?Codebase $codebase,
+    ): ?array {
+        if ($coalesce_type !== null && !$coalesce_type->isNullable() && !$coalesce_type->hasMixed()) {
+            return null;
+        }
+
+        if ($coalesce_type === null || $coalesce_type->isNull() || $codebase === null) {
+            return [[new IsIsset()], $assertions];
+        }
+
+        $checked_types = [];
+
+        foreach ($assertions as $assertion) {
+            if ($assertion instanceof IsType) {
+                $checked_types[] = $assertion->type;
+            } elseif ($assertion instanceof IsCountable) {
+                $checked_types[] = new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]);
+                $checked_types[] = new TNamedObject('Countable');
+            } else {
+                return [[new IsIsset()], $assertions];
+            }
+        }
+
+        $set_type = $coalesce_type->getBuilder();
+        $set_type->removeType('null');
+
+        return UnionTypeComparator::isContainedBy($codebase, $set_type->freeze(), new Union($checked_types))
+            ? [[new IsIsset()]]
+            : [[new IsIsset()], $assertions];
     }
 
     /**
@@ -3032,11 +3107,8 @@ final class AssertionFinder
                 $negated,
             )]];
         } elseif ($strict
-            && $base_conditional instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-            && $base_conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($base_conditional->right->name->getFirst()) === 'null'
-            && ($coalesced_var_name = ExpressionIdentifier::getExtendedVarId(
-                $base_conditional->left,
+            && ($coalesced_var_name = self::getNullCoalescedVarId(
+                $base_conditional,
                 $this_class_name,
                 $source,
             )) !== null
@@ -5140,6 +5212,18 @@ final class AssertionFinder
                         }
                     }
                 }
+            } elseif (($coalesced_var_name = self::getNullCoalescedVarId(
+                $conditional->expr,
+                $this_class_name,
+                $source,
+            )) !== null
+                && ($coalesced_assertions = self::getNullCoalescedAssertions(
+                    $source instanceof StatementsAnalyzer ? $source->node_data->getType($conditional->expr) : null,
+                    $instanceof_assertions,
+                    $codebase,
+                )) !== null
+            ) {
+                $if_types[$coalesced_var_name] = $coalesced_assertions;
             } elseif ($codebase
                 && $source instanceof StatementsAnalyzer
                 && $conditional->class instanceof PhpParser\Node\Name

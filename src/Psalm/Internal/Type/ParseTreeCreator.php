@@ -407,6 +407,12 @@ final class ParseTreeCreator
             ++$this->t;
             $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
 
+            // `I1 & $x`
+            if ($current_token && $current_token[0] === ' ') {
+                ++$this->t;
+                $current_token = $this->t < $this->type_token_count ? $this->type_tokens[$this->t] : null;
+            }
+
             // `&...$args`
             if ($current_token && $current_token[0] === '...') {
                 $variadic = true;
@@ -707,6 +713,17 @@ final class ParseTreeCreator
         if ($this->current_leaf instanceof MethodTree && $type_token[0] === '...') {
             $this->createMethodParam($type_token, $this->current_leaf);
             return;
+        }
+
+        // `m(I1...$x)`: the ellipsis follows the type of a param, as in `m(I1 ...$x)`
+        if ($type_token[0] === '...') {
+            $param = self::findParamOf($this->current_leaf);
+
+            if ($param !== null && $param[1] instanceof MethodTree) {
+                $this->current_leaf = $param[0];
+                $this->createMethodParam($type_token, $param[1]);
+                return;
+            }
         }
 
         if ($this->current_leaf instanceof KeyedArrayTree && $type_token[0] === '...') {
@@ -1093,6 +1110,35 @@ final class ParseTreeCreator
         $this->current_leaf = $new_parent_leaf;
     }
 
+    /**
+     * The type of the method or callable param that $leaf ends, with that method or callable; null inside
+     * an unclosed generic, shape or parenthesis, as in `array{a: int, ...}` or the malformed `m(array<int &$x>)`
+     *
+     * @return array{ParseTree, MethodTree|CallableTree}|null
+     * @psalm-capabilities read-props
+     */
+    private static function findParamOf(ParseTree $leaf): ?array
+    {
+        $param_parent = $leaf;
+
+        do {
+            if (($param_parent instanceof GenericTree
+                    || $param_parent instanceof KeyedArrayTree
+                    || $param_parent instanceof EncapsulationTree)
+                && !$param_parent->terminated
+            ) {
+                return null;
+            }
+
+            $leaf = $param_parent;
+            $param_parent = $param_parent->parent;
+        } while ($param_parent && !$param_parent instanceof MethodTree && !$param_parent instanceof CallableTree);
+
+        return $param_parent instanceof MethodTree || $param_parent instanceof CallableTree
+            ? [$leaf, $param_parent]
+            : null;
+    }
+
     private function handleAmpersand(): void
     {
         if ($this->current_leaf instanceof Root) {
@@ -1111,23 +1157,16 @@ final class ParseTreeCreator
         if ($next_token !== null
             && ($next_token[0][0] === '$'
                 // `m(string & $x)` is rejected as the param it looks like
-                || ($next_token[0] === ' ' && $current_parent instanceof MethodTree)
+                || ($next_token[0] === ' ' && ($current_parent instanceof MethodTree
+                    || ($token_after_next !== null
+                        && ($token_after_next[0][0] === '$' || $token_after_next[0] === '...'))))
                 || ($next_token[0] === '...' && ($current_parent instanceof MethodTree
                     || ($token_after_next !== null && $token_after_next[0][0] === '$'))))
         ) {
-            $leaf = $this->current_leaf;
-            $param_parent = $current_parent;
+            $param = self::findParamOf($this->current_leaf);
 
-            while ($param_parent
-                && !$param_parent instanceof MethodTree
-                && !$param_parent instanceof CallableTree
-            ) {
-                $leaf = $param_parent;
-                $param_parent = $param_parent->parent;
-            }
-
-            if ($param_parent instanceof MethodTree || $param_parent instanceof CallableTree) {
-                $this->current_leaf = $leaf;
+            if ($param !== null) {
+                [$this->current_leaf, $param_parent] = $param;
 
                 if ($param_parent instanceof MethodTree) {
                     $this->createMethodParam($this->type_tokens[$this->t], $param_parent);

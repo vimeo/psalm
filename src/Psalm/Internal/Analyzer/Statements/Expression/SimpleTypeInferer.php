@@ -713,14 +713,10 @@ final class SimpleTypeInferer
                 } elseif ($key_type->isSingleIntLiteral()) {
                     $item_key_value = $key_type->getSingleIntLiteral()->value;
 
-                    if ($item_key_value <= PHP_INT_MAX
-                        && $item_key_value > $array_creation_info->int_offset
-                    ) {
-                        if ($item_key_value - 1 === $array_creation_info->int_offset) {
-                            $item_is_list_item = true;
-                        }
-                        $array_creation_info->int_offset = $item_key_value;
-                    }
+                    $item_is_list_item = $array_creation_info->addExplicitIntKey(
+                        $item_key_value,
+                        $codebase->analysis_php_version_id >= 8_00_00,
+                    );
                 }
             }
         } else {
@@ -728,6 +724,7 @@ final class SimpleTypeInferer
                 return false;
             }
             $item_is_list_item = true;
+            $array_creation_info->int_key_seen = true;
             $item_key_value = ++$array_creation_info->int_offset;
             $array_creation_info->item_key_atomic_types[] = new TLiteralInt($item_key_value);
         }
@@ -819,6 +816,7 @@ final class SimpleTypeInferer
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;
                         }
+                        $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
                     }
