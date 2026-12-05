@@ -25,8 +25,10 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
@@ -1687,7 +1689,14 @@ final class Context
      */
     public function releaseKeysBoundToList(string $list_var_id): void
     {
-        if (!isset($this->list_key_bound_lists[$list_var_id])) {
+        // a key taken in a nested scope (an if branch, a loop that breaks) reaches this one without being recorded
+        // here: a list may have it
+        if (!isset($this->list_key_bound_lists[$list_var_id])
+            && !array_any(
+                ($this->vars_in_scope[$list_var_id] ?? Type::getNever())->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray && $atomic->is_list,
+            )
+        ) {
             return;
         }
 
