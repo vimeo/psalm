@@ -183,11 +183,13 @@ final class ArrayAssignmentAnalyzer
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
 
-        // an array that cannot be (in code a condition proved unreachable) is not made by writing to it; a property is
-        // also never where it is not initialized yet (`!isset($this->p)`), which the write initializes
-        $root_is_never = $root_type->isNever()
-            && !$root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
-            && !$root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch;
+        $kept_root_type = self::getRootTypeKeptByTheWrite(
+            $statements_analyzer,
+            $context,
+            $root_array_expr,
+            $root_type,
+            array_slice($child_stmts, 1),
+        );
 
         if ($root_type->hasMixed()) {
             $vars_before_read = $context->vars_in_scope;
@@ -240,16 +242,6 @@ final class ArrayAssignmentAnalyzer
                 );
             }
         }
-
-        // so is an item a condition proved to have no value: the write leaves the array as it is
-        $never_offset_ids = self::getIdsOfItemsThatCannotBe(
-            $statements_analyzer,
-            $context,
-            array_slice($child_stmts, 1),
-        );
-
-
-        $root_type_before_write = $root_type;
 
         $current_type = $root_type;
 
@@ -331,14 +323,8 @@ final class ArrayAssignmentAnalyzer
         $new_child_type->removeType('null');
         $new_child_type = $new_child_type->freeze();
 
-        if ($root_is_never) {
-            $root_type = Type::getNever()->setParentNodes($new_child_type->parent_nodes);
-        } elseif ($never_offset_ids) {
-            $root_type = $root_type_before_write->setParentNodes($new_child_type->parent_nodes);
-
-            foreach ($never_offset_ids as $never_offset_id) {
-                $context->vars_in_scope[$never_offset_id] = Type::getNever();
-            }
+        if ($kept_root_type) {
+            $root_type = $kept_root_type->setParentNodes($new_child_type->parent_nodes);
         } elseif (!$root_type->hasObjectType() || $root_type->hasArray()) {
             // an object the root may be is written through its offsetSet() and stays as it is in the new type
             $root_type = $new_child_type;
@@ -508,54 +494,65 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * The ids of the arrays written through that a condition proved to have no value, where the array holding them
-     * has an item under their offset (in an empty array, the offset is only not set)
+     * An array that cannot be (in code a condition proved unreachable) is not made by writing to it, nor changed by
+     * writing to an item a condition proved to have no value where the array has one under its offset (in an empty
+     * array, the offset is only not set). A property is also never where it is not initialized yet
+     * (`!isset($this->p)`), which the write initializes.
      *
-     * @param list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
-     * @return list<string>
+     * @param list<PhpParser\Node\Expr\ArrayDimFetch> $item_stmts
      */
-    private static function getIdsOfItemsThatCannotBe(
+    private static function getRootTypeKeptByTheWrite(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        array $child_stmts,
-    ): array {
-        $ids = [];
+        PhpParser\Node\Expr $root_array_expr,
+        Union $root_type,
+        array $item_stmts,
+    ): ?Union {
+        if ($root_type->isNever()) {
+            return $root_array_expr instanceof PhpParser\Node\Expr\PropertyFetch
+                || $root_array_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                ? null
+                : $root_type;
+        }
 
-        foreach ($child_stmts as $child_stmt) {
-            $child_var_id = ExpressionIdentifier::getExtendedVarId(
-                $child_stmt,
+        foreach ($item_stmts as $item_stmt) {
+            $item_var_id = ExpressionIdentifier::getExtendedVarId(
+                $item_stmt,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
             );
             $array_var_id = ExpressionIdentifier::getExtendedVarId(
-                $child_stmt->var,
+                $item_stmt->var,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer,
             );
+            $dim = $item_stmt->dim;
 
-            if ($child_var_id !== null
+            if ($item_var_id !== null
                 && $array_var_id !== null
-                && ($context->vars_in_scope[$child_var_id] ?? null)?->isNever()
+                && ($context->vars_in_scope[$item_var_id] ?? null)?->isNever()
                 && isset($context->vars_in_scope[$array_var_id])
-                && self::holdsAnItemUnder($context->vars_in_scope[$array_var_id], $child_stmt->dim)
+                && self::holdsAnItemUnder(
+                    $context->vars_in_scope[$array_var_id],
+                    $dim instanceof PhpParser\Node\Scalar\String_ || $dim instanceof PhpParser\Node\Scalar\Int_
+                        ? $dim->value
+                        : null,
+                )
             ) {
-                $ids[] = $child_var_id;
+                return $root_type;
             }
         }
 
-        return $ids;
+        return null;
     }
+
     /**
      * Whether the array has an item that isn't never under the offset, any offset where it isn't a literal.
      *
      * @psalm-pure
      */
-    private static function holdsAnItemUnder(Union $array_type, ?PhpParser\Node\Expr $dim): bool
+    private static function holdsAnItemUnder(Union $array_type, int|string|null $offset): bool
     {
-        $offset = $dim instanceof PhpParser\Node\Scalar\String_ || $dim instanceof PhpParser\Node\Scalar\Int_
-            ? $dim->value
-            : null;
-
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TArray && !$atomic_type->type_params[1]->isNever()) {
                 return true;
