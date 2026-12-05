@@ -1112,6 +1112,21 @@ final class CodeUseGraph
         return $this->node_files[$node_id] ?? null;
     }
 
+    /**
+     * @return list<string>
+     * @psalm-capabilities read-props
+     */
+    public function getReferencedFilePaths(): array
+    {
+        $paths = [];
+        foreach ($this->backward_edges as $target => $_) {
+            if (self::getKind($target) === self::KIND_FILE) {
+                $paths[] = substr($target, 5);
+            }
+        }
+        return $paths;
+    }
+
     // Invalidation (--diff mode)
 
     /**

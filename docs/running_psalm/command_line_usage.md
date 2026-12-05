@@ -97,15 +97,17 @@ To run Psalm up to 50% faster, use the [official docker image](https://psalm.dev
 Psalm also has a couple of command-line options that will result in faster builds:
 
 - `--threads=[n|auto]` to run Psalm’s analysis in a number of threads (`auto`, the default, uses one per CPU core)
-- `--diff` which only checks files you’ve updated since the last run (and their dependents).
+- `--diff` reuses cached results for unchanged files in a whole-project analysis. It analyzes changed files
+  and their dependents when the existing snapshot can be reused.
 
-In Psalm 4 `--diff` is turned on by default (you can disable it with `--no-diff`).
+Keep the project cache directory between runs. The first `--diff` run performs a full analysis to seed its
+cache. Psalm also checks the whole project when the file inventory, global declarations, or tracked external
+inputs change, or a usable snapshot is unavailable.
 
-Data from the last run is stored in the *cache directory*, which may be set in [configuration](./configuration.md).
-If you are running Psalm on a build server, you may want to configure the server to ensure that the cache directory
-is preserved between runs.
-
-Running them together (e.g. `--threads=8 --diff`) will result in the fastest possible Psalm run.
+The default is a full analysis. `--diff` falls back to a full analysis with taint, project-wide unused
+code checks, custom file analyzers, custom autoloaders other than the active Composer autoloader, or
+when a plugin requests a full run. Plugins can declare extra inputs through
+[`IncrementalAnalysisPluginInterface`](plugins/authoring_plugins.md#incremental-analysis).
 
 ### Consolidating the cache
 

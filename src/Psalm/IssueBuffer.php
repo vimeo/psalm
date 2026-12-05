@@ -889,7 +889,7 @@ final class IssueBuffer
      * @param array<string, list<IssueData>> $issues_data
      * @psalm-external-mutation-free
      */
-    public static function addIssues(array $issues_data): void
+    public static function addIssues(array $issues_data, bool $count_fixable = false): void
     {
         foreach ($issues_data as $file_path => $file_issues) {
             foreach ($file_issues as $issue) {
@@ -900,7 +900,10 @@ final class IssueBuffer
                     . ' ' . ($issue->dupe_key ?? $issue->message);
 
                 if (!self::alreadyEmitted($emitted_key)) {
-                    self::addIssueData($file_path, $issue);
+                    $added = self::addIssueData($file_path, $issue);
+                    if ($added && $count_fixable && $issue->is_fixable) {
+                        self::addFixableIssue($issue->type);
+                    }
                 }
             }
         }
@@ -1012,7 +1015,7 @@ final class IssueBuffer
         }
 
         if ($codebase->config->find_unused_issue_handler_suppression) {
-            if ($is_full && !$codebase->diff_run) {
+            if ($is_full && (!$codebase->diff_run || $codebase->analyzer->track_issue_handler_suppressions)) {
                 foreach (self::getUnusedIssueHandlerSuppressions($codebase->config) as $issue_data) {
                     $issues_data['config'][] = $issue_data;
                 }
@@ -1255,7 +1258,9 @@ final class IssueBuffer
 
     private static function printUnusedIssueHandlerNotice(Codebase $codebase, bool $is_full): void
     {
-        if ($codebase->config->find_unused_issue_handler_suppression && (!$is_full || $codebase->diff_run)) {
+        if ($codebase->config->find_unused_issue_handler_suppression
+            && (!$is_full || ($codebase->diff_run && !$codebase->analyzer->track_issue_handler_suppressions))
+        ) {
             fwrite(
                 STDERR,
                 PHP_EOL . 'To whom it may concern: Psalm cannot detect unused issue handler suppressions when'
