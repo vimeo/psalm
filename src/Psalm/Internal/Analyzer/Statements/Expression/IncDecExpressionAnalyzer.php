@@ -137,22 +137,16 @@ final class IncDecExpressionAnalyzer
                 $stmt->getAttributes(),
             );
 
-            $old_node_data = $statements_analyzer->node_data;
-
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             if (ExpressionAnalyzer::analyze($statements_analyzer, $fake_assignment, $context) === false) {
                 return false;
             }
 
             if ($stmt instanceof PreInc || $stmt instanceof PreDec) {
-                $old_node_data->setType(
+                $statements_analyzer->node_data->setType(
                     $stmt,
                     $statements_analyzer->node_data->getType($fake_assignment) ?? Type::getMixed(),
                 );
             }
-
-            $statements_analyzer->node_data = $old_node_data;
         }
 
         self::markPreIncrementUsed($statements_analyzer, $stmt, $context);

@@ -2814,6 +2814,126 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfACapturedObjectThatAClosurePassedToACallbackFunctionWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        preg_replace_callback("#x#", static function (array $m) use ($o): string {
+                            $o->vars[] = "x";
+                            return "";
+                        }, "x");
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatACalledClosureWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            $o->vars = ["x"];
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosurePassedToAMethodWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    final class Runner {
+                        /** @param callable(): void $callback */
+                        public function run(callable $callback): void {
+                            $callback();
+                        }
+                    }
+
+                    function f(State $o, Runner $runner): void {
+                        $o->vars = [];
+                        $runner->run(static function () use ($o): void {
+                            $o->vars[] = "x";
+                        });
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAnArrowFunctionWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = fn(): array => $o->vars = ["x"];
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosurePassesToAWriter' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function add(State $state): void {
+                        $state->vars[] = "x";
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            add($o);
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosureCallsAWritingMethodOn' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+
+                        public function add(string $var): void {
+                            $this->vars[] = $var;
+                        }
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            $o->add("x");
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -3140,6 +3260,62 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition',
             ],
+            'propertyOfACapturedObjectThatAClosureOnlyReadsStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $read = static function () use ($o): int {
+                            return count($o->vars);
+                        };
+                        $read();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'propertyOfAnObjectShadowedByAnArrowFunctionParameterStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = fn(State $o): array => $o->vars = ["x"];
+                        $write(new State());
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'propertyOfAnObjectThatAClosureDoesNotCaptureStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function (): void {
+                            $o = new State();
+                            $o->vars = ["x"];
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'redundantCoalesceOnCallNamesTheLeftOperand' => [
                 'code' => '<?php
                     function getArray(): array {
@@ -3340,6 +3516,25 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'docblockInstanceofOrNegatedAssignmentIsRedundant' => [
+                'code' => '<?php
+                    interface Tag {}
+                    final class InvalidTag implements Tag {}
+                    final class VarTag implements Tag {
+                        public function getType(): ?object {
+                            return null;
+                        }
+                    }
+
+                    function f(Tag $t): ?object {
+                        /** @var VarTag $t */
+                        if ($t instanceof InvalidTag || !$type = $t->getType()) {
+                            return null;
+                        }
+                        return $type;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
             ],
             'typeResolutionRepeatingConditionWithSingleVar' => [
                 'code' => '<?php
@@ -4190,6 +4385,31 @@ final class RedundantConditionTest extends TestCase
 
                     function f(Counter $c): void {
                         if ($c->n && $c->reset() && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->n has already been asserted',
+            ],
+            'propertyAssertedAgainNextToAnOrOfAndsTooLargeToNegate' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+
+                        public function reset(): bool {
+                            $this->m = 0;
+                            return true;
+                        }
+                    }
+
+                    function f(Counter $c, int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, int $x4, int $y4, int $x5, int $y5, int $x6, int $y6): void {
+                        if ($c->n && $c->reset() && $c->n && ($x1 > 1 && $y1 > 1
+                            || $x2 > 1 && $y2 > 1
+                            || $x3 > 1 && $y3 > 1
+                            || $x4 > 1 && $y4 > 1
+                            || $x5 > 1 && $y5 > 1
+                            || $x6 > 1 && $y6 > 1)
+                        ) {
                             echo "if";
                         }
                     }',

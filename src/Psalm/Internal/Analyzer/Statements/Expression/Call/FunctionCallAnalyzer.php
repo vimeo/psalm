@@ -634,6 +634,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context->vars_in_scope[$const_name] = $const_type;
         }
 
+        // a called closure may write properties of what it captured
+        if ($function_name instanceof PhpParser\Node\Expr && !$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetCapturedPropertiesWrittenByClosure($statements_analyzer, $context, $function_name);
+        }
+
         // a called closure may write what it captured by reference
         if ($function_name instanceof PhpParser\Node\Expr) {
             ClosureAnalyzer::addTypesWrittenByCall(
@@ -1013,8 +1018,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $old_data_provider = $statements_analyzer->node_data;
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
+            $statements_analyzer->node_data->startTrial();
             IssueBuffer::startRecording();
 
             try {
@@ -1023,7 +1027,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             } finally {
                 IssueBuffer::clearRecordingLevel();
                 IssueBuffer::stopRecording();
-                $statements_analyzer->node_data = $old_data_provider;
+                $statements_analyzer->node_data->rollbackTrial();
             }
 
             if ($parent_nodes !== []) {
@@ -2544,10 +2548,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ?? $atomic_type;
         }
 
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $fake_method_call = new VirtualMethodCall(
             $function_name,
             new VirtualIdentifier('__invoke', $function_name->getAttributes()),
@@ -2560,6 +2560,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer->addSuppressedIssues(['InternalMethod']);
         }
 
+        // `__invoke` is called on this part of the type of the callee only
+        $function_name_type = $statements_analyzer->node_data->getType($function_name);
         $statements_analyzer->node_data->setType($function_name, new Union([$atomic_type]));
 
         MethodCallAnalyzer::analyze(
@@ -2569,13 +2571,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             false,
         );
 
+        if ($function_name_type !== null) {
+            $statements_analyzer->node_data->setType($function_name, $function_name_type);
+        }
+
         if (!isset($suppressed_issues['InternalMethod'])) {
             $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
         }
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         if ($stmt_type = $statements_analyzer->node_data->getType($real_stmt)) {
             $statements_analyzer->node_data->setType(

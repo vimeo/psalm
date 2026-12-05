@@ -203,7 +203,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * (when there is one) so that constraints recorded in nested
      * function-likes reconcile with the outermost function-like's variables.
      */
-    public TypeVariableTracker $type_variable_tracker;
+    public readonly TypeVariableTracker $type_variable_tracker;
+
+    /**
+     * The view getNodeTypeProvider() hands out while `$this->node_data` is
+     * the provider this analyzer was built with.
+     */
+    private readonly TypeVariableResolvingNodeTypeProvider $node_type_view;
 
     /**
      * Whether this analyzer minted its own tracker (and so is responsible for
@@ -219,6 +225,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         public NodeDataProvider $node_data,
         private readonly bool $root_scope,
     ) {
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $this->codebase = $source->getCodebase();
 
@@ -233,6 +241,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->type_variable_tracker = new TypeVariableTracker();
             $this->owns_type_variable_tracker = true;
         }
+
+        $this->node_type_view = new TypeVariableResolvingNodeTypeProvider(
+            $node_data,
+            $this->type_variable_tracker,
+            $this->codebase,
+        );
 
         if ($this->codebase->taint_flow_graph
             && $root_scope
@@ -1598,14 +1612,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * objects. The analysis itself keeps reading `$this->node_data`, where the
      * variables stay live so later calls can still constrain them.
      *
-     * The view is built afresh on every call rather than cached, since
-     * `$this->node_data` is swapped out (and back) around speculative analyses.
+     * When `$this->node_data` is replaced, a view of the current provider is
+     * built on every call.
      *
      * @psalm-mutation-free
      */
     #[Override]
     public function getNodeTypeProvider(): NodeTypeProvider
     {
+        if ($this->node_type_view->isViewOf($this->node_data)) {
+            return $this->node_type_view;
+        }
+
         return new TypeVariableResolvingNodeTypeProvider(
             $this->node_data,
             $this->type_variable_tracker,

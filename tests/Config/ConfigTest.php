@@ -3234,7 +3234,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $context = new Context();
         $this->analyzeFile($file_path, $context);
 
-        $this->assertSame('array<string, null|scalar>|false', $context->vars_in_scope['$row']->getId());
+        $this->assertSame('array<string, null|resource|scalar>|false', $context->vars_in_scope['$row']->getId());
     }
 
     /**
