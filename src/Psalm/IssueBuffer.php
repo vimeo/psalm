@@ -169,6 +169,8 @@ final class IssueBuffer
     /** How many issues accepts() was given, suppressed ones included */
     private static int $accepted_issue_count = 0;
 
+    private static int $uncovered_issue_count = 0;
+
     /** @var array<string, int<1, max>> */
     private static array $baselined_issue_counts = [];
 
@@ -200,6 +202,10 @@ final class IssueBuffer
         if ($is_fixable && self::$recording_level > 0) {
             self::$recorded_fixable_issues ??= new WeakMap();
             self::$recorded_fixable_issues[$e] = true;
+        }
+
+        if (!self::isSuppressedInList($e, $suppressed_issues)) {
+            ++self::$uncovered_issue_count;
         }
 
         if (self::isSuppressed($e, $suppressed_issues)) {
@@ -565,6 +571,18 @@ final class IssueBuffer
     public static function getAcceptedIssueCount(): int
     {
         return self::$accepted_issue_count;
+    }
+
+    /**
+     * The number of issues raised that no suppression of the code covers: those the config or a plugin may still
+     * suppress, and those reported
+     *
+     * @internal
+     * @psalm-capabilities read-globals
+     */
+    public static function getUncoveredIssueCount(): int
+    {
+        return self::$uncovered_issue_count;
     }
 
     /**

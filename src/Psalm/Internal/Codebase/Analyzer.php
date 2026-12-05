@@ -129,6 +129,15 @@ final class Analyzer
     private array $mixed_member_names = [];
 
     /**
+     * The mixed member names added since startCapturingMixedMemberNames(), null when not capturing
+     *
+     * @var list<array{string, string}>|null
+     */
+    private ?array $captured_mixed_member_names = null;
+
+    public readonly InheritedConstructorInitializations $inherited_constructor_initializations;
+
+    /**
      * We analyze more files than we necessarily report errors in
      *
      * @var array<string, string>
@@ -213,6 +222,7 @@ final class Analyzer
         private readonly FileStorageProvider $file_storage_provider,
         private readonly Progress $progress,
     ) {
+        $this->inherited_constructor_initializations = new InheritedConstructorInitializations();
     }
 
     /**
@@ -298,6 +308,9 @@ final class Analyzer
         }
 
         $this->loadCachedResults($project_analyzer);
+
+        // what a constructor initialises depends on code that may have changed since the last analysis
+        $this->inherited_constructor_initializations->clear();
 
         if ($alter_code) {
             $project_analyzer->interpretRefactors();
@@ -1123,6 +1136,10 @@ final class Analyzer
      */
     public function addMixedMemberName(string $member_id, string $reference): void
     {
+        if ($this->captured_mixed_member_names !== null) {
+            $this->captured_mixed_member_names[] = [$member_id, $reference];
+        }
+
         $this->mixed_member_names[$member_id][$reference] = true;
     }
 
@@ -1132,6 +1149,26 @@ final class Analyzer
     public function hasMixedMemberName(string $member_id): bool
     {
         return isset($this->mixed_member_names[$member_id]);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function startCapturingMixedMemberNames(): void
+    {
+        $this->captured_mixed_member_names = [];
+    }
+
+    /**
+     * @return list<array{string, string}> the member names and references added since startCapturingMixedMemberNames()
+     * @psalm-external-mutation-free
+     */
+    public function stopCapturingMixedMemberNames(): array
+    {
+        $captured = $this->captured_mixed_member_names ?? [];
+        $this->captured_mixed_member_names = null;
+
+        return $captured;
     }
 
     /**

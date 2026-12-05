@@ -40,6 +40,11 @@ use function substr;
  *
  * @psalm-import-type MutationInfo from MutationLevelResolver
  * @psalm-import-type CapabilitySet from Capabilities
+ * @psalm-type CapturedReferences = array{
+ *     edges: list<array{string, string, string}>,
+ *     files: list<array{string, string}>,
+ *     locations: list<array{string, string, CodeLocation}>,
+ * }
  * @internal
  */
 final class CodeUseGraph
@@ -211,6 +216,13 @@ final class CodeUseGraph
      * @var array<string, CapabilitySet>|null
      */
     private ?array $mutation_levels = null;
+
+    /**
+     * What was added since startCapture(), null when not capturing
+     *
+     * @var CapturedReferences|null
+     */
+    private ?array $captured = null;
 
     /**
      * @psalm-mutation-free
@@ -452,6 +464,10 @@ final class CodeUseGraph
             return;
         }
 
+        if ($this->captured !== null) {
+            $this->captured['edges'][] = [$source_node, $target_node, $type];
+        }
+
         if (isset($this->forward_edges[$source_node][$target_node])) {
             $existing_type = $this->forward_edges[$source_node][$target_node];
 
@@ -509,14 +525,75 @@ final class CodeUseGraph
         $this->addEdge($source_node, $target_node, $type);
 
         if ($file_path !== null) {
+            if ($this->captured !== null) {
+                $this->captured['files'][] = [$source_node, $file_path];
+            }
+
             $this->noteNodeFile($source_node, $file_path);
         }
 
         if ($location !== null && $this->collect_locations) {
-            $location_hash = $location->getHash();
-            $this->locations[$target_node][$location_hash] = $location;
-            $this->source_locations[$source_node][$target_node][$location_hash] = true;
-            $this->location_sources[$target_node][$location_hash][$source_node] = true;
+            if ($this->captured !== null) {
+                $this->captured['locations'][] = [$source_node, $target_node, $location];
+            }
+
+            $this->addLocation($source_node, $target_node, $location);
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function addLocation(string $source_node, string $target_node, CodeLocation $location): void
+    {
+        $location_hash = $location->getHash();
+        $this->locations[$target_node][$location_hash] = $location;
+        $this->source_locations[$source_node][$target_node][$location_hash] = true;
+        $this->location_sources[$target_node][$location_hash][$source_node] = true;
+    }
+
+    /**
+     * Starts recording the edges, files and locations added, to add them again for another node with replay()
+     *
+     * @psalm-external-mutation-free
+     */
+    public function startCapture(): void
+    {
+        $this->captured = ['edges' => [], 'files' => [], 'locations' => []];
+    }
+
+    /**
+     * @return CapturedReferences
+     * @psalm-external-mutation-free
+     */
+    public function stopCapture(): array
+    {
+        $captured = $this->captured ?? ['edges' => [], 'files' => [], 'locations' => []];
+        $this->captured = null;
+
+        return $captured;
+    }
+
+    /**
+     * Adds again what a capture recorded, with the node ids $rename gives
+     *
+     * @param CapturedReferences $captured
+     * @param Closure(string): string $rename
+     */
+    public function replay(array $captured, Closure $rename): void
+    {
+        foreach ($captured['edges'] as [$source_node, $target_node, $type]) {
+            $this->addEdge($rename($source_node), $rename($target_node), $type);
+        }
+
+        foreach ($captured['files'] as [$node, $file_path]) {
+            $this->noteNodeFile($rename($node), $file_path);
+        }
+
+        if ($this->collect_locations) {
+            foreach ($captured['locations'] as [$source_node, $target_node, $location]) {
+                $this->addLocation($rename($source_node), $rename($target_node), $location);
+            }
         }
     }
 

@@ -224,6 +224,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
                 $method_analyzer = new MethodAnalyzer($stmt, $this);
 
+                $codebase->analyzer->inherited_constructor_initializations->recordAnalysedMethod(
+                    $this->getFilePath(),
+                    $stmt,
+                );
+
                 $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
 
                 $context->clauses = [];
@@ -301,6 +306,11 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     ) {
                         continue;
                     }
+
+                    $codebase->analyzer->inherited_constructor_initializations->recordAnalysedMethod(
+                        $trait_analyzer->getFilePath(),
+                        $trait_stmt,
+                    );
 
                     $method_analyzer->analyze(
                         $context,

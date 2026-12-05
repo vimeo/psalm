@@ -212,7 +212,17 @@ final class ExistingAtomicStaticCallAnalyzer
                 if (!isset($context->initialized_methods[(string) $appearing_method_id])) {
                     $context->initialized_methods[(string) $appearing_method_id] = true;
 
-                    $file_analyzer->getMethodMutations($appearing_method_id, $context);
+                    if ($stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) === true) {
+                        $codebase->analyzer->inherited_constructor_initializations->collect(
+                            $codebase,
+                            $file_analyzer,
+                            $appearing_method_id,
+                            $context,
+                            $old_self,
+                        );
+                    } else {
+                        $file_analyzer->getMethodMutations($appearing_method_id, $context);
+                    }
 
                     foreach ($local_vars_in_scope as $var => $type) {
                         $context->vars_in_scope[$var] = $type;
