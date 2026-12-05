@@ -252,7 +252,7 @@ final class TemplateInferredTypeReplacer
 
     /**
      * @param list<Atomic> $atomic_types
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combineReplacedTypes(Union $union, array $atomic_types, ?Codebase $codebase): Union
     {
