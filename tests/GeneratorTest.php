@@ -1911,6 +1911,36 @@ final class GeneratorTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'writingAnObjectASecondCallOfAFunctionHandedOver' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+                    }
+
+                    /** @psalm-pure */
+                    function suspend(Counter $counter): int {
+                        Fiber::suspend($counter);
+                        return 1;
+                    }
+
+                    /** @psalm-pure */
+                    function relay(Counter $counter): int {
+                        return suspend($counter);
+                    }
+
+                    /** @psalm-pure */
+                    function hand(): int {
+                        $first = new Counter();
+                        relay($first);
+                        $second = new Counter();
+                        relay($second);
+                        $second->count = 4;
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'writingAnObjectAFirstClassCallableOfSuspendHandedOver' => [
                 'code' => '<?php
                     final class Counter {
@@ -2080,6 +2110,41 @@ final class GeneratorTest extends TestCase
                             $this->uses++;
                             return 1;
                         }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     */
+                    function hand(): int {
+                        $task = new Task();
+                        $task->run();
+                        return 1;
+                    }',
+                'error_message' => 'method Task::run requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callingAgainAMethodThatWritesTheObjectItHandsOverThroughAFunction' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function suspend(object $object): int {
+                        Fiber::suspend($object);
+                        return 1;
+                    }
+
+                    final class Task {
+                        public int $uses = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function run(): int {
+                            suspend($this);
+                            $this->uses++;
+                            return 1;
+                        }
+                    }
+
+                    function warmUp(): int {
+                        return (new Task())->run();
                     }
 
                     /**
