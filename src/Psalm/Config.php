@@ -3374,6 +3374,7 @@ final class Config
 
         if ($codebase->analysis_php_version_id >= 8_01_00) {
             $this->internal_stubs[] = $stubsDir . 'Php81.phpstub';
+            $this->internal_stubs[] = $stubsDir . 'Php81Functions.phpstub';
             // the enums of later versions, which are reported as undefined before their `@since` version
             $this->internal_stubs[] = $stubsDir . 'PhpVersionedEnums.phpstub';
         }
