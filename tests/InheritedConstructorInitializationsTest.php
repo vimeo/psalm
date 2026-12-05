@@ -214,6 +214,7 @@ final class InheritedConstructorInitializationsTest extends TestCase
 
     /**
      * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
      */
     public static function providerSubclasses(): iterable
     {

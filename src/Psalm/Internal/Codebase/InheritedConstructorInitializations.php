@@ -118,6 +118,18 @@ final class InheritedConstructorInitializations
         $this->classlikes_in_declared_types = null;
     }
 
+    /**
+     * @return list<array{string, ClassMethod}>
+     * @psalm-external-mutation-free
+     */
+    private function stopRecordingAnalysedMethods(): array
+    {
+        $analysed_methods = $this->analysed_methods ?? [];
+        $this->analysed_methods = null;
+
+        return $analysed_methods;
+    }
+
     /** @psalm-external-mutation-free */
     public function recordAnalysedMethod(string $file_path, ClassMethod $stmt): void
     {
@@ -218,8 +230,7 @@ final class InheritedConstructorInitializations
         try {
             $file_analyzer->getMethodMutations($method_id, $context);
         } finally {
-            $analysed_methods = $this->analysed_methods;
-            $this->analysed_methods = null;
+            $analysed_methods = $this->stopRecordingAnalysedMethods();
             $references = $codebase->code_use_graph->stopCapture();
             $mixed_member_names = $codebase->analyzer->stopCapturingMixedMemberNames();
         }
@@ -306,7 +317,7 @@ final class InheritedConstructorInitializations
     {
         $this_type = $context->vars_in_scope['$this'] ?? null;
 
-        if ($this_type === null || !$this_type->isSingle()) {
+        if ($this_type === null || !$this_type->isSingleAtomic()) {
             return null;
         }
 
@@ -353,7 +364,7 @@ final class InheritedConstructorInitializations
         return implode("\n", $parts);
     }
 
-    /** @psalm-mutation-free */
+    /** @psalm-pure */
     private static function getTypeKey(Union $type): ?string
     {
         $properties = get_object_vars($type);
@@ -391,7 +402,9 @@ final class InheritedConstructorInitializations
             }
 
             $comments = $stmt->getComments();
-            $start = $comments ? $comments[0]->getStartFilePos() : (int) $stmt->getAttribute('startFilePos');
+            $start = isset($comments[0])
+                ? $comments[0]->getStartFilePos()
+                : (int) $stmt->getAttribute('startFilePos');
             $end = (int) $stmt->getAttribute('endFilePos');
 
             $contents = substr($codebase->file_provider->getContents($file_path), $start, $end - $start + 1);
@@ -400,7 +413,7 @@ final class InheritedConstructorInitializations
 
             $names_lc = [];
 
-            foreach ($matches[0] as $name) {
+            foreach ($matches[0] ?? [] as $name) {
                 $names[$name] = true;
                 $names_lc[strtolower($name)] = true;
             }
@@ -480,11 +493,11 @@ final class InheritedConstructorInitializations
         $subject_lc = strtolower($storage->name);
         $constructor_class_lc = strtolower($method_id->fq_class_name);
 
-        if ($storage->template_types
+        if (($storage->template_types ?? []) !== []
             || $storage->parent_class === null
             || $storage->is_enum
-            || ($storage->mixin_declaring_fqcln !== null
-                && strtolower($storage->mixin_declaring_fqcln) === $subject_lc)
+            || $storage->namedMixins !== []
+            || $storage->templatedMixins !== []
         ) {
             return null;
         }
@@ -646,6 +659,7 @@ final class InheritedConstructorInitializations
         return true;
     }
 
+    /** @psalm-capabilities read-props */
     private static function getPropertyKey(Codebase $codebase, ClassLikeStorage $storage, string $name): ?string
     {
         $declaring_class = $storage->declaring_property_ids[$name];

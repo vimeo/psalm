@@ -578,7 +578,8 @@ final class CodeUseGraph
      * Adds again what a capture recorded, with the node ids $rename gives
      *
      * @param CapturedReferences $captured
-     * @param Closure(string): string $rename
+     * @param Closure[_](string): string $rename
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function replay(array $captured, Closure $rename): void
     {
