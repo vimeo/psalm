@@ -1253,7 +1253,7 @@ final class TypeCombiner
             if ($type->is_callable
                 || $type->fallback_params !== null
                 || $type->is_non_empty
-                || ($type->is_list && !$type->allShapeKeysAlwaysDefined())
+                || ($type->is_list && !self::allShapeKeysAlwaysDefined($type))
             ) {
                 $combination->objectlike_shapes = null;
             } elseif ($combination->objectlike_shapes !== null) {
@@ -2584,6 +2584,22 @@ final class TypeCombiner
     }
 
     /**
+     * Whether each shape kept apart in $type has all its keys, not only the shape of their combined properties.
+     *
+     * @psalm-pure
+     */
+    private static function allShapeKeysAlwaysDefined(TKeyedArray $type): bool
+    {
+        foreach ($type->getDisjointShapes() as $shape) {
+            if (!$shape->allShapeKeysAlwaysDefined()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Whether every array of the sealed shape $input is one of the sealed shape $container.
      */
     private static function shapeHoldsShape(TKeyedArray $container, TKeyedArray $input, ?Codebase $codebase): bool
@@ -2668,42 +2684,6 @@ final class TypeCombiner
      */
     private static function propertyHoldsProperty(Union $container, Union $input, Codebase $codebase): bool
     {
-        $container_array = $container->getAtomicTypes()['array'] ?? null;
-
-        if ($container_array instanceof TKeyedArray && $container_array->disjoint_shapes !== null) {
-            $input_array = $input->getAtomicTypes()['array'] ?? null;
-
-            if ($input_array !== null) {
-                if (!$input_array instanceof TKeyedArray || $input_array->fallback_params !== null) {
-                    return false;
-                }
-
-                foreach ($input_array->getDisjointShapes() as $input_shape) {
-                    foreach ($container_array->disjoint_shapes as $container_shape) {
-                        if (self::shapeHoldsShape($container_shape, $input_shape, $codebase)) {
-                            continue 2;
-                        }
-                    }
-
-                    return false;
-                }
-
-                $input_rest = $input->getBuilder();
-                $input_rest->removeType('array');
-                if ($input_rest->isUnionEmpty()) {
-                    return true;
-                }
-                $input = $input_rest->freeze();
-            }
-
-            $container_rest = $container->getBuilder();
-            $container_rest->removeType('array');
-            if ($container_rest->isUnionEmpty()) {
-                return false;
-            }
-            $container = $container_rest->freeze();
-        }
-
         return UnionTypeComparator::isContainedBy(
             $codebase,
             $input,

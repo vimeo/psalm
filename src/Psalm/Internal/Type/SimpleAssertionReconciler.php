@@ -2214,7 +2214,7 @@ final class SimpleAssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        $intersection = Type::intersectUnionTypes($new_var_type, $existing_var_type, $codebase);
+        $intersection = self::getTypeInArray($codebase, $existing_var_type, $new_var_type);
 
         if ($intersection === null) {
             if ($key && $code_location) {
@@ -2236,6 +2236,32 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return $intersection;
+    }
+
+    /**
+     * What a value of the existing type can be when it is strictly in an array of the values of $new_var_type, or
+     * null when it can't be in it
+     */
+    public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
+    {
+        $intersection = Type::intersectUnionTypes($new_var_type, $existing_var_type, $codebase);
+
+        if ($intersection !== null) {
+            return $intersection;
+        }
+
+        // arrays that can both be empty are identical as the empty array, whatever their values are
+        $any_scalar_type_match_found = false;
+        $filtered_existing_type = $existing_var_type;
+        $identical_type = AssertionReconciler::filterTypeWithAnother(
+            $codebase,
+            $filtered_existing_type,
+            $new_var_type,
+            $any_scalar_type_match_found,
+            true,
+        );
+
+        return $identical_type !== null && !$identical_type->isNever() ? $identical_type : null;
     }
 
     /**
@@ -3560,6 +3586,13 @@ final class SimpleAssertionReconciler extends Reconciler
         Atomic $existing_type_part,
         Atomic $new_type_part,
     ): Atomic|false|null {
+        // the values of two arrays are compared loosely too: `[1] == ["1"]`
+        if (($existing_type_part instanceof TArray || $existing_type_part instanceof TKeyedArray)
+            && ($new_type_part instanceof TArray || $new_type_part instanceof TKeyedArray)
+        ) {
+            return self::areArrayValuesJuggled($existing_type_part, $new_type_part) ? $existing_type_part : null;
+        }
+
         // every value is loosely equal to true or to false
         if ($existing_type_part instanceof TBool) {
             return $new_type_part instanceof TBool ? null : $existing_type_part;
@@ -3637,6 +3670,50 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return null;
+    }
+
+    /**
+     * Whether a value of one array can be loosely equal to a value of the other of another kind (`[1] == ["1"]`),
+     * in nested arrays too; values of the same kind compare like `===`
+     *
+     * @psalm-pure
+     */
+    private static function areArrayValuesJuggled(
+        TArray|TKeyedArray $existing_array,
+        TArray|TKeyedArray $new_array,
+    ): bool {
+        $new_values = $new_array instanceof TArray
+            ? $new_array->type_params[1]
+            : $new_array->getGenericValueType();
+        $existing_values = $existing_array instanceof TArray
+            ? $existing_array->type_params[1]
+            : $existing_array->getGenericValueType();
+
+        foreach ($existing_values->getAtomicTypes() as $existing_value) {
+            if ($existing_value instanceof TMixed || $existing_value instanceof TScalar) {
+                return true;
+            }
+
+            foreach ($new_values->getAtomicTypes() as $new_value) {
+                if (($existing_value instanceof TArray || $existing_value instanceof TKeyedArray)
+                    && ($new_value instanceof TArray || $new_value instanceof TKeyedArray)
+                ) {
+                    if (self::areArrayValuesJuggled($existing_value, $new_value)) {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                if (self::getLooselyEqualJuggledAtomic($existing_value, $new_value) instanceof Atomic
+                    || self::getLooselyEqualJuggledAtomic($new_value, $existing_value) instanceof Atomic
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

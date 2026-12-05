@@ -1178,7 +1178,7 @@ final class TypeAnnotationTest extends TestCase
                          * @param D<array{b: bool}>|D<C> $_doesNotWork
                          */
                         public function doesNotWork($_doesNotWork): void {
-                            /** @psalm-check-type-exact $_doesNotWork = D<array{b?: bool, c?: string}> */;
+                            /** @psalm-check-type-exact $_doesNotWork = D<array{b: bool}|array{c: string}> */;
                         }
                     }',
                 'assertions' => [],

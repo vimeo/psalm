@@ -395,6 +395,38 @@ final class SwitchCaseAnalyzer
             );
         }
 
+        return self::analyzeCaseStatements(
+            $statements_analyzer,
+            $switch_var_id,
+            $case,
+            $case_stmts,
+            $context,
+            $case_context,
+            $original_context,
+            $case_exit_type,
+            $case_actions,
+            $switch_scope,
+            $case_scope,
+        );
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $case_stmts
+     * @return null|false
+     */
+    private static function analyzeCaseStatements(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $switch_var_id,
+        PhpParser\Node\Stmt\Case_ $case,
+        array $case_stmts,
+        Context $context,
+        Context $case_context,
+        Context $original_context,
+        string $case_exit_type,
+        array $case_actions,
+        SwitchScope $switch_scope,
+        CaseScope $case_scope,
+    ): ?bool {
         $statements_analyzer->analyze($case_stmts, $case_context);
 
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
@@ -421,44 +453,13 @@ final class SwitchCaseAnalyzer
             $context->removeClausesOfVarsChangedIn($case_context);
         }
 
-        $reaches_its_end = !$case_context->has_returned
-            && ($case_exit_type === 'break' || $case_exit_type === 'hybrid');
-
-        foreach ($original_context->vars_in_scope as $var_id => $type) {
-            if ((!str_contains($var_id, '[') && !str_contains($var_id, '->'))
-                || isset($switch_scope->forgotten_vars[$var_id])
-            ) {
-                continue;
-            }
-
-            $break_type = $case_scope->break_vars[$var_id] ?? null;
-            $changed_at_breaks = $case_scope->break_vars !== null
-                && ($break_type === null || ($break_type->possibly_undefined && !$type->possibly_undefined));
-
-            // what a way out of the case drops counts only when it changed something the variable depends on: a
-            // variable of which the case only narrowed the object is kept, as after an if
-            if (($changed_at_breaks
-                    && IfElseAnalyzer::isForgottenSince(
-                        $case_scope->parent_remove_vars_at_breaks,
-                        $original_context->parent_remove_vars,
-                        $var_id,
-                        isset($case_context->vars_possibly_in_scope[$var_id]),
-                    ))
-                || ($reaches_its_end
-                    && !isset($case_context->vars_in_scope[$var_id])
-                    && IfElseAnalyzer::isForgottenSince(
-                        $case_context->parent_remove_vars,
-                        $original_context->parent_remove_vars,
-                        $var_id,
-                        isset($case_context->vars_possibly_in_scope[$var_id]),
-                    ))
-            ) {
-                $switch_scope->forgotten_vars[$var_id] = true;
-            } elseif ($changed_at_breaks && $break_type !== null) {
-                // it only became possibly undefined because its object was narrowed
-                $case_scope->break_vars[$var_id] = $break_type->setPossiblyUndefined(false, false);
-            }
-        }
+        self::forgetVarsChangedIn(
+            $case_context,
+            $original_context,
+            $case_scope,
+            $switch_scope,
+            !$case_context->has_returned && ($case_exit_type === 'break' || $case_exit_type === 'hybrid'),
+        );
 
         if ($case_exit_type !== 'return_throw' && !$ends_unless_breaking) {
             if ($case_exit_type !== 'continue') {
@@ -491,68 +492,7 @@ final class SwitchCaseAnalyzer
             $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
         }
 
-        // augment the information with data from break statements
-        if ($case_scope->break_vars !== null) {
-            if ($switch_scope->possibly_redefined_vars === null) {
-                $switch_scope->possibly_redefined_vars = array_intersect_key(
-                    $case_scope->break_vars,
-                    $context->vars_in_scope,
-                );
-            } else {
-                foreach ($case_scope->break_vars as $var_id => $type) {
-                    if (isset($context->vars_in_scope[$var_id])) {
-                        $switch_scope->possibly_redefined_vars[$var_id] = Type::combineUnionTypes(
-                            $type,
-                            $switch_scope->possibly_redefined_vars[$var_id] ?? null,
-                        );
-                    }
-                }
-            }
-
-            $switch_scope->new_vars_possibly_in_scope = [
-                ...array_diff_key($case_scope->vars_possibly_in_scope_at_breaks, $context->vars_possibly_in_scope),
-                ...$switch_scope->new_vars_possibly_in_scope,
-            ];
-
-            if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
-                $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
-            } elseif ($switch_scope->new_vars_in_scope !== null) {
-                foreach ($switch_scope->new_vars_in_scope as $var_id => $type) {
-                    if (isset($case_scope->break_vars[$var_id])) {
-                        if (!$ends_unless_breaking && !isset($case_context->vars_in_scope[$var_id])) {
-                            unset($switch_scope->new_vars_in_scope[$var_id]);
-                        } elseif (str_ends_with($var_id, ']')
-                            && $type->possibly_undefined !== $case_scope->break_vars[$var_id]->possibly_undefined
-                        ) {
-                            unset($switch_scope->new_vars_in_scope[$var_id]);
-                            $switch_scope->unknown_offsets[$var_id] = true;
-                        } else {
-                            $switch_scope->new_vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $case_scope->break_vars[$var_id],
-                                $type,
-                            );
-                        }
-                    } else {
-                        unset($switch_scope->new_vars_in_scope[$var_id]);
-                    }
-                }
-            }
-
-            if ($switch_scope->redefined_vars !== null) {
-                foreach ($switch_scope->redefined_vars as $var_id => $type) {
-                    if (isset($case_scope->break_vars[$var_id])) {
-                        $switch_scope->redefined_vars[$var_id] = Type::combineUnionTypes(
-                            $case_scope->break_vars[$var_id],
-                            $type,
-                        );
-                    } else {
-                        unset($switch_scope->redefined_vars[$var_id]);
-                    }
-                }
-            } elseif ($case_exit_type === 'return_throw' || $ends_unless_breaking) {
-                $switch_scope->redefined_vars = array_intersect_key($case_scope->break_vars, $context->vars_in_scope);
-            }
-        }
+        self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
 
         unset($case_scope->parent_context);
         unset($case_context->case_scope);
@@ -1132,6 +1072,126 @@ final class SwitchCaseAnalyzer
         IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $case_equality_expr);
 
         return $case_equality_expr;
+    }
+
+    /**
+     * Augments the information with data from break statements
+     */
+    private static function addBreakVars(
+        Context $context,
+        Context $case_context,
+        CaseScope $case_scope,
+        SwitchScope $switch_scope,
+        string $case_exit_type,
+        bool $ends_unless_breaking,
+    ): void {
+        if ($case_scope->break_vars === null) {
+            return;
+        }
+
+        if ($switch_scope->possibly_redefined_vars === null) {
+            $switch_scope->possibly_redefined_vars = array_intersect_key(
+                $case_scope->break_vars,
+                $context->vars_in_scope,
+            );
+        } else {
+            foreach ($case_scope->break_vars as $var_id => $type) {
+                if (isset($context->vars_in_scope[$var_id])) {
+                    $switch_scope->possibly_redefined_vars[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $switch_scope->possibly_redefined_vars[$var_id] ?? null,
+                    );
+                }
+            }
+        }
+
+        $switch_scope->new_vars_possibly_in_scope = [
+            ...array_diff_key($case_scope->vars_possibly_in_scope_at_breaks, $context->vars_possibly_in_scope),
+            ...$switch_scope->new_vars_possibly_in_scope,
+        ];
+
+        if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
+            $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
+        } elseif ($switch_scope->new_vars_in_scope !== null) {
+            foreach ($switch_scope->new_vars_in_scope as $var_id => $type) {
+                if (isset($case_scope->break_vars[$var_id])) {
+                    if (!$ends_unless_breaking && !isset($case_context->vars_in_scope[$var_id])) {
+                        unset($switch_scope->new_vars_in_scope[$var_id]);
+                    } elseif (str_ends_with($var_id, ']')
+                        && $type->possibly_undefined !== $case_scope->break_vars[$var_id]->possibly_undefined
+                    ) {
+                        unset($switch_scope->new_vars_in_scope[$var_id]);
+                        $switch_scope->unknown_offsets[$var_id] = true;
+                    } else {
+                        $switch_scope->new_vars_in_scope[$var_id] = Type::combineUnionTypes(
+                            $case_scope->break_vars[$var_id],
+                            $type,
+                        );
+                    }
+                } else {
+                    unset($switch_scope->new_vars_in_scope[$var_id]);
+                }
+            }
+        }
+
+        if ($switch_scope->redefined_vars !== null) {
+            foreach ($switch_scope->redefined_vars as $var_id => $type) {
+                if (isset($case_scope->break_vars[$var_id])) {
+                    $switch_scope->redefined_vars[$var_id] = Type::combineUnionTypes(
+                        $case_scope->break_vars[$var_id],
+                        $type,
+                    );
+                } else {
+                    unset($switch_scope->redefined_vars[$var_id]);
+                }
+            }
+        } elseif ($case_exit_type === 'return_throw' || $ends_unless_breaking) {
+            $switch_scope->redefined_vars = array_intersect_key($case_scope->break_vars, $context->vars_in_scope);
+        }
+    }
+
+    private static function forgetVarsChangedIn(
+        Context $case_context,
+        Context $original_context,
+        CaseScope $case_scope,
+        SwitchScope $switch_scope,
+        bool $reaches_its_end,
+    ): void {
+        foreach ($original_context->vars_in_scope as $var_id => $type) {
+            if ((!str_contains($var_id, '[') && !str_contains($var_id, '->'))
+                || isset($switch_scope->forgotten_vars[$var_id])
+            ) {
+                continue;
+            }
+
+            $break_type = $case_scope->break_vars[$var_id] ?? null;
+            $changed_at_breaks = $case_scope->break_vars !== null
+                && ($break_type === null || ($break_type->possibly_undefined && !$type->possibly_undefined));
+
+            // what a way out of the case drops counts only when it changed something the variable depends on: a
+            // variable of which the case only narrowed the object is kept, as after an if
+            if (($changed_at_breaks
+                    && IfElseAnalyzer::isForgottenSince(
+                        $case_scope->parent_remove_vars_at_breaks,
+                        $original_context->parent_remove_vars,
+                        $var_id,
+                        isset($case_context->vars_possibly_in_scope[$var_id]),
+                    ))
+                || ($reaches_its_end
+                    && !isset($case_context->vars_in_scope[$var_id])
+                    && IfElseAnalyzer::isForgottenSince(
+                        $case_context->parent_remove_vars,
+                        $original_context->parent_remove_vars,
+                        $var_id,
+                        isset($case_context->vars_possibly_in_scope[$var_id]),
+                    ))
+            ) {
+                $switch_scope->forgotten_vars[$var_id] = true;
+            } elseif ($changed_at_breaks && $break_type !== null) {
+                // it only became possibly undefined because its object was narrowed
+                $case_scope->break_vars[$var_id] = $break_type->setPossiblyUndefined(false, false);
+            }
+        }
     }
 
     /**

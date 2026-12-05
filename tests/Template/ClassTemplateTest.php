@@ -7234,6 +7234,34 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'templateBoundedByItselfIsInferredFromALaterCallOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Num implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    final class Sorter {
+                        public function __construct() {}
+
+                        /** @param T $item */
+                        public function add(Comparable $item): void {}
+
+                        /** @return T */
+                        public function first(): Comparable {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(): Num {
+                        $sorter = new Sorter();
+                        $sorter->add(new Num());
+
+                        return $sorter->first();
+                    }',
+            ],
         ];
     }
 
@@ -8877,6 +8905,32 @@ final class ClassTemplateTest extends TestCase
                     /** @extends Base<string, A<int>> */
                     class Child extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateBoundedByItselfRejectsAnArgumentOutsideItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Num implements Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    final class Sorter {
+                        public function __construct() {}
+
+                        /** @param T $item */
+                        public function add(Comparable $item): void {}
+                    }
+
+                    function f(): void {
+                        $sorter = new Sorter();
+                        $sorter->add(new Other());
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:38'
+                    . ' - Type Other should be a subtype of Comparable<Other',
             ],
         ];
     }

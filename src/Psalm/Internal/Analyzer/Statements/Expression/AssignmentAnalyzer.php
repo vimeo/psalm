@@ -107,6 +107,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
@@ -3068,6 +3069,31 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The type of the item a nested destructuring takes from one of the types of the destructured value
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getNestedDestructuredItemType(Atomic $atomic_type, Codebase $codebase): Union
+    {
+        if ($atomic_type instanceof TKeyedArray) {
+            $atomic_type = $atomic_type->getGenericArrayType();
+        }
+
+        if ($atomic_type instanceof TArray) {
+            $item_type = $atomic_type->type_params[1];
+        } elseif ($atomic_type->hasArrayAccessInterface($codebase)) {
+            $item_type = self::getArrayAccessItemType($atomic_type, $codebase);
+        } elseif ($atomic_type instanceof TNull || $atomic_type instanceof Scalar) {
+            // PHP gives null for any item of a value that is not an array
+            return Type::getNull();
+        } else {
+            return Type::getMixed();
+        }
+
+        return TypeVariableResolver::resolveTopLevel($item_type, $codebase);
+    }
+
+    /**
      * A variable that a destructuring may assign
      */
     private static function registerDestructuredVar(
@@ -3130,7 +3156,7 @@ final class AssignmentAnalyzer
         }
 
         if (!$assign_value_type->hasArray()
-            && !$assign_value_type->isMixed()
+            && !$assign_value_type->hasMixed()
             && !$assign_value_type->hasArrayAccessInterface($codebase)
         ) {
             IssueBuffer::maybeAdd(
@@ -3189,6 +3215,8 @@ final class AssignmentAnalyzer
             $assigned = false;
             $has_null = false;
             $has_shape_with_key = false;
+            // the item taken from each type the value may be, assigned once all of them are known
+            $item_value_type = null;
 
             foreach ($assign_value_type->getAtomicTypes() as $assign_value_atomic_type) {
                 // like for the items of a list, a null value is no issue when a shape has the key for sure
@@ -3242,15 +3270,11 @@ final class AssignmentAnalyzer
                             $value_type = $value_type->getBuilder()->addType(new TNull)->freeze();
                         }
 
-                        self::analyze(
-                            $statements_analyzer,
-                            $var,
-                            null,
+                        $item_value_type = Type::combineUnionTypes(
                             $value_type,
-                            $context,
-                            $doc_comment,
+                            $item_value_type,
+                            allow_mixed_union: false,
                         );
-
                         $assigned = true;
 
                         continue;
@@ -3271,28 +3295,17 @@ final class AssignmentAnalyzer
                 if ($var instanceof PhpParser\Node\Expr\List_
                     || $var instanceof PhpParser\Node\Expr\Array_
                 ) {
-                    if ($assign_value_atomic_type instanceof TKeyedArray) {
-                        $assign_value_atomic_type = $assign_value_atomic_type->getGenericArrayType();
-                    }
-
-                    $array_value_type = self::taintDestructuredItem(
-                        $statements_analyzer,
-                        $array,
-                        $array_id,
-                        $assign_value_type,
-                        $offset_value,
-                        $assign_value_atomic_type instanceof TArray
-                            ? $assign_value_atomic_type->type_params[1]
-                            : Type::getMixed(),
-                    );
-
-                    self::analyze(
-                        $statements_analyzer,
-                        $var,
-                        null,
-                        $array_value_type,
-                        $context,
-                        $doc_comment,
+                    $item_value_type = Type::combineUnionTypes(
+                        self::taintDestructuredItem(
+                            $statements_analyzer,
+                            $array,
+                            $array_id,
+                            $assign_value_type,
+                            $offset_value,
+                            self::getNestedDestructuredItemType($assign_value_atomic_type, $codebase),
+                        ),
+                        $item_value_type,
+                        allow_mixed_union: false,
                     );
 
                     continue;
@@ -3333,7 +3346,16 @@ final class AssignmentAnalyzer
                 }
             }
 
-
+            if ($item_value_type !== null) {
+                self::analyze(
+                    $statements_analyzer,
+                    $var,
+                    null,
+                    $item_value_type,
+                    $context,
+                    $doc_comment,
+                );
+            }
 
             if (!$assigned && $has_null && !$has_shape_with_key) {
                 IssueBuffer::maybeAdd(

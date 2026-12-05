@@ -72,6 +72,11 @@ final class ProjectBootstrap
 
     public static function initProviders(array $options, Config $config, string $current_dir): Providers
     {
+        if (self::shouldRunTaintAnalysis($options)) {
+            // the storage caches are keyed on it
+            $config->run_taint_analysis = true;
+        }
+
         if ($config->cache_directory === null || isset($options['i'])) {
             $providers = new Providers(
                 new FileProvider,
