@@ -463,6 +463,41 @@ final class ClassTemplateTest extends TestCase
                         return $c->rebuild("x", 1.5);
                     }',
             ],
+            'staticDeclaredByAParentOfTheBoundOfATemplateReceiverIsTheTemplate' => [
+                'code' => '<?php
+                    /** @property-read string|null $category */
+                    class Bag {
+                        public function __get(string $name): ?string {
+                            return null;
+                        }
+
+                        public function with(): static {
+                            return clone $this;
+                        }
+                    }
+
+                    abstract class Base extends Bag {}
+
+                    final class Concrete extends Base {}
+
+                    /**
+                     * @template T of Base
+                     * @param T $obj
+                     * @return T
+                     */
+                    function fill(Base $obj): Base {
+                        $obj = $obj->with();
+                        if ($obj->category !== null) {
+                            return $obj->with();
+                        }
+                        return $obj;
+                    }
+
+                    $copy = fill(new Concrete());',
+                'assertions' => [
+                    '$copy===' => 'Concrete',
+                ],
+            ],
             'staticWithOtherTypeArgumentsOfATemplateReceiverKeepsTheIntersectionOfTheBound' => [
                 'code' => '<?php
                     /**
@@ -7199,6 +7234,34 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'templateBoundedByItselfIsInferredFromALaterCallOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Num implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    final class Sorter {
+                        public function __construct() {}
+
+                        /** @param T $item */
+                        public function add(Comparable $item): void {}
+
+                        /** @return T */
+                        public function first(): Comparable {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(): Num {
+                        $sorter = new Sorter();
+                        $sorter->add(new Num());
+
+                        return $sorter->first();
+                    }',
+            ],
         ];
     }
 
@@ -8842,6 +8905,32 @@ final class ClassTemplateTest extends TestCase
                     /** @extends Base<string, A<int>> */
                     class Child extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateBoundedByItselfRejectsAnArgumentOutsideItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Num implements Comparable {}
+
+                    /** @implements Comparable<Num> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    final class Sorter {
+                        public function __construct() {}
+
+                        /** @param T $item */
+                        public function add(Comparable $item): void {}
+                    }
+
+                    function f(): void {
+                        $sorter = new Sorter();
+                        $sorter->add(new Other());
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:38'
+                    . ' - Type Other should be a subtype of Comparable<Other',
             ],
         ];
     }

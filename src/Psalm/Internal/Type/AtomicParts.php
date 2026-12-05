@@ -221,7 +221,7 @@ final class AtomicParts
      *
      * @return non-empty-list<Atomic>
      */
-    private static function splitIterable(TIterable $type, Codebase $codebase): array
+    public static function splitIterable(TIterable $type, Codebase $codebase): array
     {
         $from_docblock = $type->from_docblock;
         $traversable = self::getTraversable($type);

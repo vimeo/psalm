@@ -21,6 +21,11 @@ final class LoopScope
     public int $iteration_count = 0;
 
     /**
+     * Where the code that runs before every run of the statements of the loop starts
+     */
+    public ?int $body_start = null;
+
+    /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
      *
      * @var array<string, int>
@@ -165,6 +170,14 @@ final class LoopScope
      * @var array<string, true>|null
      */
     public ?array $null_array_offsets_read_at_jumps = null;
+
+    /**
+     * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
+     * node) defines held where its last pass started, and the ones only possibly defined there
+     *
+     * @var array<int, array{array<string, Union>, array<string, true>}>
+     */
+    public array $inner_loop_start_vars = [];
 
     /**
      * @psalm-external-mutation-free

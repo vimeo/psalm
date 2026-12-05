@@ -78,6 +78,14 @@ final class TypeCombination
     /** @var array<string|int, Union> */
     public array $objectlike_entries = [];
 
+    /**
+     * The literal strings and ints of the entries of objectlike_entries that only hold literals, as combining
+     * them so far gives them, keyed by type key. The type of such an entry holds its flags, not its literals.
+     *
+     * @var array<string|int, array{array<string, TLiteralString>, array<string, TLiteralInt>}>
+     */
+    public array $objectlike_entry_literals = [];
+
     /** @var array<string, bool> */
     public array $objectlike_class_string_keys = [];
 
@@ -103,6 +111,11 @@ final class TypeCombination
      * Whether a sealed keyed array was combined.
      */
     public bool $objectlike_some_sealed = false;
+
+    /**
+     * Whether a keyed array that is a list was combined.
+     */
+    public bool $objectlike_some_list = false;
 
     /**
      * Keys that a keyed array does not declare, mapped to whether every keyed array lacking the key is unsealed.
