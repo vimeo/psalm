@@ -562,6 +562,47 @@ final class DisjointArrayShapesTest extends TestCase
                     '$t===' => 'int',
                 ],
             ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeOfItsClassString' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /**
+                     * @template T
+                     * @param callable(array{type: Foo::class, v: T}|array{type: Bar::class, v: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{type: Foo::class, v: int}|array{type: Bar::class, v: string} $r */
+                    function takesTypes(array $r): void {}
+
+                    $t = run("takesTypes");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingSeveralShapesForOneExpectedShapeInfersTheTemplateFromEach' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{k: "a", v: T, w: T}|array{k: "b", v: string, w: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{k: "a", v: int, w: int}|array{k: "a", v: float, w: float}|array{k: "b", v: string, w: string} $r */
+                    function takesNumbers(array $r): void {}
+
+                    $t = run("takesNumbers");',
+                'assertions' => [
+                    '$t===' => 'float|int',
+                ],
+            ],
             'nullableUnionOfShapesIsNarrowedPerShape' => [
                 'code' => '<?php
                     /** @param array{a: int}|array{b: string}|null $x */
