@@ -3419,19 +3419,18 @@ final class AssertionFinder
                 $negated,
             )]];
 
-            // only an array is identical to `[]`: a countable object, or any other value, never is
+            // only an array is identical to `[]`. When no part of the type can be, the comparison is reported as
+            // never identical and the type is left alone
             if ($strict
+                && $codebase
                 && $var_type
                 && !$var_type->isArray()
-                && ($var_type->hasArray()
-                    || $var_type->hasMixed()
-                    || $var_type->hasIterable()
-                    || $var_type->hasTemplate())
+                && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getEmptyArray(), $var_type)
             ) {
                 $is_array = new IsType(new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]));
 
                 if ($negated) {
-                    $if_types[$var_name][0][] = $is_array->getNegation();
+                    array_unshift($if_types[$var_name][0], $is_array->getNegation());
                 } else {
                     array_unshift($if_types[$var_name], [$is_array]);
                 }
