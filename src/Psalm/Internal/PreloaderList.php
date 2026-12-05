@@ -1106,6 +1106,7 @@ final class PreloaderList {
         \Psalm\Internal\Scanner\ExtensionStubSymbols::class,
         \Psalm\Internal\Scanner\FileScanner::class,
         \Psalm\Internal\Scanner\FunctionDocblockComment::class,
+        \Psalm\Internal\Scanner\LibraryStubSymbols::class,
         \Psalm\Internal\Scanner\ParsedDocblock::class,
         \Psalm\Internal\Scanner\PhpStormMetaScanner::class,
         \Psalm\Internal\Scanner\UnresolvedConstantComponent::class,

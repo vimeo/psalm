@@ -20,12 +20,6 @@ use InvalidArgumentException;
 use JsonException;
 use LogicException;
 use OutOfBoundsException;
-use PhpParser\Node\Stmt\ClassLike;
-use PhpParser\Node\Stmt\Function_;
-use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
-use PhpParser\ParserFactory;
 use Psalm\CodeLocation\Raw;
 use Psalm\Config\IssueHandler;
 use Psalm\Config\ProjectFileFilter;
@@ -47,6 +41,7 @@ use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
+use Psalm\Internal\Scanner\LibraryStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\ZstdSerializer;
 use Psalm\Issue\ArgumentIssue;
@@ -531,12 +526,6 @@ final class Config
      * The directory of the library stubs, `<vendor>/<package>.phpstub`: by default Psalm's `stubs/libraries`
      */
     public ?string $library_stubs_dir = null;
-
-    /**
-     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each
-     *     directory, with their class-likes and functions
-     */
-    private static array $library_stubs = [];
 
     public bool $resolve_from_config_file = true;
 
@@ -3316,10 +3305,7 @@ final class Config
         // function the scanned code declares (a library of functions only is loaded through its autoloaded files)
         $library_stubs = [];
         $available_library_stubs = $this->load_library_stubs
-            ? self::getLibraryStubs(
-                $this->library_stubs_dir
-                    ?? $dir_lvl_2 . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'libraries',
-            )
+            ? LibraryStubSymbols::get($this->library_stubs_dir)
             : [];
         foreach ($available_library_stubs as $library_stub => [$classlikes, $functions]) {
             if (array_any(
@@ -3530,61 +3516,6 @@ final class Config
         }
 
         return $extensions;
-    }
-
-    /**
-     * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes and the functions each of them
-     * declares
-     *
-     * @return array<string, array{list<string>, list<lowercase-string>}>
-     */
-    private static function getLibraryStubs(string $dir): array
-    {
-        if (array_key_exists($dir, self::$library_stubs)) {
-            return self::$library_stubs[$dir];
-        }
-
-        $parser = (new ParserFactory())->createForHostVersion();
-        $library_stubs = [];
-        // scandir() rather than glob(), which doesn't list the files of a phar
-        $vendors = is_dir($dir) ? scandir($dir) : false;
-        foreach ($vendors === false ? [] : $vendors as $vendor) {
-            $vendor_dir = $dir . DIRECTORY_SEPARATOR . $vendor;
-            if (str_starts_with($vendor, '.') || !is_dir($vendor_dir)) {
-                continue;
-            }
-
-            $files = scandir($vendor_dir);
-            foreach ($files === false ? [] : $files as $file) {
-                if (!str_ends_with($file, '.phpstub')) {
-                    continue;
-                }
-
-                $path = $vendor_dir . DIRECTORY_SEPARATOR . $file;
-                $stmts = (new NodeTraverser(new NameResolver()))->traverse(
-                    // without the lock safeFileGetContents() takes, which a file of a phar can't be given
-                    $parser->parse((string) file_get_contents($path)) ?? [],
-                );
-
-                $classlikes = [];
-                foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
-                    if ($classlike->namespacedName !== null) {
-                        $classlikes[] = $classlike->namespacedName->toString();
-                    }
-                }
-
-                $functions = [];
-                foreach ((new NodeFinder())->findInstanceOf($stmts, Function_::class) as $function) {
-                    if ($function->namespacedName !== null) {
-                        $functions[] = strtolower($function->namespacedName->toString());
-                    }
-                }
-
-                $library_stubs[$path] = [$classlikes, $functions];
-            }
-        }
-
-        return self::$library_stubs[$dir] = $library_stubs;
     }
 
     /**

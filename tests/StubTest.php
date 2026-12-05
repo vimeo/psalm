@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Internal\Scanner\LibraryStubSymbols;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
@@ -3312,8 +3313,11 @@ final class StubTest extends DeferredAnalyzerTestCase
         return $context;
     }
 
-    private function analyzeWithLibraryStubs(string $code, bool $load_library_stubs = true): Config
-    {
+    private function analyzeWithLibraryStubs(
+        string $code,
+        bool $load_library_stubs = true,
+        bool $bundled_library_stubs = false,
+    ): Config {
         $config = TestConfig::loadFromXML(
             dirname(__DIR__),
             '<?xml version="1.0"?>
@@ -3326,7 +3330,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                 </projectFiles>
             </psalm>',
         );
-        $config->library_stubs_dir = self::getLibraryStubsDir();
+        $config->library_stubs_dir = $bundled_library_stubs ? null : self::getLibraryStubsDir();
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
         $this->project_analyzer->trackTaintedInputs();
 
@@ -3387,6 +3391,35 @@ final class StubTest extends DeferredAnalyzerTestCase
             self::getLibraryStubsDir() . DIRECTORY_SEPARATOR . 'library' . DIRECTORY_SEPARATOR . 'client.phpstub',
             $config->internal_stubs,
         );
+    }
+
+    public function testBundledLibraryStubIsLoadedWithItsClasses(): void
+    {
+        $config = $this->analyzeWithLibraryStubs(
+            '<?php
+                namespace Psr\Log;
+
+                class NullLogger {}',
+            true,
+            true,
+        );
+
+        $this->assertContains(
+            dirname(__DIR__) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'libraries'
+                . DIRECTORY_SEPARATOR . 'psr' . DIRECTORY_SEPARATOR . 'log.phpstub',
+            $config->internal_stubs,
+        );
+    }
+
+    /**
+     * Run bin/stubs/library-symbols.php after changing a stub of stubs/libraries
+     */
+    public function testSymbolsOfTheLibraryStubs(): void
+    {
+        $symbols = LibraryStubSymbols::readFromStubs(dirname(__DIR__) . '/stubs/libraries');
+
+        $this->assertNotEmpty($symbols);
+        $this->assertSame($symbols, require dirname(__DIR__) . '/dictionaries/LibraryStubSymbols.php');
     }
 
     /**
