@@ -17,7 +17,9 @@ use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
 use Psalm\Storage\Capabilities;
 
 use function array_column;
+use function array_filter;
 use function array_map;
+use function array_values;
 use function getcwd;
 use function preg_quote;
 use function sort;
@@ -393,6 +395,98 @@ final class UnusedCodeTest extends TestCase
 
         $this->assertSame(
             ['UndefinedClass'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testAParamUsedAfterAStaticCallOfAMissingClassIsUsed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function pmFormPage(int $replyTo, int $userId): void {
+                    if ($replyTo) {
+                        $userId = 1;
+                        User::lookupId($userId);
+                    } elseif ($userId) {
+                        User::lookupId($userId);
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['UndefinedClass', 'UndefinedClass'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testTheStatementsAfterAUseOfAMissingClassAreAnalysed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(object $o): void {
+                    Missing::call();
+                    echo $a;
+                    $b = Missing::$prop;
+                    echo $c;
+                    $d = $o instanceof Missing;
+                    echo $e;
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $issues = array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'UndefinedVariable',
+        );
+
+        $this->assertSame(
+            [4, 6, 8],
+            array_map(static fn(IssueData $issue): int => $issue->line_from, array_values($issues)),
+        );
+    }
+
+    public function testAVariableAssignedInTheArgumentsOfACallOfAMissingClassIsDefinedAfterIt(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return list<int> */
+                function g(): array {
+                    return [1];
+                }
+
+                function f(): void {
+                    Missing::assertNotNull($reports = g());
+                    Missing::assertNotNull(actual: $other = g());
+
+                    foreach ($reports as $r) {
+                        echo $r;
+                    }
+
+                    foreach ($other as $o) {
+                        echo $o;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['UndefinedClass', 'UndefinedClass'],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
         );
     }
@@ -1179,6 +1273,17 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'paramUsedAfterAStaticPropertyOfAMissingClassIsUsed' => [
+                'code' => '<?php
+                    function f(int $a, int $b): int {
+                        if (Missing::$prop) {
+                            return $a;
+                        }
+
+                        return $b;
+                    }',
+                'ignored_issues' => ['UndefinedClass'],
+            ],
             'resultOfARecursiveCallUsedOutsideOfTheReturnValue' => [
                 'code' => '<?php
                     final class Factorials {
