@@ -110,6 +110,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private array $bad_classes = [];
     private readonly EventDispatcher $eventDispatcher;
 
+    /** Only the taint analysis reads the string starts (see TaintStore) */
+    private readonly bool $scan_string_starts;
+
     /**
      * The docblocks of closures given by the statement, argument or array item they are in
      *
@@ -126,6 +129,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->scan_deep = $file_scanner->will_analyze;
         $this->aliases = $this->file_storage->aliases = new Aliases();
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
+        $this->scan_string_starts = $this->codebase->config->run_taint_analysis
+            || $this->codebase->taint_flow_graph !== null
+            || $this->codebase->record_string_starts;
         $this->closure_doc_comments = new SplObjectStorage();
     }
 
@@ -994,7 +1000,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $classlike_storage = $classlike_node_scanner->finish($node);
 
-            StringStartScanner::scan($node, $classlike_storage, $this->aliases);
+            if ($this->scan_string_starts) {
+                StringStartScanner::scan($node, $classlike_storage, $this->aliases);
+            }
 
             if ($classlike_storage->has_visitor_issues) {
                 $this->file_storage->has_visitor_issues = true;
@@ -1059,7 +1067,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                     $this->file_storage->has_visitor_issues = true;
                 }
 
-                if ($node instanceof PhpParser\Node\Stmt\Function_
+                if ($this->scan_string_starts
+                    && $node instanceof PhpParser\Node\Stmt\Function_
                     && $functionlike_node_scanner->storage instanceof FunctionStorage
                 ) {
                     StringStartScanner::scanFunction($node, $functionlike_node_scanner->storage, $this->aliases);
