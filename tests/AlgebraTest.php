@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Storage\Assertion;
@@ -377,6 +378,49 @@ final class AlgebraTest extends TestCase
     public function testSimplifyCNFGivesUpOnAFormulaOfMoreCombinations(): void
     {
         $this->assertCount(0, Algebra::simplifyCNF(self::truthyVariables(Algebra::MAX_COMBINATIONS + 1)));
+    }
+
+    public function testCombinationLimitStaysWhereSimplifyCnfTakesSeconds(): void
+    {
+        $this->assertLessThanOrEqual(
+            65_536,
+            Algebra::MAX_COMBINATIONS,
+            'simplifyCNF() took seconds on the formula of 65,536 clauses of https://psalm.dev/r/216f362ea6, and many'
+                . ' minutes with one more clause',
+        );
+    }
+
+    public function testElseifOfSixteenClassComparisonsReachesNoCap(): void
+    {
+        // https://psalm.dev/r/216f362ea6 used to make a formula of 2^16 clauses
+        $classes = array_map(static fn(int $i): string => 'C' . $i, range(1, 16));
+        $declarations = array_map(static fn(string $class): string => 'class ' . $class . ' {}', $classes);
+        $comparisons = array_map(static fn(string $class): string => '$type === ' . $class . '::class', $classes);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                ' . implode("\n", $declarations) . '
+
+                function f(string $type): void {
+                    if ($type === "1") {
+                    } elseif (' . implode(' || ', $comparisons) . ') {
+                    }
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame([], $result['caps']);
     }
 
     /**
