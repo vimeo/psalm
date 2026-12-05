@@ -278,7 +278,7 @@ final class CliOutput
         return array_diff_key(self::reachMethods($cli, $exact), self::reachMethods($web, $possible), $cli);
     }
 
-    /** @psalm-mutation-free */
+    /** @psalm-capabilities read-props */
     private static function mayInvokePrivateCallable(FuncCall $call): bool
     {
         if (!$call->name instanceof Name) {
@@ -286,6 +286,10 @@ final class CliOutput
         }
 
         // An unresolved name may refer to a project function in its namespace.
+        /**
+         * @var mixed $resolved
+         * @psalm-suppress ImpureMethodCall PhpParser's attribute getter only reads node properties
+         */
         $resolved = $call->name->getAttribute('resolvedName');
         return !is_string($resolved) || !in_array(strtolower($resolved), ['count', 'strlen'], true);
     }
@@ -307,13 +311,14 @@ final class CliOutput
             $suffix = '/^[a-zA-Z0-9_\x80-\xff\\\\]*::(' . $identifier . ')$/D';
             return $callable->right instanceof String_
                 && preg_match($suffix, $callable->right->value, $matches) === 1
+                && isset($matches[1])
                 ? [strtolower($matches[1])]
                 : [];
         }
 
         if ($callable instanceof String_) {
             $pattern = '/^((?:(?:\\\\)?' . $identifier . '(?:\\\\' . $identifier . ')*)?)::(' . $identifier . ')$/D';
-            if (preg_match($pattern, $callable->value, $matches) !== 1) {
+            if (preg_match($pattern, $callable->value, $matches) !== 1 || !isset($matches[1], $matches[2])) {
                 return [];
             }
 
