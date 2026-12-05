@@ -6352,6 +6352,38 @@ final class PropertyTypeTest extends TestCase
                         /** @psalm-check-type-exact $q = \'a\' */
                     }',
             ],
+            'castObjectPropertyAssignedBeforeABranchWritingAnotherOfItsPropertiesKeepsItsType' => [
+                'code' => '<?php
+                    function w(stdClass $o): void {
+                        $o->vars = 1;
+                    }
+
+                    function f(bool $b): int {
+                        $o = (object) ["p" => null, "vars" => 0];
+                        $o->p = 1;
+                        if ($b) {
+                            w($o);
+                        }
+                        return $o->p;
+                    }',
+            ],
+            'castObjectPropertyAssignedInABranchWritingAnotherOfItsPropertiesIsCombined' => [
+                'code' => '<?php
+                    function w(stdClass $o): void {
+                        $o->vars = 1;
+                    }
+
+                    function f(bool $b): void {
+                        $o = (object) ["p" => null, "vars" => 0];
+                        $o->p = 1;
+                        if ($b) {
+                            $o->p = "a";
+                            w($o);
+                        }
+                        $p = $o->p;
+                        /** @psalm-check-type-exact $p = \'a\'|1 */
+                    }',
+            ],
             'propertyHoldingAClosureThatCapturesItsObjectKeepsItsTypeAfterACallItIsPassedTo' => [
                 'code' => '<?php
                     function f(string $s): void {
