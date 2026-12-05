@@ -466,6 +466,7 @@ class Reconciler
                     ) {
                         self::triggerIssueForAbsentOffset(
                             $array_without_offset,
+                            implode('', $array_key_parts),
                             $key,
                             $new_type_part_part instanceof ArrayKeyDoesNotExist,
                             $negated,
@@ -2308,11 +2309,12 @@ class Reconciler
         array $types_before_reconciling,
         array $existing_types,
     ): ?Union {
-        if (!str_ends_with($key, ']')) {
+        $key_parts = self::breakUpPathIntoParts($key);
+
+        if (count($key_parts) < 4 || $key_parts[count($key_parts) - 3] !== '[') {
             return null;
         }
 
-        $key_parts = self::breakUpPathIntoParts($key);
         $array_key = $key_parts[count($key_parts) - 2];
 
         if ($array_key[0] === '\'' || $array_key[0] === '"') {
@@ -2349,17 +2351,17 @@ class Reconciler
      */
     private static function triggerIssueForAbsentOffset(
         Union $array_type,
+        string $array_key,
         string $key,
         bool $redundant,
         bool $negated,
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $key_parts = self::breakUpPathIntoParts($key);
+        $offset = substr($key, strlen($array_key) + 1, -1);
         $message = ($array_type->from_docblock ? 'Docblock-defined type ' : 'Type ')
-            . $array_type->getId() . ' for ' . implode('', array_slice($key_parts, 0, -3))
-            . ' has no key ' . $key_parts[count($key_parts) - 2];
-        $dupe_key = $array_type->getId() . ' ' . $key_parts[count($key_parts) - 2];
+            . $array_type->getId() . ' for ' . $array_key . ' has no key ' . $offset;
+        $dupe_key = $array_type->getId() . ' ' . $offset;
 
         if ($redundant !== $negated) {
             $issue = $array_type->from_docblock

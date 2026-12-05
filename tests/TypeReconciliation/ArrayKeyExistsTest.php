@@ -1457,7 +1457,7 @@ final class ArrayKeyExistsTest extends TestCase
             'dontCreateWeirdString' => [
                 'code' => '<?php
                     /**
-                     * @psalm-param array{inner:string} $options
+                     * @psalm-param array{inner:string, size?:int} $options
                      */
                     function go(array $options): void {
                         if (!array_key_exists(\'size\', $options)) {
