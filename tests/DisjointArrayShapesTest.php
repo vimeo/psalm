@@ -264,6 +264,48 @@ final class DisjointArrayShapesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'shapesOfATemplateOfAParentClassAreKeptApart' => [
+                'code' => '<?php
+                    /** @template R */
+                    abstract class Base {
+                        /** @var R */
+                        public $res;
+
+                        /** @param R $res */
+                        public function __construct($res) {
+                            $this->res = $res;
+                        }
+
+                        /** @return R */
+                        public function get() {
+                            return $this->res;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<array{ok: true, value: T}|array{ok: false, error: string}>
+                     */
+                    abstract class Child extends Base {}
+
+                    /** @extends Child<int> */
+                    final class IntChild extends Child {}
+
+                    /** @param Child<int> $c */
+                    function f(Child $c): int {
+                        $r = $c->get();
+                        /** @psalm-check-type-exact $r = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        $p = $c->res;
+                        /** @psalm-check-type-exact $p = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        return $r["ok"] ? $r["value"] : 0;
+                    }
+
+                    function g(IntChild $c): int {
+                        $r = $c->get();
+                        /** @psalm-check-type-exact $r = array{ok: true, value: int}|array{ok: false, error: string} */;
+                        return $r["ok"] ? $r["value"] : 0;
+                    }',
+            ],
             'shapesThatBecomeTheSameOnceTemplatesAreReplacedAreOneShape' => [
                 'code' => '<?php
                     /**
