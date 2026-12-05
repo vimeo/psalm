@@ -26,6 +26,8 @@ final class ClassLikeStorageCacheProvider
     /** @var Cache<ClassLikeStorage> */
     private readonly Cache $cache;
 
+    private string $analysis_inputs_hash = '';
+
     public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
     {
         $storage_dir = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Storage' . DIRECTORY_SEPARATOR;
@@ -59,11 +61,18 @@ final class ClassLikeStorageCacheProvider
         $this->cache->consolidate();
     }
 
+    /** @psalm-capabilities read-props|write-this-props|write-refs */
+    public function setAnalysisInputsHash(string $hash): void
+    {
+        $this->analysis_inputs_hash = $hash;
+    }
+
     public function writeToCache(ClassLikeStorage $storage, string $file_path, string $file_contents): void
     {
         $fq_classlike_name_lc = strtolower($storage->name);
 
-        $this->cache->saveItem($file_path."\0".$fq_classlike_name_lc, $storage, hash('xxh128', $file_contents));
+        $hash = hash('xxh128', $file_contents) . $this->analysis_inputs_hash;
+        $this->cache->saveItem($file_path."\0".$fq_classlike_name_lc, $storage, $hash);
     }
 
     /**
@@ -89,7 +98,7 @@ final class ClassLikeStorageCacheProvider
     ): ?ClassLikeStorage {
         return $this->cache->getItem(
             $file_path."\0".$fq_classlike_name_lc,
-            hash('xxh128', $file_contents),
+            hash('xxh128', $file_contents) . $this->analysis_inputs_hash,
         );
     }
 }

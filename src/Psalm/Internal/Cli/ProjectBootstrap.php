@@ -70,8 +70,12 @@ final class ProjectBootstrap
         return $config;
     }
 
-    public static function initProviders(array $options, Config $config, string $current_dir): Providers
-    {
+    public static function initProviders(
+        array $options,
+        Config $config,
+        string $current_dir,
+        ?DiffCacheSession $diff_session = null,
+    ): Providers {
         if (self::shouldRunTaintAnalysis($options)) {
             // the storage caches are keyed on it
             $config->run_taint_analysis = true;
@@ -95,7 +99,12 @@ final class ProjectBootstrap
                 new ParserCacheProvider($config, Composer::getLockFile($current_dir), $file_cache),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
-                new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir), $reference_cache),
+                new FileReferenceCacheProvider(
+                    $config,
+                    Composer::getLockFile($current_dir),
+                    $reference_cache,
+                    $diff_session?->generation,
+                ),
                 new ProjectCacheProvider(),
             );
         }

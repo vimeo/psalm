@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Exception\RefactorException;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\FileManipulation;
+use Psalm\Internal\Cli\DiffCacheSession;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Composer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -49,6 +50,7 @@ use Psalm\Issue\UnnecessaryVarAnnotation;
 use Psalm\Issue\UnusedMethod;
 use Psalm\Issue\UnusedProperty;
 use Psalm\Issue\UnusedVariable;
+use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
@@ -74,12 +76,15 @@ use function array_map;
 use function array_pop;
 use function array_unique;
 use function array_values;
+use function clearstatcache;
 use function count;
 use function dirname;
 use function end;
 use function explode;
 use function file_exists;
 use function fwrite;
+use function get_included_files;
+use function hash;
 use function hash_final;
 use function hash_init;
 use function hash_update;
@@ -135,6 +140,14 @@ final class ProjectAnalyzer
     private ?array $analysis_start_snapshot = null;
 
     private ?string $analysis_declarations = null;
+
+    private ?string $analysis_storage_hash = null;
+
+    /** @var list<array{type: string, index: int, count: int}> */
+    private array $analysis_issue_handlers = [];
+
+    /** @var list<string> */
+    private array $incremental_external_inputs = [];
 
     public Progress $progress;
 
@@ -481,7 +494,7 @@ final class ProjectAnalyzer
         return implode(PHP_EOL, $lines) . PHP_EOL;
     }
 
-    public function check(string $base_dir, bool $is_diff = false): void
+    public function check(string $base_dir, bool $is_diff = false, ?DiffCacheSession $diff_session = null): void
     {
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
@@ -498,25 +511,59 @@ final class ProjectAnalyzer
 
         $this->full_run = true;
 
+        if ($diff_session !== null) {
+            $inputs = $this->config->getIncrementalAnalysisFiles($this);
+            if ($inputs === null) {
+                Perf\Collector::step('diff.unsupported_inputs');
+                $is_diff = false;
+            } else {
+                $is_diff = true;
+                $this->incremental_external_inputs = $inputs;
+            }
+        }
+
+        $analyzer = $this->codebase->analyzer;
+        $analyzer->track_issue_handler_suppressions = $is_diff && $diff_session !== null
+            && $this->config->find_unused_issue_handler_suppression
+            && $this->config->getIssueHandlers() !== [];
+
         // only `--diff`, unused code detection and reference lookups read the code use graph edges
         $this->codebase->code_use_graph->record_edges = $is_diff
             || $this->codebase->find_unused_code !== null
             || $this->codebase->collect_locations;
 
         Perf\Collector::step('reference_cache.load');
-        $reference_cache = $this->file_reference_provider->loadReferenceCache(true);
-
         $cache = $this->file_reference_provider->cache;
         $previous = $is_diff ? $cache?->getAnalysisSnapshot() : null;
+        $reference_cache = (!$is_diff || $previous !== null)
+            && $this->file_reference_provider->loadReferenceCache(true);
+        if ($is_diff && !$reference_cache) {
+            FileReferenceProvider::clearCache();
+        }
         $this->analysis_declarations = $previous['declarations'] ?? null;
-        // The parser and reference caches may be changed even if this run never reaches finish().
-        $cache?->invalidateAnalysisSnapshot();
         $this->analysis_start_snapshot = $is_diff && $cache !== null
             ? $this->captureAnalysisInputs(array_keys($previous['external'] ?? []))
             : null;
+        $external_inputs_match = $previous !== null && $this->analysis_start_snapshot !== null
+            && $previous['external'] === $this->analysis_start_snapshot['external'];
+        if ($diff_session !== null) {
+            // Scanner hooks can change storage without changing the source file.
+            // Without verifiable inputs, reuse parser results but rebuild scanner storage.
+            $inputs_hash = $diff_session->generation;
+            if ($this->analysis_start_snapshot !== null) {
+                $inputs_hash = ($external_inputs_match ? ($previous['storage_hash'] ?? null) : null)
+                    ?? hash('xxh128', serialize($this->analysis_start_snapshot['external']));
+                $this->analysis_storage_hash = $inputs_hash;
+            }
+
+            $this->codebase->file_storage_provider->cache?->setAnalysisInputsHash($inputs_hash);
+            $this->classlike_storage_provider->cache?->setAnalysisInputsHash($inputs_hash);
+        }
 
         if ($reference_cache && $previous !== null && $this->analysis_start_snapshot !== null
-            && $previous['external'] === $this->analysis_start_snapshot['external']
+            && $external_inputs_match
+            && (!$analyzer->track_issue_handler_suppressions
+                || isset($previous['issue_handlers'], $previous['file_issue_handlers']))
             && $this->project_cache_provider?->canDiffFiles()
         ) {
             $current = $this->analysis_start_snapshot['project'];
@@ -526,6 +573,26 @@ final class ProjectAnalyzer
             }
         }
 
+        if ($diff_files === [] && $diff_session !== null) {
+            // A completed report can be replayed without scanning or rewriting the reference cache.
+            $this->analysis_start_snapshot = null;
+            $this->config->combineIssueHandlerSuppressions($previous['issue_handlers'] ?? []);
+            $this->codebase->analyzer->addFilesToShowResults($project_files);
+            foreach ($this->file_reference_provider->getExistingIssues() as $file => $issues) {
+                IssueBuffer::addIssues([$file => array_values($issues)], count_fixable: true);
+            }
+            foreach ($this->file_reference_provider->getTypeCoverage() as $file => $counts) {
+                $this->codebase->analyzer->setMixedCountsForFile($file, $counts);
+            }
+            $this->progress->finish();
+            return;
+        }
+
+        // The parser and reference caches may be changed even if this run never reaches finish().
+        $cache?->invalidateAnalysisSnapshot();
+        if ($diff_session !== null) {
+            $this->codebase->infer_types_from_usage = true;
+        }
         $diff_no_files = false;
         $this->codebase->diff_methods = false;
 
@@ -604,6 +671,10 @@ final class ProjectAnalyzer
             $this->config->eventDispatcher->dispatchAfterCodebasePopulated($event);
         }
 
+        if ($this->codebase->diff_run) {
+            $analyzer->cached_issue_handler_uses = $previous['file_issue_handlers'] ?? [];
+        }
+
         $this->progress->startPhase(Phase::ANALYSIS, $this->threads);
 
         $this->codebase->analyzer->analyzeFiles(
@@ -612,6 +683,10 @@ final class ProjectAnalyzer
             $this->codebase->alter_code,
             true,
         );
+
+        if ($analyzer->track_issue_handler_suppressions) {
+            $this->analysis_issue_handlers = $this->config->getIssueHandlerSuppressions();
+        }
     }
 
     public function consolidateAnalyzedData(): void
@@ -1202,9 +1277,11 @@ final class ProjectAnalyzer
      */
     private function captureAnalysisInputs(array $previous_external_files): ?array
     {
+        clearstatcache(true);
         $project = $this->initProjectFiles();
         $external = [
             ...array_values($this->extra_files),
+            ...$this->incremental_external_inputs,
             ...array_values($this->config->getStubFiles()),
             ...array_values($this->config->getPreloadedStubFiles()),
             Composer::getJsonFilePath($this->config->base_dir),
@@ -1230,6 +1307,7 @@ final class ProjectAnalyzer
         $hashes = [];
         try {
             foreach ($files as $file => $_) {
+                $this->file_provider->forgetContents($file);
                 $hashes[$file] = $this->file_provider->fileExists($file)
                     ? $this->file_provider->getContentsHash($file)
                     : '';
@@ -1374,10 +1452,24 @@ final class ProjectAnalyzer
             return;
         }
 
+        // Parser diagnostics are intentionally excluded from the reference cache.
+        foreach (IssueBuffer::getAllIssuesData() as $issues) {
+            foreach ($issues as $issue) {
+                if ($issue->type === 'ParseError') {
+                    return;
+                }
+            }
+        }
+
         $initial_external = $this->analysis_start_snapshot['external'];
         $scanner = $this->codebase->scanner;
         $scanned = array_keys($scanner->getScannedFiles());
-        $snapshot = $this->captureAnalysisInputs([...array_keys($initial_external), ...$scanned]);
+        $snapshot = $this->captureAnalysisInputs([
+            ...array_keys($initial_external),
+            ...$scanned,
+            ...($this->incremental_external_inputs === [] ? [] : get_included_files()),
+            ...$this->codebase->code_use_graph->getReferencedFilePaths(),
+        ]);
         if ($snapshot === null || $snapshot['project'] !== $this->analysis_start_snapshot['project']
             || array_intersect_key($snapshot['external'], $initial_external) !== $initial_external
         ) {
@@ -1392,6 +1484,9 @@ final class ProjectAnalyzer
         $this->file_reference_provider->cache?->setAnalysisSnapshot([
             ...$snapshot,
             'declarations' => $this->analysis_declarations,
+            'issue_handlers' => $this->analysis_issue_handlers,
+            'file_issue_handlers' => $this->codebase->analyzer->file_issue_handler_uses,
+            ...($this->analysis_storage_hash === null ? [] : ['storage_hash' => $this->analysis_storage_hash]),
         ]);
     }
 

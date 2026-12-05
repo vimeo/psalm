@@ -373,11 +373,14 @@ final class FileReferenceProvider
                 return false;
             }
 
+            $file_maps = $this->cache->getFileMapCache();
+            if ($file_maps === false) {
+                return false;
+            }
+
             self::$classlike_files = $classlike_files;
-
             $this->code_use_graph->loadCacheData($code_use_graph_data);
-
-            self::$file_maps = $this->cache->getFileMapCache() ?: [];
+            self::$file_maps = $file_maps;
 
             return true;
         }
