@@ -218,6 +218,33 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame([$node_1->id, $node_2->id], array_keys($entries['flags']->parent_nodes));
     }
 
+    public function testEntriesOfKeyedArraysHoldingAsManyLiteralsAsTheLimitAreNotWidened(): void
+    {
+        $strings = new Union(array_map(static fn(int $i): TLiteralString => new TLiteralString("s$i"), range(1, 16)));
+        $ints = new Union(array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i), range(1, 512)));
+
+        Collector::start(null, []);
+
+        try {
+            $combined = TypeCombiner::combine([
+                TKeyedArray::make(['a' => $strings]),
+                TKeyedArray::make(['a' => $ints->setPossiblyUndefined(true)]),
+            ]);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $entry = $combined->getSingleAtomic();
+        $this->assertInstanceOf(TKeyedArray::class, $entry);
+        $this->assertCount(528, $entry->properties['a']->getAtomicTypes());
+        $this->assertTrue($entry->properties['a']->allLiterals());
+        $this->assertTrue($entry->properties['a']->possibly_undefined);
+        $this->assertNotNull($result);
+        $this->assertSame([], $result['caps']);
+    }
+
     public function testStaticIsKeptOnlyWhenEveryCombinedObjectIsStatic(): void
     {
         $static = new TNamedObject('Exception', true);
