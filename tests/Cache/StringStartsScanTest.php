@@ -140,6 +140,25 @@ final class StringStartsScanTest extends TestCase
         }
     }
 
+    /**
+     * The storage caches are keyed on the config: tracking the taint analysis it doesn't run leaves them out
+     */
+    public function testStorageCachesNotUsedWhenTaintAnalysisTrackedWithoutConfig(): void
+    {
+        $providers = $this->createProviders($this->createConfig(false), true);
+
+        self::assertNull($providers->file_storage_provider->cache);
+        self::assertNull($providers->classlike_storage_provider->cache);
+    }
+
+    public function testStorageCachesUsedWhenTaintAnalysisTrackedWithConfig(): void
+    {
+        $providers = $this->createProviders($this->createConfig(true), true);
+
+        self::assertNotNull($providers->file_storage_provider->cache);
+        self::assertNotNull($providers->classlike_storage_provider->cache);
+    }
+
     private function createConfig(bool $run_taint_analysis): Config
     {
         $config = Config::loadFromXML(
@@ -157,6 +176,15 @@ final class StringStartsScanTest extends TestCase
     }
 
     private function analyze(Config $config, bool $track_tainted_inputs): Providers
+    {
+        $providers = $this->createProviders($config, $track_tainted_inputs);
+        ProjectAnalyzer::getInstance()->check($config->base_dir);
+        ProjectAnalyzer::getInstance()->finish(microtime(true), PSALM_VERSION);
+
+        return $providers;
+    }
+
+    private function createProviders(Config $config, bool $track_tainted_inputs): Providers
     {
         RuntimeCaches::clearAll();
 
@@ -176,8 +204,6 @@ final class StringStartsScanTest extends TestCase
         if ($track_tainted_inputs) {
             $project_analyzer->trackTaintedInputs();
         }
-        $project_analyzer->check($config->base_dir);
-        $project_analyzer->finish(microtime(true), PSALM_VERSION);
 
         return $providers;
     }
