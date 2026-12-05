@@ -730,6 +730,13 @@ final class SimpleAssertionReconciler extends Reconciler
         $optional_properties = [];
         foreach ($shape->properties as $key => $property) {
             if ($property->possibly_undefined) {
+                // a key that can't be set is never one of the items, nor are those after it in a list
+                if ($property->isNever()) {
+                    if ($shape->is_list) {
+                        break;
+                    }
+                    continue;
+                }
                 $optional_properties[$key] = $property->setPossiblyUndefined(false);
             } else {
                 $required_properties[$key] = $property;
@@ -742,7 +749,10 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($shape->is_list) {
-            return [$shape->setProperties(array_slice($required_properties + $optional_properties, 0, $count))];
+            $properties = array_slice($required_properties + $optional_properties, 0, $count);
+            assert($properties !== []);
+
+            return [$shape->setProperties($properties)];
         }
 
         // each set of $missing_count optional keys, built key by key from those that can still reach that size
@@ -779,6 +789,7 @@ final class SimpleAssertionReconciler extends Reconciler
                     $properties[$key] = $optional_properties[$key];
                 }
             }
+            assert($properties !== []);
             $shapes[] = $shape->setProperties($properties);
         }
 
@@ -1022,7 +1033,7 @@ final class SimpleAssertionReconciler extends Reconciler
                             static fn(Union $property): bool => !$property->possibly_undefined,
                         );
 
-                        if (count($required_properties) === $assertion->count) {
+                        if ($required_properties !== [] && count($required_properties) === $assertion->count) {
                             // the required keys are all the items
                             $shape = $array_atomic_type->setProperties($required_properties);
                             $existing_var_type->removeType('array');

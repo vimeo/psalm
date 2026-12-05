@@ -360,6 +360,22 @@ final class DisjointArrayShapesTest extends TestCase
                     '$y===' => 'array{b: int, c: int}|array{d: int, e: int}|null',
                 ],
             ],
+            'exactCountOfAShapeLeavesOutTheOptionalKeysThatCantBeSet' => [
+                'code' => '<?php
+                    /** @return array{a?: never, b?: int, c?: int} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 1) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'array{b: int}|array{c: int}|null',
+                ],
+            ],
             'exactCountOfAShapeWithMoreKeySetsThanShapesKeptApartIsOneNonEmptyShape' => [
                 'code' => '<?php
                     /** @return array{a?: int, b?: int, c?: int, d?: int, e?: int, f?: int} */
