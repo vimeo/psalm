@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
@@ -792,6 +793,22 @@ final class NewAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $statements_analyzer->getFilePath(),
         )) {
+            // a constructor added to a pre-existing class (GMP::__construct() in PHP 8.2) carries its own `@since`;
+            // one inheriting the `@since` of its class is already reported with the class
+            $declaring_constructor_id = $codebase->methods->getDeclaringMethodId($method_id);
+            if ($declaring_constructor_id
+                && $codebase->methods->getStorage($declaring_constructor_id)->since_php_version_id !== null
+            ) {
+                MethodAnalyzer::checkMethodAvailability(
+                    $codebase,
+                    $declaring_constructor_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $statements_analyzer->getSuppressedIssues(),
+                    false,
+                    $context,
+                );
+            }
+
             if ($codebase->store_node_types
                 && !$context->collect_initializations
             ) {
