@@ -8,6 +8,7 @@ use PhpParser\Comment\Doc;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use WeakMap;
 
 use function explode;
 use function in_array;
@@ -47,14 +48,25 @@ final class DocComment
     ];
 
     /**
+     * The same docblock is parsed by several scanners and on every pass of a loop analysis
+     *
+     * @var ?WeakMap<Doc, ParsedDocblock>
+     */
+    private static ?WeakMap $parsed = null;
+
+    /**
      * Parse a docblock comment into its parts.
      */
     public static function parsePreservingLength(Doc $docblock, bool $no_psalm_error = false): ParsedDocblock
     {
-        $parsed_docblock = DocblockParser::parse(
+        /** @var WeakMap<Doc, ParsedDocblock> */
+        $parsed = self::$parsed ??= new WeakMap();
+
+        // callers change the result (the docblock manipulators do), so each gets its own copy
+        $parsed_docblock = clone ($parsed[$docblock] ??= DocblockParser::parse(
             $docblock->getText(),
             $docblock->getStartFilePos(),
-        );
+        ));
 
         if ($no_psalm_error) {
             return $parsed_docblock;

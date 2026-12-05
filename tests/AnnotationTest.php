@@ -3239,6 +3239,24 @@ final class AnnotationTest extends TestCase
                     PHP,
                 'error_message' => 'InvalidDocblock',
             ],
+            'unrecognisedPsalmTagOnMethod' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @psalm-foo */
+                        public function m(): void {}
+                    }
+                    PHP,
+                'error_message' => 'Unrecognised annotation @psalm-foo',
+            ],
+            'unrecognisedPsalmTagOnStatement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-foo */
+                    echo "a";
+                    PHP,
+                'error_message' => 'Unrecognised annotation @psalm-foo',
+            ],
             'psalmVarWithTooManyTemplateParamsOnProperty' => [
                 'code' => '<?php
                     class Foo {}
