@@ -543,6 +543,7 @@ final class SwitchCaseAnalyzer
                 $statements_analyzer,
                 $case->cond,
                 [],
+                $case_equality_expr === $case->cond,
             );
 
             if (count($entry_clauses) + count($case_clauses) < 50) {

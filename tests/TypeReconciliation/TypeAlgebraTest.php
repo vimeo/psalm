@@ -3550,6 +3550,85 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'orOfAndsTooLargeToNegateAssigningTheVariablesItTestsIsNotParadoxical' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function fetch() {
+                        return rand(0, 1) ? "a" : 1;
+                    }
+
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, bool $g1, bool $g2, bool $g3, bool $g4, bool $g5, bool $g6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6)) {
+                            return;
+                        }
+
+                        if ($g1 && is_string($a1 = fetch())
+                            || $g2 && is_string($a2 = fetch())
+                            || $g3 && is_string($a3 = fetch())
+                            || $g4 && is_string($a4 = fetch())
+                            || $g5 && is_string($a5 = fetch())
+                            || $g6 && is_string($a6 = fetch())
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'orOfAndsTooLargeToNegateComparedInASwitchIsNotParadoxical' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     * @param mixed $a7
+                     * @param mixed $a8
+                     * @param mixed $a9
+                     * @param mixed $a10
+                     * @param mixed $a11
+                     * @param mixed $a12
+                     * @param mixed $a13
+                     * @param mixed $a14
+                     * @param mixed $a15
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, $a7, $a8, $a9, $a10, $a11, $a12, $a13, $a14, $a15, bool $g1, bool $g2, bool $g3, bool $g4, bool $g5, bool $g6, bool $g7, bool $g8, bool $g9, bool $g10, bool $g11, bool $g12, bool $g13, bool $g14, bool $g15): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6) || is_string($a7) || is_string($a8) || is_string($a9) || is_string($a10) || is_string($a11) || is_string($a12) || is_string($a13) || is_string($a14) || is_string($a15)) {
+                            return;
+                        }
+
+                        switch (false) {
+                            case is_string($a1) && $g1
+                                || is_string($a2) && $g2
+                                || is_string($a3) && $g3
+                                || is_string($a4) && $g4
+                                || is_string($a5) && $g5
+                                || is_string($a6) && $g6
+                                || is_string($a7) && $g7
+                                || is_string($a8) && $g8
+                                || is_string($a9) && $g9
+                                || is_string($a10) && $g10
+                                || is_string($a11) && $g11
+                                || is_string($a12) && $g12
+                                || is_string($a13) && $g13
+                                || is_string($a14) && $g14
+                                || is_string($a15) && $g15:
+                                echo "match";
+                                break;
+                        }
+                    }',
+                'assertions' => [],
+            ],
             'orOperandOfAVariableAssignedInTheOrIsNotParadoxical' => [
                 'code' => '<?php
                     function h(): string {

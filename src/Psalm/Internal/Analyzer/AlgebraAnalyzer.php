@@ -292,6 +292,7 @@ final class AlgebraAnalyzer
      * @param  list<Clause>   $formula_1
      * @param  list<Clause>   $formula_2
      * @param  array<string, int>  $new_assigned_var_ids
+     * @param  bool  $formula_2_is_of_stmt whether $formula_2 is the formula of $stmt, and not of a comparison of it
      */
     public static function checkForParadox(
         array $formula_1,
@@ -299,6 +300,7 @@ final class AlgebraAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node $stmt,
         array $new_assigned_var_ids,
+        bool $formula_2_is_of_stmt = true,
     ): void {
         $formula_1_hashes = [];
 
@@ -354,10 +356,15 @@ final class AlgebraAnalyzer
         }
 
         $operand_formulas = null;
+        $implying_formula = $formula_1;
 
         try {
             $negated_formula2 = Algebra::negateFormula($formula_2, true);
         } catch (ComplicatedExpressionException) {
+            if (!$formula_2_is_of_stmt || !$stmt instanceof PhpParser\Node\Expr) {
+                return;
+            }
+
             // the negation of an || is that of each of its operands, which is much smaller than the negation of its CNF
             $operand_formulas = self::getNegatedOrOperandFormulas($stmt, $statements_analyzer);
 
@@ -366,9 +373,17 @@ final class AlgebraAnalyzer
             }
 
             $negated_formula2 = array_merge(...array_column($operand_formulas, 1));
+
+            // what was established of a variable an operand assigns is about its old value
+            $implying_formula = FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                $formula_1,
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer->node_data,
+            );
         }
 
-        $implication = self::findImplication($formula_1, $negated_formula2);
+        $implication = self::findImplication($implying_formula, $negated_formula2);
 
         if ($implication !== null) {
             self::reportParadox($statements_analyzer, $stmt, $implication[0], $implication[1]);
