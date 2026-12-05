@@ -942,7 +942,7 @@ final class InternalCallMapHandler
     {
         $key = strtolower($key);
 
-        if (isset(self::getCallMap()[$key]) || !self::isBundledWithPhp($key)) {
+        if (isset(self::getCallMap()[$key])) {
             return null;
         }
 
@@ -954,7 +954,7 @@ final class InternalCallMapHandler
 
         // a key already in the oldest callmap predates the callmaps and cannot be dated
         $version = self::$callmap_introductions[$key] ?? null;
-        if ($version === null) {
+        if ($version === null || !self::isBundledWithPhp($key)) {
             return null;
         }
 
@@ -975,6 +975,7 @@ final class InternalCallMapHandler
 
     private static function isBundledWithPhp(string $key): bool
     {
+        // extensions register their classes and functions at startup: one loaded later is userland, never bundled
         return self::$bundled_with_php[$key] ??= self::reflectIsBundledWithPhp($key);
     }
 
