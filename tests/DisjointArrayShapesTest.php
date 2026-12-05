@@ -1335,6 +1335,359 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{b?: 1}',
                 ],
             ],
+            'arrayMergeMergesEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $m = array_merge(f(), ["z" => 1]);',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'a\', z: 1}|array{b: string, type: \'b\', z: 1}',
+                ],
+            ],
+            'arrayMergeMergesEachShapeWithEachShapeOfTheOtherArray' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    /** @return array{c: int}|array{d: string} */
+                    function g(): array {
+                        return ["c" => 1];
+                    }
+
+                    $m = array_merge(f(), g());',
+                'assertions' => [
+                    '$m===' => 'array{a: int, c: int, type: \'a\'}|array{a: int, d: string, type: \'a\'}'
+                        . '|array{b: string, c: int, type: \'b\'}|array{b: string, d: string, type: \'b\'}',
+                ],
+            ],
+            'arrayMergeOverwritesTheKeyOfEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $m = array_merge(f(), ["type" => "c"]);',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'c\'}|array{b: string, type: \'c\'}',
+                ],
+            ],
+            'arrayMergeRenumbersTheItemsAfterEachList' => [
+                'code' => '<?php
+                    /** @return list{"pipe", "r"}|list{"file", string, "w"} */
+                    function f(): array {
+                        return ["pipe", "r"];
+                    }
+
+                    $m = array_merge(f(), ["s"]);',
+                'assertions' => [
+                    '$m===' => 'list{\'file\', string, \'w\', \'s\'}|list{\'pipe\', \'r\', \'s\'}',
+                ],
+            ],
+            'arrayMergeOfThreeArraysMergesEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    /** @return array{c: int}|array{d: string} */
+                    function g(): array {
+                        return ["c" => 1];
+                    }
+
+                    $m = array_merge(f(), ["z" => 1], g());',
+                'assertions' => [
+                    '$m===' => 'array{a: int, c: int, type: \'a\', z: 1}|array{a: int, d: string, type: \'a\', z: 1}'
+                        . '|array{b: string, c: int, type: \'b\', z: 1}|array{b: string, d: string, type: \'b\', z: 1}',
+                ],
+            ],
+            'arrayMergeOfShapesAndAnUnsealedArrayIsOneShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    /** @return array<string, int> */
+                    function g(): array {
+                        return [];
+                    }
+
+                    $m = array_merge(f(), g());',
+                'assertions' => [
+                    '$m===' => 'array{b?: int|string, type: \'a\'|\'b\'|int, ...<string, int>}',
+                ],
+            ],
+            'arrayMergeOfAnUnpackedListOfKnownLengthMergesEachItem' => [
+                'code' => '<?php
+                    /** @return list{array{b: int}, array{c: int}} */
+                    function f(): array {
+                        return [["b" => 1], ["c" => 1]];
+                    }
+
+                    $m = array_merge(...f());',
+                'assertions' => [
+                    '$m===' => 'array{b: int, c: int}',
+                ],
+            ],
+            'arrayMergeOfAnUnpackedUnionOfListsMergesTheItemsOfEach' => [
+                'code' => '<?php
+                    /** @return list{array{a: int}}|list{array{b: int}, array{c: int}} */
+                    function f(): array {
+                        return [["a" => 1]];
+                    }
+
+                    $m = array_merge(...f());',
+                'assertions' => [
+                    '$m===' => 'array{a: int}|array{b: int, c: int}',
+                ],
+            ],
+            'arrayMergeOfAnUnpackedListMergesEachShapeOfItsItems' => [
+                'code' => '<?php
+                    /** @return list{array{type: "a", a: int}|array{type: "b", b: string}, array{z: 1}} */
+                    function f(): array {
+                        return [["type" => "a", "a" => 1], ["z" => 1]];
+                    }
+
+                    $m = array_merge(...f());',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'a\', z: 1}|array{b: string, type: \'b\', z: 1}',
+                ],
+            ],
+            'arrayMergeOfAnUnpackedListOfMoreShapesThanTheLimitMergesEachItem' => [
+                'code' => '<?php
+                    /**
+                     * @return list{
+                     *     array{a1: int}|array{b1: int},
+                     *     array{a2: int}|array{b2: int},
+                     *     array{a3: int}|array{b3: int},
+                     *     array{a4: int}|array{b4: int},
+                     *     array{a5: int}|array{b5: int},
+                     *     array{a6: int}|array{b6: int},
+                     *     array{a7: int}|array{b7: int}
+                     * }
+                     */
+                    function f(): array {
+                        return [["a1" => 1], ["a2" => 1], ["a3" => 1], ["a4" => 1], ["a5" => 1], ["a6" => 1], ["a7" => 1]];
+                    }
+
+                    $m = array_merge(...f());',
+                'assertions' => [
+                    '$m===' => 'non-empty-array{a1?: int, a2?: int, a3?: int, a4?: int, a5?: int, a6?: int, a7?: int, b1?: int, b2?: int'
+                        . ', b3?: int, b4?: int, b5?: int, b6?: int, b7?: int}',
+                ],
+            ],
+            'arrayMergeOfAListUnpackedAfterMoreShapesThanTheLimitMergesEachItem' => [
+                'code' => '<?php
+                    /**
+                     * @return array{a1: int}|array{a2: int}|array{a3: int}|array{a4: int}|array{a5: int}|array{a6: int}
+                     *     |array{a7: int}|array{a8: int}
+                     */
+                    function f(): array {
+                        return ["a1" => 1];
+                    }
+
+                    /** @return list{array{b: int}, array{c: int}}|list{array{d: int}, array{e: int}} */
+                    function g(): array {
+                        return [["b" => 1], ["c" => 1]];
+                    }
+
+                    $m = array_merge(f(), f(), ...g());',
+                'assertions' => [
+                    '$m===' => 'non-empty-array{a1?: int, a2?: int, a3?: int, a4?: int, a5?: int, a6?: int, a7?: int, a8?: int'
+                        . ', b?: int, c?: int, d?: int, e?: int}',
+                ],
+            ],
+            'arrayMergeRecursiveOfAnUnpackedListOfKnownLengthMergesEachItem' => [
+                'code' => '<?php
+                    /** @return list{array{b: int}, array{c: int}} */
+                    function f(): array {
+                        return [["b" => 1], ["c" => 1]];
+                    }
+
+                    $m = array_merge_recursive(...f());',
+                'assertions' => [
+                    '$m===' => 'array{b: int, c: int}',
+                ],
+            ],
+            'arrayReplaceReplacesInEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $m = array_replace(f(), ["z" => 1]);',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'a\', z: 1}|array{b: string, type: \'b\', z: 1}',
+                ],
+            ],
+            'arrayMergeRecursiveOfShapesOfOtherKeysMergesEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $m = array_merge_recursive(f(), ["z" => 1]);',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'a\', z: 1}|array{b: string, type: \'b\', z: 1}',
+                ],
+            ],
+            'plusAddsToEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $m = f() + ["z" => 1];',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'a\', z: 1}|array{b: string, type: \'b\', z: 1}',
+                ],
+            ],
+            'plusAddsEachShapeOfTheRightArrayToEachShapeOfTheLeftOne' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    /** @return array{c: int}|array{d: string} */
+                    function g(): array {
+                        return ["c" => 1];
+                    }
+
+                    $m = f() + g();',
+                'assertions' => [
+                    '$m===' => 'array{a: int, c: int, type: \'a\'}|array{a: int, d: string, type: \'a\'}'
+                        . '|array{b: string, c: int, type: \'b\'}|array{b: string, d: string, type: \'b\'}',
+                ],
+            ],
+            'plusKeepsTheKeyOfEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $m = f() + ["type" => "c", "q" => 2];',
+                'assertions' => [
+                    '$m===' => 'array{a: int, q: 2, type: \'a\'}|array{b: string, q: 2, type: \'b\'}',
+                ],
+            ],
+            'plusAddsOnlyTheItemsPastTheEndOfEachList' => [
+                'code' => '<?php
+                    /** @return list{"pipe", "r"}|list{"file", string, "w"} */
+                    function f(): array {
+                        return ["pipe", "r"];
+                    }
+
+                    $m = f() + [5, 6, 7, 8];',
+                'assertions' => [
+                    '$m===' => 'array{0: \'file\', 1: string, 2: \'w\', 3: 8}|array{0: \'pipe\', 1: \'r\', 2: 7, 3: 8}',
+                ],
+            ],
+            'plusOfShapesAndAnUnsealedArrayIsOneShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    /** @return array<string, int> */
+                    function g(): array {
+                        return [];
+                    }
+
+                    $m = f() + g();',
+                'assertions' => [
+                    '$m===' => 'array{b?: int|string, type: \'a\'|\'b\', ...<string, int>}',
+                ],
+            ],
+            'spreadOfShapesKeepsThemApart' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $m = [...f(), "z" => 1];',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'a\', z: 1}|array{b: string, type: \'b\', z: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'spreadOfShapesOverwritesTheKeyOfEachShape' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    $m = ["type" => "c", ...f()];',
+                'assertions' => [
+                    '$m===' => 'array{a: int, type: \'a\'}|array{b: string, type: \'b\'}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'spreadOfShapesAddsEachShapeToEachShapeSpreadBefore' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function f(): array {
+                        return ["type" => "a", "a" => 1];
+                    }
+
+                    /** @return array{c: int}|array{d: string} */
+                    function g(): array {
+                        return ["c" => 1];
+                    }
+
+                    $m = [...f(), ...g()];',
+                'assertions' => [
+                    '$m===' => 'array{a: int, c: int, type: \'a\'}|array{a: int, d: string, type: \'a\'}'
+                        . '|array{b: string, c: int, type: \'b\'}|array{b: string, d: string, type: \'b\'}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'itemsAfterASpreadListAreAfterTheEndOfEachList' => [
+                'code' => '<?php
+                    /** @return list{"pipe", "r"}|list{"file", string, "w"} */
+                    function f(): array {
+                        return ["pipe", "r"];
+                    }
+
+                    $m = [0, ...f(), 5];',
+                'assertions' => [
+                    '$m===' => 'list{0, \'file\', string, \'w\', 5}|list{0, \'pipe\', \'r\', 5}',
+                ],
+            ],
+            'spreadOfAnUnsealedListAfterListsIsOneList' => [
+                'code' => '<?php
+                    /** @return list{"pipe", "r"}|list{"file", string, "w"} */
+                    function f(): array {
+                        return ["pipe", "r"];
+                    }
+
+                    /** @return list<int> */
+                    function g(): array {
+                        return [];
+                    }
+
+                    $m = [...f(), ...g(), 9];',
+                'assertions' => [
+                    '$m===' => 'list{0: \'file\'|\'pipe\', 1: string, 2?: \'w\'|int, ...<int>}',
+                ],
+            ],
             'unionOfShapesIsAcceptedWhereTheSameUnionIsExpected' => [
                 'code' => '<?php
                     /**
