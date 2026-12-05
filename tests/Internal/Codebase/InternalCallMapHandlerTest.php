@@ -353,6 +353,30 @@ final class InternalCallMapHandlerTest extends TestCase
         self::assertNull(InternalCallMapHandler::getSignatureReturnType('JsonSerializable::jsonSerialize'));
     }
 
+    public function testSignatureReturnTypesAreCachedPerCallMapVersion(): void
+    {
+        $project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(new FakeFileProvider(), new FakeParserCacheProvider()),
+        );
+        $project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $type = InternalCallMapHandler::getSignatureReturnType('JsonSerializable::jsonSerialize');
+        self::assertNotNull($type);
+        self::assertSame($type, InternalCallMapHandler::getSignatureReturnType('jsonserializable::JSONSERIALIZE'));
+
+        $project_analyzer->getCodebase()->analysis_php_version_id = 80_105;
+        self::assertSame($type, InternalCallMapHandler::getSignatureReturnType('JsonSerializable::jsonSerialize'));
+
+        $project_analyzer->setPhpVersion('8.0', 'tests');
+        self::assertNull(InternalCallMapHandler::getSignatureReturnType('JsonSerializable::jsonSerialize'));
+
+        $project_analyzer->setPhpVersion('8.1', 'tests');
+        $reloaded_type = InternalCallMapHandler::getSignatureReturnType('JsonSerializable::jsonSerialize');
+        self::assertNotSame($type, $reloaded_type);
+        self::assertSame('mixed', $reloaded_type?->getId());
+    }
+
     public function testBundledExtensionNativeReturnMetadata(): void
     {
         $project_analyzer = new ProjectAnalyzer(

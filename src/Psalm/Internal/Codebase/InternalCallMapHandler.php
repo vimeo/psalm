@@ -24,6 +24,7 @@ use ReflectionException;
 use ReflectionFunction;
 use UnexpectedValueException;
 
+use function array_key_exists;
 use function array_key_first;
 use function array_search;
 use function arsort;
@@ -71,6 +72,7 @@ final class InternalCallMapHandler
     /** see keepsStateBetweenCalls() */
     private const STATEFUL_FUNCTIONS = ['strtok' => true, 'inflate_add' => true];
 
+    private static ?int $loaded_php_version_id = null;
     private static ?int $loaded_php_major_version = null;
     private static ?int $loaded_php_minor_version = null;
 
@@ -83,6 +85,13 @@ final class InternalCallMapHandler
      * @var array<string, non-empty-list<TCallable>>|null
      */
     private static ?array $call_map_callables = [];
+
+    /**
+     * The signature return types of the CallMap loaded
+     *
+     * @var array<lowercase-string, ?Union>
+     */
+    private static array $signature_return_types = [];
 
     /**
      * @var non-empty-array<string, non-empty-list<int>>|null
@@ -428,6 +437,12 @@ final class InternalCallMapHandler
     public static function getCallMap(): array
     {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $analysis_php_version_id = $codebase->analysis_php_version_id;
+
+        if (self::$call_map !== null && $analysis_php_version_id === self::$loaded_php_version_id) {
+            return self::$call_map;
+        }
+
         $analyzer_major_version = $codebase->getMajorAnalysisPhpVersion();
         $analyzer_minor_version = $codebase->getMinorAnalysisPhpVersion();
 
@@ -435,6 +450,8 @@ final class InternalCallMapHandler
             && $analyzer_major_version === self::$loaded_php_major_version
             && $analyzer_minor_version === self::$loaded_php_minor_version
         ) {
+            self::$loaded_php_version_id = $analysis_php_version_id;
+
             return self::$call_map;
         }
 
@@ -446,9 +463,11 @@ final class InternalCallMapHandler
         self::$call_map = $call_map;
         // the callables of the CallMap of another version
         self::$call_map_callables = [];
+        self::$signature_return_types = [];
 
         assert(!empty(self::$call_map));
 
+        self::$loaded_php_version_id = $analysis_php_version_id;
         self::$loaded_php_major_version = $analyzer_major_version;
         self::$loaded_php_minor_version = $analyzer_minor_version;
 
@@ -586,8 +605,14 @@ final class InternalCallMapHandler
     /** The reflected native or tentative return type, independent of analysis overrides. */
     public static function getSignatureReturnType(string $method_id): ?Union
     {
-        $entry = self::getCallMap()[strtolower($method_id)] ?? null;
-        return isset($entry[-1]) ? Type::parseString($entry[-1]) : null;
+        $call_map = self::getCallMap();
+        $key = strtolower($method_id);
+        if (array_key_exists($key, self::$signature_return_types)) {
+            return self::$signature_return_types[$key];
+        }
+
+        $entry = $call_map[$key] ?? null;
+        return self::$signature_return_types[$key] = isset($entry[-1]) ? Type::parseString($entry[-1]) : null;
     }
 
     /**
