@@ -243,6 +243,126 @@ final class ArrayFunctionCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayDiffKeyWithASealedShapeRemovesItsKeysFromTheShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string, c: bool} $x
+                     * @return array{a: int, b: string}
+                     */
+                    function strip(array $x): array {
+                        return array_diff_key($x, ["c" => true]);
+                    }
+
+                    /**
+                     * @param array{a: int, b?: string} $x
+                     * @param array{a?: true} $o
+                     */
+                    function optional(array $x, array $o): void {
+                        $y = array_diff_key($x, $o, ["b" => 1]);
+                        /** @psalm-check-type-exact $y = array{a?: int} */;
+                    }
+
+                    /** @param list{int, string} $l */
+                    function fromAList(array $l): void {
+                        $y = array_diff_key($l, [0 => 1]);
+                        /** @psalm-check-type-exact $y = array{1: string} */;
+                    }
+
+                    /** @param array{a: int, ...<string, int>} $x */
+                    function unsealed(array $x): void {
+                        $y = array_diff_key($x, ["a" => 1]);
+                        /** @psalm-check-type-exact $y = array<string, int> */;
+                    }',
+            ],
+            'arrayDiffKeyLeavingOutTheLastKeysOfAListKeepsAList' => [
+                'code' => '<?php
+                    /** @param list{int, string, bool} $l */
+                    function lastKey(array $l): void {
+                        $y = array_diff_key($l, [2 => 1]);
+                        /** @psalm-check-type-exact $y = list{int, string} */;
+                    }
+
+                    /**
+                     * @param list{int, string, bool} $l
+                     * @param array{2?: true} $o
+                     */
+                    function possiblyTheLastKey(array $l, array $o): void {
+                        $y = array_diff_key($l, $o);
+                        /** @psalm-check-type-exact $y = list{0: int, 1: string, 2?: bool} */;
+                    }
+
+                    /** @param list{int, string, ...<bool>} $l */
+                    function beforeTheRest(array $l): void {
+                        $y = array_diff_key($l, [1 => 1]);
+                        /** @psalm-check-type-exact $y = array{0: int, ...<int<0, max>, bool>} */;
+                    }',
+            ],
+            'arrayDiffKeyPossiblyLeavingOutAKeyBeforeOthersOfAListMakesAGap' => [
+                'code' => '<?php
+                    /** @return list{0: int, 1?: string, 2?: bool} */
+                    function optionalKeys(): array {
+                        return [0];
+                    }
+
+                    /** @return list{0: int, 1?: string, ...<string>} */
+                    function optionalKeyAndRest(): array {
+                        return [0];
+                    }
+
+                    /** @return list{int, string, bool} */
+                    function threeKeys(): array {
+                        return [0, "a", true];
+                    }
+
+                    /** @return array{1?: true} */
+                    function maybeOne(): array {
+                        return [];
+                    }
+
+                    /** @return array{1?: true, 2?: true} */
+                    function maybeOneMaybeTwo(): array {
+                        return [];
+                    }
+
+                    /** @return array{1?: true, 2: true} */
+                    function maybeOneSurelyTwo(): array {
+                        return [2 => true];
+                    }
+
+                    $a = array_diff_key(optionalKeys(), maybeOne());
+                    $b = array_diff_key(optionalKeyAndRest(), maybeOne());
+                    $c = array_diff_key(threeKeys(), maybeOneMaybeTwo());
+                    $d = array_diff_key(threeKeys(), maybeOneSurelyTwo());
+                    $e = array_diff_key(optionalKeys(), [2 => true]);',
+                'assertions' => [
+                    '$a===' => 'array{0: int, 1?: string, 2?: bool}',
+                    '$b===' => 'array{0: int, 1?: string, ...<int<0, max>, string>}',
+                    '$c===' => 'array{0: int, 1?: string, 2?: bool}',
+                    '$d===' => 'list{0: int, 1?: string}',
+                    '$e===' => 'list{0: int, 1?: string}',
+                ],
+            ],
+            'arrayDiffKeyKeepsTheClassStringKeysOfTheShape' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @return array<class-string, int> */
+                    function f(): array {
+                        return array_diff_key([Foo::class => 1, Bar::class => 2], ["x" => 1]);
+                    }',
+            ],
+            'arrayDiffKeyWithAGenericArrayKeepsTheGenericType' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: int, b: string} $x
+                     * @param array<string, int> $o
+                     */
+                    function f(array $x, array $o): void {
+                        $y = array_diff_key($x, $o);
+                        /** @psalm-check-type-exact $y = array<\'a\'|\'b\', int|string> */;
+                    }',
+            ],
             'arrayMapWithAnInvokableObjectOrACallableTakingTheElements' => [
                 'code' => '<?php
                     final class Upper
@@ -3344,6 +3464,54 @@ final class ArrayFunctionCallTest extends TestCase
                     '$b' => 'false|int',
                 ],
             ],
+            'arrayColumnOfRowsTypedAsGenericArraysOrUnsealedShapesTakesTheirValues' => [
+                'code' => '<?php
+                    /**
+                     * @param list<array<string, string|null>> $rows
+                     * @return list<string|null>
+                     */
+                    function getNames(array $rows): array {
+                        return array_column($rows, "name");
+                    }
+
+                    /**
+                     * @param list<array{id: int, ...<string, string>}> $rows
+                     * @return list<string>
+                     */
+                    function getOtherNames(array $rows): array {
+                        return array_column($rows, "name");
+                    }',
+            ],
+            'arrayColumnOfGenericRowsByAColumnThatMayBeNullKeepsMixed' => [
+                'code' => '<?php
+                    /** @return list<array<string, string|null>> */
+                    function rows(): array {
+                        return [];
+                    }
+
+                    function nullableColumn(): ?string {
+                        return null;
+                    }
+
+                    function mixedColumn(): mixed {
+                        return null;
+                    }
+
+                    function column(): string {
+                        return "name";
+                    }
+
+                    $a = array_column(rows(), nullableColumn());
+                    $b = array_column(rows(), mixedColumn());
+                    $c = array_column(rows(), column());',
+                'assertions' => [
+                    '$a===' => 'list<mixed>',
+                    '$b===' => 'list<mixed>',
+                    '$c===' => 'list<null|string>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayColumnInference' => [
                 'code' => '<?php
                     function makeMixedArray(): array { return []; }
@@ -3385,7 +3553,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$h' => 'list<mixed>',
                     '$i' => 'array<array-key, mixed>',
                     '$j' => 'list<mixed>',
-                    '$k' => 'list<mixed>',
+                    '$k' => 'list<bool>',
                     '$l' => 'list<string>',
                     '$m' => 'list<mixed>',
                     '$n' => 'list{string}',
@@ -6159,6 +6327,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'error_message' => 'PossiblyInvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'arrayColumnOfGenericRowsByATemplateColumnThatMayBeNullReturnsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string|null
+                     * @param list<array<string, string|null>> $rows
+                     * @param T $column
+                     * @return list<string|null>
+                     */
+                    function f(array $rows, $column): array {
+                        return array_column($rows, $column);
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion',
             ],
             'arrayFilterUseMethodOnInferableInt' => [
                 'code' => '<?php

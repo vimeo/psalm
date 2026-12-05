@@ -450,6 +450,19 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(ExactI $o)
+                     */
+                    interface ExactI {}
+
+                    function f(ExactI $i): void {
+                        $p = $i->pick($i);
+                        /** @psalm-check-type-exact $p = string */;
+                    }',
+            ],
             'staticReturnOfAStaticMethodTagForwardedBySelfStaysLate' => [
                 'code' => '<?php
                     /**
@@ -673,6 +686,37 @@ final class MagicMethodAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadWithAStaticParamIsChosenForAnObjectOfANonFinalReceiver' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    class PickC {
+                        public function __call(string $name, array $args): mixed { throw new RuntimeException(); }
+                    }
+
+                    /** @var PickI $i */
+                    $i = null;
+                    /** @var PickC $c */
+                    $c = null;
+                    $fromInterface = $i->pick($i);
+                    $fromClass = $c->pick($c);
+                    $other = $c->pick(5);',
+                'assertions' => [
+                    '$fromInterface===' => 'int',
+                    '$fromClass===' => 'int',
+                    '$other===' => 'string',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'staticInTheParamsOfAMethodTagIsTheClassItIsCalledOn' => [
@@ -2914,6 +2958,38 @@ final class MagicMethodAnnotationTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadWithAStaticParamReportsTheCoercionForAnObjectOfANonFinalReceiver' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    function f(PickI $i): void {
+                        $i->pick($i);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - '
+                    . 'Argument 1 of pick expects PickI&static, but parent type PickI provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadWithAStaticParamIsNotChosenForAnUnrelatedObject' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    function f(PickI $i): void {
+                        $i->pick(new stdClass());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - '
+                    . 'Argument 1 of pick expects int, but stdClass provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
