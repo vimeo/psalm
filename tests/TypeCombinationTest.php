@@ -6,6 +6,8 @@ namespace Psalm\Tests;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\CodeLocation\Raw;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -16,6 +18,7 @@ use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -120,6 +123,126 @@ final class TypeCombinationTest extends TestCase
             new Union([new TLiteralString('b')]),
         );
         $this->assertSame('string', $with_string->getId());
+    }
+
+    public function testEntriesOfManyKeyedArraysCombineTheirLiteralsOneArrayAtATime(): void
+    {
+        $location = new Raw('$a = 1;', 'somefile.php', 'somefile.php', 0, 2);
+        $node_1 = DataFlowNode::getForAssignment('$a', $location);
+        $node_2 = DataFlowNode::getForAssignment('$b', $location);
+
+        $strings = static fn(string $prefix, int $count): array => array_map(
+            static fn(int $i): TLiteralString => new TLiteralString($prefix . $i),
+            range(0, $count - 1),
+        );
+
+        $arrays = [];
+        foreach (range(0, 599) as $i) {
+            $properties = [
+                // any string past 512 literals, even one held, widens them
+                'kept' => new Union([new TLiteralString('k' . ($i % 511))]),
+                // 600 literals
+                'widened' => new Union([new TLiteralString('w' . $i)]),
+                // an int that comes first is put after the strings
+                'mixed' => new Union($i === 0
+                    ? [new TLiteralInt(7), ...$strings('m', 20)]
+                    : [new TLiteralString('m' . ($i % 25))]),
+                'non_literal' => new Union([$i === 300 ? new TNonEmptyString() : new TLiteralString('n' . $i % 20)]),
+            ];
+
+            if ($i < 512) {
+                $properties[1000] = new Union([new TLiteralString('l' . $i)]);
+            }
+
+            if ($i % 3 === 0) {
+                $properties['optional'] = new Union([new TLiteralInt($i % 60)]);
+            }
+
+            if ($i === 100) {
+                $properties['flags'] = new Union([new TLiteralString('f')], ['from_docblock' => true]);
+            } elseif ($i === 200) {
+                $properties['flags'] = new Union([new TLiteralString('f')], ['parent_nodes' => [$node_1->id => $node_1]]);
+            } else {
+                $properties['flags'] = new Union(
+                    [new TLiteralString('g' . $i % 20)],
+                    $i === 300 ? ['parent_nodes' => [$node_2->id => $node_2]] : [],
+                );
+            }
+
+            $arrays[] = TKeyedArray::make($properties);
+        }
+
+        $arrays[] = TKeyedArray::make(
+            ['kept' => new Union([new TLiteralString('k0')])],
+            null,
+            [Type::getString(), new Union([new TLiteralString('k1')])],
+        );
+
+        $combined = TypeCombiner::combine($arrays)->getSingleAtomic();
+        $this->assertInstanceOf(TKeyedArray::class, $combined);
+        $entries = $combined->properties;
+
+        $this->assertSame(
+            array_map(static fn(int $i): string => 'string(k' . $i . ')', range(0, 510)),
+            array_keys($entries['kept']->getAtomicTypes()),
+        );
+        $this->assertFalse($entries['kept']->possibly_undefined);
+        $this->assertCount(512, $entries[1000]->getAtomicTypes());
+        $this->assertTrue($entries[1000]->allStringLiterals());
+        $this->assertTrue($entries[1000]->possibly_undefined);
+        $this->assertSame('non-falsy-string', $entries['widened']->getId());
+        $this->assertTrue($entries['widened']->possibly_undefined);
+        $this->assertSame(
+            [
+                ...array_map(static fn(int $i): string => 'string(m' . $i . ')', range(0, 24)),
+                'string(k1)',
+                'int(7)',
+            ],
+            array_keys($entries['mixed']->getAtomicTypes()),
+        );
+        $this->assertSame('non-empty-string', $entries['non_literal']->getId());
+        $this->assertSame(
+            ['string(k1)', ...array_map(static fn(int $i): string => 'int(' . $i . ')', range(0, 57, 3))],
+            array_keys($entries['optional']->getAtomicTypes()),
+        );
+        $this->assertTrue($entries['optional']->possibly_undefined);
+        $this->assertSame(
+            [
+                ...array_map(static fn(int $i): string => 'string(g' . $i . ')', range(0, 19)),
+                'string(f)',
+                'string(k1)',
+            ],
+            array_keys($entries['flags']->getAtomicTypes()),
+        );
+        $this->assertTrue($entries['flags']->from_docblock);
+        $this->assertSame([$node_1->id, $node_2->id], array_keys($entries['flags']->parent_nodes));
+    }
+
+    public function testEntriesOfKeyedArraysHoldingAsManyLiteralsAsTheLimitAreNotWidened(): void
+    {
+        $strings = new Union(array_map(static fn(int $i): TLiteralString => new TLiteralString("s$i"), range(1, 16)));
+        $ints = new Union(array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i), range(1, 512)));
+
+        Collector::start(null, []);
+
+        try {
+            $combined = TypeCombiner::combine([
+                TKeyedArray::make(['a' => $strings]),
+                TKeyedArray::make(['a' => $ints->setPossiblyUndefined(true)]),
+            ]);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $entry = $combined->getSingleAtomic();
+        $this->assertInstanceOf(TKeyedArray::class, $entry);
+        $this->assertCount(528, $entry->properties['a']->getAtomicTypes());
+        $this->assertTrue($entry->properties['a']->allLiterals());
+        $this->assertTrue($entry->properties['a']->possibly_undefined);
+        $this->assertNotNull($result);
+        $this->assertSame([], $result['caps']);
     }
 
     public function testStaticIsKeptOnlyWhenEveryCombinedObjectIsStatic(): void
