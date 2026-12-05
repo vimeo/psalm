@@ -42,7 +42,8 @@ final class FileStorageCacheProvider
             $storage_dir . 'FunctionLikeParameter.php',
         ];
 
-        $dependencies = [$composerLock, ...$config->getPluginCacheDependencies()];
+        // the scan records the string starts of the taint analysis only when it runs
+        $dependencies = [$composerLock, ...$config->getPluginCacheDependencies(), (int) $config->run_taint_analysis];
         foreach ($dependent_files as $dependent_file_path) {
             if (!file_exists($dependent_file_path)) {
                 throw new UnexpectedValueException($dependent_file_path . ' must exist');

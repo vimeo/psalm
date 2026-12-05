@@ -35,6 +35,7 @@ use function preg_match;
 use function preg_replace_callback;
 use function sort;
 use function sprintf;
+use function strtolower;
 use function strtr;
 
 /**
@@ -838,21 +839,26 @@ final class TKeyedArray extends Atomic
             ], $this->from_docblock);
         }
         // the bounds are inferred from the merged properties above: a shape matched against the whole input would
-        // add the types of the other shapes
+        // add the types of the other shapes. A template replaced by its input records no bound, and without the
+        // input would become its bound: such a shape is replaced once by each input shape it may be.
         $disjoint_shapes = [];
         foreach ($this->disjoint_shapes ?? [] as $shape) {
-            $disjoint_shapes[] = $shape->replaceTemplateTypesWithStandins(
-                $template_result,
-                $codebase,
-                $statements_analyzer,
-                null,
-                $input_arg_offset,
-                $calling_class,
-                $calling_function,
-                $replace,
-                $add_lower_bound,
-                $depth,
-            );
+            $input_shapes = $add_lower_bound ? $shape->getInputShapes($input_type) : [];
+
+            foreach ($input_shapes ?: [null] as $input_shape) {
+                $disjoint_shapes[] = $shape->replaceTemplateTypesWithStandins(
+                    $template_result,
+                    $codebase,
+                    $statements_analyzer,
+                    $input_shape,
+                    $input_arg_offset,
+                    $calling_class,
+                    $calling_function,
+                    $replace,
+                    $add_lower_bound,
+                    $depth,
+                );
+            }
         }
         $cloned->disjoint_shapes = self::getReplacedDisjointShapes($disjoint_shapes);
         $cloned->properties = $properties;
@@ -907,6 +913,119 @@ final class TKeyedArray extends Atomic
     }
 
     /**
+     * The shapes of $input_type that may be this shape: those that have its keys, may hold the same values under
+     * those without templates, and have no other key when it is sealed
+     *
+     * @return list<self>
+     */
+    private function getInputShapes(?Atomic $input_type): array
+    {
+        if (!$input_type instanceof self) {
+            return [];
+        }
+
+        $input_shapes = [];
+
+        foreach ($input_type->getDisjointShapes() as $input_shape) {
+            if ($input_shape->is_list !== $this->is_list) {
+                continue;
+            }
+
+            foreach ($this->properties as $key => $property) {
+                if ($property->possibly_undefined) {
+                    continue;
+                }
+
+                $input_property = $input_shape->properties[$key] ?? null;
+
+                if ($input_property === null) {
+                    continue 2;
+                }
+
+                if (!self::mayHoldTheSameValue($property, $input_property)) {
+                    continue 2;
+                }
+            }
+
+            if ($this->fallback_params === null) {
+                foreach ($input_shape->properties as $key => $input_property) {
+                    if (!$input_property->possibly_undefined && !isset($this->properties[$key])) {
+                        continue 2;
+                    }
+                }
+            }
+
+            $input_shapes[] = $input_shape;
+        }
+
+        return $input_shapes;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function mayHoldTheSameValue(Union $a, Union $b): bool
+    {
+        foreach ($a->getAtomicTypes() as $a_type) {
+            foreach ($b->getAtomicTypes() as $b_type) {
+                if ($a_type instanceof TLiteralClassString && $b_type instanceof TLiteralClassString) {
+                    if (strtolower($a_type->value) === strtolower($b_type->value)) {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                if (self::isLiteralValue($a_type) && self::isLiteralValue($b_type)) {
+                    if ($a_type->getId() === $b_type->getId()) {
+                        return true;
+                    }
+
+                    continue;
+                }
+
+                $a_kind = self::getScalarKind($a_type);
+                $b_kind = self::getScalarKind($b_type);
+
+                if ($a_kind === null || $b_kind === null || $a_kind === $b_kind) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isLiteralValue(Atomic $type): bool
+    {
+        return ($type instanceof TLiteralString && !$type instanceof TLiteralClassString)
+            || $type instanceof TLiteralInt
+            || $type instanceof TLiteralFloat
+            || $type instanceof TTrue
+            || $type instanceof TFalse
+            || $type instanceof TNull
+            || $type instanceof TEnumCase;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getScalarKind(Atomic $type): ?string
+    {
+        return match (true) {
+            $type instanceof TInt => 'int',
+            $type instanceof TFloat => 'float',
+            $type instanceof TString => 'string',
+            $type instanceof TBool => 'bool',
+            $type instanceof TNull => 'null',
+            default => null,
+        };
+    }
+
+    /**
      * The disjoint shapes once their templates are replaced, without the shapes that became the same, or null if one
      * of them is no longer a shape
      *
@@ -926,7 +1045,9 @@ final class TKeyedArray extends Atomic
             $kept_shapes[$shape->getId()] = $shape;
         }
 
-        return count($kept_shapes) > 1 ? array_values($kept_shapes) : null;
+        return count($kept_shapes) > 1 && count($kept_shapes) <= TypeCombiner::MAX_DISJOINT_SHAPES
+            ? array_values($kept_shapes)
+            : null;
     }
 
     /**
