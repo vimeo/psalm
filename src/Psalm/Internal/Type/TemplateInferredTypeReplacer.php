@@ -252,20 +252,7 @@ final class TemplateInferredTypeReplacer
             return $union;
         }
 
-        if ($is_mixed) {
-            if (!$new_types) {
-                throw new UnexpectedValueException('This array should be full');
-            }
-
-            return $union->getBuilder()->setTypes(
-                TypeCombiner::combine(
-                    $new_types,
-                    $codebase,
-                )->getAtomicTypes(),
-            )->freeze();
-        }
-
-        $atomic_types = [...$types, ...$new_types];
+        $atomic_types = $is_mixed ? $new_types : [...$types, ...$new_types];
         if (!$atomic_types) {
             throw new UnexpectedValueException('This array should be full');
         }
