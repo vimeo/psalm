@@ -17,6 +17,7 @@ use function array_map;
 use function array_merge;
 use function array_shift;
 use function array_slice;
+use function array_values;
 use function assert;
 use function count;
 use function explode;
@@ -71,6 +72,13 @@ class FileFilter
     protected array $fq_classlike_patterns = [];
 
     /**
+     * The wildcard class names of $fq_classlike_patterns, lowercased
+     *
+     * @var array<string>
+     */
+    protected array $fq_classlike_pattern_names = [];
+
+    /**
      * @var array<non-empty-string>
      */
     protected array $method_ids = [];
@@ -104,6 +112,11 @@ class FileFilter
      * @var array<string, bool>
      */
     protected array $declare_strict_types = [];
+
+    /**
+     * Whether allowMissingFiles dropped a path that doesn't exist
+     */
+    protected bool $has_missing_paths = false;
 
     /**
      * @psalm-mutation-free
@@ -153,6 +166,8 @@ class FileFilter
 
                     if (empty($globs)) {
                         if ($allow_missing_files) {
+                            $filter->has_missing_paths = true;
+
                             continue;
                         }
 
@@ -167,6 +182,8 @@ class FileFilter
                     foreach ($globs as $glob_index => $glob_directory_path) {
                         if (!$glob_directory_path) {
                             if ($allow_missing_files) {
+                                $filter->has_missing_paths = true;
+
                                 continue;
                             }
 
@@ -183,6 +200,8 @@ class FileFilter
 
                     if (!$directory_path) {
                         if ($allow_missing_files) {
+                            $filter->has_missing_paths = true;
+
                             continue;
                         }
 
@@ -253,6 +272,8 @@ class FileFilter
 
                     if (empty($globs)) {
                         if ($allow_missing_files) {
+                            $filter->has_missing_paths = true;
+
                             continue;
                         }
 
@@ -265,6 +286,8 @@ class FileFilter
                     foreach ($globs as $glob_index => $glob_file_path) {
                         if (!$glob_file_path) {
                             if ($allow_missing_files) {
+                                $filter->has_missing_paths = true;
+
                                 continue;
                             }
 
@@ -282,6 +305,8 @@ class FileFilter
 
                 if (!$file_path) {
                     if ($allow_missing_files) {
+                        $filter->has_missing_paths = true;
+
                         continue;
                     }
 
@@ -302,6 +327,7 @@ class FileFilter
                 if (str_contains($class_name, '*')) {
                     $regex = '/' . str_replace('*', '.*', str_replace('\\', '\\\\', $class_name)) . '/i';
                     $filter->fq_classlike_patterns[] = $regex;
+                    $filter->fq_classlike_pattern_names[] = $class_name;
                 } else {
                     $filter->fq_classlike_names[] = $class_name;
                 }
@@ -671,6 +697,38 @@ class FileFilter
     public function getFiles(): array
     {
         return $this->files;
+    }
+
+    /**
+     * What the filter selects by: the resolved files and directories, and the lowercased names of the classes,
+     * methods, properties, class constants and variables
+     *
+     * @return array<string>
+     * @psalm-mutation-free
+     */
+    public function getSelectors(): array
+    {
+        return array_values(array_filter(
+            [
+                ...$this->files,
+                ...$this->directories,
+                ...$this->fq_classlike_names,
+                ...$this->fq_classlike_pattern_names,
+                ...$this->method_ids,
+                ...$this->property_ids,
+                ...$this->class_constant_ids,
+                ...$this->var_names,
+            ],
+            static fn(string $selector): bool => $selector !== '',
+        ));
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function hasMissingPaths(): bool
+    {
+        return $this->has_missing_paths;
     }
 
     /**

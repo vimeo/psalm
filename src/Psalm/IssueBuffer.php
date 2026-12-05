@@ -840,6 +840,17 @@ final class IssueBuffer
                 if ($filter->suppressions > 0 || $filter->getErrorLevel() != Config::REPORT_SUPPRESS) {
                     continue;
                 }
+
+                $selectors = $filter->getSelectors();
+
+                if ($selectors !== []) {
+                    $selected = str_replace($config->base_dir, '', implode(', ', $selectors));
+                } elseif ($filter->hasMissingPaths()) {
+                    $selected = 'paths that do not exist';
+                } else {
+                    $selected = 'an errorLevel without paths or references';
+                }
+
                 $issues[] = new IssueData(
                     IssueData::SEVERITY_ERROR,
                     0,
@@ -848,11 +859,7 @@ final class IssueBuffer
                     sprintf(
                         'Suppressed issue type "%s" for %s was not thrown.',
                         $type,
-                        str_replace(
-                            $config->base_dir,
-                            '',
-                            implode(', ', [...$filter->getFiles(), ...$filter->getDirectories()]),
-                        ),
+                        $selected,
                     ),
                     $config->source_filename ?? '',
                     '',
