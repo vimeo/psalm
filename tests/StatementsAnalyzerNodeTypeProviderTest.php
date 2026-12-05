@@ -12,6 +12,9 @@ use Psalm\Type;
 
 final class StatementsAnalyzerNodeTypeProviderTest extends TestCase
 {
+    /**
+     * @psalm-capabilities read-props
+     */
     private function makeStatementsAnalyzer(): StatementsAnalyzer
     {
         $file_analyzer = new FileAnalyzer($this->project_analyzer, 'somefile.php', 'somefile.php');
