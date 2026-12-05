@@ -102,6 +102,28 @@ final class DisjointArrayShapesTest extends TestCase
                     '$y===' => 'array{0: int, 1: string}|array{a: bool}',
                 ],
             ],
+            'listsOfDifferentLengthsStayApartWhenAnotherListIsAdded' => [
+                'code' => '<?php
+                    $a = rand(0, 1) === 1;
+                    $b = rand(0, 1) === 1;
+                    $x = $b ? ($a ? ["pipe", "r"] : ["file", "y", "w"]) : ["file", "x", "w"];',
+                'assertions' => [
+                    '$x===' => 'list{\'file\', \'x\'|\'y\', \'w\'}|list{\'pipe\', \'r\'}',
+                ],
+            ],
+            'returnsOfListsOfDifferentLengthsFitTheirUnion' => [
+                'code' => '<?php
+                    /** @return list{"pipe", "r"}|list{"file", string, "w"} */
+                    function f(bool $a, bool $b): array {
+                        if ($a) {
+                            return ["pipe", "r"];
+                        }
+                        if ($b) {
+                            return ["file", "y", "w"];
+                        }
+                        return ["file", "x", "w"];
+                    }',
+            ],
             'branchesAssigningDifferentShapesAreKeptApart' => [
                 'code' => '<?php
                     $x = rand(0, 1) ? ["a" => 1] : ["b" => "x"];',
@@ -418,6 +440,168 @@ final class DisjointArrayShapesTest extends TestCase
                             echo $r["value"];
                         }
                     });',
+            ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromItsOwnShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{k: "a", v: T}|array{k: "b", v: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{k: "a", v: int}|array{k: "b", v: string} $r */
+                    function takesIntOrString(array $r): void {}
+
+                    $t = run("takesIntOrString");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeWithoutOtherKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{v: T}|array{v: string, x: int}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{v: int}|array{v: string, x: int} $r */
+                    function takesShapes(array $r): void {}
+
+                    $t = run("takesShapes");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingTheExpectedListsInfersTheTemplateFromTheListOfItsLength' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(list{T}|list{string, string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param list{int}|list{string, string} $r */
+                    function takesLists(array $r): void {}
+
+                    $t = run("takesLists");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeOfItsNullKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{error: null, value: T}|array{error: string, value: null}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{error: null, value: int}|array{error: string, value: null} $r */
+                    function takesResult(array $r): void {}
+
+                    $t = run("takesResult");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeOfItsEnumCase' => [
+                'code' => '<?php
+                    enum Kind {
+                        case A;
+                        case B;
+                    }
+
+                    /**
+                     * @template T
+                     * @param callable(array{kind: Kind::A, v: T}|array{kind: Kind::B, v: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{kind: Kind::A, v: int}|array{kind: Kind::B, v: string} $r */
+                    function takesKinds(array $r): void {}
+
+                    $t = run("takesKinds");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeOfItsKeyType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{id: int, data: T}|array{id: string, data: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{id: int, data: int}|array{id: string, data: string} $r */
+                    function takesIds(array $r): void {}
+
+                    $t = run("takesIds");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeOfItsClassString' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /**
+                     * @template T
+                     * @param callable(array{type: Foo::class, v: T}|array{type: Bar::class, v: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{type: Foo::class, v: int}|array{type: Bar::class, v: string} $r */
+                    function takesTypes(array $r): void {}
+
+                    $t = run("takesTypes");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingSeveralShapesForOneExpectedShapeInfersTheTemplateFromEach' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{k: "a", v: T, w: T}|array{k: "b", v: string, w: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{k: "a", v: int, w: int}|array{k: "a", v: float, w: float}|array{k: "b", v: string, w: string} $r */
+                    function takesNumbers(array $r): void {}
+
+                    $t = run("takesNumbers");',
+                'assertions' => [
+                    '$t===' => 'float|int',
+                ],
             ],
             'nullableUnionOfShapesIsNarrowedPerShape' => [
                 'code' => '<?php
@@ -1094,6 +1278,79 @@ final class DisjointArrayShapesTest extends TestCase
 
                     g(f(["a" => 1]));',
             ],
+            'eachShapeOfAUnionFitsOneOfTheExpectedShapes' => [
+                'code' => '<?php
+                    /** @param array{c: bool}|array{b: string}|array{a: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: 1}|array{b: "x"} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+            ],
+            'shapeWithAnOptionalKeyFitsTheShapesThatKeyPicks' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b: string}|array{a: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: int, b?: string} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+            ],
+            'shapeWithOptionalKeysOfEveryShapeFitsTheShapesItsOtherKeyPicks' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b: string, w?: int, x?: int, y?: int, z?: int}|array{a: int, w?: int, x?: int, y?: int, z?: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{w?: int, x?: int, y?: int, z?: int, a: int, b?: string} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+            ],
+            'shapeFittingOneShapeAsItIsNeedsNoCastForAnother' => [
+                'code' => '<?php
+                    /** @param array{a: string, b?: int}|array{a: stringable-object, c?: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: stringable-object} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+            ],
+            'valuesOfAShapeFitAnArrayOfAUnionOfShapesOneByOne' => [
+                'code' => '<?php
+                    /** @return array<string, array{a: int, c: int}|array{b: string}> */
+                    function f(): array {
+                        return [
+                            "k1" => ["a" => 1, "c" => 1],
+                            "k2" => ["a" => 2, "c" => 2],
+                            "k3" => ["a" => 3, "c" => 3],
+                            "k4" => ["a" => 4, "c" => 4],
+                            "k5" => ["a" => 5, "c" => 5],
+                            "k6" => ["a" => 6, "c" => 6],
+                            "k7" => ["a" => 7, "c" => 7],
+                            "k8" => ["a" => 8, "c" => 8],
+                            "k9" => ["b" => "x"],
+                        ];
+                    }',
+            ],
+            'templateOfAUnionOfShapesIsStillInferredFromTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{type: "a", a: T}|array{type: "b", b: string} $x
+                     * @return T|null
+                     */
+                    function f(array $x) {
+                        return $x["type"] === "a" ? $x["a"] : null;
+                    }
+
+                    $r = f(["type" => "a", "a" => 1]);',
+                'assertions' => [
+                    '$r===' => '1|null',
+                ],
+            ],
             'shapeWithNoKeyLeftAfterNotIssetIsTheEmptyArray' => [
                 'code' => '<?php
                     /** @return array{a?: int}|array{b: string} */
@@ -1345,6 +1602,130 @@ final class DisjointArrayShapesTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'argumentMixingTheKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                    function takes(array $x): void {}
+
+                    takes(["type" => "a", "a" => 1]);
+                    takes(["type" => "b", "b" => ""]);
+                    takes(["type" => "a", "b" => "oops"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:27',
+            ],
+            'argumentOfAShapeWithAWrongValueIsNotBlamedOnItsKeys' => [
+                'code' => '<?php
+                    /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                    function takes(array $x): void {}
+
+                    takes(["type" => "a", "a" => "1"]);',
+                'error_message' => 'but array{a: \'1\', type: \'a\'} provided',
+            ],
+            'argumentWithAKeyNoShapeHasIsBlamedOnIt' => [
+                'code' => '<?php
+                    /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                    function takes(array $x): void {}
+
+                    takes(["type" => "a", "a" => 1, "c" => true]);',
+                'error_message' => 'with additional array shape fields (c) was provided',
+            ],
+            'shapeFittingTheShapesItsOptionalKeyPicksByACastStillNeedsTheCast' => [
+                'code' => '<?php
+                    class S {
+                        public function __toString(): string {
+                            return "s";
+                        }
+                    }
+
+                    /** @param array{a: string, b: int}|array{a: string, c?: bool} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: S, b?: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'ImplicitToStringCast',
+            ],
+            'argumentWithAKeyAShapeLacksIsNoParentTypeOfIt' => [
+                'code' => '<?php
+                    /** @param array{active: false, label: "...", url: null}|array{active: bool, label: string, page: array-key, url: ?string} $x */
+                    function takes(array $x): void {}
+
+                    /** @param list<string>|string $label */
+                    function f($label, ?int $page, ?string $url): void {
+                        takes(["url" => $url, "label" => $label, "page" => $page, "active" => false]);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'returnMixingTheKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @return array{type: "a", a: int}|array{type: "b", b: string} */
+                    function ret(): array {
+                        return ["type" => "b", "a" => 1];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'propertyAssignmentMixingTheKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @var array{type: "a", a: int}|array{type: "b", b: string} */
+                        private array $x = ["type" => "a", "a" => 1];
+
+                        public function set(): void {
+                            $this->x = ["type" => "b", "b" => ""];
+                            $this->x = ["type" => "b", "a" => 1];
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
+            ],
+            'closureReturningTheKeysOfTwoShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param Closure(): (array{type: "a", a: int}|array{type: "b", b: string}) $c */
+                    function takes(Closure $c): void {}
+
+                    takes(fn(): array => ["type" => "a", "a" => 1]);
+                    takes(fn(): array => ["type" => "b", "a" => 1]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27',
+            ],
+            'closureTakingAShapeOfAnotherTypeThanTheTemplateIsNotAccepted' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @param callable(array{ok: true, value: T}|array{ok: false, error: string}): void $cb
+                     */
+                    function run($v, callable $cb): void {}
+
+                    /** @param array{ok: true, value: int}|array{ok: false, error: string} $r */
+                    function takesInt(array $r): void {}
+
+                    /** @param array{ok: true, value: string}|array{ok: false, error: string} $r */
+                    function takesString(array $r): void {}
+
+                    run(5, "takesInt");
+                    run(5, "takesString");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
+            ],
+            'combinedShapeIsACoercionToTheShapesItCombines' => [
+                'code' => '<?php
+                    /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{type: "a"|"b", a?: int, b?: string} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'listMixingTheItemsOfTwoListShapesIsNotAccepted' => [
+                'code' => '<?php
+                    /** @param list{int}|list{string, string} $x */
+                    function takes(array $x): void {}
+
+                    takes([1]);
+                    takes(["a", "b"]);
+                    takes([1, "b"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:27',
             ],
             'exactCountOfMoreItemsThanAShapeHasIsImpossible' => [
                 'code' => '<?php
