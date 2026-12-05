@@ -485,6 +485,45 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'matchOfATestWithTrueAndFalseArmsNarrowsInEachArm' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function getHead(array $list): int {
+                        return $list[0];
+                    }
+
+                    /** @param list<int> $list */
+                    function viaEmpty(array $list): ?int {
+                        return match (empty($list)) {
+                            true => null,
+                            false => getHead($list),
+                        };
+                    }
+
+                    function viaComparison(?string $s): int {
+                        return match ($s === null) {
+                            false => strlen($s),
+                            true => 0,
+                        };
+                    }
+
+                    function viaInstanceofWithDefault(object $o): int {
+                        return match ($o instanceof Countable) {
+                            true => count($o),
+                            default => 0,
+                        };
+                    }
+
+                    function viaFunctionCall(int|string $u): int {
+                        return match (is_int($u)) {
+                            true => $u,
+                            false => strlen($u),
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -785,6 +824,18 @@ final class MatchTest extends TestCase
                         };
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'matchOfATestWithTrueAndFalseArmsNarrowsTheTrueArmToo' => [
+                'code' => '<?php
+                    function f(?string $s): int {
+                        return match ($s === null) {
+                            true => strlen($s),
+                            false => 0,
+                        };
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:44',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

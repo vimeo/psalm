@@ -46,6 +46,7 @@ use function count;
 use function in_array;
 use function spl_object_id;
 use function str_starts_with;
+use function strtolower;
 use function substr;
 
 /**
@@ -129,6 +130,10 @@ final class MatchAnalyzer
                 // do nothing
             } elseif ($is_match_on_a_bool) {
                 // do nothing
+            } elseif (self::isConditionMatchedWithBools($stmt)
+                && !FormulaGenerator::getAssignedVarIds($stmt->cond, $context->self, $statements_analyzer->node_data)
+            ) {
+                // `match (empty($a)) { true => ..., false => ... }`: each arm asserts what the condition tests
             } else {
                 $switch_var_id = '$__tmp_switch__' . (int) $stmt->cond->getAttribute('startFilePos');
 
@@ -519,5 +524,48 @@ final class MatchAnalyzer
             ],
             $attributes,
         );
+    }
+
+    /**
+     * Whether the subject is a test (`empty($a)`, `$a instanceof A`, `$a > 0`, `!$a`, a call) and each arm compares it
+     * with `true` or `false`
+     *
+     * @psalm-mutation-free
+     */
+    private static function isConditionMatchedWithBools(PhpParser\Node\Expr\Match_ $stmt): bool
+    {
+        if (!$stmt->cond instanceof PhpParser\Node\Expr\Empty_
+            && !$stmt->cond instanceof PhpParser\Node\Expr\Isset_
+            && !$stmt->cond instanceof PhpParser\Node\Expr\Instanceof_
+            && !$stmt->cond instanceof PhpParser\Node\Expr\BooleanNot
+            && !$stmt->cond instanceof PhpParser\Node\Expr\BinaryOp
+            && !$stmt->cond instanceof PhpParser\Node\Expr\FuncCall
+        ) {
+            return false;
+        }
+
+        // the subject is analysed again for each arm but the last: more than one would test it where an earlier arm
+        // has narrowed it already
+        $seen = [];
+        $has_default = false;
+
+        foreach ($stmt->arms as $arm) {
+            if ($arm->conds === null) {
+                $has_default = true;
+                continue;
+            }
+
+            if (count($arm->conds) !== 1
+                || !$arm->conds[0] instanceof PhpParser\Node\Expr\ConstFetch
+                || !in_array($value = strtolower($arm->conds[0]->name->toString()), ['true', 'false'], true)
+                || isset($seen[$value])
+            ) {
+                return false;
+            }
+
+            $seen[$value] = true;
+        }
+
+        return $seen !== [] && count($seen) + (int) $has_default <= 2;
     }
 }
