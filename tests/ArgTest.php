@@ -304,7 +304,7 @@ final class ArgTest extends TestCase
 
                     array_push($a, ...$b);',
                 'assertions' => [
-                    '$a' => 'non-empty-list<string>',
+                    '$a' => 'list{string, string, string}',
                 ],
             ],
             'arrayMergeArgumentUnpacking' => [
@@ -476,7 +476,7 @@ final class ArgTest extends TestCase
                     $a = [3, 5, 7];
                     takeVariadicInts(...$a);',
                 'assertions' => [
-                    '$a' => 'non-empty-list<int>',
+                    '$a' => 'list{int, int, int}',
                 ],
             ],
             'iterableSplat' => [
@@ -844,6 +844,26 @@ final class ArgTest extends TestCase
                     /** @param iterable<int, int>&Countable $value */
                     function test(iterable $value): void { accept($value); }
                     PHP,
+            ],
+            'untypedArgumentToUnboundedTemplateIsNotMixedArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function f($x): void {}
+                    /** @template T */
+                    class C {
+                        /** @param T $x */
+                        public function f($x): void {}
+                    }
+                    class A {}
+                    function g(C $c): void {
+                        f((new A)->undefined());
+                        $c->f((new A)->undefined());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMethod'],
             ],
         ];
     }
@@ -1390,6 +1410,125 @@ final class ArgTest extends TestCase
                     f(eval(\'return "42";\'));',
                 'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:23 - Argument 1 of'
                     . ' f cannot be mixed, expecting numeric-string',
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfGeneratedTemplate' => [
+                'code' => '<?php
+                    class A {}
+                    trim((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:26 - Argument 1 of'
+                    . ' trim cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfConditionalParam' => [
+                'code' => '<?php
+                    /** @return ($s is non-empty-string ? int : bool) */
+                    function f(string $s): int|bool {
+                        return $s !== "" ? 1 : false;
+                    }
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+                'php_version' => '8.0',
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param T $s
+                     */
+                    function f(string $s): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfClassStringOfTemplate' => [
+                'code' => '<?php
+                    class A {}
+                    /**
+                     * @template T of A
+                     * @param class-string<T> $c
+                     */
+                    function f(string $c): void {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting class-string<A',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsValueOfTemplateBoundByPreviousArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function f(array $a, int $v): void {}
+                    class A {}
+                    f(["a" => 1], (new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35 - Argument 2 of'
+                    . ' f cannot be mixed, expecting 1',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplateTheArgumentWouldWiden' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @param T $a
+                     * @param T $b
+                     */
+                    function f($a, $b): void {}
+                    class A {}
+                    f(1, (new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:26 - Argument 2 of'
+                    . ' f cannot be mixed, expecting int|string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplateBoundedByATemplateDeclaredAfter' => [
+                'code' => '<?php
+                    /**
+                     * @template K of key-of<T>
+                     * @template T of array<string, int>
+                     * @param K $k
+                     */
+                    function f(string $k): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplateBoundedByAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param K $k
+                     */
+                    function f(string $k): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsClassTemplateBoundByReceiver' => [
+                'code' => '<?php
+                    /** @template T */
+                    class C {
+                        /** @param T $x */
+                        public function f($x): void {}
+                    }
+                    class A {}
+                    /** @param C<int> $c */
+                    function g(C $c): void {
+                        $c->f((new A)->undefined());
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:31 - Argument 1 of'
+                    . ' C::f cannot be mixed, expecting int',
+                'error_levels' => ['UndefinedMethod'],
             ],
             'arrayWithoutAllNamedParametersSuppressMixed' => [
                 'code' => '<?php

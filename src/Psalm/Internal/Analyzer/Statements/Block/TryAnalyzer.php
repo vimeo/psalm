@@ -131,7 +131,6 @@ final class TryAnalyzer
             [],
         );
 
-        /** @var array<string, int> */
         $newly_assigned_var_ids = $context->assigned_var_ids;
 
         $context->assigned_var_ids = array_merge(
@@ -174,6 +173,10 @@ final class TryAnalyzer
             && !in_array(ScopeAnalyzer::ACTION_NONE, $context->loop_scope->final_actions, true);
 
         if (!$all_catches_leave) {
+            // the code after the try is also reached from a catch, which an exception thrown anywhere in the body
+            // enters: the clauses of the body hold only where it ended normally
+            $context->clauses = $old_context->clauses;
+
             foreach ($newly_assigned_var_ids as $assigned_var_id => $_) {
                 $context->removeVarFromConflictingClauses($assigned_var_id);
             }
@@ -586,7 +589,6 @@ final class TryAnalyzer
                 // when it runs from that state: the type it ends with has the state before the try in it too
                 $partially_assigned_var_ids = [];
 
-                /** @var string $var_id */
                 foreach ($finally_context->possibly_assigned_var_ids as $var_id => $_) {
                     if (!isset($finally_context->assigned_var_ids[$var_id])) {
                         $partially_assigned_var_ids[$var_id] = true;
@@ -594,15 +596,16 @@ final class TryAnalyzer
                 }
 
                 if ($partially_assigned_var_ids !== []) {
-                    $old_node_data = $statements_analyzer->node_data;
-                    $statements_analyzer->node_data = clone $old_node_data;
-
+                    $statements_analyzer->node_data->startTrial();
                     IssueBuffer::startRecording();
-                    $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
-                    IssueBuffer::clearRecordingLevel();
-                    IssueBuffer::stopRecording();
 
-                    $statements_analyzer->node_data = $old_node_data;
+                    try {
+                        $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
+                    } finally {
+                        IssueBuffer::clearRecordingLevel();
+                        IssueBuffer::stopRecording();
+                        $statements_analyzer->node_data->rollbackTrial();
+                    }
                 }
 
                 // the code after the try runs after the finally
@@ -622,7 +625,6 @@ final class TryAnalyzer
                 $finally_assigned_var_ids = $finally_context->assigned_var_ids
                     + $finally_context->possibly_assigned_var_ids;
 
-                /** @var string $var_id */
                 foreach ($finally_assigned_var_ids as $var_id => $_) {
                     if (isset($context->vars_in_scope[$var_id])
                         && isset($finally_context->vars_in_scope[$var_id])

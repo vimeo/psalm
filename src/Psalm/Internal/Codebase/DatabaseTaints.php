@@ -22,6 +22,7 @@ use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
@@ -69,6 +70,8 @@ use const PREG_SET_ORDER;
  * the variables it is assigned to keep (see recordAssignment()). The values given to a statement the analysis can't
  * tell are stored under any name.
  *
+ * @psalm-import-type Write from SqlStatement
+ * @psalm-import-type Read from SqlStatement
  * @psalm-type Spec = array{
  *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch',
  *     sql?: int,
@@ -105,6 +108,9 @@ final class DatabaseTaints
     private const SPRINTF_SPECIFIERS = ['b', 'c', 'd', 'e', 'E', 'f', 'F', 'g', 'G', 'h', 'H', 'o', 's', 'u', 'x', 'X'];
 
     private const SPRINTF_MAX_WIDTH = 1000;
+
+    /** How many literals the SQL of a call may be one of, for each to be parsed as a query of its own */
+    private const MAX_SQL_LITERALS = 8;
 
     /** @var null|array<lowercase-string, list<Spec>> */
     private static ?array $map = null;
@@ -370,6 +376,14 @@ final class DatabaseTaints
         $holes = [];
         $sql = self::getText($statements_analyzer, $sql_arg->value, $holes);
         $parsed = SqlStatement::parse($sql, self::getNumberHoles($statements_analyzer, $holes));
+
+        if ($parsed === null) {
+            $parsed = self::parseEachLiteral($statements_analyzer, $sql_arg->value);
+
+            if ($parsed !== null) {
+                $holes = [];
+            }
+        }
 
         $statement = self::getStatementNode($statements_analyzer, $graph, $spec, $args, $call_location);
 
@@ -822,8 +836,10 @@ final class DatabaseTaints
 
     /**
      * Stores what flows into $write in the column of the table, and in the rows of the table under the column's name
+     *
+     * @psalm-capabilities read-props|write-props
      */
-    private static function addWrite(TaintFlowGraph $graph, ?string $table, ?string $column, DataFlowNode $write): void
+    public static function addWrite(TaintFlowGraph $graph, ?string $table, ?string $column, DataFlowNode $write): void
     {
         TaintStore::addWrite($graph, self::STORE, [self::getName($table, $column)], $write, '=');
 
@@ -836,6 +852,16 @@ final class DatabaseTaints
         }
 
         TaintStore::addWrite($graph, self::ROWS_STORE, $rows, $write, 'arrayvalue-assignment-' . self::getKey($column));
+    }
+
+    /**
+     * Makes what the column of the table holds flow into $read, as a query selecting it reads it
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function addRead(TaintFlowGraph $graph, ?string $table, ?string $column, DataFlowNode $read): void
+    {
+        TaintStore::addRead($graph, self::STORE, [self::getName($table, $column)], $read, '=');
     }
 
     /**
@@ -1058,6 +1084,47 @@ final class DatabaseTaints
         }
 
         return $parents !== [];
+    }
+
+    /**
+     * The writes and reads of SQL that is one of a few literals (built by `.=` in a branch), when every literal is
+     * parsed and they all read the same: the writes of each of them, and those reads. Null otherwise.
+     *
+     * @return array{writes: list<Write>, reads: list<Read>}|null
+     * @psalm-capabilities read-props
+     */
+    private static function parseEachLiteral(StatementsAnalyzer $statements_analyzer, Expr $expr): ?array
+    {
+        $type = $statements_analyzer->node_data->getType($expr);
+
+        if ($type === null || count($type->getAtomicTypes()) > self::MAX_SQL_LITERALS) {
+            return null;
+        }
+
+        $writes = [];
+        $reads = null;
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TLiteralString) {
+                return null;
+            }
+
+            $parsed = SqlStatement::parse($atomic_type->value);
+
+            if ($parsed === null || ($reads !== null && $parsed['reads'] != $reads)) {
+                return null;
+            }
+
+            $reads = $parsed['reads'];
+
+            foreach ($parsed['writes'] as $write) {
+                if (!in_array($write, $writes)) {
+                    $writes[] = $write;
+                }
+            }
+        }
+
+        return ['writes' => $writes, 'reads' => $reads];
     }
 
     /**

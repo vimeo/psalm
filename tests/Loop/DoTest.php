@@ -44,6 +44,31 @@ final class DoTest extends TestCase
                         }
                     }',
             ],
+            'doWhileInsideADoWhileKeepsWhatItsVariablesEndWith' => [
+                'code' => '<?php
+                    function f(): void {
+                        do {
+                            do {
+                                $previous = rand(0, 1);
+                                $count = ($count ?? 0) + 1;
+                            } while ($previous);
+                            /** @psalm-check-type-exact $previous = 0 */;
+                            /** @psalm-check-type-exact $count = int<1, max> */;
+                        } while (rand(0, 1));
+                    }',
+            ],
+            'doWhileConditionAssigningAVariableKeepsItsValueAfterTheLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_) {
+                            do {
+                                $n = rand(0, 1);
+                            } while ($x = $n);
+                            /** @psalm-check-type-exact $x = 0 */;
+                        }
+                    }',
+            ],
             'doWhileConditionOnAnOffsetOfAMixedVariableDoesNotHoldAfterTheLoop' => [
                 'code' => '<?php
                     function f(mixed $m): void {

@@ -136,6 +136,49 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'orOfManyRangesNarrows' => [
+                'code' => '<?php
+                    function scope(int $cp): void {
+                        if ($cp >= 10 && $cp <= 15 || $cp >= 20 && $cp <= 25 || $cp >= 30 && $cp <= 35
+                            || $cp >= 40 && $cp <= 45 || $cp >= 50 && $cp <= 55 || $cp >= 60 && $cp <= 65
+                            || $cp >= 70 && $cp <= 75 || $cp >= 80 && $cp <= 85 || $cp >= 90 && $cp <= 95
+                            || $cp >= 100 && $cp <= 105 || $cp >= 110 && $cp <= 115 || $cp >= 120 && $cp <= 125
+                            || $cp >= 130 && $cp <= 135 || $cp >= 140 && $cp <= 145 || $cp >= 150 && $cp <= 155
+                            || $cp >= 160 && $cp <= 165 || $cp >= 170 && $cp <= 175
+                        ) {
+                            /** @psalm-check-type-exact $cp = int<10, 175> */;
+                        }
+                    }',
+            ],
+            'orOfRangesNarrowsBothBranches' => [
+                'code' => '<?php
+                    /** @param int|string $c */
+                    function scope(int $a, int $b, $c, int $d): void {
+                        if ($a >= 50 && $a <= 60 || $a >= 10 && $a <= 20 || $a > 29 && $a < 41) {
+                            /** @psalm-check-type-exact $a = int<10, 60> */;
+                        }
+                        if ($b < 10 || $b > 20 && $b < 30 || $b > 40) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $b = int<10, 40> */;
+                        if ($c >= 10 && $c <= 20 || $c >= 30 && $c <= 40) {
+                            /** @psalm-check-type-exact $c = int<10, 40>|string */;
+                        }
+                        if ($d >= 10 && $d <= 20 || $d >= 21 && $d <= 30) {
+                            /** @psalm-check-type-exact $d = int<10, 30> */;
+                        }
+                    }',
+            ],
+            'orOfBoundsOnABoolKeepsWhatTheOtherOperandSays' => [
+                'code' => '<?php
+                    /** @param int|bool $x */
+                    function scope($x, bool $y): void {
+                        if ($x > 19 && $y || $x < 21) {
+                        } else {
+                            /** @psalm-check-type-exact $y = bool */;
+                        }
+                    }',
+            ],
             'comparisonWithPhpIntMaxAndMinKeepsTheNonIntTypes' => [
                 'code' => '<?php
                     /** @param int|string $value */
@@ -654,6 +697,102 @@ final class IntRangeTest extends TestCase
                             return 0;
                         }
                         return $d;
+                    }',
+            ],
+            'unaryOperatorsKeepTheOverflowToFloatOfTheirOperand' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPositive(): int { return 1; }
+
+                    function negate(): int {
+                        $s = getPositive() + getPositive();
+                        $t = -$s;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }
+
+                    function plus(): int {
+                        $s = getPositive() + getPositive();
+                        $t = +$s;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+            ],
+            'negationOfAnIntWithoutALowerBoundMayOverflowToFloat' => [
+                'code' => '<?php
+                    function plainInt(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }
+
+                    /** @param int<min, 5> $i */
+                    function noLowerBound(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }
+
+                    /** @param literal-int $i */
+                    function literalInt(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+            ],
+            'castOfANegatedIntWithoutALowerBoundIsNotRedundant' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        return (int) -$i;
+                    }
+
+                    /** @param int<min, 0> $i */
+                    function g(int $i): int {
+                        return (int) -$i;
+                    }',
+            ],
+            'negationOfAnIntRangeStartingAtPhpIntMinMayOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<-9223372036854775808, 5> $i */
+                    function f(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+            ],
+            'negationOfAnIntRangeEndingAtPhpIntMinIsAFloat' => [
+                'code' => '<?php
+                    /** @param int<min, -9223372036854775808> $i */
+                    function f(int $i): float {
+                        return -$i;
+                    }',
+            ],
+            'negatedFloatCheckNarrowsPossiblyOverflowingAddition' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPositive(): int { return 1; }
+
+                    function f(): int {
+                        $sum = getPositive() + getPositive();
+                        if (!is_float($sum)) {
+                            /** @psalm-check-type-exact $sum = int<2, max> */;
+                            return $sum;
+                        }
+
+                        /** @psalm-check-type-exact $sum = float */;
+                        return 0;
                     }',
             ],
             'castOfAnAdditionWithAnIntRangeIsNotRedundant' => [
@@ -1690,6 +1829,54 @@ final class IntRangeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'floatCheckAfterExcludingOverflowIsImpossible' => [
+                'code' => '<?php
+                    /** @return positive-int */
+                    function getPositive(): int { return 1; }
+
+                    function f(): void {
+                        $sum = getPositive() + getPositive();
+                        if (!is_float($sum)) {
+                            if (is_float($sum)) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negatedFloatCheckOnBoundedAdditionIsRedundant' => [
+                'code' => '<?php
+                    /** @return int<1, 3> */
+                    function getSmall(): int { return 1; }
+
+                    function f(): void {
+                        $sum = getSmall() + getSmall();
+                        if (!is_float($sum)) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'checkInsideAnOrOfRangesIsRedundant' => [
+                'code' => '<?php
+                    function f(int $cp): void {
+                        if ($cp >= 10 && $cp <= 20 || $cp >= 30 && $cp <= 40 || $cp >= 50 && $cp <= 60) {
+                            if ($cp >= 10) {}
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Type int<10, 60> for $cp is always >= 10',
+            ],
+            'checkInsideAnOrOfManyRangesIsImpossible' => [
+                'code' => '<?php
+                    function f(int $cp): void {
+                        if ($cp >= 10 && $cp <= 15 || $cp >= 20 && $cp <= 25 || $cp >= 30 && $cp <= 35
+                            || $cp >= 40 && $cp <= 45 || $cp >= 50 && $cp <= 55 || $cp >= 60 && $cp <= 65
+                            || $cp >= 70 && $cp <= 75 || $cp >= 80 && $cp <= 85 || $cp >= 90 && $cp <= 95
+                            || $cp >= 100 && $cp <= 105 || $cp >= 110 && $cp <= 115 || $cp >= 120 && $cp <= 125
+                            || $cp >= 130 && $cp <= 135 || $cp >= 140 && $cp <= 145 || $cp >= 150 && $cp <= 155
+                            || $cp >= 160 && $cp <= 165 || $cp >= 170 && $cp <= 175
+                        ) {
+                            if ($cp > 175) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33 - Type int<10, 175> for $cp is never > 175',
+            ],
             'additionOfBoundedRangesCannotOverflowToFloat' => [
                 'code' => '<?php
                     /** @return int<1, 3> */
@@ -1703,6 +1890,63 @@ final class IntRangeTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negationOfABoundedSumCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @return int<1, 3> */
+                    function getSmall(): int { return 1; }
+
+                    function f(): int {
+                        $s = -(getSmall() + getSmall());
+                        if (is_float($s)) {
+                            return 0;
+                        }
+                        return $s;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negationOfANonNegativeIntCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<0, max> $i */
+                    function f(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'negationOfALowerBoundedIntCannotOverflowToFloat' => [
+                'code' => '<?php
+                    /** @param int<-5, max> $i */
+                    function f(int $i): int {
+                        $t = -$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'unaryPlusOfAnIntCannotOverflowToFloat' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        $t = +$i;
+                        if (is_float($t)) {
+                            return 0;
+                        }
+                        return $t;
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'castOfANegatedLowerBoundedIntIsRedundant' => [
+                'code' => '<?php
+                    /** @param int<-5, 5> $i */
+                    function f(int $i): int {
+                        return (int) -$i;
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Redundant cast',
             ],
             'castOfASubtractionFromAPositiveIntIsRedundant' => [
                 'code' => '<?php

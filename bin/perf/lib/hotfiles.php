@@ -11,6 +11,9 @@ const HOT_FILES_BYTES = 12_000;
 const HOT_PATH_CHARS = 90;
 /** Stage groups of the context rows (names of the `stages` records, repeated ones summed). */
 const HOT_STAGE_LABELS = ['scan' => 'scan stages', 'analysis.files' => 'analysis.files', 'taint' => 'taint'];
+/** Cap on the caps block, and on the projects listed for one cap. */
+const CAPS_BYTES = 8_000;
+const CAPS_PROJECTS_PER_ROW = 8;
 
 /**
  * Profile written by `psalm --debug-performance=PATH` (docs/running_psalm/performance.md).
@@ -120,12 +123,13 @@ function diffProfiles(array $base, array $head): array
  *     failures: list<array{project: string, side: string, reason: string}>,
  *     projects: array<string, array{
  *         stages: list<array<string, mixed>>, files: list<array<string, mixed>>, delta_us: int
- *     }>
+ *     }>,
+ *     caps: array<string, array{base: ?array<string, int>, head: ?array<string, int>}>
  * }
  */
 function collectHotFiles(array $plan, string $inDir, array $projects): array
 {
-    $failures = $hot = [];
+    $failures = $hot = $caps = [];
     foreach ($plan['jobs'] as $job) {
         $dir = "{$inDir}/perf-{$job['job']}";
         try {
@@ -160,6 +164,7 @@ function collectHotFiles(array $plan, string $inDir, array $projects): array
             }
 
             if (count($profiles) === 2) {
+                $caps[$name] = ['base' => profileCaps($profiles['base']), 'head' => profileCaps($profiles['head'])];
                 $diff = diffProfiles($profiles['base'], $profiles['head']);
                 if ($diff['files'] !== []) {
                     $hot[$name] = $diff + ['delta_us' => array_sum(array_map(
@@ -173,7 +178,112 @@ function collectHotFiles(array $plan, string $inDir, array $projects): array
 
     uasort($hot, static fn(array $a, array $b): int => $b['delta_us'] <=> $a['delta_us']);
 
-    return ['failures' => $failures, 'projects' => $hot];
+    return ['failures' => $failures, 'projects' => $hot, 'caps' => $caps];
+}
+
+/**
+ * How many times each threshold that cuts an analysis short was reached (`caps` of the profile, absent before it
+ * existed), by name; null when the profile has no `caps`, so they were not counted.
+ *
+ * @param array<mixed> $profile
+ * @return ?array<string, int>
+ */
+function profileCaps(array $profile): ?array
+{
+    if (!is_array($profile['caps'] ?? null)) {
+        return null;
+    }
+
+    $caps = [];
+    foreach ($profile['caps'] as $cap) {
+        if (is_array($cap) && is_string($cap['name'] ?? null)) {
+            $caps[$cap['name']] = (int) ($cap['count'] ?? 0);
+        }
+    }
+
+    return $caps;
+}
+
+/**
+ * Informational "caps" block: a collapsed table of the thresholds reached on some project, with the counts of each
+ * project (`base → head` when they differ, the head count alone when base did not count them). The caps whose count
+ * changed on some project come first, and the projects where it changed lead their row; then the cap reached most on
+ * head first.
+ *
+ * @param array<string, array{base: ?array<string, int>, head: ?array<string, int>}> $caps by project
+ */
+function renderCaps(array $caps): string
+{
+    $rows = [];
+    $compared = false;
+    foreach ($caps as $project => $sides) {
+        // a head that counted none has nothing to compare
+        if ($sides['head'] === null) {
+            continue;
+        }
+
+        foreach (array_keys(($sides['base'] ?? []) + $sides['head']) as $name) {
+            $base = $sides['base'] === null ? null : $sides['base'][$name] ?? 0;
+            $head = $sides['head'][$name] ?? 0;
+            $rows[$name]['head'] = ($rows[$name]['head'] ?? 0) + $head;
+            $rows[$name]['changed'] = ($rows[$name]['changed'] ?? false) || ($base !== null && $base !== $head);
+            $rows[$name]['projects'][$project] = [$base, $head];
+        }
+
+        $compared = $compared || $sides['base'] !== null;
+    }
+
+    if ($rows === []) {
+        return '';
+    }
+
+    uksort(
+        $rows,
+        static fn(string $a, string $b): int => [$rows[$b]['changed'], $rows[$b]['head'], $a]
+            <=> [$rows[$a]['changed'], $rows[$a]['head'], $b],
+    );
+    $changed = count(array_filter($rows, static fn(array $row): bool => $row['changed']));
+
+    $lines = [];
+    $size = 0;
+    $omitted = 0;
+    foreach ($rows as $name => $row) {
+        uasort(
+            $row['projects'],
+            static fn(array $a, array $b): int => [$b[0] !== null && $b[0] !== $b[1], max($b[0] ?? 0, $b[1])]
+                <=> [$a[0] !== null && $a[0] !== $a[1], max($a[0] ?? 0, $a[1])],
+        );
+        $cells = [];
+        foreach (array_slice($row['projects'], 0, CAPS_PROJECTS_PER_ROW, true) as $project => [$base, $head]) {
+            $cells[] = $project . ' ' . ($base === null || $base === $head
+                ? fmtInt($head)
+                : fmtInt($base) . ' → ' . fmtInt($head));
+        }
+
+        $more = count($row['projects']) - count($cells);
+        $line = '| ' . tableCell((string) $name) . ' | ' . fmtInt($row['head']) . ' | '
+            . implode(' · ', $cells) . ($more > 0 ? " · … and {$more} more" : '') . ' |';
+        if ($size + strlen($line) > CAPS_BYTES) {
+            $omitted++;
+            continue;
+        }
+
+        $size += strlen($line);
+        $lines[] = $line;
+    }
+
+    return sprintf(
+        "\n<details><summary>Caps: %d thresholds reached%s</summary>\n\n",
+        count($rows),
+        $compared ? ', ' . ($changed === 0 ? 'none' : $changed) . ' changed from base' : '',
+    )
+        . 'Times Psalm cut an analysis short and knows less because a threshold was reached, in the profiled run of '
+        . 'each side (docs/running_psalm/performance.md); the caps that changed from base come first. '
+        . "Informational, never changes the verdict.\n\n"
+        . "| Cap | head total | base → head by project |\n|:--|--:|:--|\n"
+        . implode("\n", $lines) . "\n"
+        . ($omitted > 0 ? "\n{$omitted} cap(s) omitted for size; see summary.json in the artifact.\n" : '')
+        . "\n</details>\n";
 }
 
 /**
@@ -291,7 +401,7 @@ function renderHotFilesBlock(array $hot): string
         implode(', ', array_slice($names, 0, 5)) . ($count > 5 ? ', …' : ''),
     ) . sprintf(
         'Up to %d files per project whose analysis CPU grew by at least %.1f s and %.0f %%, most grown first, '
-        . 'with the CPU of the scan stages, analysis.files and taint. Informational, never changes the result. '
+        . 'with the CPU of the scan stages, analysis.files and taint. Informational, never changes the verdict. '
         . 'Profiles of both sides are in the `perf-report` artifact (`profiles/`); open them at '
         . "https://psalm.dev/profile/.\n\n",
         HOT_FILES_PER_PROJECT,

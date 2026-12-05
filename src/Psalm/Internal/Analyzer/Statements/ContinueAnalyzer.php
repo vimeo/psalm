@@ -39,9 +39,9 @@ final class ContinueAnalyzer
             );
         }
 
-        // `continue N` that targets a switch leaves it like `break N`
-        $target_index = count($context->break_types) - $count;
+        [$target_index, , $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
 
+        // `continue N` that targets a switch leaves it like `break N`
         if ($count > 1 && $target_index >= 0 && $context->break_types[$target_index] === 'switch') {
             BreakAnalyzer::analyze(
                 $statements_analyzer,
@@ -52,15 +52,7 @@ final class ContinueAnalyzer
             return;
         }
 
-        $loop_scope = $context->loop_scope;
-
-        if ($count === 2 && isset($loop_scope->loop_parent_context->loop_scope)) {
-            $loop_scope = $loop_scope->loop_parent_context->loop_scope;
-        }
-
-        if ($count === 3 && isset($loop_scope->loop_parent_context->loop_scope)) {
-            $loop_scope = $loop_scope->loop_parent_context->loop_scope;
-        }
+        $loop_scope = $target_scope ?? $context->loop_scope;
 
         if ($loop_scope === null) {
             if (!$context->break_types) {

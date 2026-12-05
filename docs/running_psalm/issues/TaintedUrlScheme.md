@@ -31,7 +31,10 @@ string or a `sprintf()` format). It doesn't check a template such as `<a href="<
 
 ## Mitigations
 
-- Start the URL with a literal path or origin: `'/users/' . rawurlencode($name)`, `'https://example.com/' . ...`.
+- Start the URL with a literal path, query or origin: `'/users/' . rawurlencode($name)`, `'?page=' . ...`,
+  `'https://example.com/' . ...`. This also holds where the URL is built before it is printed
+  (`$link = '/users/' . $name;`), until a function cutting it, such as `substr()`, could drop that start, or text
+  Psalm doesn't know is put before it. A value after `javascript:` or `data:` is still reported: it is code.
 - Check the scheme before output, with `str_starts_with($url, 'https://')` or `preg_match('~^https?://~', $url)`.
   Psalm understands both. `filter_var($url, FILTER_VALIDATE_URL)` isn't enough: it accepts
   `javascript://comment%0Aalert(1)`.

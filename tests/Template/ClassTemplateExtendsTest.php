@@ -111,6 +111,117 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'extendsFillingATemplateBoundByStaticWithTheFinalClassItself' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Child extends SB {
+                        public function get() { return $this; }
+                    }
+
+                    $child = (new Child())->get();',
+                'assertions' => ['$child===' => 'Child'],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
+            'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
+                'code' => '<?php
+                    /**
+                     * @template TSuccess
+                     * @template TError
+                     */
+                    abstract class Result {
+                        /** @return TSuccess|TError */
+                        abstract public function get(): mixed;
+                    }
+
+                    /**
+                     * @template TSuccess
+                     * @extends Result<TSuccess, never>
+                     */
+                    final class Success extends Result {
+                        /** @param TSuccess $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @return TSuccess */
+                        public function get(): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template TSuccess
+                     * @template TError
+                     * @param Result<TSuccess, TError> $result
+                     * @return TSuccess
+                     */
+                    function expectSuccess(Result $result): mixed {
+                        assert($result instanceof Success);
+
+                        return $result->get();
+                    }
+
+                    /** @var Result<int, string> $r */
+                    $r = new Success(1);
+                    $value = expectSuccess($r);',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofStaticOfAChildForwardingItsTemplateToAGenericParentCanBeTrueOrFalse' => [
+                'code' => '<?php
+                    /** @template T of "a"|"b" */
+                    class Par {
+                        public function w(): int { return 1; }
+                    }
+
+                    /**
+                     * @template U of "a"|"b"
+                     * @extends Par<U>
+                     */
+                    class Kid extends Par {
+                        /** @param list<Par<"b">|Closure> $items */
+                        public function g(array $items): void {
+                            foreach ($items as $item) {
+                                $_r = $item instanceof static ? $item->w() : $item;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorPassesItsTemplatedParamToAMethodOfThis' => [
+                'code' => '<?php
+                    /** @template TOptions as array<string, mixed> */
+                    abstract class Provider {
+                        protected stdClass $client;
+
+                        /** @param TOptions $options */
+                        public function __construct(array $options, stdClass $client) {
+                            $this->client = $client;
+                            $this->setOptions($options);
+                        }
+
+                        /** @param TOptions $options */
+                        public function setOptions(array $options): void {}
+                    }
+
+                    /** @extends Provider<array{timeout?: int}> */
+                    final class HttpProvider extends Provider {
+                        private int $retries = 1;
+
+                        public function getRetries(): int {
+                            return $this->retries;
+                        }
+                    }',
+            ],
             'nonTemplatedParentMethodsImplementAnInterfaceOfTheChild' => [
                 'code' => '<?php
                     interface Entity {}
@@ -6820,6 +6931,107 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'classStringWrittenToAPropertyIsTheOneTheSubclassBinds' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var class-string<T>|null */
+                        protected ?string $model = null;
+
+                        /** @var list<class-string<T>> */
+                        protected array $models = [];
+                    }
+
+                    /** @extends Base<Foo> */
+                    final class Child extends Base {
+                        /** @param class-string<Foo> $model */
+                        public function set(string $model): void {
+                            $this->model = $model;
+                            $this->models = [$model];
+                        }
+                    }',
+            ],
+            'classStringAssignedToAPropertyInAConstructorTheSubclassInherits' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Repository {
+                        /** @var class-string<T> */
+                        protected string $model;
+
+                        /** @var class-string<T> */
+                        protected string $given;
+
+                        /** @param class-string<T> $given */
+                        public function __construct(string $given) {
+                            $this->given = $given;
+                            $this->model = $this->getModel();
+                        }
+
+                        /** @return class-string<T> */
+                        abstract protected function getModel(): string;
+                    }
+
+                    final class Foo {}
+
+                    /** @extends Repository<Foo> */
+                    final class FooRepository extends Repository {
+                        protected function getModel(): string {
+                            return Foo::class;
+                        }
+                    }',
+            ],
+            'classStringWrittenToAPropertyBoundToObjectOrAnIntersection' => [
+                'code' => '<?php
+                    class Foo {}
+                    interface Marker {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var class-string<T>|null */
+                        protected ?string $model = null;
+                    }
+
+                    /** @extends Base<object> */
+                    final class AnyChild extends Base {
+                        /** @param class-string $model */
+                        public function set(string $model): void {
+                            $this->model = $model;
+                        }
+                    }
+
+                    /** @extends Base<Foo&Marker> */
+                    final class MarkedChild extends Base {
+                        /** @param class-string<Foo&Marker> $model */
+                        public function set(string $model): void {
+                            $this->model = $model;
+                        }
+                    }',
+            ],
+            'classStringParamInheritedByASubclassPassingItsOwnTemplate' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var class-string<T>|null */
+                        protected ?string $model = null;
+
+                        /** @param class-string<T> $model */
+                        public function set(string $model): void {}
+                    }
+
+                    /**
+                     * @template U of Foo
+                     * @extends Base<U>
+                     */
+                    final class Child extends Base {
+                        public function set(string $model): void {
+                            $this->model = $model;
+                        }
+                    }',
+            ],
         ];
     }
 
@@ -7652,6 +7864,39 @@ final class ClassTemplateExtendsTest extends TestCase
                      */
                     class CC implements I {}',
                 'error_message' => 'MissingTemplateParam',
+            ],
+            'extendsFillingATemplateBoundByStaticWithANonFinalClassItself' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<NonFinal> */
+                    class NonFinal extends SB {
+                        public function get() { return $this; }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:27 - Extended template param T expects type NonFinal&static, type NonFinal given',
+            ],
+            'extendsFillingATemplateBoundByStaticWithAnotherClass' => [
+                'code' => '<?php
+                    /** @template T of static */
+                    abstract class SB {
+                        /** @return T */
+                        abstract public function get();
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Child extends SB {
+                        public function get() { return $this; }
+                    }
+
+                    /** @extends SB<Child> */
+                    final class Sibling extends SB {
+                        public function get() { return new Child(); }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:33 - Extended template param T expects type Sibling, type Child given',
             ],
             'extendsTemplateButLikeBadly' => [
                 'code' => '<?php
@@ -8627,6 +8872,26 @@ final class ClassTemplateExtendsTest extends TestCase
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:36'
                     . " - The inferred type 'IntColl::class' does not match the declared return type"
                     . " 'class-string<Coll<bool>>' for Child::getType",
+            ],
+            'anotherClassStringWrittenToAPropertyTheSubclassBinds' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Other {}
+
+                    /** @template T of object */
+                    abstract class Base {
+                        /** @var class-string<T>|null */
+                        protected ?string $model = null;
+                    }
+
+                    /** @extends Base<Foo> */
+                    final class Child extends Base {
+                        public function set(): void {
+                            $this->model = Other::class;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:44'
+                    . " - \$this->model with declared type 'class-string<Foo>|null' cannot be assigned",
             ],
             'implementedClassStringOfGenericReturnTypeMismatch' => [
                 'code' => '<?php

@@ -371,6 +371,78 @@ final class TypeParseTest extends TestCase
         $this->assertSame('list{int, ...<string>}', Type::parseString('list{int, ...<string>}')->getId());
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerNonEmptyShape(): iterable
+    {
+        yield 'unsealed shape with only optional keys' => [
+            'non-empty-array{a?: int, ...<string, string>}',
+            'non-empty-array{a?: int, ...<string, string>}',
+        ];
+        yield 'sealed shape with several optional keys' => [
+            'non-empty-array{a?: int, b?: string}',
+            'non-empty-array{a?: int, b?: string}',
+        ];
+        yield 'sealed shape with one optional key' => ['non-empty-array{a?: int}', 'array{a: int}'];
+        yield 'shape with a required key' => [
+            'non-empty-array{a: int, b?: int, ...}',
+            'array{a: int, b?: int, ...<array-key, mixed>}',
+        ];
+        yield 'list shape' => ['non-empty-list{0?: int, 1?: string}', 'list{0: int, 1?: string}'];
+        yield 'unsealed shape without keys' => ['non-empty-array{...<string, int>}', 'non-empty-array<string, int>'];
+        yield 'unsealed list shape without keys' => ['non-empty-list{...<int>}', 'non-empty-list<int>'];
+    }
+
+    #[DataProvider('providerNonEmptyShape')]
+    public function testNonEmptyShape(string $type, string $id): void
+    {
+        $this->assertSame($id, Type::parseString($type)->getId());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerEmptyNonEmptyShape(): iterable
+    {
+        yield 'array shape without keys' => ['non-empty-array{}'];
+        yield 'list shape without keys' => ['non-empty-list{}'];
+        yield 'shape whose only key is never' => ['non-empty-array{a?: never}'];
+        yield 'unsealed shape whose key and fallback are never' => ['non-empty-array{a?: never, ...<string, never>}'];
+    }
+
+    #[DataProvider('providerEmptyNonEmptyShape')]
+    public function testEmptyNonEmptyShapeIsRejected(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('A non-empty shape cannot be empty');
+
+        Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerTypeAfterTheEllipsisOfAShape(): iterable
+    {
+        yield 'generic array' => ['array{a: int, ...array<string, string>}'];
+        yield 'scalar' => ['array{a: int, ...int}'];
+        yield 'list in an array shape' => ['array{a: int, ...list<int>}'];
+        yield 'list in a list shape' => ['list{int, ...list<string>}'];
+    }
+
+    #[DataProvider('providerTypeAfterTheEllipsisOfAShape')]
+    public function testTypeAfterTheEllipsisOfAShapeIsRejected(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unexpected type after ...');
+
+        Type::parseString($type);
+    }
+
     public function testUnsealedListComplex(): void
     {
         $this->assertSame('list{array{a: 123}, ...<123>}', Type::parseString('list{0: array{a: 123}, ...<123>}')->getId());
@@ -847,6 +919,26 @@ final class TypeParseTest extends TestCase
         Type::parseString('array(A)');
     }
 
+    public function testHyphenatedNameWithGenericParams(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unrecognized type has-array-key');
+        Type::parseString('has-array-key<int>');
+    }
+
+    public function testHyphenatedNameWithPurityArguments(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unrecognized type has-array-key');
+        Type::parseString('has-array-key[pure]<int>');
+    }
+
+    public function testOciClassWithGenericParams(): void
+    {
+        $this->assertSame('OCI-Lob<int>', (string) Type::parseString('OCI-Lob<int>'));
+        $this->assertSame('OCI-Lob[pure]<int>', (string) Type::parseString('OCI-Lob[pure]<int>'));
+    }
+
 
     public function testBracketInUnion(): void
     {
@@ -1145,6 +1237,30 @@ final class TypeParseTest extends TestCase
             'callable[impure](string, int &...$_):void',
             Type::parseString('callable(string $bar, int &...$baz) : void')->toNamespacedString(null, [], null, false),
         );
+    }
+
+    public function testCallableWithASpaceAfterTheByReferenceMarkerIsTheSameAsWithout(): void
+    {
+        $expected = (string) Type::parseString('callable(I1 &$x):void');
+
+        $this->assertSame('callable[impure](I1 &$_):void', $expected);
+        $this->assertSame($expected, (string) Type::parseString('callable(I1 & $x):void'));
+        $this->assertSame(
+            (string) Type::parseString('callable(I1 &...$x):void'),
+            (string) Type::parseString('callable(I1 & ...$x):void'),
+        );
+    }
+
+    public function testCallableParamWithAByReferenceMarkerInAnUnclosedGeneric(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(array<int &$x>):void');
+    }
+
+    public function testCallableParamWithAByReferenceMarkerInAnUnclosedShape(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString('callable(array{a: int &$x}):void');
     }
 
     public function testCallableWithByReferenceOptionalParam(): void
@@ -2429,9 +2545,6 @@ final class TypeParseTest extends TestCase
         yield 'class-string' => ['class-string<B<covariant int>>', 'class-string<B<covariant int>>'];
         yield 'padded key' => ['Traversable<covariant int>', 'Traversable<mixed, covariant int>'];
         yield 'padded arguments' => ['Generator<int, covariant string>', 'Generator<int, covariant string, mixed, mixed>'];
-        yield 'array, dropped' => ['array<covariant int>', 'array<array-key, int>'];
-        yield 'list, dropped' => ['list<contravariant int>', 'list<int>'];
-        yield 'iterable, dropped' => ['iterable<covariant int>', 'iterable<mixed, int>'];
     }
 
     #[DataProvider('starProjectionProvider')]
@@ -2572,6 +2685,45 @@ final class TypeParseTest extends TestCase
             'The * type argument is only for the type arguments of a class, not of ' . $generic,
         );
         Type::parseString($string);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function misplacedVarianceProvider(): iterable
+    {
+        yield 'list' => ['list<contravariant Leaf>'];
+        yield 'iterable' => ['iterable<int, contravariant Dog>'];
+        yield 'array' => ['array<int, covariant Dog>'];
+        yield 'class-string' => ['class-string<covariant Dog>'];
+        yield 'key-of' => ['key-of<covariant T>'];
+        yield 'iterable with purity' => ['iterable[pure]<int, covariant Dog>'];
+        yield 'union member' => ['Box<int|covariant Dog>'];
+        yield 'parenthesised' => ['Box<(covariant Dog)>'];
+        yield 'repeated' => ['Box<covariant covariant int>'];
+        yield 'both' => ['Box<covariant contravariant int>'];
+        yield 'after the argument' => ['Box<int covariant>'];
+        yield 'without an argument' => ['Box<int, covariant>'];
+        yield 'before a star' => ['Box<covariant *>'];
+        yield 'outside a generic' => ['covariant Dog'];
+        yield 'callable parameter' => ['callable(covariant Dog): void'];
+        yield 'keyed array value' => ['array{a: covariant Dog}'];
+    }
+
+    #[DataProvider('misplacedVarianceProvider')]
+    public function testMisplacedVarianceIsRejected(string $string): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString($string);
+    }
+
+    public function testVarianceOfAClassArgumentWithPurityArgumentsIsKept(): void
+    {
+        $this->assertSame(
+            'Traversable[pure]<int, covariant Dog>',
+            (string) Type::parseString('Traversable[pure]<int, covariant Dog>'),
+        );
     }
 
     public function testShapesKeepTheirTypesInNamespacedString(): void
