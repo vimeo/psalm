@@ -570,8 +570,8 @@ final class StarProjectionTest extends TestCase
                     '$seconds===' => 'list<object>',
                     '$seconds_property===' => 'list<object>',
                     '$producer===' => 'Closure[impure]():object',
-                    '$box===' => 'Box<*>',
-                    '$counted_box===' => 'Countable&Box<*>',
+                    '$box===' => 'Box<covariant object>',
+                    '$counted_box===' => 'Countable&Box<covariant object>',
                     '$model===' => 'Model',
                     '$models===' => 'list<Model>',
                     '$last_key===' => 'array-key|null',
@@ -1514,7 +1514,7 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'starProjectionReadHoldsTheBoundOfTheClassItIsReadInto' => [
+            'starProjectionReadIntoAnotherClassHoldsTheBoundOfTheReceiver' => [
                 'code' => '<?php
                     /** @template T */
                     final class Free {
@@ -1546,11 +1546,11 @@ final class StarProjectionTest extends TestCase
                     $either = rand(0, 1) ? $b->free() : $b->prop;
                     $from_either = $either->get();',
                 'assertions' => [
-                    '$from_method===' => 'mixed',
-                    '$from_property===' => 'mixed',
-                    '$from_either===' => 'mixed',
+                    '$from_method===' => 'object',
+                    '$from_property===' => 'object',
+                    '$from_either===' => 'object',
                 ],
-                'ignored_issues' => ['MixedAssignment', 'MixedPropertyTypeCoercion'],
+                'ignored_issues' => ['MixedPropertyTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'starProjectionOfAConditionalAssertionIsIteratedWithItsBound' => [
@@ -2076,6 +2076,40 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'starProjectionReadOfAParentArgumentWrappingTheTemplateReadsTheBound' => [
+                'code' => '<?php
+                    abstract class Model {}
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template TGet */
+                    abstract class Getter {
+                        /** @return ArrayIterator<int, TGet> */
+                        public function getIterator(): ArrayIterator {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Getter<Box<TModel>>
+                     */
+                    final class BoxGetter extends Getter {}
+
+                    /** @var BoxGetter<*> $getter */
+                    $getter = new BoxGetter();
+                    $iterator = $getter->getIterator();
+                    $box = null;
+
+                    foreach ($iterator as $box) {}',
+                'assertions' => [
+                    '$iterator===' => 'ArrayIterator<int, covariant Box<covariant Model>>',
+                    '$box===' => 'Box<covariant Model>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'starProjectionOfAnInterfaceMethodTagKeepsTheStar' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -2477,7 +2511,7 @@ final class StarProjectionTest extends TestCase
                     /** @param Composed<*> $composed */
                     function f(Composed $composed): void {
                         $value = $composed->value;
-                        /** @psalm-check-type-exact $value = Box<*> */
+                        /** @psalm-check-type-exact $value = Box<covariant object> */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -3142,7 +3176,7 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:42 - Argument 1 of explicitThenBare expects Box<object>, but parent type Box<*> provided',
             ],
-            'starProjectionNestedReadIsAStarAtTheOutermostArgument' => [
+            'starProjectionNestedReadIsCovariantAtTheOutermostArgument' => [
                 'code' => '<?php
                     /** @template T of object */
                     final class Box {
@@ -3159,7 +3193,7 @@ final class StarProjectionTest extends TestCase
                     function f(Box $any): void {
                         takesNestedDates($any->nested());
                     }',
-                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:42 - Argument 1 of takesNestedDates expects Box<Box<DateTime>>, but parent type Box<*> provided',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:42 - Argument 1 of takesNestedDates expects Box<Box<DateTime>>, but parent type Box<covariant Box<*>> provided',
             ],
             'starProjectionNestedInAnAssertedListIsStillAStar' => [
                 'code' => '<?php
