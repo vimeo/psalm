@@ -101,6 +101,15 @@ final class MutableUnionTest extends TestCase
         self::assertTrue($union->isSingleIntLiteral());
     }
 
+    public function testSetFromDocblockUpdatesLiterals(): void
+    {
+        $union = new MutableUnion([new TLiteralInt(1), new TLiteralString('a')]);
+
+        $union->setFromDocblock();
+        self::assertTrue($union->getLiteralInts()['int(1)']->from_docblock);
+        self::assertTrue($union->freeze()->getLiteralStrings()['string(a)']->from_docblock);
+    }
+
     public function testAddStringSubtypeKeepsLiterals(): void
     {
         $union = new MutableUnion([new TLiteralString('')]);

@@ -87,6 +87,11 @@ use function strtolower;
 trait UnionTrait
 {
     /**
+     * A union with the default flags, cloned by fromKeyedTypes()
+     */
+    private static ?self $blank = null;
+
+    /**
      * Constructs a Union instance
      *
      * @param non-empty-array<Atomic>     $types
@@ -132,6 +137,59 @@ trait UnionTrait
 
         $this->from_docblock = $from_docblock;
         $this->types = $keyed_types;
+    }
+
+    /**
+     * A union of this class with the parts of a union of the other class (see Union::getBuilder() and
+     * MutableUnion::freeze()). Its types are already keyed and sorted into the literal maps, and its ids are those
+     * of these types, so unlike the constructor this computes no key.
+     *
+     * @internal
+     * @param non-empty-array<string, Atomic> $types
+     * @param array<string, TLiteralInt> $literal_int_types
+     * @param array<string, TLiteralString> $literal_string_types
+     * @param array<string, TLiteralFloat> $literal_float_types
+     * @param array<string, TClassString> $typed_class_strings
+     * @param TProperties $properties
+     * @psalm-pure
+     * @psalm-suppress ImpureStaticProperty the blank union is only cloned
+     * @psalm-suppress InaccessibleProperty, ImpurePropertyAssignment the properties of the new clone
+     */
+    public static function fromKeyedTypes(
+        array $types,
+        array $literal_int_types,
+        array $literal_string_types,
+        array $literal_float_types,
+        array $typed_class_strings,
+        array $properties,
+        ?string $id,
+        ?string $exact_id,
+    ): self {
+        $union = clone (self::$blank ??= new self([new TMixed()]));
+
+        foreach ($properties as $key => $value) {
+            $union->{$key} = $value;
+        }
+
+        $from_docblock = $union->from_docblock;
+        foreach ($types as $type) {
+            if ($type instanceof TNever) {
+                $union->explicit_never = true;
+            }
+
+            $from_docblock = $from_docblock || $type->from_docblock;
+        }
+
+        $union->from_docblock = $from_docblock;
+        $union->types = $types;
+        $union->literal_int_types = $literal_int_types;
+        $union->literal_string_types = $literal_string_types;
+        $union->literal_float_types = $literal_float_types;
+        $union->typed_class_strings = $typed_class_strings;
+        $union->id = $id;
+        $union->exact_id = $exact_id;
+
+        return $union;
     }
 
     /**

@@ -362,7 +362,16 @@ final class Union implements TypeNode
      */
     public function getBuilder(): MutableUnion
     {
-        return new MutableUnion($this->types, $this->getNonDefaultProperties());
+        return MutableUnion::fromKeyedTypes(
+            $this->types,
+            $this->literal_int_types,
+            $this->literal_string_types,
+            $this->literal_float_types,
+            $this->typed_class_strings,
+            $this->getNonDefaultProperties(),
+            $this->id,
+            $this->exact_id,
+        );
     }
 
     /**

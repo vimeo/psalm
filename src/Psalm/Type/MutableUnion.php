@@ -382,6 +382,15 @@ final class MutableUnion implements TypeNode
 
         (new FromDocblockSetter($fromDocblock))->traverseArray($this->types);
 
+        // the literal maps must hold the new atomic objects too
+        $this->literal_float_types = [];
+        $this->literal_int_types = [];
+        $this->literal_string_types = [];
+        $this->typed_class_strings = [];
+        foreach ($this->types as $key => $type) {
+            $this->registerSideMaps($key, $type);
+        }
+
         return $this;
     }
 
@@ -499,7 +508,16 @@ final class MutableUnion implements TypeNode
      */
     public function freeze(): Union
     {
-        return new Union($this->types, $this->getNonDefaultProperties());
+        return Union::fromKeyedTypes(
+            $this->types,
+            $this->literal_int_types,
+            $this->literal_string_types,
+            $this->literal_float_types,
+            $this->typed_class_strings,
+            $this->getNonDefaultProperties(),
+            $this->id,
+            $this->exact_id,
+        );
     }
 
     /**

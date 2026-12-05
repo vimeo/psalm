@@ -28,6 +28,8 @@ use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionProperty;
 
+use function array_keys;
+
 final class UnionTest extends TestCase
 {
 
@@ -286,6 +288,58 @@ final class UnionTest extends TestCase
             self::assertSame($union->getLiteralFloats(), $copy->getLiteralFloats());
             self::assertSame($union->getId(), $copy->getId());
         }
+    }
+
+    public function testBuilderAndFreezeKeepTheTypedClassStrings(): void
+    {
+        $union = new Union([new TClassString('Foo', new TNamedObject('Foo')), new TNull()]);
+
+        $builder = $union->getBuilder();
+        self::assertTrue($builder->hasLiteralClassString());
+        self::assertTrue($builder->freeze()->hasLiteralClassString());
+
+        $builder->removeType('string');
+        self::assertSame(['null'], array_keys($builder->getAtomicTypes()));
+        self::assertFalse($builder->freeze()->hasLiteralClassString());
+    }
+
+    public function testFreezeDerivesTheFlagsTheBuilderDropped(): void
+    {
+        $builder = (new Union([new TInt(true), new TNever()]))->getBuilder();
+        $builder->from_docblock = false;
+        $builder->explicit_never = false;
+
+        $frozen = $builder->freeze();
+        self::assertTrue($frozen->from_docblock);
+        self::assertTrue($frozen->explicit_never);
+    }
+
+    public function testBuilderAndFreezeUpdateTheCachedIds(): void
+    {
+        $union = new Union([new TLiteralInt(5)]);
+        self::assertSame('5', $union->getId());
+        self::assertSame('int', $union->getId(false));
+
+        $builder = $union->getBuilder();
+        self::assertSame('5', $builder->getId());
+        $builder->addType(new TFloat());
+        self::assertSame('5|float', $builder->getId());
+        self::assertSame('float|int', $builder->getId(false));
+
+        $frozen = $builder->freeze();
+        self::assertSame('5|float', $frozen->getId());
+        self::assertSame('float|int', $frozen->getId(false));
+
+        $builder = $frozen->getBuilder();
+        $builder->removeType('int');
+        self::assertSame('float', $builder->freeze()->getId());
+
+        $builder = $frozen->getBuilder();
+        $builder->substitute(Type::getFloat(), Type::getNull());
+        self::assertSame('5|null', $builder->freeze()->getId());
+
+        self::assertSame('null', $frozen->getBuilder()->setTypes([new TNull()])->freeze()->getId());
+        self::assertSame('5|float', $frozen->getId());
     }
 
     /**
