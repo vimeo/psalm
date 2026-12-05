@@ -36,7 +36,7 @@ final class FakeParserCacheProvider extends ParserCacheProvider
     }
 
     #[Override]
-    public function loadStatementsFromCache(string $file_path, ?string $file_contents): ?array
+    public function loadStatementsFromCache(string $file_path, string $file_contents): ?array
     {
         $key = self::getKey($file_path);
         if (!isset(self::$stub_statements[$key]) || self::$stub_contents[$key] !== $file_contents) {
@@ -47,6 +47,15 @@ final class FakeParserCacheProvider extends ParserCacheProvider
         $stmts = unserialize(self::$stub_statements[$key][0]);
 
         return [$stmts, self::$stub_statements[$key][1]];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    public function loadPreviousStatements(string $file_path): ?array
+    {
+        return null;
     }
 
     #[Override]

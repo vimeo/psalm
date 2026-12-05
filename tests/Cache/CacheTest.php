@@ -531,7 +531,7 @@ final class CacheTest extends TestCase
         $provider = $this->newParserCacheProvider();
 
         self::assertNull($provider->getHash(self::KEY));
-        self::assertNull($provider->loadStatementsFromCache(self::KEY, null));
+        self::assertNull($provider->loadPreviousStatements(self::KEY));
         self::assertNull($provider->loadStatementsFromCache(self::KEY, 'the hash'));
         self::assertTrue($provider->hasChanged(self::KEY, 'the hash'));
 

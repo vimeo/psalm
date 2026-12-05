@@ -51,17 +51,13 @@ final class ParserCacheProvider
     }
 
     /**
-     * @param string|null $file_contents the contents the statements must have been parsed from, or null for any
      * @return array{list<PhpParser\Node\Stmt>, list<PhpParser\Error>}|null
      */
     public function loadStatementsFromCache(
         string $file_path,
-        ?string $file_contents,
+        string $file_contents,
     ): ?array {
-        $item = $this->stmtCache->getItem(
-            $file_path,
-            $file_contents === null ? null : self::hashContents($file_contents),
-        );
+        $item = $this->stmtCache->getItem($file_path, self::hashContents($file_contents));
 
         if ($item === null) {
             return null;
@@ -77,8 +73,7 @@ final class ParserCacheProvider
      */
     public function loadPreviousStatements(string $file_path): ?array
     {
-        $hash = $this->getHash($file_path);
-        $item = $hash === null ? null : $this->stmtCache->getItem($file_path, $hash);
+        $item = $this->stmtCache->getItem($file_path, null);
 
         if ($item === null) {
             return null;
