@@ -103,7 +103,21 @@ class PDO
      */
     public function exec(string $statement) {}
 
-    /** @return bool|int|string|array|null */
+    /**
+     * PDO answers these attributes itself, whatever the driver: ATTR_DRIVER_NAME (16), ATTR_ERRMODE (3),
+     * ATTR_CASE (8), ATTR_ORACLE_NULLS (11), ATTR_DEFAULT_FETCH_MODE (19), ATTR_PERSISTENT (12),
+     * ATTR_STATEMENT_CLASS (13).
+     *
+     * @return (
+     *     $attribute is 16 ? string : (
+     *         $attribute is 3|8|11|19 ? int : (
+     *             $attribute is 12 ? bool : (
+     *                 $attribute is 13 ? array : bool|int|string|array|null
+     *             )
+     *         )
+     *     )
+     * )
+     */
     public function getAttribute(int $attribute) {}
 
     public static function getAvailableDrivers(): array {}
