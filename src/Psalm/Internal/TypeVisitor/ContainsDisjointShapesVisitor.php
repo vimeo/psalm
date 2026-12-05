@@ -22,7 +22,7 @@ final class ContainsDisjointShapesVisitor extends TypeVisitor
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
-        if ($type instanceof TKeyedArray && $type->hasDisjointMembers()) {
+        if ($type instanceof TKeyedArray && $type->disjoint_shapes !== null) {
             $this->contains_disjoint_shapes = true;
             return self::STOP_TRAVERSAL;
         }
