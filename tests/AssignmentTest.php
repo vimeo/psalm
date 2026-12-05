@@ -362,6 +362,21 @@ final class AssignmentTest extends TestCase
                         throw new RuntimeException();
                     }
                     return $value;
+                }
+
+                /** @param list $a */
+                function reassignedOnlyWhenACallInTheConditionRuns(array $a, bool $b): void {
+                    $value = $a[0];
+                    if ($value !== null) {
+                        if ($b || isAnObject($value)) {
+                            $value = null;
+                        }
+                    }
+                    echo (string) $value;
+                }
+
+                function isAnObject(object $o): bool {
+                    return true;
                 }',
         );
 
@@ -376,7 +391,7 @@ final class AssignmentTest extends TestCase
         );
 
         // the variable stays mixed when the code around the if may not run it, or a catch leaves it before the check
-        self::assertSame([4, 15, 26, 65, 74, 119, 143, 161, 194, 208], $lines);
+        self::assertSame([4, 15, 26, 65, 74, 119, 143, 161, 194, 208, 252], $lines);
     }
 
     public function testEveryMixedAssignmentReachingTheIfThatTypesTheVariableIsNotReported(): void

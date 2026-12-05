@@ -31,6 +31,7 @@ use Psalm\Type\Union;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function array_merge;
@@ -530,6 +531,7 @@ final class IfElseAnalyzer
                 if ($assignment_position !== ($post_if_context->assigned_var_ids[$var_id] ?? null)
                     && isset($context->vars_in_scope[$var_id], $else_context->vars_in_scope[$var_id])
                     && !$else_context->vars_in_scope[$var_id]->hasMixed()
+                    && !self::leavesAMixedAssignment($if_scope, $if_context, $post_if_context, $var_id)
                 ) {
                     $typed_vars[$var_id] = $else_context->vars_in_scope[$var_id];
                 }
@@ -762,6 +764,25 @@ final class IfElseAnalyzer
                 ];
             }
         }
+    }
+
+    /**
+     * Whether the if reaches its end with the variable still mixed from an assignment made before it. An offset of 0
+     * marks a variable a call narrowed in a condition: which assignment it holds is not known.
+     */
+    private static function leavesAMixedAssignment(
+        IfScope $if_scope,
+        Context $if_context,
+        Context $post_if_context,
+        string $var_id,
+    ): bool {
+        return in_array($if_context, $if_scope->end_contexts, true)
+            && isset($if_context->vars_in_scope[$var_id])
+            && $if_context->vars_in_scope[$var_id]->hasMixed()
+            && array_intersect(
+                [0, ...StatementsAnalyzer::getAssignmentOffsets($post_if_context, $var_id)],
+                StatementsAnalyzer::getAssignmentOffsets($if_context, $var_id),
+            );
     }
 
     /**
