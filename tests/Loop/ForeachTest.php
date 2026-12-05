@@ -537,6 +537,38 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'searchLoopInsideALoopKeepsWhatItFinds' => [
+                'code' => '<?php
+                    /** @param list<non-empty-list<int>> $lists */
+                    function search(array $lists): void {
+                        foreach ($lists as $list) {
+                            $found = null;
+                            foreach ($list as $s) {
+                                if ($s > 5) {
+                                    $found = $s;
+                                    break;
+                                }
+                            }
+                            /** @psalm-check-type-exact $found = int<6, max>|null */;
+                        }
+                    }',
+            ],
+            'foreachValueByReferenceNarrowedByABreakChangesTheArray' => [
+                'code' => '<?php
+                    /** @param list<list<int|string>> $lists */
+                    function f(array $lists): void {
+                        foreach ($lists as $list) {
+                            foreach ($list as &$v) {
+                                if (is_int($v)) {
+                                    break;
+                                }
+                                $v = null;
+                            }
+                            unset($v);
+                            /** @psalm-check-type-exact $list = list<int|null|string> */;
+                        }
+                    }',
+            ],
             'propertyNarrowedBeforeTheLoopIsKeptAfterABreakNotReassigningItsObject' => [
                 'code' => '<?php
                     final class D {
@@ -4671,6 +4703,23 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:18',
+            ],
+            'foreachKeyBoundByReferenceToTheValueAssignsItTheNextKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class C {
+                        public function run(): void {}
+                    }
+
+                    /** @param list<C> $xs */
+                    function f(array $xs): void {
+                        foreach ($xs as $k => $v) {
+                            $v->run();
+                            $k =& $v;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:13',
             ],
             'foreachReadOfAVariableAssignedOnlyBeforeContinue' => [
                 'code' => <<<'PHP'

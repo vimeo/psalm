@@ -272,7 +272,6 @@ final class LoopAnalyzer
             // with a break starts over.
             $loop_id = $outermost_loop_scope !== $loop_scope
                 && $first_node
-                && !$is_do
                 && !in_array(ScopeAnalyzer::ACTION_BREAK, $final_actions, true)
                     ? spl_object_id($first_node)
                     : null;
@@ -397,13 +396,22 @@ final class LoopAnalyzer
 
                 foreach ($continue_context->vars_in_scope as $var_id => $type) {
                     if (in_array($var_id, $always_assigned_before_loop_body_vars, true)) {
-                        // set the vars to whatever the while/foreach loop expects them to be
-                        if (!isset($pre_loop_context->vars_in_scope[$var_id])
-                            || !$type->equals($pre_loop_context->vars_in_scope[$var_id])
+                        // the loop assigns them again before the next pass (see below): what this one narrowed them to
+                        // (`if (!$v) break;`) is no change, unless they are bound by reference (`$k =& $v`), where
+                        // assigning one assigns the other
+                        if ((!isset($pre_loop_context->vars_in_scope[$var_id])
+                                || !$type->equals($pre_loop_context->vars_in_scope[$var_id]))
+                            && (isset($continue_context->references_in_scope[$var_id])
+                                || isset($continue_context->references_to_external_scope[$var_id])
+                                || in_array($var_id, $continue_context->references_in_scope, true))
                         ) {
                             $has_changes = true;
                         }
-                    } elseif (isset($original_parent_context->vars_in_scope[$var_id])
+
+                        continue;
+                    }
+
+                    if (isset($original_parent_context->vars_in_scope[$var_id])
                         // what assigning the loop variables forgot (`$a[$k]` for a foreach key `$k`, `$v['k']` for a
                         // foreach value `$v`) is not restored
                         && isset($pre_loop_context->vars_in_scope[$var_id])
