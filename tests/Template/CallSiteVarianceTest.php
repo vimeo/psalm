@@ -913,6 +913,30 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'projectedArgumentOfATemplateTheCallCannotBindIsACoercionAsAStarIs' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /**
+                     * @template T
+                     * @param Coll<T> $c
+                     * @return T
+                     */
+                    function first(Coll $c) {
+                        throw new Exception();
+                    }
+
+                    /** @param Coll<covariant Dog> $cov */
+                    function test(Coll $cov): void {
+                        first($cov);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:31',
+                'error_levels' => ['MixedAssignment'],
+            ],
             'contravariantArgumentOfAWrappedUnboundedTemplateIsUnknown' => [
                 'code' => '<?php
                     /** @template-covariant T */

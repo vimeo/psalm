@@ -117,13 +117,15 @@ final class GenericTypeComparator
 
                 if ($atomic_comparison_result) {
                     // an invariant `Foo<Y>` is one of the input's types: a coercion when `Y` is within `X` (for
-                    // `covariant X`) or around it (for `contravariant X`)
+                    // `covariant X`) or around it (for `contravariant X`), or when `Y` stands for a template the
+                    // call couldn't bind from the projection, which a `*` input is coerced to too
                     $param_comparison_result = new TypeComparisonResult();
                     $param_comparison_result->type_coerced = !$container_is_covariant
                         && !$container_is_contravariant
-                        && ($input_projection === TypeArgumentProjection::Covariant
-                            ? UnionTypeComparator::isContainedBy($codebase, $container_param, $input_param)
-                            : UnionTypeComparator::isContainedBy($codebase, $input_param, $container_param));
+                        && ($container_param->had_template
+                            || ($input_projection === TypeArgumentProjection::Covariant
+                                ? UnionTypeComparator::isContainedBy($codebase, $container_param, $input_param)
+                                : UnionTypeComparator::isContainedBy($codebase, $input_param, $container_param)));
                     $atomic_comparison_result->mergeFailedPart($param_comparison_result);
                 }
 
