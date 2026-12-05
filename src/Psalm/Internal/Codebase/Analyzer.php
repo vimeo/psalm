@@ -336,6 +336,12 @@ final class Analyzer
             $project_analyzer->consolidateAnalyzedData();
         }
 
+        Perf\Collector::step('unused_suppressions');
+
+        if ($codebase->track_unused_suppressions) {
+            IssueBuffer::processUnusedSuppressions($codebase->file_provider);
+        }
+
         Perf\Collector::step('reference_cache.write');
 
         foreach (IssueBuffer::getAllIssuesData() as $file_path => $file_issues) {
@@ -360,12 +366,6 @@ final class Analyzer
                 ? $scanned_files
                 : [],
         );
-
-        Perf\Collector::step('unused_suppressions');
-
-        if ($codebase->track_unused_suppressions) {
-            IssueBuffer::processUnusedSuppressions($codebase->file_provider);
-        }
 
         if ($codebase->diff_methods) {
             $codebase->statements_provider->resetDiffs();

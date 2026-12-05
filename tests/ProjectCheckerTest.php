@@ -396,6 +396,88 @@ final class Bat
         yield 'explicit paths' => [true];
     }
 
+    public function testDiffRunChecksNewFilesAndRetainsUnusedSuppressions(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedPsalmSuppress="true">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $file = $root . DIRECTORY_SEPARATOR . 'DiffUnchanged.php';
+        $this->file_provider->registerFile($file, '<?php
+            /** @psalm-suppress InvalidReturnStatement */
+            function diffUnchanged(): int { return 1; }
+        ');
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->trackUnusedSuppressions();
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+        $this->assertCount(1, IssueBuffer::getIssuesDataForFile($file));
+
+        RuntimeCaches::clearAll();
+        $new_file = $root . DIRECTORY_SEPARATOR . 'DiffNewFile.php';
+        $this->file_provider->registerFile($new_file, '<?php
+            function diffNewFile(): int { return "new"; }
+        ');
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->trackUnusedSuppressions();
+        $project_analyzer->check($root, true);
+
+        $this->assertTrue($project_analyzer->getCodebase()->diff_run);
+        $this->assertSame(
+            ['UnusedPsalmSuppress'],
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file)),
+        );
+        $this->assertContains(
+            'InvalidReturnStatement',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($new_file)),
+        );
+    }
+
+    public function testDiffDropsCachedResultsForDeletedFiles(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $deleted = $root . DIRECTORY_SEPARATOR . 'DiffDeleted.php';
+        $kept = $root . DIRECTORY_SEPARATOR . 'DiffKept.php';
+        $this->file_provider->registerFile($deleted, '<?php function diffDeleted(): int { return "deleted"; }');
+        $this->file_provider->registerFile($kept, '<?php function diffKept(): int { return "kept"; }');
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        $cache = $providers->file_reference_provider->cache;
+        $this->assertNotNull($cache);
+        $this->assertArrayHasKey($deleted, $cache->getCachedIssues() ?? []);
+        $this->assertArrayHasKey($kept, $cache->getCachedIssues() ?? []);
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->deleteFile($deleted);
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        $this->assertArrayNotHasKey($deleted, $cache->getCachedIssues() ?? []);
+        $this->assertArrayNotHasKey($deleted, $cache->getCachedFileReferences() ?? []);
+        $this->assertArrayNotHasKey($deleted, $cache->getTypeCoverage() ?: []);
+        $this->assertArrayHasKey($kept, $cache->getCachedIssues() ?? []);
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($deleted));
+        $this->assertNotSame([], IssueBuffer::getIssuesDataForFile($kept));
+    }
+
     public function testCheckFileReportsIssueWithoutInitialisedProjectFiles(): void
     {
         // Regression test: checkFile() is a single-file entry point that may run
