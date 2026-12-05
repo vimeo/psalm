@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer;
 use InvalidArgumentException;
 use PhpParser;
 use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\Include_;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\NullsafePropertyFetch;
@@ -18,8 +19,8 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\ClassLike;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\DataFlow\RecordedOperation;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\IssueBuffer;
@@ -28,11 +29,12 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
+use function array_values;
 use function implode;
-use function in_array;
 use function is_array;
 use function is_string;
 use function spl_object_id;
@@ -47,13 +49,13 @@ use function strtolower;
  * these classes but for their names: the body analyzed for a first class is recorded, and copied for the others once
  * the body analyzed for a second class turned out to be its copy (see copyBody()).
  *
- * @psalm-import-type RecordedGraphOperation from TaintFlowGraph
  * @psalm-type UsedMembers = array{methods: list<lowercase-string>, properties: list<string>}
  * @psalm-type BodyTemplate = array{
  *     class: string,
- *     operations: list<RecordedGraphOperation>,
+ *     operations: list<RecordedOperation>,
  *     calls: list<array{MethodIdentifier, bool}>,
  *     members: UsedMembers,
+ *     ancestry: string,
  *     verified: bool,
  * }
  * @internal
@@ -169,8 +171,8 @@ final class InheritedMethodTaints
         self::$bodies[$key] = $suffix;
 
         $method_id_lc = strtolower((string) $declaring_method_id);
-        // a plugin may handle what the analysis finds differently for each class
-        $template = $codebase->config->eventDispatcher->hasStatementAnalysisPluginHandlers()
+        // a plugin may handle what the analysis finds, or give the types it uses, differently for each class
+        $template = $codebase->config->eventDispatcher->hasPluginHandlers()
             ? false
             : self::$templates[$method_id_lc] ?? null;
 
@@ -190,6 +192,7 @@ final class InheritedMethodTaints
         $record = $template === null
             || (is_array($template)
                 && !$template['verified']
+                && $template['ancestry'] === self::getAncestry($class_storage)
                 && self::usesMembersOf($codebase, $class_storage, $declaring_class_storage, $template['members']));
 
         $class = $class_storage->name;
@@ -230,7 +233,7 @@ final class InheritedMethodTaints
      * Analyzes the body for $class, recording what it adds to the graph if $record
      *
      * @return array{
-     *     operations: list<RecordedGraphOperation>,
+     *     operations: list<RecordedOperation>|null,
      *     calls: list<array{MethodIdentifier, bool}>,
      *     members: UsedMembers|null,
      * }|null
@@ -277,7 +280,6 @@ final class InheritedMethodTaints
         $interrupted_operations = $graph->startRecording($members !== null);
         $interrupted_calls = self::$recorded_calls;
         self::$recorded_calls = $members !== null ? ['class' => strtolower($class), 'calls' => []] : null;
-        $calls = [];
 
         try {
             $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
@@ -305,7 +307,7 @@ final class InheritedMethodTaints
      * copy of that one
      *
      * @param array{
-     *     operations: list<RecordedGraphOperation>,
+     *     operations: list<RecordedOperation>|null,
      *     calls: list<array{MethodIdentifier, bool}>,
      *     members: UsedMembers|null,
      * } $recording
@@ -318,8 +320,9 @@ final class InheritedMethodTaints
         array $recording,
     ): void {
         $members = $recording['members'];
+        $operations = $recording['operations'];
 
-        if ($members === null || in_array(['unsupported'], $recording['operations'], true)) {
+        if ($members === null || $operations === null) {
             self::$templates[$method_id_lc] = false;
 
             return;
@@ -332,7 +335,7 @@ final class InheritedMethodTaints
         }
 
         $class = $class_storage->name;
-        $operations = self::getOperationsOf($recording['operations'], $class);
+        $operations = self::getOperationsOf($operations, $class);
 
         if ($template === null) {
             // the ids of the nodes are lowercase or not: a class whose name is would rename them all in one case
@@ -344,6 +347,7 @@ final class InheritedMethodTaints
                     'operations' => $operations,
                     'calls' => $recording['calls'],
                     'members' => $members,
+                    'ancestry' => self::getAncestry($class_storage),
                     'verified' => false,
                 ];
             }
@@ -353,10 +357,15 @@ final class InheritedMethodTaints
 
         $copy = self::renameOperations($template['operations'], $template['class'], $class);
 
-        self::$templates[$method_id_lc] = self::getFingerprints($copy) === self::getFingerprints($operations)
+        if ($template['ancestry'] === self::getAncestry($class_storage)
+            && self::getFingerprints($copy) === self::getFingerprints($operations)
             && self::getCallIds($template['calls']) === self::getCallIds($recording['calls'])
-                ? ['verified' => true] + $template
-                : false;
+        ) {
+            $template['verified'] = true;
+            self::$templates[$method_id_lc] = $template;
+        } else {
+            self::$templates[$method_id_lc] = false;
+        }
     }
 
     /**
@@ -375,6 +384,7 @@ final class InheritedMethodTaints
         $graph = $codebase->taint_flow_graph;
 
         if ($graph === null
+            || $template['ancestry'] !== self::getAncestry($class_storage)
             || !self::usesMembersOf($codebase, $class_storage, $declaring_class_storage, $template['members'])
         ) {
             return false;
@@ -415,6 +425,15 @@ final class InheritedMethodTaints
     }
 
     /**
+     * The classes $class_storage extends, and whether it is final: what the body sets on a property of `$this` and
+     * reads of it also goes through the classes between $class_storage and the class declaring the property
+     */
+    private static function getAncestry(ClassLikeStorage $class_storage): string
+    {
+        return ($class_storage->final ? 'final ' : '') . implode(' ', array_keys($class_storage->parent_classes));
+    }
+
+    /**
      * Whether `$this` in the body, an object of $class_storage, has the members the body uses of it from the class
      * declaring it, and no class extending it: then the body only differs by the name of the class
      *
@@ -427,7 +446,7 @@ final class InheritedMethodTaints
         array $members,
     ): bool {
         if ($class_storage->dependent_classlikes !== []
-            || $class_storage->template_types
+            || ($class_storage->template_types ?? []) !== []
             || $class_storage->template_extended_params != $declaring_class_storage->template_extended_params
         ) {
             return false;
@@ -481,7 +500,8 @@ final class InheritedMethodTaints
 
     /**
      * The methods and properties of `$this` the body of a method of $declaring_class may use, or null if the body may
-     * depend on the class of `$this` otherwise: `static`, `$this` given or returned, or a method returning `static`
+     * depend on the class of `$this` otherwise: `static`, `$this` given or returned, an include, or a method or a
+     * property of type `static`
      *
      * @return UsedMembers|null
      */
@@ -521,6 +541,22 @@ final class InheritedMethodTaints
             }
         }
 
+        foreach ($properties as $property_name => $_) {
+            $property_id = $declaring_class . '::$' . $property_name;
+
+            if (!$codebase->properties->hasStorage($property_id)) {
+                continue;
+            }
+
+            $property_storage = $codebase->properties->getStorage($property_id);
+
+            if ($property_storage->type?->hasStaticObject()
+                || $property_storage->signature_type?->hasStaticObject()
+            ) {
+                return null;
+            }
+        }
+
         return ['methods' => array_keys($methods), 'properties' => array_map('strval', array_keys($properties))];
     }
 
@@ -538,7 +574,8 @@ final class InheritedMethodTaints
             return $node->toLowerString() !== 'static';
         }
 
-        if ($node instanceof ClassLike) {
+        // an included file may use $this too
+        if ($node instanceof ClassLike || $node instanceof Include_) {
             return false;
         }
 
@@ -557,14 +594,16 @@ final class InheritedMethodTaints
             || $node instanceof PropertyFetch
             || $node instanceof NullsafePropertyFetch
         ) {
-            if (!$node->name instanceof Identifier) {
+            $name = $node->name;
+
+            if (!$name instanceof Identifier) {
                 return false;
             }
 
             if ($node instanceof MethodCall || $node instanceof NullsafeMethodCall) {
-                $methods[strtolower($node->name->name)] = true;
+                $methods[$name->toLowerString()] = true;
             } else {
-                $properties[$node->name->name] = true;
+                $properties[$name->name] = true;
             }
 
             if ($node->var instanceof Variable && $node->var->name === 'this') {
@@ -583,10 +622,10 @@ final class InheritedMethodTaints
                 continue;
             }
 
-            /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            /** @var array<PhpParser\Node|null>|PhpParser\Node|scalar|null $sub_nodes */
+            $sub_nodes = $node->$name;
 
-            foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $child) {
+            foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $child) {
                 if ($child instanceof PhpParser\Node && !self::collectUsedMembers($child, $methods, $properties)) {
                     return false;
                 }
@@ -599,89 +638,41 @@ final class InheritedMethodTaints
     /**
      * The operations of a body analyzed for $class that are that class's
      *
-     * @param list<RecordedGraphOperation> $operations
-     * @return list<RecordedGraphOperation>
+     * @param list<RecordedOperation> $operations
+     * @return list<RecordedOperation>
+     * @psalm-pure
      */
     private static function getOperationsOf(array $operations, string $class): array
     {
-        $class_operations = [];
-
-        foreach ($operations as $operation) {
-            foreach ($operation as $value) {
-                if ($value instanceof DataFlowNode
-                    ? DataFlowNode::mentionsClass($value->id, $class)
-                        || DataFlowNode::mentionsClass($value->label, $class)
-                        || ($value->specialization_key !== null
-                            && DataFlowNode::mentionsClass($value->specialization_key, $class))
-                    : is_string($value) && DataFlowNode::mentionsClass($value, $class)
-                ) {
-                    $class_operations[] = $operation;
-
-                    break;
-                }
-            }
-        }
-
-        return $class_operations;
+        return array_values(array_filter(
+            $operations,
+            static fn(RecordedOperation $operation): bool => $operation->mentionsClass($class),
+        ));
     }
 
     /**
-     * @param list<RecordedGraphOperation> $operations
-     * @return list<RecordedGraphOperation>
+     * @param list<RecordedOperation> $operations
+     * @return list<RecordedOperation>
+     * @psalm-pure
      */
     private static function renameOperations(array $operations, string $from_class, string $to_class): array
     {
-        $rename = static fn(DataFlowNode $node): DataFlowNode => $node->withRenamedClass($from_class, $to_class);
-
         return array_map(
-            static fn(array $operation): array => match ($operation[0]) {
-                'node', 'source', 'sink', 'shared' => [$operation[0], $rename($operation[1])],
-                'path' => [
-                    'path',
-                    $rename($operation[1]),
-                    $rename($operation[2]),
-                    $operation[3],
-                    $operation[4],
-                    $operation[5],
-                    $operation[6],
-                    $operation[7],
-                ],
-                'speculative' => [
-                    'speculative',
-                    DataFlowNode::renameClass($operation[1], $from_class, $to_class),
-                    DataFlowNode::renameClass($operation[2], $from_class, $to_class),
-                ],
-                'unsupported' => $operation,
-            },
+            static fn(RecordedOperation $operation): RecordedOperation
+                => $operation->withRenamedClass($from_class, $to_class),
             $operations,
         );
     }
 
     /**
-     * @param list<RecordedGraphOperation> $operations
+     * @param list<RecordedOperation> $operations
      * @return list<string>
+     * @psalm-pure
      */
     private static function getFingerprints(array $operations): array
     {
         return array_map(
-            static fn(array $operation): string => implode("\0", array_map(
-                static fn(mixed $value): string => $value instanceof DataFlowNode
-                    ? implode("\1", [
-                        $value->id,
-                        (string) $value->unspecialized_id,
-                        (string) $value->specialization_key,
-                        $value->label,
-                        $value->taints,
-                        $value->code_location === null
-                            ? ''
-                            : $value->code_location->file_path . ':' . $value->code_location->raw_file_start
-                                . '-' . $value->code_location->raw_file_end,
-                        implode("\2", $value->path_types),
-                        (string) $value->context,
-                    ])
-                    : (string) $value,
-                $operation,
-            )),
+            static fn(RecordedOperation $operation): string => $operation->getFingerprint(),
             $operations,
         );
     }
@@ -689,6 +680,7 @@ final class InheritedMethodTaints
     /**
      * @param list<array{MethodIdentifier, bool}> $calls
      * @return list<string>
+     * @psalm-pure
      */
     private static function getCallIds(array $calls): array
     {

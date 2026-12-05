@@ -221,12 +221,19 @@ final class EventDispatcher
      */
     public array $remove_call_taints_checks = [];
 
+    /** Whether a class other than Psalm's own was registered (see PluginRegistrationSocket) */
+    private bool $has_plugin_handlers = false;
+
     /**
      * @param class-string $class
      * @psalm-external-mutation-free
      */
     public function registerClass(string $class): void
     {
+        if (!str_starts_with($class, 'Psalm\\Internal\\')) {
+            $this->has_plugin_handlers = true;
+        }
+
         if (is_subclass_of($class, AfterMethodCallAnalysisInterface::class)) {
             $this->after_method_checks[] = $class;
         }
@@ -317,35 +324,13 @@ final class EventDispatcher
     }
 
     /**
-     * Whether handlers other than Psalm's own are called while the statements of function-likes are analyzed
+     * Whether a plugin registered a handler, of an event or a provider
      *
      * @psalm-mutation-free
      */
-    public function hasStatementAnalysisPluginHandlers(): bool
+    public function hasPluginHandlers(): bool
     {
-        foreach ([
-            $this->after_method_checks,
-            $this->after_function_checks,
-            $this->after_every_function_checks,
-            $this->before_expression_checks,
-            $this->after_expression_checks,
-            $this->before_statement_checks,
-            $this->after_statement_checks,
-            $this->string_interpreters,
-            $this->after_functionlike_checks,
-            $this->add_taints_checks,
-            $this->remove_taints_checks,
-            $this->add_call_taints_checks,
-            $this->remove_call_taints_checks,
-        ] as $handlers) {
-            foreach ($handlers as $handler) {
-                if (!str_starts_with($handler, 'Psalm\\Internal\\')) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return $this->has_plugin_handlers;
     }
 
     /**

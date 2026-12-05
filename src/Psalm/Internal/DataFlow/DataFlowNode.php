@@ -14,6 +14,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Stringable;
 
 use function count;
+use function implode;
 use function ltrim;
 use function max;
 use function preg_match;
@@ -1038,6 +1039,40 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * Whether the id, label or specialization key of this node mentions $class (see mentionsClass())
+     *
+     * @psalm-mutation-free
+     */
+    public function mentionsClassName(string $class): bool
+    {
+        return self::mentionsClass($this->id, $class)
+            || self::mentionsClass($this->label, $class)
+            || ($this->specialization_key !== null && self::mentionsClass($this->specialization_key, $class));
+    }
+
+    /**
+     * What tells this node from others in the graph
+     *
+     * @psalm-mutation-free
+     */
+    public function getFingerprint(): string
+    {
+        return implode("", [
+            $this->id,
+            (string) $this->unspecialized_id,
+            (string) $this->specialization_key,
+            $this->label,
+            $this->taints,
+            $this->code_location === null
+                ? ''
+                : $this->code_location->file_path . ':' . $this->code_location->raw_file_start
+                    . '-' . $this->code_location->raw_file_end,
+            implode("", $this->path_types),
+            (string) $this->context,
+        ]);
+    }
+
+    /**
      * Whether an id or label names $class as the class of a member (`A::m`, `A::$p`) or of the body of an inherited
      * method analyzed for it (see $body_suffix)
      *
@@ -1057,6 +1092,7 @@ final class DataFlowNode implements Stringable
     {
         return (string) preg_replace_callback(
             self::getClassRegex($from_class),
+            /** @param array{0: string} $match */
             static fn(array $match): string => $match[0] === $from_class ? $to_class : strtolower($to_class),
             $text,
         );

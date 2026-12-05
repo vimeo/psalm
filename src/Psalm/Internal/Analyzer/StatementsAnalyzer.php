@@ -1445,7 +1445,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * trait methods (they are analysed once per using class), or the bodies of
      * inherited methods analysed for a class inheriting them (see InheritedMethodTaints).
      *
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     public function shouldCountMixed(Context $context): bool
     {

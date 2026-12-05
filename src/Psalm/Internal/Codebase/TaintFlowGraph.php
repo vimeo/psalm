@@ -13,6 +13,10 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\NodeTable;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\DataFlow\RecordedNodeOperation;
+use Psalm\Internal\DataFlow\RecordedOperation;
+use Psalm\Internal\DataFlow\RecordedPathOperation;
+use Psalm\Internal\DataFlow\RecordedSpeculativeCall;
 use Psalm\Internal\Perf;
 use Psalm\Issue\TaintedCallable;
 use Psalm\Issue\TaintedCookie;
@@ -92,10 +96,6 @@ use const SORT_STRING;
  *     offsets: list<int>,
  *     variadic_offset: ?int,
  * }
- * @psalm-type RecordedNodeOperation = array{'node'|'source'|'sink'|'shared', DataFlowNode}
- * @psalm-type RecordedPathOperation = array{'path', DataFlowNode, DataFlowNode, string, int, int, int, int}
- * @psalm-type RecordedOtherOperation = array{'speculative', string, string}|array{'unsupported'}
- * @psalm-type RecordedGraphOperation = RecordedNodeOperation|RecordedPathOperation|RecordedOtherOperation
  * @internal
  */
 final class TaintFlowGraph extends DataFlowGraph
@@ -387,10 +387,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $impure_functions = [];
 
     /**
-     * What the analysis adds to the graph while it is recorded (see InheritedMethodTaints), null if it isn't. Only used
-     * while analysing, so never serialized nor merged by addGraph().
+     * What the analysis adds to the graph while it is recorded (see InheritedMethodTaints), false if it added something
+     * that can't be recorded, null if it isn't recorded. Only used while analysing, so never serialized nor merged by
+     * addGraph().
      *
-     * @var list<RecordedGraphOperation>|null
+     * @var list<RecordedOperation>|false|null
      */
     private ?array $recording = null;
 
@@ -406,10 +407,10 @@ final class TaintFlowGraph extends DataFlowGraph
      * Starts recording what the analysis adds to the graph, or pauses the recording if !$record, and returns the
      * recording interrupted, which stopRecording() resumes
      *
-     * @return list<RecordedGraphOperation>|null
+     * @return list<RecordedOperation>|false|null
      * @psalm-external-mutation-free
      */
-    public function startRecording(bool $record): ?array
+    public function startRecording(bool $record): array|false|null
     {
         $interrupted = $this->recording;
         $this->recording = $record ? [] : null;
@@ -418,13 +419,13 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * @param list<RecordedGraphOperation>|null $interrupted what startRecording() returned
-     * @return list<RecordedGraphOperation> what was recorded since startRecording()
+     * @param list<RecordedOperation>|false|null $interrupted what startRecording() returned
+     * @return list<RecordedOperation>|null what was recorded since startRecording(), null if it can't be
      * @psalm-external-mutation-free
      */
-    public function stopRecording(?array $interrupted): array
+    public function stopRecording(array|false|null $interrupted): ?array
     {
-        $recorded = $this->recording ?? [];
+        $recorded = $this->recording === false ? null : $this->recording ?? [];
         $this->recording = $interrupted;
 
         return $recorded;
@@ -433,7 +434,7 @@ final class TaintFlowGraph extends DataFlowGraph
     /**
      * Adds to the graph what was recorded (see startRecording())
      *
-     * @param list<RecordedGraphOperation> $operations
+     * @param list<RecordedOperation> $operations
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function replay(array $operations): void
@@ -441,36 +442,40 @@ final class TaintFlowGraph extends DataFlowGraph
         $interrupted = $this->startRecording(false);
 
         foreach ($operations as $operation) {
-            match ($operation[0]) {
-                'node' => $this->addNode($operation[1]),
-                'path' => $this->addPath(
-                    $operation[1],
-                    $operation[2],
-                    $operation[3],
-                    $operation[4],
-                    $operation[5],
-                    $operation[6],
-                    $operation[7],
-                ),
-                'source' => $this->addSource($operation[1]),
-                'sink' => $this->addSink($operation[1]),
-                'shared' => $this->addSharedState($operation[1]),
-                'speculative' => $this->speculative_calls[$operation[1]][$operation[2]] = true,
-                'unsupported' => null,
-            };
+            $operation->replay($this);
         }
 
         $this->stopRecording($interrupted);
     }
 
     /**
-     * @param RecordedGraphOperation $operation
      * @psalm-external-mutation-free
      */
-    private function record(array $operation): void
+    public function addSpeculativeCall(string $specialization_key, string $function_node_id): void
+    {
+        $this->speculative_calls[$specialization_key][$function_node_id] = true;
+        $this->record(new RecordedSpeculativeCall($specialization_key, $function_node_id));
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function record(RecordedOperation $operation): void
+    {
+        if ($this->recording !== null && $this->recording !== false) {
+            $this->recording[] = $operation;
+        }
+    }
+
+    /**
+     * Makes the recording, if any, fail: what is added isn't recorded
+     *
+     * @psalm-external-mutation-free
+     */
+    private function recordUnsupported(): void
     {
         if ($this->recording !== null) {
-            $this->recording[] = $operation;
+            $this->recording = false;
         }
     }
 
@@ -515,9 +520,7 @@ final class TaintFlowGraph extends DataFlowGraph
             return false;
         }
 
-        $specialization_key = DataFlowNode::getSpecializationKey($call_location);
-        $graph->speculative_calls[$specialization_key][$function_node_id] = true;
-        $graph->record(['speculative', $specialization_key, $function_node_id]);
+        $graph->addSpeculativeCall(DataFlowNode::getSpecializationKey($call_location), $function_node_id);
 
         return true;
     }
@@ -695,7 +698,7 @@ final class TaintFlowGraph extends DataFlowGraph
     #[Override]
     public function addNode(DataFlowNode $node): void
     {
-        $this->record(['node', $node]);
+        $this->record(new RecordedNodeOperation(RecordedNodeOperation::NODE, $node));
         $this->nodes[$node->id] = $this->table->encode($node);
 
         if ($node->unspecialized_id !== null) {
@@ -737,8 +740,7 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
-        $this->record([
-            'path',
+        $this->record(new RecordedPathOperation(
             $from,
             $to,
             $path_type,
@@ -746,7 +748,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $removed_taints,
             $position_removed_taints,
             $restored_taints,
-        ]);
+        ));
 
         // a key or a name in a path type can have a + too
         if (str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1) {
@@ -844,7 +846,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addGenerator(DataFlowNode $return_node, DataFlowNode $sent_node): void
     {
-        $this->record(['unsupported']);
+        $this->recordUnsupported();
         $this->generator_sent_nodes[$return_node->id] = $sent_node;
     }
 
@@ -856,7 +858,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addGeneratorSend(DataFlowNode $sent_node, array $generator_nodes): void
     {
-        $this->record(['unsupported']);
+        $this->recordUnsupported();
         $this->nodes[$sent_node->id] = $this->table->encode($sent_node);
 
         foreach ($generator_nodes as $generator_node) {
@@ -880,7 +882,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSource(DataFlowNode $node): void
     {
-        $this->record(['source', $node]);
+        $this->record(new RecordedNodeOperation(RecordedNodeOperation::SOURCE, $node));
         $taints = self::withSecretKeys($node->taints);
         if ($taints !== $node->taints) {
             $node = $node->setTaints($taints);
@@ -902,7 +904,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSink(DataFlowNode $node): void
     {
-        $this->record(['sink', $node]);
+        $this->record(new RecordedNodeOperation(RecordedNodeOperation::SINK, $node));
         $row = $this->table->encode($node);
         $this->sinks[$node->id] = $row;
         // in the rare case the sink is the _next_ node, this is necessary
@@ -919,7 +921,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addTimingComparison(array $first, array $second): void
     {
-        $this->record(['unsupported']);
+        $this->recordUnsupported();
         $this->compared_operands[$first[0]->id] = $second[0]->id;
         $this->compared_operands[$second[0]->id] = $first[0]->id;
 
@@ -945,7 +947,7 @@ final class TaintFlowGraph extends DataFlowGraph
         ?DataFlowNode $data_sink,
         array $data,
     ): void {
-        $this->record(['unsupported']);
+        $this->recordUnsupported();
         $this->hashes[$result->id] = [
             'function' => $function_id,
             'is_secret' => $is_secret,
@@ -979,7 +981,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSharedState(DataFlowNode $node): void
     {
-        $this->record(['shared', $node]);
+        $this->record(new RecordedNodeOperation(RecordedNodeOperation::SHARED, $node));
         $this->shared_state[$node->id] = true;
     }
 

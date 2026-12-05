@@ -445,6 +445,65 @@ final class TaintTest extends TestCase
      */
     public function testTheBodyOfAnInheritedMethodIsCopiedForTheClassesAfterTwo(): void
     {
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        // the method's own body, then those of Comments and Activity, copied for Feed and Profile
+        $this->assertSame(
+            [
+                'Provider::__construct' => ['body' => 3, 'copy' => 2],
+                'Provider::setValue' => ['body' => 3, 'copy' => 2],
+            ],
+            $this->getPassesOfInheritedBodies($file_path),
+        );
+
+        // the inferred-type percentage counts the expressions of the method's own body only
+        $this->assertSame(
+            [0, 8],
+            $this->project_analyzer->getCodebase()->analyzer->getMixedCountsForFile($file_path),
+        );
+    }
+
+    /**
+     * A plugin may give a type, or handle what the analysis finds, differently for each class: the body of an
+     * inherited method is analyzed for each class
+     */
+    public function testTheBodyOfAnInheritedMethodIsNotCopiedWithAPlugin(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass((new class implements MethodReturnTypeProviderInterface {
+            /**
+             * @psalm-pure
+             * @return array<string>
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Feed'];
+            }
+
+            #[Override]
+            public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+            {
+                return null;
+            }
+        })::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->assertSame(
+            [
+                'Provider::__construct' => ['body' => 5],
+                'Provider::setValue' => ['body' => 5],
+            ],
+            $this->getPassesOfInheritedBodies(self::$src_dir_path . 'somefile.php'),
+        );
+    }
+
+    /**
+     * @return array<string, array<string, int>> the passes of each method with more than one
+     */
+    private function getPassesOfInheritedBodies(string $file_path): array
+    {
         $code = <<<'PHP'
             <?php
             abstract class Provider {
@@ -470,7 +529,6 @@ final class TaintTest extends TestCase
             new Profile("d");
             PHP;
 
-        $file_path = self::$src_dir_path . 'somefile.php';
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->addFile($file_path, $code);
         $this->project_analyzer->trackTaintedInputs();
@@ -502,20 +560,7 @@ final class TaintTest extends TestCase
 
         ksort($passes);
 
-        // the method's own body, then those of Comments and Activity, copied for Feed and Profile
-        $this->assertSame(
-            [
-                'Provider::__construct' => ['body' => 3, 'copy' => 2],
-                'Provider::setValue' => ['body' => 3, 'copy' => 2],
-            ],
-            $passes,
-        );
-
-        // the inferred-type percentage counts the expressions of the method's own body only
-        $this->assertSame(
-            [0, 8],
-            $this->project_analyzer->getCodebase()->analyzer->getMixedCountsForFile($file_path),
-        );
+        return $passes;
     }
 
     /**
@@ -7847,6 +7892,31 @@ final class TaintTest extends TestCase
                     new Comments("a");
                     new Activity("b");
                     new Feed((string) $_GET["feed"]);',
+            ],
+            'dontTaintThePropertiesOfTheClassesBetweenAnotherClassAndTheParentWithWhatAnInheritedBodySets' => [
+                // D's body of set() isn't a copy of the one for C1, which also sets M::$x
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public string $x = "";
+
+                        public function set(string $s): void {
+                            $this->x = $s;
+                        }
+                    }
+
+                    class M extends A {}
+                    final class C1 extends M {}
+                    final class C2 extends M {}
+                    final class D extends A {}
+
+                    function show(M $m): void {
+                        echo $m->x;
+                    }
+
+                    (new C1)->set("a");
+                    (new C2)->set("b");
+                    (new D)->set((string) $_GET["x"]);
+                    show(new C1);',
             ],
             'dontPassWhatAnInheritedBodyGivesSelfCallsToTheOverridesOfSubclasses' => [
                 'code' => '<?php // --taint-analysis
@@ -25355,6 +25425,60 @@ final class TaintTest extends TestCase
                     new Activity("b");
                     new Feed((string) $_GET["feed"]);
                     echo Comments::$last;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnInheritedBodySetsOnAPropertyThroughTheClassesBetweenItsClassAndTheParent' => [
+                // what C's body of set() sets on C::$x is also M::$x: it isn't a copy of the one for D
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public string $x = "";
+
+                        public function set(string $s): void {
+                            $this->x = $s;
+                        }
+                    }
+
+                    class D extends A {}
+                    class E extends A {}
+                    class M extends A {}
+                    class C extends M {}
+
+                    function show(M $m): void {
+                        echo $m->x;
+                    }
+
+                    (new D)->set("a");
+                    (new E)->set("b");
+                    $c = new C;
+                    $c->set((string) $_GET["x"]);
+                    show($c);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAnInheritedBodyReadsOfAPropertyThroughTheClassesBetweenItsClassAndTheParent' => [
+                // what C's body of get() reads of C::$x is also what is set on M::$x: it isn't a copy of the one for D
+                'code' => '<?php // --taint-analysis
+                    class A {
+                        public string $x = "";
+
+                        public function get(): string {
+                            return $this->x;
+                        }
+                    }
+
+                    class D extends A {}
+                    class E extends A {}
+                    class M extends A {}
+                    class C extends M {}
+
+                    function setViaM(M $m, string $s): void {
+                        $m->x = $s;
+                    }
+
+                    echo (new D)->get();
+                    echo (new E)->get();
+                    $c = new C;
+                    setViaM($c, (string) $_GET["x"]);
+                    echo $c->get();',
                 'error_message' => 'TaintedHtml',
             ],
             'taintAPropertyAnInheritedMethodSetsBeforeACallWithAnUntaintedArgument' => [
