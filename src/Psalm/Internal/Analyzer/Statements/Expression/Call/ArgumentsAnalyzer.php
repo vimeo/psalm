@@ -1267,54 +1267,25 @@ final class ArgumentsAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Union $type,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
         $in_scope = $statements_analyzer->getTemplateTypeMap() ?? [];
-        $out_of_scope_bounds = [];
-        $has_in_scope_template = false;
 
         foreach ($type->getTemplateTypes() as $template_type) {
             if (isset($in_scope[$template_type->param_name][$template_type->defining_class])) {
-                $has_in_scope_template = true;
-            } else {
-                $out_of_scope_bounds[$template_type->param_name][$template_type->defining_class]
-                    = TypeExpander::expandUnion(
-                        $codebase,
-                        $template_type->as,
-                        null,
-                        null,
-                        null,
-                        true,
-                        false,
-                        false,
-                        true,
-                        true,
-                    );
+                return $type;
             }
         }
 
-        if (!$has_in_scope_template) {
-            return TypeExpander::expandUnion(
-                $codebase,
-                $type,
-                null,
-                null,
-                null,
-                true,
-                false,
-                false,
-                true,
-                true,
-            );
-        }
-
-        if ($out_of_scope_bounds === []) {
-            return $type;
-        }
-
-        return TemplateInferredTypeReplacer::replace(
+        return TypeExpander::expandUnion(
+            $statements_analyzer->getCodebase(),
             $type,
-            new TemplateResult([], $out_of_scope_bounds),
-            $codebase,
+            null,
+            null,
+            null,
+            true,
+            false,
+            false,
+            true,
+            true,
         );
     }
 
