@@ -264,6 +264,194 @@ final class DisjointArrayShapesTest extends TestCase
                     '$n===' => 'int<1, 2>|null',
                 ],
             ],
+            'exactCountOfAShapeWithOnlyOptionalKeysHasOneOfThem' => [
+                'code' => '<?php
+                    /** @return array{a?: int, b?: string} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $k = "none";
+                    if (count($x) === 1) {
+                        $k = array_key_first($x);
+                    }',
+                'assertions' => [
+                    '$k===' => "'a'|'b'|'none'",
+                ],
+            ],
+            'exactCountOfAShapeWithOnlyOptionalKeysHasThatManyOfThem' => [
+                'code' => '<?php
+                    /** @return array{a?: int, b?: int, c?: int} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 2) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'array{a: int, b: int}|array{a: int, c: int}|array{b: int, c: int}|null',
+                ],
+            ],
+            'exactCountOfTheRequiredKeysRemovesTheOptionalOnes' => [
+                'code' => '<?php
+                    /** @return array{a: int, b?: int, c?: int} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 1) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'array{a: int}|null',
+                ],
+            ],
+            'exactCountOfANonEmptyShapeWithOnlyOptionalKeysIsNotRedundant' => [
+                'code' => '<?php
+                    /** @return non-empty-array{a?: int, b?: int} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 1) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'array{a: int}|array{b: int}|null',
+                ],
+            ],
+            'exactCountOfAListWithOptionalItemsRemovesTheItemsAfterIt' => [
+                'code' => '<?php
+                    /** @return list{0: int, 1?: int, 2?: int} */
+                    function f(): array {
+                        return [1];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 2) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'list{int, int}|null',
+                ],
+            ],
+            'exactCountPicksTheShapesWithThatManyItems' => [
+                'code' => '<?php
+                    /** @return array{a: int}|array{b: int, c?: int}|array{d: int, e: int} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 2) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'array{b: int, c: int}|array{d: int, e: int}|null',
+                ],
+            ],
+            'exactCountOfAllTheKeysOfAShapeDefinesThemAll' => [
+                'code' => '<?php
+                    /** @return array{a: int, b?: int, c?: never, d?: string} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 3) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'array{a: int, b: int, d: string}|null',
+                ],
+            ],
+            'exactCountOfAShapeLeavesOutTheOptionalKeysThatCantBeSet' => [
+                'code' => '<?php
+                    /** @return array{a?: never, b?: int, c?: int} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 1) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'array{b: int}|array{c: int}|null',
+                ],
+            ],
+            'exactCountOfAShapeWithMoreKeySetsThanShapesKeptApartIsOneNonEmptyShape' => [
+                'code' => '<?php
+                    /** @return array{a?: int, b?: int, c?: int, d?: int, e?: int, f?: int} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 3) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'non-empty-array{a?: int, b?: int, c?: int, d?: int, e?: int, f?: int}|null',
+                ],
+            ],
+            'exactCountOfAnUnsealedShapeWithOnlyOptionalKeysIsNonEmpty' => [
+                'code' => '<?php
+                    /** @return array{a?: int, ...<string, int>} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 1) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'non-empty-array{a?: int, ...<string, int>}|null',
+                ],
+            ],
+            'exactCountOfTheRequiredKeysOfAnUnsealedShapeSealsIt' => [
+                'code' => '<?php
+                    /** @return array{a: int, b?: int, ...<string, int>} */
+                    function f(): array {
+                        return ["a" => 1];
+                    }
+
+                    $x = f();
+                    $y = null;
+                    if (count($x) === 1) {
+                        $y = $x;
+                    }',
+                'assertions' => [
+                    '$y===' => 'array{a: int}|null',
+                ],
+            ],
+            'exactCountOfAListWithAnUnsetItemIsNonEmpty' => [
+                'code' => '<?php
+                    /** @param list<int> $values */
+                    function f(array $values, int $k): int {
+                        unset($values[$k]);
+                        if (count($values) === 1) {
+                            return $values[array_key_first($values)];
+                        }
+
+                        return 0;
+                    }',
+            ],
             'truthyShapeWithOnlyOptionalKeysHasOneOfThem' => [
                 'code' => '<?php
                     /** @return array{a?: int, b?: string} */
@@ -687,6 +875,16 @@ final class DisjointArrayShapesTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'exactCountOfMoreItemsThanAShapeHasIsImpossible' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b?: int} $x */
+                    function f(array $x): void {
+                        if (count($x) === 3) {
+                            echo "three";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'emptyArrayIsNotAssignableToAUnionOfShapes' => [
                 'code' => '<?php

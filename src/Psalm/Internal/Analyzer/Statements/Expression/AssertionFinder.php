@@ -158,6 +158,7 @@ use function strtolower;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
+use const COUNT_NORMAL;
 use const PHP_INT_MAX;
 use const PHP_INT_MIN;
 
@@ -2191,6 +2192,23 @@ final class AssertionFinder
     }
 
     /**
+     * Whether the count() call counts the items of an array, and not those of the arrays nested in it too
+     * (`COUNT_RECURSIVE`): either says whether the array has items, only it says how many
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isTopLevelCount(PhpParser\Node\Expr $expr, FileSource $source): bool
+    {
+        if (!$expr instanceof PhpParser\Node\Expr\FuncCall) {
+            return false;
+        }
+
+        $args = $expr->getArgs();
+
+        return !isset($args[1]) || self::getIntLiteralValue($source, $args[1]->value) === COUNT_NORMAL;
+    }
+
+    /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @return false|int
      */
@@ -2348,12 +2366,14 @@ final class AssertionFinder
             && ($conditional instanceof BinaryOp\Greater || $conditional instanceof BinaryOp\GreaterOrEqual)
         ) {
             $assignment_to = self::ASSIGNMENT_TO_RIGHT;
+            $count_expr = $conditional->left;
             $compare_to = $conditional->right;
             $comparison_adjustment = $conditional instanceof BinaryOp\Greater ? 1 : 0;
         } elseif (self::isFunctionCallToOneOf($conditional->right, $source, ['count', 'sizeof'], 1)
             && ($conditional instanceof BinaryOp\Smaller || $conditional instanceof BinaryOp\SmallerOrEqual)
         ) {
             $assignment_to = self::ASSIGNMENT_TO_LEFT;
+            $count_expr = $conditional->right;
             $compare_to = $conditional->left;
             $comparison_adjustment = $conditional instanceof BinaryOp\Smaller ? 1 : 0;
         } else {
@@ -2365,7 +2385,7 @@ final class AssertionFinder
         if ($compared_count !== null && $compared_count > (-1 * $comparison_adjustment)) {
             $min_count = $compared_count + $comparison_adjustment;
 
-            return $assignment_to;
+            return $min_count > 1 && !self::isTopLevelCount($count_expr, $source) ? false : $assignment_to;
         }
 
         return false;
@@ -2395,7 +2415,9 @@ final class AssertionFinder
                 ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Smaller ? 1 : 0);
 
             // no count is below zero: the comparison tells nothing about the array
-            return $max_count < 0 ? false : self::ASSIGNMENT_TO_RIGHT;
+            return $max_count < 0 || ($max_count > 0 && !self::isTopLevelCount($conditional->left, $source))
+                ? false
+                : self::ASSIGNMENT_TO_RIGHT;
         }
 
         $right_count = self::isFunctionCallToOneOf($conditional->right, $source, ['count', 'sizeof'], 1);
@@ -2412,7 +2434,9 @@ final class AssertionFinder
             $max_count = $left_value -
                 ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Greater ? 1 : 0);
 
-            return $max_count < 0 ? false : self::ASSIGNMENT_TO_LEFT;
+            return $max_count < 0 || ($max_count > 0 && !self::isTopLevelCount($conditional->right, $source))
+                ? false
+                : self::ASSIGNMENT_TO_LEFT;
         }
 
         return false;
@@ -2432,7 +2456,9 @@ final class AssertionFinder
         $right_value = $left_count ? self::getIntLiteralValue($source, $conditional->right) : null;
 
         // no count is negative: the comparison tells nothing about the array
-        if ($right_value !== null && $right_value >= 0) {
+        if ($right_value !== null && $right_value >= 0
+            && ($right_value === 0 || self::isTopLevelCount($conditional->left, $source))
+        ) {
             $count = $right_value;
 
             return self::ASSIGNMENT_TO_RIGHT;
@@ -2442,7 +2468,9 @@ final class AssertionFinder
 
         $left_value = $right_count ? self::getIntLiteralValue($source, $conditional->left) : null;
 
-        if ($left_value !== null && $left_value >= 0) {
+        if ($left_value !== null && $left_value >= 0
+            && ($left_value === 0 || self::isTopLevelCount($conditional->right, $source))
+        ) {
             $count = $left_value;
 
             return self::ASSIGNMENT_TO_LEFT;
