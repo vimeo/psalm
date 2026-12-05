@@ -6,11 +6,15 @@ namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Algebra;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
+use function implode;
+use function range;
 use function sort;
 use function str_ends_with;
 
@@ -148,6 +152,50 @@ final class ConditionalTest extends TestCase
                     echo $value;
                 }'),
         );
+    }
+
+    public function testConditionOfTheMostFormulaClausesKeepsTheirCorrelations(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(?int $x, ?int $y, int $v): void {
+                    if (($x === null || $y !== null) && ' . self::excludedInts(Algebra::MAX_FORMULA_CLAUSES - 1) . ') {
+                        if ($x !== null) {
+                            /** @psalm-check-type-exact $y = int */;
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testConditionOfMoreFormulaClausesIsAnalysed(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(?int $x, ?int $y, int $v): void {
+                    if (($x === null || $y !== null) && ' . self::excludedInts(Algebra::MAX_FORMULA_CLAUSES) . ') {
+                        if ($x !== null) {
+                            echo $y;
+                        }
+                    } elseif ($x !== null) {
+                        /** @psalm-check-type-exact $x = int */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @return non-empty-string a conjunction of $count clauses
+     */
+    private static function excludedInts(int $count): string
+    {
+        return implode(' && ', array_map(static fn(int $i): string => '$v !== ' . $i, range(1, $count)));
     }
 
     public function testRepeatedNullsafeFetchIdenticalToABoolLiteralIsStillRedundant(): void

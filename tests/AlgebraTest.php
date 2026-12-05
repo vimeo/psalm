@@ -365,6 +365,30 @@ final class AlgebraTest extends TestCase
         $this->assertSame('$b', (string)$simplified_formula[0]);
     }
 
+    public function testSimplifyCNFKeepsAFormulaOfTheMostCombinations(): void
+    {
+        $this->assertCount(
+            Algebra::MAX_COMBINATIONS,
+            Algebra::simplifyCNF(self::truthyVariables(Algebra::MAX_COMBINATIONS)),
+        );
+    }
+
+    public function testSimplifyCNFGivesUpOnAFormulaOfMoreCombinations(): void
+    {
+        $this->assertCount(0, Algebra::simplifyCNF(self::truthyVariables(Algebra::MAX_COMBINATIONS + 1)));
+    }
+
+    /**
+     * @return list<Clause>
+     */
+    private static function truthyVariables(int $count): array
+    {
+        return array_map(
+            static fn(int $i): Clause => new Clause(['$v' . $i => ['!falsy' => new Truthy()]], 1, $i),
+            range(1, $count),
+        );
+    }
+
     public function testGroupImpossibilities(): void
     {
         $a1 = new IsIdentical(new TArray([Type::getArrayKey(), Type::getMixed()]));

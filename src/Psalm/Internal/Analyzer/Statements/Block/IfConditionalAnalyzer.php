@@ -505,7 +505,7 @@ final class IfConditionalAnalyzer
             $codebase,
         );
 
-        if (count($cond_clauses) > 200) {
+        if (count($cond_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
             Perf\Collector::cap('if.too_many_clauses');
 
             $cond_clauses = [];
