@@ -200,15 +200,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof NotInArray) {
-            $new_var_type = $assertion->type;
-
-            $intersection = Type::intersectUnionTypes(
-                $new_var_type,
-                $existing_var_type,
-                $codebase,
-            );
-
-            if ($intersection === null) {
+            if (SimpleAssertionReconciler::getTypeInArray($codebase, $existing_var_type, $assertion->type) === null) {
                 if ($key && $code_location) {
                     self::triggerIssueForImpossible(
                         $existing_var_type,
@@ -1706,6 +1698,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
     /**
      * @param list<Atomic> $types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combineRemainingTypes(array $types, Union $existing_var_type): ?Union
     {

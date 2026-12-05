@@ -164,7 +164,7 @@ final class ClassStatementsDiffer extends AstDiffer
                         return false;
                     }
 
-                    if ($a->type && $b->type) {
+                    if ($a->type) {
                         $a_type_start = (int) $a->type->getAttribute('startFilePos');
                         $a_type_end = (int) $a->type->getAttribute('endFilePos');
                         $b_type_start = (int) $b->type->getAttribute('startFilePos');

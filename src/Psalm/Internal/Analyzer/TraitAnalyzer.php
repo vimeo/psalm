@@ -33,6 +33,8 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
     ) {
         $this->parent_fq_class_name = $parent_fq_class_name;
         $this->source = $source;
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $this->class = $class;
         $this->fq_class_name = $fq_class_name;

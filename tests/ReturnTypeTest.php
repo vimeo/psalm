@@ -136,6 +136,19 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'selfDocblockForStaticSignatureOfAFinalClass' => [
+                'code' => '<?php
+                    abstract class AB {
+                        abstract public function ret(): static;
+                    }
+
+                    final class Impl extends AB {
+                        /** @return self */
+                        public function ret(): static {
+                            return $this;
+                        }
+                    }',
+            ],
             'returnTypeIsInheritedWhenTheImplementationDocumentsOnlyItsParams' => [
                 'code' => '<?php
                     interface Node {}
@@ -3062,6 +3075,33 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'selfDocblockForStaticSignatureOfAFinalMethodOfAnExtensibleClass' => [
+                'code' => '<?php
+                    class Impl {
+                        /** @return self */
+                        final public function ret(): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MismatchingDocblockReturnType',
+            ],
+            'narrowerSelfDocblockForStaticSignatureOfAFinalClassStillChecksTheBody' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /** @return self<int> */
+                        public function f(): static {
+                            return new self("a");
+                        }
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Type \'a\''
+                    . ' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'emptyArrayReturnedForAListShapeWithRequiredElements' => [
                 'code' => '<?php
                     /** @return list{int, int} */

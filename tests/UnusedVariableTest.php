@@ -11,7 +11,11 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
+use function implode;
+use function range;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -42,6 +46,36 @@ final class UnusedVariableTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testMixedAssignmentWithAnOriginPastTheWalkHasNoOriginHint(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function takesArrays(array $near, array $far) : void {
+                    $v0 = $far;
+                    ' . implode("\n                    ", array_map(
+                static fn(int $i): string => '$v' . $i . ' = $v' . ($i - 1) . ';',
+                range(1, 250),
+            )) . '
+                    $d = rand(0, 1) ? $near : $v250;
+                    foreach ($d as $a) {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $mixed_assignments = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment' && $issue->line_from === 255,
+        ));
+
+        self::assertCount(1, $mixed_assignments);
+        self::assertNull($mixed_assignments[0]->other_references);
     }
 
     #[Override]
@@ -816,6 +850,17 @@ final class UnusedVariableTest extends TestCase
                     'MixedAssignment',
                     'InvalidStringClass',
                 ],
+            ],
+            'assignmentChainLongerThan200NodesIsUsed' => [
+                'code' => '<?php
+                    function f(): int {
+                        $v0 = rand(0, 1);
+                        ' . implode("\n                        ", array_map(
+                    static fn(int $i): string => '$v' . $i . ' = $v' . ($i - 1) . ' + 1;',
+                    range(1, 250),
+                )) . '
+                        return $v250;
+                    }',
             ],
             'varDefinedInIfWithReference' => [
                 'code' => '<?php
@@ -4734,6 +4779,16 @@ final class UnusedVariableTest extends TestCase
                         foreach ($arr as $a) {}
                     }',
                 'error_message' => 'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:42 - Unable to determine the type that $a is being assigned to. Consider improving the type at src' . DIRECTORY_SEPARATOR . 'somefile.php:2:47',
+            ],
+            'warnAboutOriginalBadArrayReachedThroughTwoVariables' => [
+                'code' => '<?php
+                    function takesArray(array $arr) : void {
+                        $b = $arr;
+                        $c = $arr;
+                        $d = rand(0, 1) ? $b : $c;
+                        foreach ($d as $a) {}
+                    }',
+                'error_message' => 'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40 - Unable to determine the type that $a is being assigned to. Consider improving the type at src' . DIRECTORY_SEPARATOR . 'somefile.php:2:47',
             ],
             'warnAboutOriginalBadFunctionCall' => [
                 'code' => '<?php

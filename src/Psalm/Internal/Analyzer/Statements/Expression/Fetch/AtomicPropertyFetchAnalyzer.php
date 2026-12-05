@@ -34,6 +34,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\ImpurePropertyFetch;
+use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\NoInterfaceProperties;
 use Psalm\IssueBuffer;
@@ -44,6 +45,7 @@ use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
@@ -554,6 +556,14 @@ final class AtomicPropertyFetchAnalyzer
             && $property_storage->readonly
             && !$property_storage->allow_private_mutation;
 
+        self::checkWriteOnlyVirtualPropertyRead(
+            $statements_analyzer,
+            $stmt,
+            $property_id,
+            $property_storage,
+            $declaring_class_storage,
+        );
+
         if ($property_storage !== null) {
             PropertyAccessAnalyzer::checkDeprecation(
                 $statements_analyzer,
@@ -679,6 +689,30 @@ final class AtomicPropertyFetchAnalyzer
         );
     }
 
+    public static function checkWriteOnlyVirtualPropertyRead(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        string $property_id,
+        ?PropertyStorage $property_storage,
+        ClassLikeStorage $declaring_class_storage,
+    ): void {
+        if ($property_storage !== null
+            && $property_storage->is_virtual
+            && $property_storage->hook_set !== null
+            && $property_storage->hook_get === null
+            && !$property_storage->is_abstract
+            && !$declaring_class_storage->is_interface
+        ) {
+            IssueBuffer::maybeAdd(
+                new InaccessibleProperty(
+                    'Cannot read write-only property ' . $property_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
     /**
      * A dynamic property of an object (a database row, a decoded document), or of a value whose type isn't known,
      * holds what the object holds under that name, as an array does under a key
@@ -762,11 +796,8 @@ final class AtomicPropertyFetchAnalyzer
                 return false;
             }
 
-            $old_data_provider = $statements_analyzer->node_data;
-
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
-            $receiver_type = $old_data_provider->getType($stmt->var);
+            // `__get` is called on this part of the receiver's type only
+            $receiver_type = $statements_analyzer->node_data->getType($stmt->var);
             $statements_analyzer->node_data->setType(
                 $stmt->var,
                 $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
@@ -801,13 +832,15 @@ final class AtomicPropertyFetchAnalyzer
                 false,
             );
 
+            if ($receiver_type !== null) {
+                $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
+            }
+
             if (!isset($suppressed_issues['InternalMethod'])) {
                 $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
             }
 
             $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);
-
-            $statements_analyzer->node_data = $old_data_provider;
 
             if ($fake_method_call_type) {
                 $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -1271,17 +1304,30 @@ final class AtomicPropertyFetchAnalyzer
             : array_intersect_key($class_storage->enum_cases, array_flip($relevant_enum_case_names));
 
         $case_values = [];
+        $taints = 0;
 
         foreach ($enum_cases as $enum_case) {
             $case_value = $enum_case->getValue($statements_analyzer->getCodebase()->classlikes);
             $case_values[] = $case_value ?? new TMixed();
+            $taints |= $enum_case->taint_source_types;
         }
 
         /** @psalm-suppress ArgumentTypeCoercion */
-        $statements_analyzer->node_data->setType(
-            $stmt,
-            self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, new Union($case_values)),
-        );
+        $type = self::combineWithTypeOfEarlierParts($statements_analyzer, $stmt, new Union($case_values));
+
+        $graph = $taints === 0 ? null : $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph !== null) {
+            $source = DataFlowNode::getForTaint(
+                $class_storage->name . '::value',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $taints,
+            );
+            $graph->addSource($source);
+            $type = $type->addParentNodes([$source->id => $source]);
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $type);
     }
 
     /**

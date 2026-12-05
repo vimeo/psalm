@@ -207,6 +207,96 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'backedPropertyWithSetHookIsReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value = null {
+                            set(mixed $v) { $this->value = $v; }
+                        }
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'backedPropertySetHookCanReadTheBackingValue' => [
+                'code' => '<?php
+                    final class Box {
+                        public string $value = "" {
+                            set(string $v) { $this->value = trim($this->value . $v); }
+                        }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->value = "a";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'overriddenGetHookIsReadableInsideSubclass' => [
+                'code' => '<?php
+                    class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    final class ReadableBox extends Box {
+                        public mixed $value {
+                            get => $this->stored;
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyWithGetHookIsReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            get => $this->stored;
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsWritable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->value = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'magicMethodConstantsInAPropertyHook' => [
                 'code' => '<?php
                     namespace N;
@@ -466,6 +556,93 @@ final class Php84Test extends TestCase
                         $tags->value = 5;
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadableInsideClass' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadableInsideSubclass' => [
+                'code' => '<?php
+                    class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    final class ChildBox extends Box {
+                        public function inside(): mixed {
+                            return $this->value;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadableInIsset' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function issetIt(Box $b): bool {
+                        return isset($b->value);
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'writingInsideVirtualSetOnlyPropertyReadsIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public array $value {
+                            set(array $v) { $this->stored = $v; }
+                        }
+
+                        private array $stored = [];
+                    }
+
+                    function appendIt(Box $b): void {
+                        $b->value[] = 1;
+                    }',
+                'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
