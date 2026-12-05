@@ -47,6 +47,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
@@ -1087,6 +1088,18 @@ trait UnionTrait
             }
         }
         return false;
+    }
+
+    /**
+     * Whether the type is a plain `mixed`, not a `non-empty-mixed`, which doesn't take a falsy value
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUnconstrainedMixed(): bool
+    {
+        $mixed = $this->types['mixed'] ?? null;
+
+        return $mixed !== null && !$mixed instanceof TNonEmptyMixed && !$mixed instanceof TEmptyMixed;
     }
 
     /**

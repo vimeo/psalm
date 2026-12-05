@@ -443,6 +443,15 @@ final class Context
     public array $assigned_var_ids = [];
 
     /**
+     * The assignments of a mixed variable that reach this point through the branches of an if, leaving it mixed,
+     * while the variable is not assigned again: $assigned_var_ids still has the assignment it had after the if
+     *
+     * @internal
+     * @var array<string, array{int, list<int>}>
+     */
+    public array $branch_assigned_var_offsets = [];
+
+    /**
      * The variables the last `&&` analysed outside an if condition assigns, as its right operand leaves them: an
      * enclosing `&&` only gets what holds after the expression, which doesn't have them
      *
@@ -1369,14 +1378,13 @@ final class Context
     ): array {
         $new_type_string = $new_type ? $new_type->getId() : '';
         $clauses_to_keep = [];
+        $descendent_pattern = '/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/';
 
         foreach ($clauses as $clause) {
             $clause = $clause->calculateNegation();
 
-            $quoted_remove_var_id = preg_quote($remove_var_id, '/');
-
             foreach ($clause->possibilities as $var_id => $_) {
-                if (preg_match('/' . $quoted_remove_var_id . '[\]\[\-}]/', $var_id)) {
+                if (str_contains($var_id, $remove_var_id) && preg_match($descendent_pattern, $var_id)) {
                     continue 2;
                 }
             }
@@ -1608,6 +1616,11 @@ final class Context
             $this->parent_remove_vars[$named_id] = ++self::$clause_removal_count;
         }
 
+        // a property with a name only aliases the dynamic ones (`$o->{$p}`)
+        if (!$is_dynamic && !$this->hasIdStartingWith($prefix . '{')) {
+            return;
+        }
+
         $var_ids = array_keys($this->vars_in_scope);
 
         foreach ($this->clauses as $clause) {
@@ -1650,6 +1663,30 @@ final class Context
             $this->clauses = self::filterClauses($aliased_id, $this->clauses);
             $this->parent_remove_vars[$aliased_id] = ++self::$clause_removal_count;
         }
+    }
+
+    /**
+     * Whether a variable in scope or one a clause asserts on has an id starting with $prefix
+     *
+     * @psalm-mutation-free
+     */
+    private function hasIdStartingWith(string $prefix): bool
+    {
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_starts_with($var_id, $prefix)) {
+                return true;
+            }
+        }
+
+        foreach ($this->clauses as $clause) {
+            foreach ($clause->possibilities as $var_id => $_) {
+                if (str_starts_with($var_id, $prefix)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1840,9 +1877,24 @@ final class Context
             $statements_analyzer,
         );
 
-        foreach ($this->vars_in_scope as $var_id => &$type) {
-            if (preg_match('/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/', $var_id)) {
+        $descendent_pattern = '/' . preg_quote($remove_var_id, '/') . '[\]\[\-}]/';
+        $removed_any = false;
+
+        foreach ($this->vars_in_scope as $var_id => $type) {
+            // remove() may unset or change other variables: see them as they are now
+            if ($removed_any) {
+                if (!isset($this->vars_in_scope[$var_id])) {
+                    continue;
+                }
+
+                $type = $this->vars_in_scope[$var_id];
+            }
+
+            if (str_contains($var_id, $remove_var_id) && preg_match($descendent_pattern, $var_id)) {
                 $this->remove($var_id, false);
+                $removed_any = true;
+
+                continue;
             }
 
             $builder = null;
@@ -1856,7 +1908,7 @@ final class Context
                 }
             }
             if ($builder) {
-                $type = $builder->freeze();
+                $this->vars_in_scope[$var_id] = $builder->freeze();
             }
         }
     }
@@ -2154,7 +2206,7 @@ final class Context
         $is_method_result = static fn(string $var_id): bool => str_starts_with($var_id, $prefix)
             && preg_match('/^[^\[\-]*\(\)/', substr($var_id, strlen($prefix))) === 1;
 
-        foreach (array_keys($this->vars_in_scope) as $var_id) {
+        foreach ($this->vars_in_scope as $var_id => $_) {
             if ($is_method_result($var_id)) {
                 $this->forgetPropertyBoundByReference($var_id, true);
                 // forgotten, not unset: Context::update() tells the two apart
@@ -2192,8 +2244,8 @@ final class Context
         // `$a[$this->p]` too
         $descendent_pattern = '/' . preg_quote($property_id, '/') . '[\]\[\-]/';
 
-        foreach (array_keys($this->vars_in_scope) as $var_id) {
-            if (preg_match($descendent_pattern, $var_id) === 1) {
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_contains($var_id, $property_id) && preg_match($descendent_pattern, $var_id) === 1) {
                 $this->forgetWrittenVar($var_id);
             }
         }

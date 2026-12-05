@@ -462,6 +462,80 @@ final class ConstantTest extends TestCase
                         public const R = "y";
                     }',
             ],
+            'classConstantOfSelfAndStaticInAnIntersectionInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasFlags {
+                        public function f(): int {
+                            /** @var self::A&int $by_self */
+                            $by_self = self::A;
+                            /** @var static::A&int $by_static */
+                            $by_static = self::A;
+
+                            return $by_self + $by_static;
+                        }
+                    }
+
+                    final class Flags {
+                        use HasFlags;
+
+                        public const A = 1;
+                    }',
+            ],
+            'classConstantOfSelfInAnIntersectionInATraitSignature' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasFlags {
+                        /** @return self::A&int */
+                        public function f(): int {
+                            return self::A;
+                        }
+                    }
+
+                    final class Flags {
+                        use HasFlags;
+
+                        public const A = 1;
+                    }',
+            ],
+            'classConstantOfSelfInAnIntersectionOnAStaticVariableInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasFlags {
+                        public function f(): int {
+                            /** @var self::A&int $s */
+                            static $s = 1;
+
+                            return $s;
+                        }
+                    }
+
+                    final class Flags {
+                        use HasFlags;
+
+                        public const A = 1;
+                    }',
+            ],
+            'classConstantOfSelfAndStaticInAnIntersectionInANamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Flags {
+                        public const A = 1;
+
+                        public function f(): int {
+                            /** @var self::A&int $by_self */
+                            $by_self = self::A;
+                            /** @var static::A&int $by_static */
+                            $by_static = self::A;
+
+                            return $by_self + $by_static;
+                        }
+                    }',
+            ],
             'lateStaticBoundConstantsKeepTheirDeclaredTypes' => [
                 'code' => '<?php
                     class Service {
@@ -3939,6 +4013,103 @@ final class ConstantTest extends TestCase
                 'error_message' => 'LessSpecificClassConstantType',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'undefinedClassConstantOfSelfInAnIntersectionInANamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Flags {
+                        public const A = 1;
+
+                        public function f(): int {
+                            /** @var self::MISSING&int $y */
+                            $y = self::A;
+
+                            return $y;
+                        }
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Constant App\\Flags::MISSING is not defined',
+            ],
+            'emptyIntersectionOfAClassConstantOfSelfInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait T {
+                        public function g(): void {
+                            /** @var self::A&string $x */
+                            $x = "a";
+                            echo $x;
+                        }
+                    }
+
+                    final class C {
+                        use T;
+
+                        public const A = 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - No value has all the types of the intersection',
+            ],
+            'emptyIntersectionOfAClassConstantOfParentInATrait' => [
+                'code' => '<?php
+                    trait T {
+                        public function g(): void {
+                            /** @var parent::A&string $x */
+                            $x = "a";
+                            echo $x;
+                        }
+                    }
+
+                    class P {
+                        public const A = 1;
+                    }
+
+                    final class C extends P {
+                        use T;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - No value has all the types of the intersection',
+            ],
+            'emptyIntersectionOfAClassConstantOfStaticInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait T {
+                        public function g(): void {
+                            /** @var static::A&string $x */
+                            $x = "a";
+                            echo $x;
+                        }
+                    }
+
+                    final class C {
+                        use T;
+
+                        public const A = 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - No value has all the types of the intersection',
+            ],
+            'undefinedClassConstantOfSelfInAnIntersectionInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasFlags {
+                        public function f(): int {
+                            /** @var self::B&int $y */
+                            $y = 1;
+
+                            return $y;
+                        }
+                    }
+
+                    final class Flags {
+                        use HasFlags;
+
+                        public const B = 1;
+                    }
+
+                    final class Other {
+                        use HasFlags;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Constant App\\Other::B is not defined',
             ],
             'staticConstantInATraitOfAFinalClassKeepsItsValue' => [
                 'code' => '<?php

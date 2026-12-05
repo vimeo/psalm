@@ -3500,7 +3500,7 @@ final class FunctionCallTest extends TestCase
                     $r = preg_match("{foo}", "foo", $matches, PREG_OFFSET_CAPTURE);',
                 'assertions' => [
                     '$r===' => '0|1|false',
-                    '$matches===' => 'array<array-key, list{string, int<-1, max>}>',
+                    '$matches===' => "array<array-key, list{'', -1}|list{string, int<0, max>}>",
                 ],
             ],
             'pregMatchWithFlagUnmatchedAsNull' => [
@@ -3516,7 +3516,7 @@ final class FunctionCallTest extends TestCase
                     $r = preg_match("{foo}", "foo", $matches, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);',
                 'assertions' => [
                     '$r===' => '0|1|false',
-                    '$matches===' => 'array<array-key, list{null|string, int<-1, max>}>',
+                    '$matches===' => 'array<array-key, list{null, -1}|list{string, int<0, max>}>',
                 ],
             ],
             'pregReplaceCallback' => [
@@ -4601,6 +4601,129 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.0',
             ],
+            'hashCanReturnFalseIn7x' => [
+                'code' => '<?php
+                    /** @return void */
+                    function f(string $algo) {
+                        $a = hash($algo, "data");
+                        $b = hash_hmac($algo, "data", "key");
+                        /** @psalm-check-type-exact $a = false|non-empty-string */
+                        /** @psalm-check-type-exact $b = false|non-empty-string */
+                    }
+                    $c = hash("unknown", "data");
+                    $d = hash("sha3-256", "data");',
+                'assertions' => [
+                    '$c===' => 'false|non-empty-string',
+                    '$d===' => 'false|non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.0',
+            ],
+            'hashOfAKnownAlgorithmCannotReturnFalseIn7x' => [
+                'code' => '<?php
+                    /** @param "md5"|"SHA256" $algo */
+                    function f(string $algo): void {
+                        $a = hash($algo, "data");
+                        /** @psalm-check-type-exact $a = non-empty-string */
+                    }
+                    $b = hash("SHA3-512", "data");
+                    $c = hash_hmac("sha256", "data", "key");
+                    $d = hash("crc32c", "data");
+                    $e = HASH("crc32", "data");',
+                'assertions' => [
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'non-empty-string',
+                    '$d===' => 'non-empty-string',
+                    '$e===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['WeakHash', 'WrongCaseFunction'],
+                'php_version' => '7.4',
+            ],
+            'hashHmacAcceptsNonCryptographicAlgorithmsBeforePhp72' => [
+                'code' => '<?php
+                    $a = hash_hmac("crc32", "data", "key");
+                    $b = hash_pbkdf2("crc32", "password", "salt", 1000);',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.1',
+            ],
+            'hashHmacRejectsNonCryptographicAlgorithmsFromPhp72' => [
+                'code' => '<?php
+                    $a = hash_hmac("crc32", "data", "key");',
+                'assertions' => [
+                    '$a===' => 'false|non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.2',
+            ],
+            'hashPbkdf2CanReturnFalseIn7x' => [
+                'code' => '<?php
+                    function f(string $algo, int $iterations, int $length): void {
+                        $a = hash_pbkdf2($algo, "password", "salt", 1000);
+                        $b = hash_pbkdf2("sha256", "password", "salt", $iterations);
+                        $c = hash_pbkdf2("sha256", "password", "salt", 1000, $length);
+                        /** @psalm-check-type-exact $a = false|non-empty-string */
+                        /** @psalm-check-type-exact $b = false|non-empty-string */
+                        /** @psalm-check-type-exact $c = false|non-empty-string */
+                    }
+                    $d = hash_pbkdf2("crc32", "password", "salt", 1000);
+                    $e = hash_pbkdf2("sha256", "password", "salt", 0);',
+                'assertions' => [
+                    '$d===' => 'false|non-empty-string',
+                    '$e===' => 'false|non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'hashPbkdf2OfAKnownAlgorithmCannotReturnFalseIn7x' => [
+                'code' => '<?php
+                    /** @param positive-int $iterations */
+                    function f(int $iterations): void {
+                        $a = hash_pbkdf2("SHA256", "password", "salt", $iterations, 0, true);
+                        /** @psalm-check-type-exact $a = non-empty-string */
+                    }
+                    $b = hash_pbkdf2("sha512", "password", "salt", 1000);
+                    $c = hash_pbkdf2("sha256", "password", "salt", 1000, 32);',
+                'assertions' => [
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'hashPbkdf2CannotReturnFalseIn8x' => [
+                'code' => '<?php
+                    function f(string $algo, int $iterations): void {
+                        $a = hash_pbkdf2($algo, "password", "salt", $iterations);
+                        /** @psalm-check-type-exact $a = non-empty-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'hashCannotReturnFalseIn8x' => [
+                'code' => '<?php
+                    $a = hash("sha256", "data");
+                    $b = hash_hmac("sha256", "data", "key");',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'hashWithOptionsIn81' => [
+                'code' => '<?php
+                    $a = hash("murmur3f", "data", false, ["seed" => 42]);',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unserializeWithMaxDepthOption' => [
                 'code' => '<?php
                     unserialize("", ["allowed_classes" => false, "max_depth" => 1]);',
@@ -5469,6 +5592,24 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'psalmOverloadSelectionKeepsTheIssuesOfTheArguments' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (string $a): int
+                     * @psalm-overload (int $a): string
+                     */
+                    function pick(string|int $a): int|string {
+                        return 0;
+                    }
+
+                    /** @param array<int, string> $arr */
+                    function f(array $arr, mixed $k): void {
+                        pick($arr[$k]);
+                    }',
+                'error_message' => 'MixedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'psalmOverloadWithANamedArgumentOfAWrongTypeReportsTheLastDeclared' => [
                 'code' => '<?php
                     /**
@@ -5709,6 +5850,13 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'TooManyArguments',
                 'error_levels' => [],
                 'php_version' => '8.5',
+            ],
+            'hashDoesNotTakeOptionsBeforePhp81' => [
+                'code' => '<?php
+                    hash("murmur3f", "data", false, ["seed" => 42]);',
+                'error_message' => 'TooManyArguments',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'callableAndScalarUnionIsPossiblyInvalidForInt' => [
                 'code' => '<?php
