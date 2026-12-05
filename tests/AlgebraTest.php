@@ -41,6 +41,7 @@ use Psalm\Type\Atomic\TString;
 
 use function array_map;
 use function implode;
+use function intdiv;
 use function json_encode;
 use function preg_match;
 use function range;
@@ -380,6 +381,7 @@ final class AlgebraTest extends TestCase
 
     /**
      * @return list<Clause>
+     * @psalm-pure
      */
     private static function truthyVariables(int $count): array
     {
@@ -852,7 +854,11 @@ final class AlgebraTest extends TestCase
 
     public function testCombineOredClausesGivesUpOnMorePairsThanSimplifyCnfHandles(): void
     {
-        $clauses = Algebra::combineOredClauses(self::clausesOfVars('$a', 300), self::clausesOfVars('$b', 300), 3);
+        $clauses = Algebra::combineOredClauses(
+            self::clausesOfVars('$a', 100),
+            self::clausesOfVars('$b', intdiv(Algebra::MAX_COMBINATIONS, 100) + 1),
+            3,
+        );
 
         $this->assertCount(1, $clauses);
         $this->assertTrue($clauses[0]->wedge);
@@ -860,9 +866,13 @@ final class AlgebraTest extends TestCase
 
     public function testCombineOredClausesCombinesAsManyPairsAsSimplifyCnfHandles(): void
     {
-        $clauses = Algebra::combineOredClauses(self::clausesOfVars('$a', 256), self::clausesOfVars('$b', 256), 3);
+        $clauses = Algebra::combineOredClauses(
+            self::clausesOfVars('$a', 100),
+            self::clausesOfVars('$b', intdiv(Algebra::MAX_COMBINATIONS, 100)),
+            3,
+        );
 
-        $this->assertCount(65_536, $clauses);
+        $this->assertCount(Algebra::MAX_COMBINATIONS, $clauses);
         $this->assertFalse($clauses[0]->wedge);
     }
 

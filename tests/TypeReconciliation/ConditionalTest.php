@@ -192,6 +192,7 @@ final class ConditionalTest extends TestCase
 
     /**
      * @return non-empty-string a conjunction of $count clauses
+     * @psalm-pure
      */
     private static function excludedInts(int $count): string
     {
