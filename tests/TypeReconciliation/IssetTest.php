@@ -221,6 +221,30 @@ final class IssetTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'issetOfAPropertyThroughANullableNullsafeReceiverIsNotRedundant' => [ // #15725
+                'code' => '<?php
+                    final class Foo {
+                        public string $bar = "";
+                        public ?Foo $next = null;
+                    }
+
+                    function direct(?Foo $foo): bool {
+                        return isset($foo?->bar);
+                    }
+
+                    function chained(?Foo $foo): bool {
+                        return isset($foo?->next?->bar);
+                    }
+
+                    function inIf(?Foo $foo): void {
+                        if (isset($foo?->bar)) {
+                            echo $foo->bar;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
                 'code' => '<?php
                     final class R {
@@ -3760,6 +3784,19 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'issetOfAPropertyThroughANonNullNullsafeReceiverIsRedundant' => [ // #15725
+                'code' => '<?php
+                    final class Foo {
+                        public string $bar = "";
+                    }
+
+                    function f(Foo $foo): bool {
+                        return isset($foo?->bar);
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => ['TypeDoesNotContainNull'],
+                'php_version' => '8.0',
+            ],
             'receiverOfACallUnderAFetchInIssetIsRead' => [ // #14999
                 'code' => '<?php
                     final class R {
