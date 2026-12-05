@@ -2865,6 +2865,24 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunctionInALoop' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function f(array $items): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        foreach ($items as $item) {
+                            $state->vars = [];
+                            preg_replace_callback("#x#", $state->getVars, $item);
+                            if ($state->vars) {
+                                echo "written";
+                            }
+                        }
+                    }',
+            ],
             'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenCalled' => [
                 'code' => '<?php
                     function f(): void {

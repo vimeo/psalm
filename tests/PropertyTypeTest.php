@@ -6343,6 +6343,27 @@ final class PropertyTypeTest extends TestCase
                     '$f===' => 'Closure[pure]():1',
                 ],
             ],
+            'stdClassObjectShapeParamPropertyMissingFromItsShapeReadAfterAssignmentHasTheAssignedType' => [
+                'code' => '<?php
+                    /** @param object{p: int}&stdClass $o */
+                    function f(object $o): void {
+                        $o->q = "a";
+                        $q = $o->q;
+                        /** @psalm-check-type-exact $q = \'a\' */
+                    }',
+            ],
+            'propertyHoldingAClosureThatCapturesItsObjectKeepsItsTypeAfterACallItIsPassedTo' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $o = new stdClass();
+                        $o->cb = static function (array $m) use ($o): string {
+                            return (string) $m[0];
+                        };
+                        preg_replace_callback("#x#", $o->cb, $s);
+                        $cb = $o->cb;
+                        /** @psalm-check-type-exact $cb = pure-Closure(array<array-key, mixed>):string */
+                    }',
+            ],
             'objectShapePropertyMissingFromTheShapeReadAfterAssignmentIsMixed' => [
                 'code' => '<?php
                     /** @param object{p: int} $o */
