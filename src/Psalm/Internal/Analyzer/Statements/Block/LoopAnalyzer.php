@@ -25,6 +25,9 @@ use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
+use Psalm\Node\Expr\VirtualAssign;
+use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\VirtualName;
 use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -1082,10 +1085,13 @@ final class LoopAnalyzer
         $assigned_after_continue = [];
 
         if ($loop_scope->vars_at_continues !== null && ($pre_conditions || $post_expressions)) {
-            $assignment_mapper = new AssignmentMapVisitor($loop_parent_context->self);
-            $traverser = new PhpParser\NodeTraverser($assignment_mapper);
-            $traverser->traverse([...$pre_conditions, ...$post_expressions]);
-            $assigned_after_continue = $assignment_mapper->getAssignedVarIds();
+            $unconditional_parts = [];
+
+            foreach ([...$pre_conditions, ...$post_expressions] as $expr) {
+                self::collectUnconditionalParts($expr, $unconditional_parts);
+            }
+
+            $assigned_after_continue = self::getAssignedVarIds($unconditional_parts, $loop_parent_context->self);
         }
 
         foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
@@ -1106,6 +1112,43 @@ final class LoopAnalyzer
             ) {
                 $loop_parent_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
             }
+        }
+    }
+
+    /**
+     * The parts of an expression PHP evaluates whatever the values are: not the right operand of `&&`, `||` or `??`,
+     * the branches of a ternary or a match, or the value of a `??=`
+     *
+     * @param list<PhpParser\Node\Expr> $parts
+     */
+    private static function collectUnconditionalParts(PhpParser\Node\Expr $expr, array &$parts): void
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+        ) {
+            self::collectUnconditionalParts($expr->left, $parts);
+        } elseif ($expr instanceof PhpParser\Node\Expr\Ternary
+            || $expr instanceof PhpParser\Node\Expr\Match_
+        ) {
+            self::collectUnconditionalParts($expr->cond, $parts);
+        } elseif ($expr instanceof PhpParser\Node\Expr\Assign
+            || $expr instanceof PhpParser\Node\Expr\AssignOp\Coalesce
+        ) {
+            // the target is assigned, whatever its value is
+            $parts[] = new VirtualAssign(
+                $expr->var,
+                new VirtualConstFetch(new VirtualName('null')),
+                $expr->getAttributes(),
+            );
+
+            if ($expr instanceof PhpParser\Node\Expr\Assign) {
+                self::collectUnconditionalParts($expr->expr, $parts);
+            }
+        } else {
+            $parts[] = $expr;
         }
     }
 
