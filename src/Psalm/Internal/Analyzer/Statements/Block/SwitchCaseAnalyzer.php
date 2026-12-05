@@ -493,7 +493,11 @@ final class SwitchCaseAnalyzer
         }
 
         // what a way out of the case forgot by assigning its object or array
-        if ($case_exit_type !== 'return_throw' && $case_exit_type !== 'continue' && !$ends_unless_breaking) {
+        if ($case_exit_type !== 'return_throw'
+            && $case_exit_type !== 'continue'
+            && $case_exit_type !== 'leave'
+            && !$ends_unless_breaking
+        ) {
             foreach ($context->getItemsForgottenIn($case_context) as $forgotten_var_id) {
                 $switch_scope->forgotten_items[$forgotten_var_id] = true;
             }
