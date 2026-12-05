@@ -192,6 +192,201 @@ final class ClassTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'parentConstructorOfAClassDeclaredInAnIfInANamespaceSetsTheProperty' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    } else {
+                        abstract class Q {
+                            protected int $y;
+
+                            public function __construct() {
+                                $this->y = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }
+
+                    final class D extends Q {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'parentConstructorOfAClassDeclaredInBothBranchesOfAnIfInANamespaceIsTheScannedOne' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (class_exists(\ArrayObject::class)) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    } else {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {}
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'classDeclaredInAnIfOfANamespaceThatIsNotTakenIsNotAnalysed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (class_exists(Missing::class)) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    } else {
+                        throw new \LogicException("no");
+                    }',
+            ],
+            'classDeclaredInAnIfAfterAReturnIsNotAnalysed' => [
+                'code' => '<?php
+                    return;
+
+                    if (function_exists("foo_x")) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    }',
+            ],
+            'classDeclaredInAnIfOfANamespaceAfterAReturnIsNotAnalysed' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    return;
+
+                    if (function_exists("foo_x")) {
+                        final class A {
+                            public function f(): int {
+                                return "";
+                            }
+                        }
+                    }',
+            ],
+            'parentConstructorOfAClassDeclaredInAnIfOfTheGlobalNamespaceSetsTheProperty' => [
+                'code' => '<?php
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'classUnderAGuardThatIsFalseForWhatTheFileDeclaredIsNotAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    final class Known {}
+                    interface KnownInterface {}
+
+                    if (!class_exists(Known::class)) {
+                        final class NeverDeclared {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }
+
+                    if (class_exists(KnownInterface::class)) {
+                        final class NotAClass {
+                            public function f(): string {
+                                return 2;
+                            }
+                        }
+                    }
+
+                    if (enum_exists(Known::class)) {
+                        final class NotAnEnum {
+                            public function f(): string {
+                                return 3;
+                            }
+                        }
+                    }
+
+                    if (class_exists(Known::class)) {
+                        final class Declared {}
+                    } else {
+                        final class Fallback {
+                            public function f(): string {
+                                return 4;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classDeclaredUnderADefinedCheckOfAClassConstantIsTheOneItSelects' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use ReflectionClass;
+
+                    if (defined(ReflectionClass::class . "::IS_FINAL")) {
+                        final class A {
+                            public function v(): bool { return true; }
+                        }
+                    } else {
+                        final class A {
+                            public function v(): void {}
+                        }
+                    }
+
+                    if (defined("ReflectionClass::NO_SUCH_CONSTANT")) {
+                        final class B {
+                            public function v(): bool { return true; }
+                        }
+                    } else {
+                        final class B {
+                            public function v(): int { return 1; }
+                        }
+                    }
+
+                    $a = (new A())->v();
+                    $b = (new B())->v();',
+                'assertions' => [
+                    '$a===' => 'bool',
+                    '$b===' => 'int',
+                ],
+            ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
@@ -1243,6 +1438,48 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'classExistsProvedInAnElseThatFallsThroughIsKeptAfterTheIf' => [
+                'code' => '<?php
+                    function elseProvesFalls(bool $f): void {
+                        if ($f) {
+                            return;
+                        } else {
+                            if (!class_exists(Missing\\B::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\B::run();
+                    }
+
+                    function ifAndElseBothProve(bool $f): void {
+                        if ($f) {
+                            if (!class_exists(Missing\\C::class)) {
+                                return;
+                            }
+                        } else {
+                            if (!class_exists(Missing\\C::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\C::run();
+                    }
+
+                    function negatedElseIfReturns(bool $f): void {
+                        if ($f) {
+                            return;
+                        } elseif (!class_exists(Missing\\A::class)) {
+                            return;
+                        } else {
+                            echo 1;
+                        }
+
+                        Missing\\A::run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'classNameOfAClassThatANegatedClassExistsFoundMissing' => [
                 'code' => '<?php
                     function install(): void {
@@ -1297,6 +1534,41 @@ final class ClassTest extends TestCase
 
                     final class Runner implements \\Missing\\RunnerInterface {}',
             ],
+            'classExtendingAMissingClassAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!class_exists(\\Missing\\Base::class)) {
+                        return;
+                    }
+
+                    final class Child extends \\Missing\\Base {}',
+            ],
+            'classAfterAReturnOfTheFileDoesNotDependOnTheMissingInterface' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Plain implements \\Countable {
+                        public function count(): int {
+                            return 0;
+                        }
+                    }',
+            ],
+            'interfaceAndEnumExtendingAMissingInterfaceAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\J::class)) {
+                        return;
+                    }
+
+                    interface I extends \\Missing\\J {}
+
+                    enum E: int implements \\Missing\\J {
+                        case A = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'classImplementingAMissingInterfaceAfterAThrowOfTheFile' => [
                 'code' => '<?php
                     if (!interface_exists(\\Missing\\RunnerInterface::class)) {
@@ -1321,9 +1593,7 @@ final class ClassTest extends TestCase
 
                     function helper(): int {
                         return 1;
-                    }
-
-                    echo (new Runner())::class;',
+                    }',
             ],
             'classImplementingAMissingInterfaceUnderInterfaceExists' => [
                 'code' => '<?php
@@ -1687,7 +1957,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, b&static>',
+                    '$a===' => 'iter<int, b>',
                 ],
             ],
             'preventDoubleStaticResolution2' => [
@@ -1725,7 +1995,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolution3' => [
@@ -1763,7 +2033,7 @@ final class ClassTest extends TestCase
                     $a = $a->ret();
                     $a = $a->stabilize();',
                 'assertions' => [
-                    '$a===' => 'iter<int, a&static>',
+                    '$a===' => 'iter<int, a>',
                 ],
             ],
             'preventDoubleStaticResolutionAfterUnionWithNull' => [
@@ -1801,9 +2071,9 @@ final class ClassTest extends TestCase
                     $b = $a->same();
                     $c = $b->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>&static|null>',
-                    '$b===' => 'Box<Bag<int>&static|null>',
-                    '$c===' => 'Box<Bag<int>&static|null>',
+                    '$a===' => 'Box<Bag<int>|null>',
+                    '$b===' => 'Box<Bag<int>|null>',
+                    '$c===' => 'Box<Bag<int>|null>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1845,7 +2115,7 @@ final class ClassTest extends TestCase
                     $a = box(rand(0, 1) ? $bag->toInt() : $bag->toFloat());
                     $b = $a->same();',
                 'assertions' => [
-                    '$b===' => 'Box<Bag<float>&static|Bag<int>&static>',
+                    '$b===' => 'Box<Bag<float>|Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1892,8 +2162,8 @@ final class ClassTest extends TestCase
                     $a = box(bag()->map())->apply(fn($x) => $x);
                     $b = $a->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>&static>',
-                    '$b===' => 'Box<Bag<int>&static>',
+                    '$a===' => 'Box<Bag<int>>',
+                    '$b===' => 'Box<Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -2125,6 +2395,32 @@ final class ClassTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classImplementingAnotherMissingInterfaceAfterAReturnOfTheFile' => [
+                'code' => '<?php
+                    if (!interface_exists(\\Missing\\RunnerInterface::class)) {
+                        return;
+                    }
+
+                    final class Runner implements \\Other\\RunnerInterface {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'classAfterAReturnOfAnotherNamespaceOfTheFileIsStillAnalysed' => [
+                'code' => '<?php
+                    namespace First {
+                        if (!class_exists(\\Missing\\Dep::class)) {
+                            return;
+                        }
+                    }
+
+                    namespace Second {
+                        final class InSecond implements \\Countable {
+                            public function count(): int {
+                                return "not an int";
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'classImplementingAMissingInterfaceAfterAReturnOfAFunction' => [
                 'code' => '<?php
                     function f(): void {
@@ -2145,6 +2441,95 @@ final class ClassTest extends TestCase
                     }
 
                     final class Runner implements \\Missing\\RunnerInterface {}',
+                'error_message' => 'UndefinedClass',
+            ],
+            'parentConstructorOfAClassDeclaredInAnIfInANamespaceDoesNotSetThePropertyOfTheChild' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    if (function_exists("foo_x")) {
+                        abstract class P {
+                            protected int $x;
+
+                            public function __construct() {
+                                $this->x = 1;
+                            }
+                        }
+                    }
+
+                    final class C extends P {
+                        protected int $other;
+
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+                'error_message' => 'Property Foo\\C::$other is not defined in constructor',
+            ],
+            'classUnderAGuardOfAClassDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    final class Known {}
+
+                    if (class_exists(Known::class)) {
+                        final class C {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\C::f',
+            ],
+            'functionUnderAGuardOfAnInterfaceDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    interface Known {}
+
+                    if (interface_exists(Known::class)) {
+                        function guarded(): string {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for'
+                    . ' App\guarded',
+            ],
+            'classUnderAGuardOfAnEnumDeclaredEarlierInTheFileIsAnalysed' => [ // #15198
+                'code' => '<?php
+                    namespace App;
+
+                    enum Known {
+                        case A;
+                    }
+
+                    if (class_exists(Known::class)) {
+                        final class C {
+                            public function f(): string {
+                                return 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40'
+                    . ' - The inferred type \'1\' does not match the declared return type \'string\' for App\C::f',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classExistsProvedOnlyInAnElseThatFallsThroughIsNotKeptAfterTheIf' => [
+                'code' => '<?php
+                    function f(bool $f): void {
+                        if ($f) {
+                            echo 1;
+                        } else {
+                            if (!class_exists(Missing\\D::class)) {
+                                return;
+                            }
+                        }
+
+                        Missing\\D::run();
+                    }',
                 'error_message' => 'UndefinedClass',
             ],
             'paramNamedAsInNoneOfTwoConflictingAncestors' => [
