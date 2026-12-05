@@ -42,8 +42,8 @@ final class GlobalAnalyzer
     private const VARIABLE_ID_PATTERN = '/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D';
 
     /**
-     * Of the file being analyzed ($globals_written_by_file): a function called by name resolves to the declaration
-     * that file sees
+     * Of the file being analyzed ($memoized_file): a function called by name resolves to the declaration that file
+     * sees
      *
      * @see getGlobalsWrittenBy()
      * @var ?WeakMap<FunctionLikeStorage, array<string, bool>>
@@ -51,9 +51,17 @@ final class GlobalAnalyzer
     private static ?WeakMap $globals_written_by = null;
 
     /**
-     * The root and checked file paths of $globals_written_by
+     * Of the file being analyzed ($memoized_file), as $globals_written_by
+     *
+     * @see getFunctionLikesCalledBy()
+     * @var ?WeakMap<FunctionLikeStorage, list<FunctionLikeStorage>>
      */
-    private static ?string $globals_written_by_file = null;
+    private static ?WeakMap $function_likes_called_by = null;
+
+    /**
+     * The root and checked file paths of $globals_written_by and $function_likes_called_by
+     */
+    private static ?string $memoized_file = null;
 
     /**
      * @psalm-capabilities write-globals
@@ -61,7 +69,22 @@ final class GlobalAnalyzer
     public static function clearCache(): void
     {
         self::$globals_written_by = null;
-        self::$globals_written_by_file = null;
+        self::$function_likes_called_by = null;
+        self::$memoized_file = null;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-globals
+     */
+    private static function forgetOtherFiles(StatementsAnalyzer $statements_analyzer): void
+    {
+        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+
+        if (self::$memoized_file !== $file_key) {
+            self::$globals_written_by = null;
+            self::$function_likes_called_by = null;
+            self::$memoized_file = $file_key;
+        }
     }
 
     public static function analyze(
@@ -353,15 +376,15 @@ final class GlobalAnalyzer
             return $storage->global_variables;
         }
 
-        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+        self::forgetOtherFiles($statements_analyzer);
 
-        if (self::$globals_written_by === null || self::$globals_written_by_file !== $file_key) {
+        if (self::$globals_written_by === null) {
             /** @var WeakMap<FunctionLikeStorage, array<string, bool>> */
             self::$globals_written_by = new WeakMap();
-            self::$globals_written_by_file = $file_key;
         }
 
-        $memoized = self::$globals_written_by[$storage] ?? null;
+        $memo = self::$globals_written_by;
+        $memoized = $memo[$storage] ?? null;
 
         if ($memoized !== null) {
             return $memoized;
@@ -373,7 +396,7 @@ final class GlobalAnalyzer
             $global_variables += $callee_storage->global_variables;
         }
 
-        self::$globals_written_by[$storage] = $global_variables;
+        $memo[$storage] = $global_variables;
 
         return $global_variables;
     }
@@ -387,6 +410,24 @@ final class GlobalAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): array {
+        if (!$storage->called_function_like_ids) {
+            return [];
+        }
+
+        self::forgetOtherFiles($statements_analyzer);
+
+        if (self::$function_likes_called_by === null) {
+            /** @var WeakMap<FunctionLikeStorage, list<FunctionLikeStorage>> */
+            self::$function_likes_called_by = new WeakMap();
+        }
+
+        $memo = self::$function_likes_called_by;
+        $memoized = $memo[$storage] ?? null;
+
+        if ($memoized !== null) {
+            return $memoized;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
         $callee_storages = [];
         $seen = new WeakMap();
@@ -404,6 +445,8 @@ final class GlobalAnalyzer
                 }
             }
         }
+
+        $memo[$storage] = $callee_storages;
 
         return $callee_storages;
     }
