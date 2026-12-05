@@ -9,7 +9,6 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -20,6 +19,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use Throwable;
 
+use function array_intersect;
 use function array_key_first;
 use function array_map;
 use function array_values;
@@ -847,7 +847,7 @@ final class TKeyedArray extends Atomic
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $add_lower_bound ? self::getInputShapeOf($shape, $input_type, $codebase) : null,
+                $add_lower_bound ? $shape->getInputShape($input_type, $codebase) : null,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,
@@ -909,10 +909,10 @@ final class TKeyedArray extends Atomic
     }
 
     /**
-     * The shapes of $input_type that may be $shape: those that have its keys, whose keys may hold what its keys
-     * without templates hold, and that have no other key when it is sealed
+     * The shapes of $input_type that may be this shape: those that have its keys, with none of their literal values
+     * apart from its own, and no other key when it is sealed
      */
-    private static function getInputShapeOf(self $shape, ?Atomic $input_type, Codebase $codebase): ?self
+    private function getInputShape(?Atomic $input_type, Codebase $codebase): ?self
     {
         if (!$input_type instanceof self) {
             return null;
@@ -921,11 +921,11 @@ final class TKeyedArray extends Atomic
         $input_shapes = [];
 
         foreach ($input_type->getDisjointShapes() as $input_shape) {
-            if ($input_shape->is_list !== $shape->is_list) {
+            if ($input_shape->is_list !== $this->is_list) {
                 continue;
             }
 
-            foreach ($shape->properties as $key => $property) {
+            foreach ($this->properties as $key => $property) {
                 if ($property->possibly_undefined) {
                     continue;
                 }
@@ -936,16 +936,20 @@ final class TKeyedArray extends Atomic
                     continue 2;
                 }
 
-                if (!$property->hasTemplate()
-                    && !UnionTypeComparator::canBeContainedBy($codebase, $input_property, $property)
+                if ($property->allSpecificLiterals()
+                    && $input_property->allSpecificLiterals()
+                    && !array_intersect(
+                        array_map(static fn(Atomic $type): string => $type->getId(), $property->getAtomicTypes()),
+                        array_map(static fn(Atomic $type): string => $type->getId(), $input_property->getAtomicTypes()),
+                    )
                 ) {
                     continue 2;
                 }
             }
 
-            if ($shape->fallback_params === null) {
+            if ($this->fallback_params === null) {
                 foreach ($input_shape->properties as $key => $input_property) {
-                    if (!$input_property->possibly_undefined && !isset($shape->properties[$key])) {
+                    if (!$input_property->possibly_undefined && !isset($this->properties[$key])) {
                         continue 2;
                     }
                 }
@@ -960,7 +964,7 @@ final class TKeyedArray extends Atomic
 
         $combined = TypeCombiner::combine($input_shapes, $codebase);
 
-        if (!$combined->isSingle()) {
+        if (!$combined->isSingleAtomic()) {
             return null;
         }
 
