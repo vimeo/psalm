@@ -35,7 +35,7 @@ final class InsecureCallTest extends TestCase
             'hashAlgorithmTheAnalysisCantTell' => [
                 'code' => '<?php
                     function digest(string $algorithm, string $data): string {
-                        return hash($algorithm, $data);
+                        return (string) hash($algorithm, $data);
                     }',
             ],
             'authenticatedCipher' => [

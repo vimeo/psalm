@@ -13489,6 +13489,12 @@ final class TaintTest extends TestCase
                     echo hash("sha256", (string) $_GET["x"], true);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedRawHmacBeforePhp8' => [
+                'code' => '<?php
+                    echo (string) hash_hmac("sha256", (string) $_GET["x"], "key", true);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '7.4',
+            ],
             'overrideRedeclaringTheTemplateOfAnInheritedParameterTypeReturnsTheArgument' => [
                 'code' => '<?php
                     interface P {
