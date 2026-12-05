@@ -52,7 +52,7 @@ These come first, before every other rule here:
 
   `@caseName` matches the data-set name exactly; don't append `$` (it then matches
   nothing). "No tests executed!" means a wrong filter, or a stale `vendor/` (PHPUnit
-  must be ≥ 10.5: check `vendor/bin/phpunit --version`, and run `composer install` if
+  must be ≥ 11.5: check `vendor/bin/phpunit --version`, and run `composer install` if
   it's older).
 - Also fine locally: targeted `./psalm --no-cache` repros on a scratch project (skill
   `psalm-repro`), single-file self-analysis, and one full self-analysis.
@@ -187,6 +187,7 @@ workaround explicitly in the report.
   when two branches insert at the same spot, and the start and end are the spots every
   PR would pick (`providerValidCodeParse` and `providerInvalidCodeParse` in
   `tests/TaintTest.php` especially).
+- Revert each `src/` hunk of a change on its own: some test must fail without it.
 - Data-provider entries are passed **by position**; string keys are ignored. To pin a PHP
   version write `'assertions' => [], 'ignored_issues' => [], 'php_version' => '8.1'`
   (valid) or `'error_levels' => [], 'php_version' => ...` (invalid). `'php_version'`

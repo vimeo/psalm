@@ -1,8 +1,10 @@
 # Security analysis annotations
 
-## `@psalm-taint-source <taint-type> [return['key']]`
+## `@psalm-taint-source <taint-type #conditional> [return['key']]`
 
-See [Custom taint sources](custom_taint_sources.md#taint-source-annotation).
+See [Custom taint sources](custom_taint_sources.md#taint-source-annotation),
+[Conditional sources](custom_taint_sources.md#conditional-sources) and
+[Class constants](custom_taint_sources.md#class-constants).
 
 ## `@psalm-taint-source none`
 
@@ -23,10 +25,10 @@ See [What Psalm can't see](index.md#what-psalm-cant-see).
 
 ## Taint type complements
 
-Wherever these annotations take a `<taint-type>`, `~(<taint-type>|<taint-type>)` (or `~<taint-type>` for one) stands
-for every taint but the ones listed: the built-in ones (`user_secret` and `system_secret` too), the custom ones,
-including those other annotations only register later. The ones listed may be aliases, like `input`. Write it without
-spaces.
+You can write `~(<taint-type>|<taint-type>)` (or `~<taint-type>` for one) for any `<taint-type>` in these annotations
+to match every taint except the ones you list. It matches built-in taints (`user_secret`, `system_secret` and
+`secret_key` too) and custom taints, even if another annotation registers them later. You can list aliases, like
+`input`. Write it without spaces.
 
 ```php
 <?php // --taint-analysis
@@ -34,7 +36,7 @@ spaces.
 /**
  * Taken from the request line, which can't hold a line break: any input but a header injection
  *
- * @psalm-taint-source ~(header|user_secret|system_secret)
+ * @psalm-taint-source ~(header|user_secret|system_secret|secret_key)
  */
 function getRequestPath(): string {}
 ```
