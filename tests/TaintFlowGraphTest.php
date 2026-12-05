@@ -590,8 +590,7 @@ final class TaintFlowGraphTest extends TestCase
 
     /**
      * linkGeneratorSends() walks back from what a send reaches, looking for generators. It only walks the nodes a
-     * generator's return node flows into: from any other node it can't find one. What a generator receives only gets a
-     * path from what is sent to it, so the nodes it flows into count once a generator flows into what is sent.
+     * generator's return node or what a generator receives flows into: from any other node it can't find one.
      */
     public function testGeneratorSendWalkSkipsNodesNoGeneratorFlowsInto(): void
     {
@@ -611,8 +610,7 @@ final class TaintFlowGraphTest extends TestCase
         $graph->addNode($received);
         $graph->addGenerator($generator, $received);
 
-        // the generator flows into $target, and what it receives into $relay; data no generator flows into flows into
-        // $target too
+        // the generator, and what it receives, flow into $target; so does data no generator flows into
         $edge($generator, $node('target'));
         $edge($received, $node('relay'));
         $edge($node('data'), $node('more data'));
@@ -620,22 +618,8 @@ final class TaintFlowGraphTest extends TestCase
         $edge($node('callee'), $node('callee', 'call'));
         $edge($node('callee', 'call'), $node('target'));
 
-        // what no generator flows into is sent
-        $graph->addGeneratorSend($node('data'), ['gen' => $generator]);
-
         /** @var array<string, array<string, true>> $reverse */
         $reverse = (new ReflectionMethod(TaintFlowGraph::class, 'getReverseEdges'))->invoke($graph);
-        /** @var array<string, true> $reaching */
-        $reaching = (new ReflectionMethod(TaintFlowGraph::class, 'getNodesReachingGeneratorSentNodes'))
-            ->invoke($graph, $reverse);
-
-        $ids = array_keys($reaching);
-        sort($ids);
-        $this->assertSame(['gen', 'target'], $ids);
-
-        // what a generator flows into is sent
-        $graph->addGeneratorSend($node('target'), ['gen' => $generator]);
-
         /** @var array<string, true> $reaching */
         $reaching = (new ReflectionMethod(TaintFlowGraph::class, 'getNodesReachingGeneratorSentNodes'))
             ->invoke($graph, $reverse);

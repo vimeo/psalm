@@ -54,7 +54,6 @@ use Psalm\Type\Union;
 
 use function array_column;
 use function array_flip;
-use function array_intersect_key;
 use function array_keys;
 use function array_pop;
 use function array_slice;
@@ -2441,8 +2440,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * the sent nodes the other way. Its walk from any other node finds nothing, so it skips them.
      *
      * The links it adds during the walk go from the node sent to a generator into the node of what the generator
-     * receives, or into a specialization of it, so once a node sent to a generator is one of them, a node that
-     * reaches what a generator receives may reach a sent node later: those count too.
+     * receives, or into a specialization of it, so a node that reaches what a generator receives may reach a sent
+     * node later: those count from the start.
      *
      * @param array<string, array<string, true>> $reverse see getReverseEdges()
      * @return array<string, true>
@@ -2451,45 +2450,39 @@ final class TaintFlowGraph extends DataFlowGraph
     private function getNodesReachingGeneratorSentNodes(array $reverse): array
     {
         $reaching = [];
-        $queue = array_keys($this->generator_sent_nodes);
+        $queue = [];
 
-        foreach ($queue as $id) {
-            $reaching[$id] = true;
-        }
-
-        for ($with_received = false;; $with_received = true) {
-            while ($queue) {
-                $id = array_pop($queue);
-                $targets = $this->forward_edges[$id] ?? [];
-
-                // the specialization links go both ways in $reverse
-                foreach ($reverse[$id] ?? [] as $linked_id => $_) {
-                    if (str_starts_with($linked_id, $id . self::SPECIALIZATION_SEPARATOR)
-                        || str_starts_with($id, $linked_id . self::SPECIALIZATION_SEPARATOR)
-                    ) {
-                        $targets[$linked_id] = true;
-                    }
-                }
-
-                foreach ($targets as $to_id => $_) {
-                    if (!isset($reaching[$to_id])) {
-                        $reaching[$to_id] = true;
-                        $queue[] = $to_id;
-                    }
-                }
-            }
-
-            if ($with_received || !array_intersect_key($this->generator_sends, $reaching)) {
-                return $reaching;
-            }
-
-            foreach ($this->generator_sent_nodes as $received_node) {
-                if (!isset($reaching[$received_node->id])) {
-                    $reaching[$received_node->id] = true;
-                    $queue[] = $received_node->id;
+        foreach ($this->generator_sent_nodes as $id => $received_node) {
+            foreach ([$id, $received_node->id] as $start_id) {
+                if (!isset($reaching[$start_id])) {
+                    $reaching[$start_id] = true;
+                    $queue[] = $start_id;
                 }
             }
         }
+
+        while ($queue) {
+            $id = array_pop($queue);
+            $targets = $this->forward_edges[$id] ?? [];
+
+            // the specialization links go both ways in $reverse
+            foreach ($reverse[$id] ?? [] as $linked_id => $_) {
+                if (str_starts_with($linked_id, $id . self::SPECIALIZATION_SEPARATOR)
+                    || str_starts_with($id, $linked_id . self::SPECIALIZATION_SEPARATOR)
+                ) {
+                    $targets[$linked_id] = true;
+                }
+            }
+
+            foreach ($targets as $to_id => $_) {
+                if (!isset($reaching[$to_id])) {
+                    $reaching[$to_id] = true;
+                    $queue[] = $to_id;
+                }
+            }
+        }
+
+        return $reaching;
     }
 
     /**
