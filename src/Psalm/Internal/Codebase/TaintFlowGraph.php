@@ -1275,6 +1275,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
             $data['memory_streams'],
+            $data['assigned_types'],
         );
 
         $ids = [];

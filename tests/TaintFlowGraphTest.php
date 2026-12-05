@@ -345,6 +345,11 @@ final class TaintFlowGraphTest extends TestCase
         $this->assertSame('=', $forward_edges[$a->id][$global->id]->type);
         $this->assertSame('=', $forward_edges[$b->id][$global->id]->type);
 
+        // the graph of a worker is sent serialized
+        /** @var TaintFlowGraph $unserialized */
+        $unserialized = unserialize(serialize($graph));
+        $this->assertFalse($unserialized->hasAssignmentPaths($type, $global));
+
         $graph->addGraph(new TaintFlowGraph());
         $this->assertFalse($graph->hasAssignmentPaths($type, $global));
     }
@@ -364,8 +369,7 @@ final class TaintFlowGraphTest extends TestCase
     /**
      * What a variable bound to a global or a static variable holds flows into it after each statement, though a
      * return wrote the path from what it held then already
-     */
-    /**
+     *
      * @param list<string> $expected_path_types
      */
     #[DataProvider('providerBoundVariables')]
@@ -412,6 +416,7 @@ final class TaintFlowGraphTest extends TestCase
 
         $this->assertSame($expected_path_types, $path_types);
     }
+
     /**
      * A source or sink with the row of the node of its id is written once, so after a round trip it must still have
      * that row, and one with another row (here, with taints) must keep its own.
