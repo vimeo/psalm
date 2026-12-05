@@ -4603,14 +4603,57 @@ final class FunctionCallTest extends TestCase
             ],
             'hashCanReturnFalseIn7x' => [
                 'code' => '<?php
-                    $a = hash("sha256", "data");
-                    $b = hash_hmac("sha256", "data", "key");',
+                    /** @return void */
+                    function f(string $algo) {
+                        $a = hash($algo, "data");
+                        $b = hash_hmac($algo, "data", "key");
+                        /** @psalm-check-type-exact $a = false|non-empty-string */
+                        /** @psalm-check-type-exact $b = false|non-empty-string */
+                    }
+                    $c = hash("unknown", "data");
+                    $d = hash("sha3-256", "data");',
                 'assertions' => [
-                    '$a===' => 'false|non-empty-string',
-                    '$b===' => 'false|non-empty-string',
+                    '$c===' => 'false|non-empty-string',
+                    '$d===' => 'false|non-empty-string',
                 ],
                 'ignored_issues' => [],
+                'php_version' => '7.0',
+            ],
+            'hashOfAKnownAlgorithmCannotReturnFalseIn7x' => [
+                'code' => '<?php
+                    /** @param "md5"|"SHA256" $algo */
+                    function f(string $algo): void {
+                        $a = hash($algo, "data");
+                        /** @psalm-check-type-exact $a = non-empty-string */
+                    }
+                    $b = hash("SHA3-512", "data");
+                    $c = hash_hmac("sha256", "data", "key");
+                    $d = hash("crc32c", "data");',
+                'assertions' => [
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'non-empty-string',
+                    '$d===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['WeakHash'],
                 'php_version' => '7.4',
+            ],
+            'hashHmacAcceptsNonCryptographicAlgorithmsBeforePhp72' => [
+                'code' => '<?php
+                    $a = hash_hmac("crc32", "data", "key");',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.1',
+            ],
+            'hashHmacRejectsNonCryptographicAlgorithmsFromPhp72' => [
+                'code' => '<?php
+                    $a = hash_hmac("crc32", "data", "key");',
+                'assertions' => [
+                    '$a===' => 'false|non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.2',
             ],
             'hashCannotReturnFalseIn8x' => [
                 'code' => '<?php

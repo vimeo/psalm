@@ -29,8 +29,7 @@ final class InsecureCallTest extends TestCase
             'strongHashes' => [
                 'code' => '<?php
                     function digest(string $data): string {
-                        return (string) hash("sha256", $data) . (string) hash("SHA3-512", $data)
-                            . (string) hash_hmac("md5", $data, "key");
+                        return hash("sha256", $data) . hash("SHA3-512", $data) . hash_hmac("md5", $data, "key");
                     }',
             ],
             'hashAlgorithmTheAnalysisCantTell' => [
