@@ -254,6 +254,15 @@ final class FileReferenceProvider
     }
 
     /**
+     * @return array<string, array<string, true>>
+     * @psalm-capabilities read-props|read-globals
+     */
+    public function getReverseFileDependencies(): array
+    {
+        return $this->code_use_graph->getReverseFileDependencies(self::$classlike_files);
+    }
+
+    /**
      * @return array<string, array<string, bool>>
      * @psalm-external-mutation-free
      */

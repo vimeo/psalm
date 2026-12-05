@@ -396,7 +396,8 @@ final class Bat
         yield 'explicit paths' => [true];
     }
 
-    public function testDiffRunChecksNewFilesAndRetainsUnusedSuppressions(): void
+    #[DataProvider('diffIntroducesClassProvider')]
+    public function testDiffFindsPreviouslyUndefinedClasses(bool $create_file): void
     {
         $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
         $config = Config::loadFromXML(
@@ -408,27 +409,48 @@ final class Bat
         $config->setIncludeCollector(new IncludeCollector());
         $providers = $this->getInMemoryProviders($config);
         $file = $root . DIRECTORY_SEPARATOR . 'DiffUnchanged.php';
+        $new_file = $root . DIRECTORY_SEPARATOR . 'DiffNewFile.php';
+        if (!$create_file) {
+            $this->file_provider->registerFile($new_file, '<?php');
+        }
         $this->file_provider->registerFile($file, '<?php
             /** @psalm-suppress InvalidReturnStatement */
             function diffUnchanged(): int { return 1; }
+            function diffPreviouslyUndefined(): int { return DiffIntroduced::read(); }
         ');
 
         $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
         $project_analyzer->trackUnusedSuppressions();
         $project_analyzer->check($root, true);
         $project_analyzer->finish(microtime(true), PSALM_VERSION);
-        $this->assertCount(1, IssueBuffer::getIssuesDataForFile($file));
+        $this->assertContains(
+            'UndefinedClass',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file)),
+        );
 
         RuntimeCaches::clearAll();
-        $new_file = $root . DIRECTORY_SEPARATOR . 'DiffNewFile.php';
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->trackUnusedSuppressions();
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+        $this->assertTrue($project_analyzer->getCodebase()->diff_run);
+        $this->assertContains(
+            'UnusedPsalmSuppress',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file)),
+        );
+
+        RuntimeCaches::clearAll();
         $this->file_provider->registerFile($new_file, '<?php
+            final class DiffIntroduced {
+                public static function read(): int { return 1; }
+            }
             function diffNewFile(): int { return "new"; }
         ');
         $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
         $project_analyzer->trackUnusedSuppressions();
         $project_analyzer->check($root, true);
 
-        $this->assertTrue($project_analyzer->getCodebase()->diff_run);
+        $this->assertFalse($project_analyzer->getCodebase()->diff_run);
         $this->assertSame(
             ['UnusedPsalmSuppress'],
             array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file)),
@@ -437,6 +459,16 @@ final class Bat
             'InvalidReturnStatement',
             array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($new_file)),
         );
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function diffIntroducesClassProvider(): iterable
+    {
+        yield 'new file' => [true];
+        yield 'existing file' => [false];
     }
 
     public function testDiffDropsCachedResultsForDeletedFiles(): void
@@ -472,10 +504,155 @@ final class Bat
 
         $this->assertArrayNotHasKey($deleted, $cache->getCachedIssues() ?? []);
         $this->assertArrayNotHasKey($deleted, $cache->getCachedFileReferences() ?? []);
-        $this->assertArrayNotHasKey($deleted, $cache->getTypeCoverage() ?: []);
+        $coverage = $cache->getTypeCoverage();
+        $this->assertIsArray($coverage);
+        $this->assertArrayNotHasKey($deleted, $coverage);
         $this->assertArrayHasKey($kept, $cache->getCachedIssues() ?? []);
         $this->assertSame([], IssueBuffer::getIssuesDataForFile($deleted));
         $this->assertNotSame([], IssueBuffer::getIssuesDataForFile($kept));
+    }
+
+    public function testDiffSelectsTransitiveCallersOfChangedFunctions(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false" allFunctionsGlobal="true">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $leaf = $root . DIRECTORY_SEPARATOR . 'DiffLeaf.php';
+        $middle = $root . DIRECTORY_SEPARATOR . 'DiffMiddle.php';
+        $entry = $root . DIRECTORY_SEPARATOR . 'DiffEntry.php';
+        $unrelated = $root . DIRECTORY_SEPARATOR . 'DiffUnrelated.php';
+        $this->file_provider->registerFile($leaf, '<?php function diffLeaf(): int { return 1; }');
+        $this->file_provider->registerFile($middle, '<?php function diffMiddle(): int { return diffLeaf(); }');
+        $this->file_provider->registerFile($entry, '<?php function diffEntry(): int { return diffMiddle(); }');
+        $this->file_provider->registerFile($unrelated, '<?php function diffUnrelated(): int { return 1; }');
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->getCodebase()->all_functions_global = true;
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        RuntimeCaches::clearAll();
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $this->assertTrue($providers->file_reference_provider->loadReferenceCache(true));
+        $this->assertSame(
+            [$leaf => $leaf, $middle => $middle, $entry => $entry],
+            $project_analyzer->getReferencedFilesFromDiff([$leaf]),
+        );
+    }
+
+    public function testPartialRunInvalidatesTheFullAnalysisSnapshot(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $changed = $root . DIRECTORY_SEPARATOR . 'DiffChanged.php';
+        $this->file_provider->registerFile($changed, '<?php function diffChanged(): int { return 1; }');
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+        $cache = $providers->file_reference_provider->cache;
+        $this->assertNotNull($cache);
+        $this->assertArrayHasKey($changed, $cache->getAnalysisSnapshot()['project'] ?? []);
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->registerFile($changed, '<?php function diffChanged(): int { return "changed"; }');
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->checkPaths([$changed]);
+        $this->assertNull($cache->getAnalysisSnapshot());
+
+        RuntimeCaches::clearAll();
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $this->assertFalse($project_analyzer->getCodebase()->diff_run);
+        $this->assertContains(
+            'InvalidReturnStatement',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($changed)),
+        );
+    }
+
+    public function testDiffResolvesNewUseOfAnUnchangedClass(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $caller = $root . DIRECTORY_SEPARATOR . 'DiffCaller.php';
+        $service = $root . DIRECTORY_SEPARATOR . 'DiffService.php';
+        $this->file_provider->registerFile($caller, '<?php function diffCaller(): int { return 1; }');
+        $this->file_provider->registerFile(
+            $service,
+            '<?php final class DiffService { public static function value(): string { return "new"; } }',
+        );
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->registerFile($caller, '<?php function diffCaller(): int { return DiffService::value(); }');
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $this->assertTrue($project_analyzer->getCodebase()->diff_run);
+        $types = array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($caller),
+        );
+        $this->assertContains('InvalidReturnStatement', $types);
+        $this->assertNotContains('UndefinedClass', $types);
+    }
+
+    public function testDiffRechecksFilesThatIncludeAChangedFile(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm runTaintAnalysis="false" findUnusedCode="false" allowFileIncludes="true">
+                <projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles>
+            </psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $providers = $this->getInMemoryProviders($config);
+        $dependency = $root . DIRECTORY_SEPARATOR . 'DiffDependency.php';
+        $caller = $root . DIRECTORY_SEPARATOR . 'DiffInclude.php';
+        $this->file_provider->registerFile($dependency, '<?php const DIFF_INCLUDE_VALUE = 1;');
+        $this->file_provider->registerFile($caller, <<<'PHP_SOURCE'
+            <?php
+            require __DIR__ . '/DiffDependency.php';
+            function readDiffInclude(): int { return DIFF_INCLUDE_VALUE; }
+            PHP_SOURCE);
+
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $project_analyzer->finish(microtime(true), PSALM_VERSION);
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile($caller));
+
+        RuntimeCaches::clearAll();
+        $this->file_provider->registerFile($dependency, '<?php const DIFF_INCLUDE_VALUE = "changed";');
+        $project_analyzer = new ProjectAnalyzer($config, $providers, new ReportOptions());
+        $project_analyzer->check($root, true);
+        $this->assertTrue($project_analyzer->getCodebase()->diff_run);
+        $this->assertContains(
+            'InvalidReturnStatement',
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($caller)),
+        );
     }
 
     public function testCheckFileReportsIssueWithoutInitialisedProjectFiles(): void
