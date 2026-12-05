@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\ImpureVariable;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
@@ -168,7 +169,11 @@ final class UnsetAnalyzer
                         $var,
                         $root_var_id,
                         $context->vars_in_scope[$root_var_id],
-                        new Union(self::removeOffset($context->vars_in_scope[$root_var_id], $key_type)),
+                        new Union(self::removeOffset(
+                            $statements_analyzer->getCodebase(),
+                            $context->vars_in_scope[$root_var_id],
+                            $key_type,
+                        )),
                         $key_type,
                     );
                     $context->possibly_assigned_var_ids[$root_var_id] = true;
@@ -200,12 +205,26 @@ final class UnsetAnalyzer
      * @return non-empty-list<Atomic>
      * @psalm-capabilities read-props
      */
-    private static function removeOffset(Union $array_type, Union $key_type): array
+    private static function removeOffset(Codebase $codebase, Union $array_type, Union $key_type): array
     {
         $root_types = [];
 
         foreach ($array_type->getAtomicTypes() as $atomic_root_type) {
-            if ($atomic_root_type instanceof TKeyedArray) {
+            if ($atomic_root_type instanceof TKeyedArray
+                && $atomic_root_type->disjoint_shapes !== null
+                && ($key_type->isSingleIntLiteral() || $key_type->isSingleStringLiteral())
+            ) {
+                // each shape loses its own item under the key
+                $shapes_left = [];
+                foreach ($atomic_root_type->disjoint_shapes as $shape) {
+                    foreach (self::removeOffset($codebase, new Union([$shape]), $key_type) as $shape_left) {
+                        $shapes_left[] = $shape_left;
+                    }
+                }
+                foreach (TypeCombiner::combine($shapes_left, $codebase)->getAtomicTypes() as $shape_left) {
+                    $root_types[] = $shape_left;
+                }
+            } elseif ($atomic_root_type instanceof TKeyedArray) {
                 $key_value = null;
                 if ($key_type->isSingleIntLiteral()) {
                     $key_value = $key_type->getSingleIntLiteral()->value;
@@ -374,7 +393,20 @@ final class UnsetAnalyzer
         $atomic_types = [];
         $changed = false;
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TKeyedArray) {
+            if ($atomic_type instanceof TKeyedArray && $atomic_type->disjoint_shapes !== null && $key !== null) {
+                $changed = true;
+                $replaced_shapes = [];
+                foreach ($atomic_type->disjoint_shapes as $shape) {
+                    $replaced = self::replaceElement($codebase, new Union([$shape]), $key_type, $element_type, $path);
+                    foreach (($replaced ?? new Union([$shape]))->getAtomicTypes() as $replaced_shape) {
+                        $replaced_shapes[] = $replaced_shape;
+                    }
+                }
+                foreach (TypeCombiner::combine($replaced_shapes, $codebase)->getAtomicTypes() as $replaced_type) {
+                    $atomic_types[] = $replaced_type;
+                }
+                continue;
+            } elseif ($atomic_type instanceof TKeyedArray) {
                 $changed = true;
                 $properties = $atomic_type->properties;
                 $fallback_params = $atomic_type->fallback_params;
@@ -464,7 +496,7 @@ final class UnsetAnalyzer
         $key_type = array_shift($path);
 
         if ($path === []) {
-            return $type->getBuilder()->setTypes(self::removeOffset($type, $key_type))->freeze();
+            return $type->getBuilder()->setTypes(self::removeOffset($codebase, $type, $key_type))->freeze();
         }
 
         return self::replaceElement($codebase, $type, $key_type, null, $path) ?? $type;
