@@ -354,6 +354,80 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'implicitKeyAfterANegativeKeyFollowsItFromPhp80' => [
+                'code' => '<?php
+                    $after_negative = [-42 => "x", "y"];
+                    $after_string_key = ["k" => 1, -5 => 2, 3];
+                    $smaller_negative_after = [-10 => "a", -20 => "b", "c"];
+                    $minus_one_first = [-1 => "a", -5 => "b", "c"];
+                    $implicit_first = ["a", -10 => "b", "c"];
+                    $positive_before = [5 => "a", -10 => "b", "c"];
+                    $consecutive_negatives = [-3 => "a", -2 => "b", "c"];
+                    $unpacked = [-3 => "a", ...[1, 2]];',
+                'assertions' => [
+                    '$after_negative===' => 'array{-41: \'y\', -42: \'x\'}',
+                    '$after_string_key===' => 'array{-4: 3, -5: 2, k: 1}',
+                    '$smaller_negative_after===' => 'array{-10: \'a\', -20: \'b\', -9: \'c\'}',
+                    '$minus_one_first===' => 'array{-1: \'a\', -5: \'b\', 0: \'c\'}',
+                    '$implicit_first===' => 'array{-10: \'b\', 0: \'a\', 1: \'c\'}',
+                    '$positive_before===' => 'array{-10: \'b\', 5: \'a\', 6: \'c\'}',
+                    '$consecutive_negatives===' => 'array{-1: \'c\', -2: \'b\', -3: \'a\'}',
+                    '$unpacked===' => 'array{-1: 2, -2: 1, -3: \'a\'}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implicitKeyAfterANegativeKeyIsZeroBeforePhp80' => [
+                'code' => '<?php
+                    $after_negative = [-42 => "x", "y"];
+                    $after_string_key = ["k" => 1, -5 => 2, 3];
+                    $smaller_negative_after = [-10 => "a", -20 => "b", "c"];
+                    $minus_one_first = [-1 => "a", -5 => "b", "c"];
+                    $implicit_first = ["a", -10 => "b", "c"];
+                    $positive_before = [5 => "a", -10 => "b", "c"];
+                    $consecutive_negatives = [-3 => "a", -2 => "b", "c"];
+                    $unpacked = [-3 => "a", ...[1, 2]];',
+                'assertions' => [
+                    '$after_negative===' => 'array{-42: \'x\', 0: \'y\'}',
+                    '$after_string_key===' => 'array{-5: 2, 0: 3, k: 1}',
+                    '$smaller_negative_after===' => 'array{-10: \'a\', -20: \'b\', 0: \'c\'}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'implicitKeyAfterANegativeKeyOfAClassConstantFollowsItFromPhp80' => [
+                'code' => '<?php
+                    class C {
+                        const A = [-42 => "x", "y"];
+                        const B = [-3 => "a", ...[1, 2]];
+                        const D = ["k" => 1, -5 => 2, 3];
+                    }
+                    $a = C::A;
+                    $b = C::B;
+                    $d = C::D;',
+                'assertions' => [
+                    '$a===' => 'array{-41: \'y\', -42: \'x\'}',
+                    '$b===' => 'array{-1: 2, -2: 1, -3: \'a\'}',
+                    '$d===' => 'array{-4: 3, -5: 2, k: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implicitKeyAfterANegativeKeyOfAClassConstantIsZeroBeforePhp80' => [
+                'code' => '<?php
+                    class C {
+                        const A = [-42 => "x", "y"];
+                        const D = ["k" => 1, -5 => 2, 3];
+                    }
+                    $a = C::A;
+                    $d = C::D;',
+                'assertions' => [
+                    '$a===' => 'array{-42: \'x\', 0: \'y\'}',
+                    '$d===' => 'array{-5: 2, 0: 3, k: 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'writeUnderATemplateKeyWithASingleLiteralBoundIsAWriteUnderThatKey' => [
                 'code' => '<?php
                     /**
