@@ -94,6 +94,12 @@ final class TypeCombiner
     public const MAX_DISJOINT_SHAPES = 8;
 
     /**
+     * Any greater number of literals of one kind is merged to their scalar type. 512 keeps every set of a 9-bit
+     * mask, such as capability sets.
+     */
+    public const LITERAL_LIMIT = 512;
+
+    /**
      * Combines the parts of a declared type. A type variable that stands for `never` until bound adds no value to a
      * union, but what is passed for a param of that type (`T|null`) still binds it.
      *
@@ -125,8 +131,7 @@ final class TypeCombiner
      * @psalm-external-mutation-free
      * @param  non-empty-list<Atomic>    $types
      * @param  int    $literal_limit any greater number of literal types than this
-     *                               will be merged to a scalar; 512 keeps every set of a
-     *                               9-bit mask, such as capability sets
+     *                               will be merged to a scalar
      * @param  bool   $overwrite_array_values whether $overwrite_empty_array applies to the values of the arrays too,
      *                               and not only to the empty arrays among them
      */
@@ -135,7 +140,7 @@ final class TypeCombiner
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 512,
+        int $literal_limit = self::LITERAL_LIMIT,
         bool $overwrite_array_values = true,
     ): Union {
         if (count($types) === 1) {
@@ -1219,6 +1224,10 @@ final class TypeCombiner
 
             if ($type->fallback_params === null) {
                 $combination->objectlike_some_sealed = true;
+            }
+
+            if ($type->is_list) {
+                $combination->objectlike_some_list = true;
             }
 
             if ($type->fallback_params) {
@@ -2525,6 +2534,53 @@ final class TypeCombiner
     }
 
     /**
+     * A non-empty list and another shape each hold some key, but none that both hold, and the result is still never
+     * empty: no shape says that, so a generic non-empty array does. Only when every entry is already covered by the
+     * generic key and value types, otherwise the key and value association would be lost. Shapes without a list keep
+     * their optional keys.
+     */
+    private static function getFilledArrayOfOptionalEntries(
+        TypeCombination $combination,
+        ?Union $fallback_key_type,
+        ?Union $fallback_value_type,
+        bool $from_docblock,
+    ): ?Atomic {
+        if (!$combination->array_always_filled
+            || !$combination->objectlike_some_list
+            || $fallback_key_type === null
+            || $fallback_value_type === null
+        ) {
+            return null;
+        }
+
+        $key_type = $fallback_key_type;
+        $value_type = $fallback_value_type;
+        foreach ($combination->objectlike_entries as $property_name => $property_type) {
+            if (!$property_type->possibly_undefined) {
+                return null;
+            }
+
+            $entry_key_type = new Union([
+                is_int($property_name)
+                    ? new TLiteralInt($property_name, $from_docblock)
+                    : Type::getAtomicStringFromLiteral($property_name, $from_docblock),
+            ]);
+            $entry_value_type = $property_type->setPossiblyUndefined(false);
+
+            // an entry that the generic type does not already cover would lose its key and value association
+            if (Type::combineUnionTypes($key_type, $entry_key_type)->getId() !== $key_type->getId()
+                || Type::combineUnionTypes($value_type, $entry_value_type)->getId() !== $value_type->getId()
+            ) {
+                return null;
+            }
+        }
+
+        return $combination->all_arrays_lists
+            ? Type::getNonEmptyListAtomic($value_type, $from_docblock)
+            : new TNonEmptyArray([$key_type, $value_type], null, null, 'non-empty-array', $from_docblock);
+    }
+
+    /**
      * @return list<Atomic>
      */
     private static function handleKeyedArrayEntries(
@@ -2605,7 +2661,18 @@ final class TypeCombiner
 
                 $sealed = $combination->objectlike_sealed;
 
-                if ($combination->all_arrays_callable) {
+                $filled_array = !$sealed && !$combination->all_arrays_callable
+                    ? self::getFilledArrayOfOptionalEntries(
+                        $combination,
+                        $fallback_key_type,
+                        $fallback_value_type,
+                        $from_docblock,
+                    )
+                    : null;
+
+                if ($filled_array !== null) {
+                    $objectlike = $filled_array;
+                } elseif ($combination->all_arrays_callable) {
                     $objectlike = TKeyedArray::makeCallable(
                         $combination->objectlike_entries,
                         null,
@@ -2677,7 +2744,7 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                     true,
-                    512,
+                    self::LITERAL_LIMIT,
                     false,
                 );
 
@@ -2697,7 +2764,7 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                     true,
-                    512,
+                    self::LITERAL_LIMIT,
                     false,
                 );
             }

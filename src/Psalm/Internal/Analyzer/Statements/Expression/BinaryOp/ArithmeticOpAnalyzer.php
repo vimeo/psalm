@@ -421,7 +421,7 @@ final class ArithmeticOpAnalyzer
                 }
 
                 // the result keeps no more literals than the literal limit of the combination
-                if (count($literal_results) >= 500) {
+                if (count($literal_results) >= TypeCombiner::LITERAL_LIMIT) {
                     self::combineLiteralResults($literal_results, $result_type);
                 }
 
@@ -680,7 +680,7 @@ final class ArithmeticOpAnalyzer
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 $type->possibly_undefined,
                             );
                         }
@@ -746,7 +746,7 @@ final class ArithmeticOpAnalyzer
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 $type->possibly_undefined,
                             )
                             : $type;
@@ -782,7 +782,7 @@ final class ArithmeticOpAnalyzer
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 true,
                             )
                             : $type;
@@ -1521,7 +1521,7 @@ final class ArithmeticOpAnalyzer
         }
 
         // as many literals as Type::combineUnionTypes() keeps: beyond that, the operation gives an int
-        if (count($values) > 500) {
+        if (count($values) > TypeCombiner::LITERAL_LIMIT) {
             Perf\Collector::cap('literals.bitwise');
 
             return null;

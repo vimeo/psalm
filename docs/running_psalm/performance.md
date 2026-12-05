@@ -57,7 +57,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`elseif.too_many_clauses`|the conditions of an `if`/`elseif` chain reach 20,000 clauses: what holds after it is forgotten|
 |`switch.too_many_negated_clauses`, `switch.too_many_case_clauses`|a `case` follows cases of 50 clauses or more, or adds its own to reach 50: they are not combined|
 |`literals.combine.int`, `.string`, `.float`|a union reaches 512 literals of one kind: they become a non-literal type|
-|`literals.bitwise`|a bitwise operation on literals has more than 500 results|
+|`literals.bitwise`|a bitwise operation on literals has more than 512 results|
 |`literals.cast_int_range`|a cast of a bounded int range of 128 values or more gives a non-literal type|
 |`concat.literal_combinations`, `pow.combinations`|a concatenation or `**` of literals would give more than 64 results|
 |`concat.nesting`|a concatenation is nested more than 100 deep: it is a `string`|

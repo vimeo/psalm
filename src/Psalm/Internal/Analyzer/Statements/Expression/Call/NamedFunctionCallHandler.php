@@ -22,6 +22,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DeprecatedFunction;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\PossibleRawObjectIteration;
@@ -869,7 +870,7 @@ final class NamedFunctionCallHandler
                                 $codebase,
                                 false,
                                 true,
-                                500,
+                                TypeCombiner::LITERAL_LIMIT,
                                 false,
                             );
                         }

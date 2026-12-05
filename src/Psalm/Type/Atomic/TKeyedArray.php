@@ -464,7 +464,7 @@ final class TKeyedArray extends Atomic
             null,
             false,
             true,
-            500,
+            TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         );
     }

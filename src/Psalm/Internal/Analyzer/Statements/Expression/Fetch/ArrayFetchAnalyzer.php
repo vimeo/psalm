@@ -2297,7 +2297,7 @@ final class ArrayFetchAnalyzer
                         null,
                         false,
                         true,
-                        512,
+                        TypeCombiner::LITERAL_LIMIT,
                         $property->possibly_undefined,
                     );
                 }
@@ -2338,7 +2338,15 @@ final class ArrayFetchAnalyzer
         foreach ($type->properties as $key => $property) {
             // an item the write may not have reached may still be missing
             $properties[$key] = (is_int($key) ? $can_be_int : $can_be_string)
-                ? Type::combineUnionTypes($property, $value_type, null, false, true, 512, $property->possibly_undefined)
+                ? Type::combineUnionTypes(
+                    $property,
+                    $value_type,
+                    null,
+                    false,
+                    true,
+                    TypeCombiner::LITERAL_LIMIT,
+                    $property->possibly_undefined,
+                )
                 : $property;
         }
 
