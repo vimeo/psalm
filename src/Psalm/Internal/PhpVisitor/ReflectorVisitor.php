@@ -128,7 +128,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->aliases = $this->file_storage->aliases = new Aliases();
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
         $this->scan_string_starts = $this->codebase->config->run_taint_analysis
-            || $this->codebase->taint_flow_graph !== null;
+            || $this->codebase->taint_flow_graph !== null
+            || $this->codebase->record_string_starts;
         $this->closure_statements = new SplObjectStorage();
     }
 

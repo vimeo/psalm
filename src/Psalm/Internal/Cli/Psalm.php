@@ -1247,9 +1247,6 @@ final class Psalm
 
         if ($skip_taint_analysis) {
             $config->run_taint_analysis = false;
-        } elseif ($run_taint_analysis) {
-            // before the storage caches, which are keyed on it
-            $config->run_taint_analysis = true;
         }
         return [$config, $init_source_dir];
     }
