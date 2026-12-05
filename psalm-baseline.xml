@@ -1962,11 +1962,6 @@
       <code><![CDATA[$statements_source->getTemplateTypeMap()]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
-  <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayMapReturnTypeProvider.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$callable_method_name]]></code>
-    </PossiblyUndefinedIntArrayOffset>
-  </file>
   <file src="src/Psalm/Internal/Provider/ReturnTypeProvider/ArrayMergeReturnTypeProvider.php">
     <InvalidArgument>
       <code><![CDATA[$class_strings ?: null]]></code>

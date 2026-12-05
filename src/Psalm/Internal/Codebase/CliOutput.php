@@ -6,20 +6,34 @@ namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node;
 use PhpParser\Node\Arg;
+use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\Closure;
+use PhpParser\Node\Expr\Eval_;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\Include_;
+use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Throw_;
 use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\FunctionLike;
+use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Scalar\Int_;
+use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\ClassMethod;
+use PhpParser\Node\Stmt\Class_;
 use PhpParser\Node\Stmt\Expression;
 use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClassAnalyzer;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
@@ -37,10 +51,19 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
 
+use function array_diff_key;
 use function array_key_exists;
+use function array_keys;
+use function array_pop;
+use function count;
 use function in_array;
 use function is_string;
+use function spl_object_id;
+use function str_contains;
+use function str_starts_with;
+use function strrpos;
 use function strtolower;
+use function substr;
 
 /**
  * What the code that only runs from the command line prints goes to a terminal, not to an HTML response: in the
@@ -127,13 +150,169 @@ final class CliOutput
             return true;
         }
 
-        // the class using it, for a trait method
-        $class = $source instanceof MethodAnalyzer ? $context->self : null;
+        if (!$source instanceof MethodAnalyzer) {
+            return false;
+        }
 
-        return $class !== null
-            && $codebase->classlike_storage_provider->has($class)
-            && ($codebase->classlike_storage_provider->get($class)->cli_only
-                || self::runsOnCliOnlyInstance($codebase, $storage, $class));
+        $class_source = $source->getSource();
+        $class = $context->self; // For a trait method, this is the class that uses the trait.
+        return ($class_source instanceof ClassAnalyzer
+            && $class_source->isInferredCliMethod($source->getMethodId()->method_name))
+            || ($class !== null && $codebase->classlike_storage_provider->has($class)
+                && ($codebase->classlike_storage_provider->get($class)->cli_only
+                    || self::runsOnCliOnlyInstance($codebase, $storage, $class)));
+    }
+
+    /**
+     * Finds private helpers reached only from CLI entry methods. An uncertain call can keep a
+     * helper reachable from outside CLI but cannot establish a CLI path to it.
+     *
+     * @return array<lowercase-string, true>
+     */
+    public static function inferPrivateMethods(Codebase $codebase, ClassLikeStorage $storage, Class_ $class): array
+    {
+        if (!$storage->final || $storage->used_traits || $storage->cli_only) {
+            return [];
+        }
+
+        foreach ($class->getProperties() as $property) {
+            if ($property->hooks) {
+                return [];
+            }
+        }
+
+        $cli = [];
+        $web = ['#unknown' => true];
+        $private = [];
+        foreach ($storage->methods as $name => $method) {
+            if ($method->cli_only
+                || self::requiresCliOnlyInstance($codebase, $method)
+                || self::runsOnCliOnlyInstance($codebase, $method, $storage->name)
+            ) {
+                $cli[$name] = true;
+            } elseif ($method->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE && !str_starts_with($name, '__')) {
+                $private[$name] = true;
+            } else {
+                $web[$name] = true;
+            }
+        }
+
+        if ($cli === [] || $private === []) {
+            return [];
+        }
+
+        $finder = new NodeFinder();
+        $is_call = static fn(Node $node): bool =>
+            $node instanceof CallLike || $node instanceof Include_ || $node instanceof Eval_;
+        $is_call_or_callable = static fn(Node $node): bool => $is_call($node)
+            || ($node instanceof Array_ && count($node->items) === 2)
+            || ($node instanceof String_ && str_contains($node->value, '::'));
+        $exact = [];
+        $possible = [];
+        foreach ($class->getMethods() as $method) {
+            $name = $method->name->toLowerString();
+            $body = $method->stmts ?? [];
+            $nested_calls = [];
+            foreach ($finder->findInstanceOf($body, FunctionLike::class) as $function) {
+                foreach ($finder->find($function->getStmts() ?? [], $is_call) as $call) {
+                    $nested_calls[spl_object_id($call)] = true;
+                }
+            }
+            foreach ($finder->find($body, $is_call_or_callable) as $call) {
+                if ($call instanceof Array_ || $call instanceof String_) {
+                    foreach (self::getLiteralCallableMethodNames($call) as $callee) {
+                        if (isset($private[$callee])) {
+                            $web[$callee] = true;
+                        }
+                    }
+                    continue;
+                }
+                $caller = isset($nested_calls[spl_object_id($call)]) ? '#unknown' : $name;
+                if (!$call instanceof MethodCall
+                    && !$call instanceof NullsafeMethodCall
+                    && !$call instanceof StaticCall
+                ) {
+                    if ($call instanceof FuncCall || $call instanceof Include_ || $call instanceof Eval_) {
+                        // These can invoke a callable in the caller's scope.
+                        $possible[$caller] = $private;
+                    }
+                    continue;
+                }
+
+                if (!$call->name instanceof Identifier || $call->name->toLowerString() === 'fromcallable') {
+                    $possible[$caller] = $private;
+                    continue;
+                }
+
+                $callee = $call->name->toLowerString();
+                if (!isset($private[$callee])) {
+                    continue;
+                }
+                if ($call->isFirstClassCallable()) {
+                    $web[$callee] = true;
+                    continue;
+                }
+
+                $possible[$caller][$callee] = true;
+                if ($call instanceof StaticCall
+                    ? $call->class instanceof Name
+                        && in_array($call->class->toLowerString(), ['self', 'static'], true)
+                    : $call->var instanceof Variable && $call->var->name === 'this'
+                ) {
+                    $exact[$caller][$callee] = true;
+                }
+            }
+        }
+
+        return array_diff_key(self::reachMethods($cli, $exact), self::reachMethods($web, $possible), $cli);
+    }
+
+    /**
+     * A literal callable may be invoked outside the scope that creates it. Only two-element arrays are considered.
+     *
+     * @return list<lowercase-string>
+     * @psalm-capabilities read-props
+     */
+    private static function getLiteralCallableMethodNames(Array_|String_ $callable): array
+    {
+        if ($callable instanceof String_) {
+            $separator = strrpos($callable->value, '::');
+            return $separator === false ? [] : [strtolower(substr($callable->value, $separator + 2))];
+        }
+
+        $names = [];
+        foreach ($callable->items as $index => $item) {
+            $key = match (true) {
+                $item->key === null => $index,
+                $item->key instanceof Int_, $item->key instanceof String_ => $item->key->value,
+                default => 1,
+            };
+            if (($key === 1 || $key === '1') && $item->value instanceof String_) {
+                $names[] = strtolower($item->value->value);
+            }
+        }
+        return $names;
+    }
+
+    /**
+     * @param array<lowercase-string, true> $reached
+     * @param array<lowercase-string, array<lowercase-string, true>> $edges
+     * @return array<lowercase-string, true>
+     * @psalm-pure
+     */
+    private static function reachMethods(array $reached, array $edges): array
+    {
+        $queue = array_keys($reached);
+        while (($caller = array_pop($queue)) !== null) {
+            foreach ($edges[$caller] ?? [] as $callee => $_) {
+                if (!isset($reached[$callee])) {
+                    $reached[$callee] = true;
+                    $queue[] = $callee;
+                }
+            }
+        }
+
+        return $reached;
     }
 
     /**
