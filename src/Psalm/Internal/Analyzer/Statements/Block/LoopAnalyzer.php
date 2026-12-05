@@ -2100,17 +2100,12 @@ final class LoopAnalyzer
     }
 
     /**
-     * A variable the loop can define, rather than an array item, a property or a static property of one, or a
-     * superglobal, which the loop only reads (and which is always defined)
-     *
-     * @psalm-pure
-     */
-    /**
      * Whether the variables the loop defines end the last pass with what they started it with, as the check before
      * the next pass sees them
      *
      * @param array<string, Union> $loop_var_types_at_start
-     * @param list<string> $always_assigned_before_loop_body_vars
+     * @param array<string> $always_assigned_before_loop_body_vars
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function doLoopVarsEndAsTheyStarted(
         Context $continue_context,
@@ -2119,7 +2114,7 @@ final class LoopAnalyzer
         Context $original_parent_context,
         array $always_assigned_before_loop_body_vars,
     ): bool {
-        foreach ($continue_context->vars_in_scope as $var_id => $type) {
+        foreach ($continue_context->vars_in_scope as $var_id => $_) {
             if (self::isLoopVar($var_id)
                 && !isset($original_parent_context->vars_in_scope[$var_id])
                 && !in_array($var_id, $always_assigned_before_loop_body_vars, true)
@@ -2143,6 +2138,12 @@ final class LoopAnalyzer
         return true;
     }
 
+    /**
+     * A variable the loop can define, rather than an array item, a property or a static property of one, or a
+     * superglobal, which the loop only reads (and which is always defined)
+     *
+     * @psalm-pure
+     */
     private static function isLoopVar(string $var_id): bool
     {
         return !str_contains($var_id, '[')
