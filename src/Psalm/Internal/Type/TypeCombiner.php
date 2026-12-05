@@ -2593,6 +2593,12 @@ final class TypeCombiner
             return false;
         }
 
+        if (($container->is_callable && !$input->is_callable)
+            || ($container->is_non_empty && !$input->isNonEmpty())
+        ) {
+            return false;
+        }
+
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null

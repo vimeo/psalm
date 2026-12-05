@@ -571,6 +571,48 @@ final class DisjointArrayShapesTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayOffset'],
             ],
+            'shapeOfANonEmptyShapeIsNotHeldByTheShapeOfThePossiblyEmptyOne' => [
+                'code' => '<?php
+                    /** @return non-empty-array{a?: int, b?: int} */
+                    function n(): array {
+                        return ["a" => 1];
+                    }
+
+                    /** @return array{a?: int, b?: int} */
+                    function e(): array {
+                        return [];
+                    }
+
+                    /** @var bool $b */
+                    $b = true;
+                    /** @var bool $d */
+                    $d = true;
+                    $x = $b ? ["t" => 1, "k" => n()] : ($d ? ["t" => 1, "k" => e()] : ["u" => "z"]);',
+                'assertions' => [
+                    '$x===' => 'array{k: array{a?: int, b?: int}, t: 1}|array{u: \'z\'}',
+                ],
+            ],
+            'shapeOfAListIsNotHeldByTheShapeOfTheCallableArray' => [
+                'code' => '<?php
+                    /** @return callable-array{0: object, 1: non-empty-string} */
+                    function c(): array {
+                        return [new stdClass, "f"];
+                    }
+
+                    /** @return list{object, non-empty-string} */
+                    function l(): array {
+                        return [new stdClass, "f"];
+                    }
+
+                    /** @var bool $b */
+                    $b = true;
+                    /** @var bool $d */
+                    $d = true;
+                    $x = $b ? ["t" => 1, "k" => c()] : ($d ? ["t" => 1, "k" => l()] : ["u" => "z"]);',
+                'assertions' => [
+                    '$x===' => 'array{k: array{0: object, 1: non-empty-string}, t: 1}|array{u: \'z\'}',
+                ],
+            ],
             'writeToANonLiteralOffsetMakesOneShapeOfTheUnion' => [
                 'code' => '<?php
                     /** @return array{a: int}|array{b: string} */
