@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -55,15 +57,67 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             return Type::getMixed();
         }
 
-        $is_replace = $event->getFunctionId() === 'array_replace';
+        $function_id = $event->getFunctionId();
+
+        $args = [];
+        foreach ($call_args as $call_arg) {
+            if (!($call_arg_type = $statements_source->node_data->getType($call_arg->value))) {
+                return $function_id === 'array_merge_recursive' ? null : Type::getArray();
+            }
+
+            $args[] = [$call_arg_type, $call_arg->unpack];
+        }
+
+        $codebase = $statements_source->getCodebase();
+
+        // the shapes kept apart in an argument are merged one at a time, with each shape of the other arguments
+        $arg_lists = [[]];
+        foreach ($args as [$arg_type, $unpack]) {
+            $arg_types = ArrayAnalyzer::getTypePerDisjointShape($arg_type);
+
+            if (count($arg_lists) * count($arg_types) > ArrayAnalyzer::MAX_SHAPE_COMBINATIONS) {
+                $arg_types = [$arg_type];
+            }
+
+            $next_arg_lists = [];
+            foreach ($arg_lists as $arg_list) {
+                foreach ($arg_types as $type) {
+                    $next_arg_lists[] = [...$arg_list, [$type, $unpack]];
+                }
+            }
+            $arg_lists = $next_arg_lists;
+        }
+
+        if (count($arg_lists) === 1) {
+            return self::getReturnTypeForArgs($args, $function_id, $codebase);
+        }
+
+        $return_types = [];
+        foreach ($arg_lists as $arg_list) {
+            $return_type = self::getReturnTypeForArgs($arg_list, $function_id, $codebase);
+            if ($return_type === null) {
+                return null;
+            }
+
+            $return_types = [...$return_types, ...array_values($return_type->getAtomicTypes())];
+        }
+
+        return TypeCombiner::combine($return_types, $codebase);
+    }
+
+    /**
+     * @param non-empty-list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
+     */
+    private static function getReturnTypeForArgs(array $args, string $function_id, Codebase $codebase): ?Union
+    {
+        $is_replace = $function_id === 'array_replace';
 
         // merging recursively only equals merging for arrays that share no key: their keys are known
-        if ($event->getFunctionId() === 'array_merge_recursive') {
+        if ($function_id === 'array_merge_recursive') {
             $seen_keys = [];
 
-            foreach ($call_args as $call_arg) {
-                $call_arg_type = $statements_source->node_data->getType($call_arg->value);
-                $keyed_array = $call_arg_type && !$call_arg->unpack && $call_arg_type->isSingleAtomic()
+            foreach ($args as [$call_arg_type, $unpack]) {
+                $keyed_array = !$unpack && $call_arg_type->isSingleAtomic()
                     ? $call_arg_type->getSingleAtomic()
                     : null;
 
@@ -84,8 +138,6 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $inner_value_types = [];
         $inner_key_types = [];
 
-        $codebase = $statements_source->getCodebase();
-
         $generic_properties = [];
         $class_strings = [];
         $all_keyed_arrays = true;
@@ -99,17 +151,13 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         // after an array with an unknown number of int keys, the elements of the next lists land at unknown positions
         $offsets_unknown = false;
 
-        foreach ($call_args as $call_arg) {
-            if (!($call_arg_type = $statements_source->node_data->getType($call_arg->value))) {
-                return Type::getArray();
-            }
-
+        foreach ($args as [$call_arg_type, $unpack]) {
             $arg_has_unknown_length = false;
 
             foreach ($call_arg_type->getAtomicTypes() as $type_part) {
                 $unpacking_indefinite_number_of_args = false;
                 $unpacking_possibly_empty = false;
-                if ($call_arg->unpack) {
+                if ($unpack) {
                     if ($type_part instanceof TKeyedArray) {
                         if (!$type_part->fallback_params
                             && $type_part->getMinCount() === $type_part->getMaxCount()

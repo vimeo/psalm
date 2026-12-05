@@ -50,6 +50,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function assert;
 use function count;
 use function filter_var;
 use function is_int;
@@ -64,6 +65,11 @@ use const PHP_INT_MAX;
  */
 final class ArrayAnalyzer
 {
+    /**
+     * How many arrays are built at most, one for each shape kept apart in the arrays unpacked
+     */
+    public const MAX_SHAPE_COMBINATIONS = 64;
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Array_ $stmt,
@@ -80,16 +86,86 @@ final class ArrayAnalyzer
 
         $array_creation_info = new ArrayCreationInfo();
 
+        // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
+        $shape_creation_infos = null;
+
         foreach ($stmt->items as $item) {
             self::analyzeArrayItem(
                 $statements_analyzer,
                 $context,
                 $array_creation_info,
+                $shape_creation_infos,
                 $item,
                 $codebase,
             );
         }
 
+        $array_type = self::getAtomicArrayType($statements_analyzer, $array_creation_info, $stmt, $codebase);
+
+        if ($shape_creation_infos !== null) {
+            $shape_array_types = [];
+
+            IssueBuffer::startRecording();
+            foreach ($shape_creation_infos as $shape_creation_info) {
+                $shape_array_types[] = self::getAtomicArrayType(
+                    $statements_analyzer,
+                    $shape_creation_info,
+                    $stmt,
+                    $codebase,
+                );
+            }
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+
+            $shape_array_type = TypeCombiner::combine($shape_array_types, $codebase);
+            if ($shape_array_type->isSingle()) {
+                $shape_array_atomic_type = $shape_array_type->getSingleAtomic();
+                if ($shape_array_atomic_type instanceof TArray || $shape_array_atomic_type instanceof TKeyedArray) {
+                    $array_type = $shape_array_atomic_type;
+                }
+            }
+        }
+
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            $array_type instanceof TArray && $array_type->isEmptyArray()
+                ? Type::getEmptyArray()
+                : self::getArrayType($statements_analyzer, $array_creation_info, $array_type),
+        );
+
+        return true;
+    }
+
+    /**
+     * The type once for each of the shapes kept apart in it, with the other types it has
+     *
+     * @return non-empty-list<Union>
+     * @psalm-pure
+     */
+    public static function getTypePerDisjointShape(Union $type): array
+    {
+        if (!$type->hasDisjointShapes()) {
+            return [$type];
+        }
+
+        $atomic_types = $type->getAtomicTypes();
+        $array_type = $atomic_types['array'];
+        assert($array_type instanceof TKeyedArray && $array_type->disjoint_shapes !== null);
+
+        $types = [];
+        foreach ($array_type->disjoint_shapes as $shape) {
+            $types[] = $type->setTypes([...$atomic_types, 'array' => $shape]);
+        }
+
+        return $types;
+    }
+
+    private static function getAtomicArrayType(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayCreationInfo $array_creation_info,
+        PhpParser\Node\Expr\Array_ $stmt,
+        Codebase $codebase,
+    ): TArray|TKeyedArray {
         if (count($array_creation_info->item_key_atomic_types) !== 0) {
             $item_key_type = TypeCombiner::combine(
                 $array_creation_info->item_key_atomic_types,
@@ -119,17 +195,11 @@ final class ArrayAnalyzer
                 $array_creation_info->all_list,
             );
 
-            $stmt_type = self::getArrayType($statements_analyzer, $array_creation_info, $atomic_type);
-
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
-
-            return true;
+            return $atomic_type;
         }
 
         if ($item_key_type === null && $item_value_type === null) {
-            $statements_analyzer->node_data->setType($stmt, Type::getEmptyArray());
-
-            return true;
+            return Type::getEmptyArrayAtomic();
         }
 
         if ($array_creation_info->all_list) {
@@ -139,11 +209,7 @@ final class ArrayAnalyzer
                 $array_type = Type::getNonEmptyListAtomic($item_value_type ?? Type::getMixed());
             }
 
-            $stmt_type = self::getArrayType($statements_analyzer, $array_creation_info, $array_type);
-
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
-
-            return true;
+            return $array_type;
         }
 
         if ($item_key_type) {
@@ -218,13 +284,7 @@ final class ArrayAnalyzer
             $item_key_type && !$item_key_type->hasMixed() ? $item_key_type : Type::getArrayKey(),
             $item_value_type ?? Type::getMixed(),
         ];
-        $array_type = $array_creation_info->can_be_empty ? new TArray($array_args) : new TNonEmptyArray($array_args);
-
-        $stmt_type = self::getArrayType($statements_analyzer, $array_creation_info, $array_type);
-
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
-
-        return true;
+        return $array_creation_info->can_be_empty ? new TArray($array_args) : new TNonEmptyArray($array_args);
     }
 
     /**
@@ -372,6 +432,7 @@ final class ArrayAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         ArrayCreationInfo $array_creation_info,
+        ?array &$shape_creation_infos,
         PhpParser\Node\ArrayItem $item,
         Codebase $codebase,
     ): void {
@@ -384,6 +445,32 @@ final class ArrayAnalyzer
 
             if (!$unpacked_array_type) {
                 return;
+            }
+
+            $unpacked_shape_types = self::getTypePerDisjointShape($unpacked_array_type);
+            if (count($unpacked_shape_types) > 1 || $shape_creation_infos !== null) {
+                $previous_creation_infos = $shape_creation_infos ?? [clone $array_creation_info];
+                if (count($previous_creation_infos) * count($unpacked_shape_types) > self::MAX_SHAPE_COMBINATIONS) {
+                    $unpacked_shape_types = [$unpacked_array_type];
+                }
+
+                $shape_creation_infos = [];
+                IssueBuffer::startRecording();
+                foreach ($previous_creation_infos as $previous_creation_info) {
+                    foreach ($unpacked_shape_types as $unpacked_shape_type) {
+                        $shape_creation_info = clone $previous_creation_info;
+                        self::handleUnpackedArray(
+                            $statements_analyzer,
+                            $shape_creation_info,
+                            $item,
+                            $unpacked_shape_type,
+                            $codebase,
+                        );
+                        $shape_creation_infos[] = $shape_creation_info;
+                    }
+                }
+                IssueBuffer::clearRecordingLevel();
+                IssueBuffer::stopRecording();
             }
 
             self::handleUnpackedArray(
@@ -409,9 +496,9 @@ final class ArrayAnalyzer
 
         $item_key_value = null;
         $item_key_type = null;
-        $item_is_list_item = false;
-
-        $array_creation_info->can_be_empty = false;
+        $key_type = null;
+        $key_is_int_literal = false;
+        $key_is_class_string = false;
 
         if ($item->key) {
             $was_inside_general_use = $context->inside_general_use;
@@ -453,65 +540,54 @@ final class ArrayAnalyzer
                     $item_key_literal_type = $key_type->getSingleStringLiteral();
                     $string_to_int = self::getLiteralArrayKeyInt($item_key_literal_type->value);
                     $item_key_value = $string_to_int === false ? $item_key_literal_type->value : $string_to_int;
-
-                    if (is_string($item_key_value) && $item_key_literal_type instanceof TLiteralClassString) {
-                        $array_creation_info->class_strings[$item_key_value] = true;
-                    }
+                    $key_is_class_string = $item_key_literal_type instanceof TLiteralClassString;
                 } elseif ($key_type->isSingleIntLiteral()) {
                     $item_key_value = $key_type->getSingleIntLiteral()->value;
-
-                    $item_is_list_item = $array_creation_info->addExplicitIntKey(
-                        $item_key_value,
-                        $codebase->analysis_php_version_id >= 8_00_00,
-                    );
+                    $key_is_int_literal = true;
                 }
             } else {
                 $key_type = Type::getArrayKey();
             }
-        } else {
-            if ($array_creation_info->int_offset === PHP_INT_MAX) {
-                IssueBuffer::maybeAdd(
-                    new InvalidArrayOffset(
-                        'Cannot add an item with an offset beyond PHP_INT_MAX',
-                        new CodeLocation($statements_analyzer->getSource(), $item),
-                    ),
-                );
-                return;
-            }
-
-            $item_is_list_item = true;
-            $array_creation_info->int_key_seen = true;
-
-            if ($array_creation_info->int_offset_known) {
-                $item_key_value = ++$array_creation_info->int_offset;
-                $key_atomic_type = new TLiteralInt($item_key_value);
-            } else {
-                // appended after an unpacked array of unknown length, so at an unknown index past the known ones
-                $key_atomic_type = new TIntRange($array_creation_info->int_offset + 1, null);
-            }
-
-            $array_creation_info->item_key_atomic_types[] = $key_atomic_type;
-            $key_type = new Union([$key_atomic_type]);
         }
 
-        if (ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) === false) {
+        $shape_item_keys = [];
+        if ($shape_creation_infos !== null) {
+            IssueBuffer::startRecording();
+            foreach ($shape_creation_infos as $i => $shape_creation_info) {
+                $shape_item_keys[$i] = self::addItemKey(
+                    $statements_analyzer,
+                    $shape_creation_info,
+                    $item,
+                    $key_type,
+                    $item_key_value,
+                    $key_is_int_literal,
+                    $key_is_class_string,
+                    $codebase,
+                );
+            }
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+        }
+
+        $item_key = self::addItemKey(
+            $statements_analyzer,
+            $array_creation_info,
+            $item,
+            $key_type,
+            $item_key_value,
+            $key_is_int_literal,
+            $key_is_class_string,
+            $codebase,
+        );
+
+        if ($item_key === null) {
             return;
         }
 
-        $array_creation_info->all_list = $array_creation_info->all_list && $item_is_list_item;
+        [$item_key_value, $key_type, $item_is_list_item] = $item_key;
 
-        if ($item_key_value !== null) {
-            if (isset($array_creation_info->array_keys[$item_key_value])) {
-                IssueBuffer::maybeAdd(
-                    new DuplicateArrayKey(
-                        'Key \'' . $item_key_value . '\' already exists on array',
-                        new CodeLocation($statements_analyzer->getSource(), $item),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-
-            $array_creation_info->array_keys[$item_key_value] = true;
+        if (ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) === false) {
+            return;
         }
 
         if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
@@ -638,37 +714,140 @@ final class ArrayAnalyzer
             }
         }
 
-        $config = $codebase->config;
+        $item_value_type = $statements_analyzer->node_data->getType($item->value) ?? Type::getMixed();
 
-        if ($item_value_type = $statements_analyzer->node_data->getType($item->value)) {
-            if ($item_key_value !== null
-                && count($array_creation_info->property_types) <= $config->max_shaped_array_size
-            ) {
-                $array_creation_info->property_types[$item_key_value] = $item_value_type;
-            } else {
-                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
-                    Perf\Collector::cap('shaped_array.size');
+        self::addItemValue(
+            $statements_analyzer,
+            $array_creation_info,
+            $item,
+            $item_key_value,
+            $key_type,
+            $item_is_list_item,
+            $item_value_type,
+            $codebase,
+        );
+
+        if ($shape_creation_infos !== null) {
+            IssueBuffer::startRecording();
+            foreach ($shape_creation_infos as $i => $shape_creation_info) {
+                if ($shape_item_keys[$i] === null) {
+                    continue;
                 }
 
-                $array_creation_info->can_create_objectlike = false;
-                $array_creation_info->addItemKeyTypes($key_type);
-                $array_creation_info->addItemValueTypes($item_value_type);
+                [$shape_item_key_value, $shape_key_type, $shape_item_is_list_item] = $shape_item_keys[$i];
+                self::addItemValue(
+                    $statements_analyzer,
+                    $shape_creation_info,
+                    $item,
+                    $shape_item_key_value,
+                    $shape_key_type,
+                    $shape_item_is_list_item,
+                    $item_value_type,
+                    $codebase,
+                );
             }
-        } else {
-            if ($item_key_value !== null
-                && count($array_creation_info->property_types) <= $config->max_shaped_array_size
-            ) {
-                $array_creation_info->property_types[$item_key_value] = Type::getMixed();
-            } else {
-                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
-                    Perf\Collector::cap('shaped_array.size');
-                }
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+        }
+    }
 
-                $array_creation_info->can_create_objectlike = false;
-                $array_creation_info->addItemKeyTypes($key_type);
-                $array_creation_info->item_value_atomic_types[] = new TMixed();
+    /**
+     * Adds the key of an item that isn't unpacked: $key_type is null for an item without a key, appended to the array
+     *
+     * @return array{int|string|null, Union, bool}|null the key, its type and whether the item is a list item, or null
+     *     when it can't be added
+     */
+    private static function addItemKey(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayCreationInfo $array_creation_info,
+        PhpParser\Node\ArrayItem $item,
+        ?Union $key_type,
+        int|string|null $item_key_value,
+        bool $key_is_int_literal,
+        bool $key_is_class_string,
+        Codebase $codebase,
+    ): ?array {
+        $array_creation_info->can_be_empty = false;
+
+        if ($key_type !== null) {
+            if (is_string($item_key_value) && $key_is_class_string) {
+                $array_creation_info->class_strings[$item_key_value] = true;
+            }
+
+            $item_is_list_item = is_int($item_key_value) && $key_is_int_literal
+                && $array_creation_info->addExplicitIntKey(
+                    $item_key_value,
+                    $codebase->analysis_php_version_id >= 8_00_00,
+                );
+
+            return [$item_key_value, $key_type, $item_is_list_item];
+        }
+
+        if ($array_creation_info->int_offset === PHP_INT_MAX) {
+            IssueBuffer::maybeAdd(
+                new InvalidArrayOffset(
+                    'Cannot add an item with an offset beyond PHP_INT_MAX',
+                    new CodeLocation($statements_analyzer->getSource(), $item),
+                ),
+            );
+            return null;
+        }
+
+        $array_creation_info->int_key_seen = true;
+
+        if ($array_creation_info->int_offset_known) {
+            $item_key_value = ++$array_creation_info->int_offset;
+            $key_atomic_type = new TLiteralInt($item_key_value);
+        } else {
+            // appended after an unpacked array of unknown length, so at an unknown index past the known ones
+            $item_key_value = null;
+            $key_atomic_type = new TIntRange($array_creation_info->int_offset + 1, null);
+        }
+
+        $array_creation_info->item_key_atomic_types[] = $key_atomic_type;
+
+        return [$item_key_value, new Union([$key_atomic_type]), true];
+    }
+
+    private static function addItemValue(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayCreationInfo $array_creation_info,
+        PhpParser\Node\ArrayItem $item,
+        int|string|null $item_key_value,
+        Union $key_type,
+        bool $item_is_list_item,
+        Union $item_value_type,
+        Codebase $codebase,
+    ): void {
+        $array_creation_info->all_list = $array_creation_info->all_list && $item_is_list_item;
+
+        if ($item_key_value !== null) {
+            if (isset($array_creation_info->array_keys[$item_key_value])) {
+                IssueBuffer::maybeAdd(
+                    new DuplicateArrayKey(
+                        'Key \'' . $item_key_value . '\' already exists on array',
+                        new CodeLocation($statements_analyzer->getSource(), $item),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+
+            $array_creation_info->array_keys[$item_key_value] = true;
+
+            if (count($array_creation_info->property_types) <= $codebase->config->max_shaped_array_size) {
+                $array_creation_info->property_types[$item_key_value] = $item_value_type;
+
+                return;
+            }
+
+            if ($array_creation_info->can_create_objectlike) {
+                Perf\Collector::cap('shaped_array.size');
             }
         }
+
+        $array_creation_info->can_create_objectlike = false;
+        $array_creation_info->addItemKeyTypes($key_type);
+        $array_creation_info->addItemValueTypes($item_value_type);
     }
 
     /**
