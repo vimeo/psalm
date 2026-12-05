@@ -920,6 +920,70 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'untypedClosureParamKeepsTheTemplatesOfTheCallingClass' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll
+                    {
+                        /**
+                         * @template TNew
+                         * @param callable(TValue, TKey): TNew $c
+                         * @return static<TKey, TNew>
+                         */
+                        public function map(callable $c): static { throw new \Exception(); }
+
+                        /**
+                         * @param TValue $v
+                         * @param TKey $k
+                         */
+                        public function take(mixed $v, int|string $k): void {}
+
+                        /** @return Coll<TKey, TValue> */
+                        public function test(): Coll
+                        {
+                            return $this->map(function ($v, $k) {
+                                $this->take($v, $k);
+                                return $v;
+                            });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'untypedClosureParamTakesTheBoundOfATemplateNotInScope' => [
+                'code' => '<?php
+                    /** @template TOther */
+                    final class Other {
+                        /**
+                         * @template TNew of int
+                         * @param callable(TOther, TNew): void $c
+                         */
+                        public function run(callable $c): void {}
+                    }
+
+                    /** @template TValue */
+                    final class Coll
+                    {
+                        /** @param Other<TValue> $o */
+                        public function test(Other $o): void
+                        {
+                            $o->run(function ($a, $b): void {
+                                $this->take($a);
+                                /** @psalm-check-type-exact $b = int */
+                            });
+                        }
+
+                        /** @param TValue $v */
+                        public function take(mixed $v): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodTemplateBoundedByAClassTemplateTakesTheReceiverBindings' => [
                 'code' => '<?php
                     /**

@@ -996,17 +996,9 @@ final class ArgumentsAnalyzer
                             $type_variable_resolver->traverse($replaced_param_type);
 
                             if ($replaced_param_type->hasTemplate()) {
-                                $replaced_param_type = TypeExpander::expandUnion(
-                                    $codebase,
+                                $replaced_param_type = self::expandTemplatesOutOfScope(
+                                    $statements_analyzer,
                                     $replaced_param_type,
-                                    null,
-                                    null,
-                                    null,
-                                    true,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
                                 );
                             }
 
@@ -1100,6 +1092,65 @@ final class ArgumentsAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * A template left in the type of a closure param takes its `as` type, unless the closure is written where it is
+     * in scope (a template of the calling class or function-like)
+     */
+    private static function expandTemplatesOutOfScope(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+    ): Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $in_scope = $statements_analyzer->getTemplateTypeMap() ?? [];
+        $out_of_scope_bounds = [];
+        $has_in_scope_template = false;
+
+        foreach ($type->getTemplateTypes() as $template_type) {
+            if (isset($in_scope[$template_type->param_name][$template_type->defining_class])) {
+                $has_in_scope_template = true;
+            } else {
+                $out_of_scope_bounds[$template_type->param_name][$template_type->defining_class]
+                    = TypeExpander::expandUnion(
+                        $codebase,
+                        $template_type->as,
+                        null,
+                        null,
+                        null,
+                        true,
+                        false,
+                        false,
+                        true,
+                        true,
+                    );
+            }
+        }
+
+        if (!$has_in_scope_template) {
+            return TypeExpander::expandUnion(
+                $codebase,
+                $type,
+                null,
+                null,
+                null,
+                true,
+                false,
+                false,
+                true,
+                true,
+            );
+        }
+
+        if ($out_of_scope_bounds === []) {
+            return $type;
+        }
+
+        return TemplateInferredTypeReplacer::replace(
+            $type,
+            new TemplateResult([], $out_of_scope_bounds),
+            $codebase,
+        );
     }
 
     /**
