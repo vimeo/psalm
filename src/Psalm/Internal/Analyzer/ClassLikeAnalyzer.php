@@ -571,7 +571,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             && !($interface_exists && $options->allow_interface)
             && !($enum_exists && $options->allow_enum)
         ) {
-            if (!$check_classes) {
+            // a class an existence check of the context vouches for
+            if (!$check_classes || $context?->isPhantomClass($fq_class_name)) {
                 return null;
             }
             if (!$options->allow_trait

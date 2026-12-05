@@ -41,7 +41,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         parent::__construct($interface, $source, $fq_interface_name);
     }
 
-    public function analyze(): void
+    public function analyze(?Context $global_context = null): void
     {
         if (!$this->class instanceof PhpParser\Node\Stmt\Interface_) {
             throw new LogicException('Something went badly wrong');
@@ -75,6 +75,11 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         }
 
         $class_context = new Context($fq_interface_name);
+
+        if ($global_context) {
+            $class_context->phantom_classes = $global_context->phantom_classes;
+            $class_context->negated_phantom_classes = $global_context->negated_phantom_classes;
+        }
 
         if ($this->class->extends) {
             foreach ($this->class->extends as $extended_interface) {

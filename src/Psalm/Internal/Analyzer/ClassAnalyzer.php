@@ -383,6 +383,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if (!$class_context) {
             $class_context = new Context($this->fq_class_name);
             $class_context->parent = $parent_fq_class_name;
+
+            if ($global_context) {
+                $class_context->phantom_classes = $global_context->phantom_classes;
+                $class_context->negated_phantom_classes = $global_context->negated_phantom_classes;
+            }
         }
 
         if ($class instanceof PhpParser\Node\Stmt\Class_ && $class->extends && $parent_fq_class_name) {
