@@ -36,6 +36,12 @@ use function substr;
 final class Algebra
 {
     /**
+     * The most clauses simplifyCNF() simplifies: at 65537, https://psalm.dev/r/216f362ea6 goes from seconds of
+     * analysis to many minutes
+     */
+    private const MAX_CLAUSES = 65_536;
+
+    /**
      * @param array<string, non-empty-list<non-empty-list<Assertion>>>  $all_types
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
      * @psalm-pure
@@ -90,9 +96,7 @@ final class Algebra
     {
         $clause_count = count($clauses);
 
-        //65536 seems to be a significant threshold, when put at 65537, the code https://psalm.dev/r/216f362ea6 goes
-        //from seconds in analysis to many minutes
-        if ($clause_count > 65_536) {
+        if ($clause_count > self::MAX_CLAUSES) {
             return [];
         }
 
@@ -715,7 +719,8 @@ final class Algebra
         array $right_clauses,
         int $conditional_object_id,
     ): array {
-        if (count($left_clauses) > 60_000 || count($right_clauses) > 60_000) {
+        // each pair of clauses makes a clause, and simplifyCNF() gives up on more than MAX_CLAUSES of them
+        if (count($left_clauses) * count($right_clauses) > self::MAX_CLAUSES) {
             return [new Clause([], $conditional_object_id, $conditional_object_id, true)];
         }
 
