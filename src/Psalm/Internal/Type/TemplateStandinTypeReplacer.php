@@ -2168,6 +2168,23 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * The type arguments of an object as a value of it gives them: the TReturn of a generator declared `void` is the
+     * null that `getReturn()` gives (see GeneratorGetReturnReturnTypeProvider)
+     *
+     * @param list<Union> $type_params
+     * @return list<Union>
+     * @psalm-pure
+     */
+    public static function readGeneratorReturn(string $class_name, array $type_params): array
+    {
+        if (isset($type_params[3]) && $type_params[3]->isVoid() && strtolower($class_name) === 'generator') {
+            $type_params[3] = Type::getNull();
+        }
+
+        return $type_params;
+    }
+
+    /**
      * @param TGenericObject|TNamedObject|TIterable $input_type_part
      * @param TGenericObject|TNamedObject|TIterable $container_type_part
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -2192,7 +2209,9 @@ final class TemplateStandinTypeReplacer
         $input_unbound_offsets = [];
 
         if ($input_type_part instanceof TGenericObject || $input_type_part instanceof TIterable) {
-            $input_type_params = $input_type_part->type_params;
+            $input_type_params = $input_type_part instanceof TGenericObject
+                ? self::readGeneratorReturn($input_type_part->value, $input_type_part->type_params)
+                : $input_type_part->type_params;
 
             // left-out templates (`Foo<A>`, purity ones of `Iterator<int, int>`) take their default, never mixed
             if ($input_type_part instanceof TGenericObject
