@@ -213,6 +213,14 @@ final class TypeCombiner
             }
         }
 
+        foreach ($combination->objectlike_entry_literals as $key => $_) {
+            $combination->objectlike_entries[$key] = self::getObjectlikeEntryWithLiterals(
+                $combination,
+                $key,
+                $combination->objectlike_entries[$key],
+            );
+        }
+
         if (count($combination->value_types) === 1
             && !count($combination->objectlike_entries)
             && (!$combination->array_type_params
@@ -553,6 +561,135 @@ final class TypeCombiner
             && $combination->class_string_types === []
             && $combination->extra_types === []
             && $combination->class_string_map_names === [];
+    }
+
+    /**
+     * Combines into an entry of the keyed arrays the type another keyed array gives it.
+     *
+     * While both only hold literal strings and ints, the literals are gathered in objectlike_entry_literals and
+     * only the flags are combined: combining the literals once per array would rebuild every literal held each
+     * time. Combining the gathered literals at the end gives what combining them one array at a time gives.
+     *
+     * @psalm-external-mutation-free
+     * @psalm-suppress ImpurePropertyAssignment We're not actually mutating any external instance
+     */
+    private static function combineObjectlikeEntry(
+        TypeCombination $combination,
+        string|int $key,
+        Union $entry,
+        Union $type,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+    ): Union {
+        $literals = $combination->objectlike_entry_literals[$key] ?? null;
+        $gathering = $literals !== null;
+
+        // combining a type with itself keeps it as it is
+        if ($entry !== $type) {
+            if (!$gathering) {
+                $literals = [[], []];
+            }
+
+            if (($gathering || self::gatherLiterals($literals, $entry))
+                && self::gatherLiterals($literals, $type)
+            ) {
+                if (!$gathering) {
+                    $from_docblock = false;
+                    foreach ($entry->getAtomicTypes() as $atomic) {
+                        $from_docblock = $from_docblock || $atomic->from_docblock;
+                    }
+
+                    // the literals of the entry are in $literals: a single one stands for them while flags combine
+                    $entry = self::setEntryTypes($entry, [new TLiteralInt(0, $from_docblock)]);
+                }
+
+                $combination->objectlike_entry_literals[$key] = $literals;
+
+                return self::setEntryTypes(
+                    Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array),
+                    $entry->getAtomicTypes(),
+                );
+            }
+        }
+
+        if ($gathering) {
+            $entry = self::getObjectlikeEntryWithLiterals($combination, $key, $entry);
+        }
+
+        return Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array);
+    }
+
+    /**
+     * Adds the literals of $type to $literals as the combiner would, or returns false when $type holds something
+     * else, or flags that depend on its types, or when the literals would go past the literal limit.
+     *
+     * @param array{array<string, TLiteralString>, array<string, TLiteralInt>} $literals
+     * @psalm-external-mutation-free
+     */
+    private static function gatherLiterals(array &$literals, Union $type): bool
+    {
+        if ($type->int_mask_bits !== null || $type->failed_reconciliation) {
+            return false;
+        }
+
+        [$strings, $ints] = $literals;
+
+        foreach ($type->getAtomicTypes() as $type_key => $atomic) {
+            if ($atomic->from_type_variable) {
+                return false;
+            }
+
+            if ($atomic::class === TLiteralString::class) {
+                // the combiner gives up the literals for any string past the limit, even one it holds
+                if (count($strings) >= self::LITERAL_LIMIT) {
+                    return false;
+                }
+
+                $strings[$type_key] = $atomic;
+            } elseif ($atomic::class === TLiteralInt::class) {
+                if (!isset($ints[$type_key]) && count($ints) >= self::LITERAL_LIMIT) {
+                    return false;
+                }
+
+                $ints[$type_key] = $atomic;
+            } else {
+                return false;
+            }
+        }
+
+        $literals = [$strings, $ints];
+
+        return true;
+    }
+
+    /**
+     * The entry whose literals were gathered, holding them
+     *
+     * @psalm-external-mutation-free
+     * @psalm-suppress ImpurePropertyAssignment We're not actually mutating any external instance
+     */
+    private static function getObjectlikeEntryWithLiterals(
+        TypeCombination $combination,
+        string|int $key,
+        Union $entry,
+    ): Union {
+        [$strings, $ints] = $combination->objectlike_entry_literals[$key];
+        unset($combination->objectlike_entry_literals[$key]);
+
+        return self::setEntryTypes(
+            $entry,
+            self::combine([...array_values($strings), ...array_values($ints)])->getAtomicTypes(),
+        );
+    }
+
+    /**
+     * @param non-empty-array<Atomic> $types
+     * @psalm-pure
+     */
+    private static function setEntryTypes(Union $entry, array $types): Union
+    {
+        // setTypes() takes from_docblock from the types alone
+        return $entry->setTypes($types)->setProperties(['from_docblock' => $entry->from_docblock]);
     }
 
     /**
@@ -1123,7 +1260,9 @@ final class TypeCombiner
                             = !$combination->objectlike_some_sealed;
                     }
                 } else {
-                    $combination->objectlike_entries[$candidate_property_name] = Type::combineUnionTypes(
+                    $combination->objectlike_entries[$candidate_property_name] = self::combineObjectlikeEntry(
+                        $combination,
+                        $candidate_property_name,
                         $value_type,
                         $candidate_property_type,
                         $codebase,
@@ -1148,7 +1287,9 @@ final class TypeCombiner
                 }
 
                 if ($value_type === null && $combination->fallbackKeyContains($candidate_property_name)) {
-                    $combination->objectlike_entries[$candidate_property_name] = Type::combineUnionTypes(
+                    $combination->objectlike_entries[$candidate_property_name] = self::combineObjectlikeEntry(
+                        $combination,
+                        $candidate_property_name,
                         $combination->objectlike_entries[$candidate_property_name],
                         $combination->objectlike_value_type,
                         $codebase,
@@ -1235,7 +1376,9 @@ final class TypeCombiner
                     if (!$combination->fallbackKeyContains($k)) {
                         continue;
                     }
-                    $combination->objectlike_entries[$k] =  Type::combineUnionTypes(
+                    $combination->objectlike_entries[$k] = self::combineObjectlikeEntry(
+                        $combination,
+                        $k,
                         $combination->objectlike_entries[$k],
                         $type->fallback_params[1],
                         $codebase,
@@ -1512,6 +1655,7 @@ final class TypeCombiner
                 unset($combination->value_types['string']);
             } elseif (!empty($combination->objectlike_entries) && $combination->all_arrays_callable) {
                 $combination->objectlike_entries = [];
+                $combination->objectlike_entry_literals = [];
                 $combination->objectlike_unsettled_keys = [];
             } else {
                 foreach ($combination->value_types as $key => $value_type) {
