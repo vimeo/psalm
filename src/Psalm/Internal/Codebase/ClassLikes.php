@@ -72,7 +72,9 @@ use function ltrim;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function rtrim;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function strrpos;
@@ -2652,9 +2654,16 @@ final class ClassLikes
             );
 
         foreach (token_get_all('<?php ' . $around) as $i => $token) {
-            if ($i > 0
-                && (!is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true))
-            ) {
+            if ($i === 0) {
+                continue;
+            }
+
+            if (!is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                return false;
+            }
+
+            // a comment that ends on a later line
+            if (str_starts_with($token[1], '/*') && !str_ends_with(rtrim($token[1]), '*/')) {
                 return false;
             }
         }

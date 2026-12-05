@@ -593,6 +593,25 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
                 'safe_types' => true,
             ],
+            'dontRemovePossiblyUnusedPropertyBeforeAMultiLineComment' => [
+                'input' => '<?php
+                    final class A {
+                        public int $foo = 0; /* starts here
+                        and ends here */
+                    }
+
+                    new A();',
+                'output' => '<?php
+                    final class A {
+                        public int $foo = 0; /* starts here
+                        and ends here */
+                    }
+
+                    new A();',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUnusedProperty'],
+                'safe_types' => true,
+            ],
             'removePossiblyUnusedPropertyWithATrailingComment' => [
                 'input' => '<?php
                     final class A {
