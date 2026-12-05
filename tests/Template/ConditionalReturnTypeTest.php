@@ -3246,6 +3246,7 @@ final class ConditionalReturnTypeTest extends TestCase
                     class Open {}
                     final class Closed {}
                     final class OnlyA implements A {}
+                    final class ClosedA implements A {}
                     enum E { case X; }
 
                     /**
@@ -3262,7 +3263,30 @@ final class ConditionalReturnTypeTest extends TestCase
                      */
                     function isBs(array $x): string { throw new Exception(); }
 
+                    /**
+                     * @template T of array
+                     * @param T $x
+                     * @return (T is array{b: B} ? "B" : "O")
+                     */
+                    function isShapeB(array $x): string { throw new Exception(); }
+
+                    /**
+                     * @template T of array
+                     * @param T $x
+                     * @return (T is array<string, B> ? "B" : "O")
+                     */
+                    function isStringKeyedBs(array $x): string { throw new Exception(); }
+
                     function a(): A { throw new Exception(); }
+                    function intersected(): A&ClosedA { throw new Exception(); }
+                    /** @return array{a: A} */
+                    function shapeWithOtherKey(): array { throw new Exception(); }
+                    /** @return array{b: A} */
+                    function shapeWithTheKey(): array { throw new Exception(); }
+                    /** @return non-empty-list<A> */
+                    function listOfAs(): array { throw new Exception(); }
+                    /** @return array<string, A> */
+                    function stringKeyedAs(): array { throw new Exception(); }
                     /** @return array<A> */
                     function someAs(): array { return []; }
                     /** @return array<Closed> */
@@ -3275,6 +3299,11 @@ final class ConditionalReturnTypeTest extends TestCase
                     $enum = isB(E::X);
                     $interfaces = isBs(someAs());
                     $closed_ones = isBs(closeds());
+                    $intersection = isB(intersected());
+                    $other_key = isShapeB(shapeWithOtherKey());
+                    $same_key = isShapeB(shapeWithTheKey());
+                    $list_of_as = isStringKeyedBs(listOfAs());
+                    $string_keyed_as = isStringKeyedBs(stringKeyedAs());
                     PHP,
                 'assertions' => [
                     '$interface===' => "'B'|'O'",
@@ -3284,6 +3313,11 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$enum===' => "'O'",
                     '$interfaces===' => "'B'|'O'",
                     '$closed_ones===' => "'O'",
+                    '$intersection===' => "'O'",
+                    '$other_key===' => "'O'",
+                    '$same_key===' => "'B'|'O'",
+                    '$list_of_as===' => "'O'",
+                    '$string_keyed_as===' => "'B'|'O'",
                 ],
                 'ignored_issues' => ['ClassMustBeFinal'],
                 'php_version' => '8.1',
