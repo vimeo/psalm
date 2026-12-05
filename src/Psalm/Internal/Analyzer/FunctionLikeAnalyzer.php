@@ -594,6 +594,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $check_stmts = false;
         }
 
+        if (!$this->checkAssertionTypes($storage)) {
+            $check_stmts = false;
+        }
+
         $this->taintPromotedProperties($statements_analyzer, $context);
         // the context of an arrow function is that of the function-like it is in
         $context->by_ref_param_out_nodes = [];
@@ -2329,6 +2333,43 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             new DeprecatedSyntax($message, new CodeLocation($this, $node)),
             $this->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Reports the classes an assertion of the function-like names that don't exist, as for the type of a parameter:
+     * a template of the class in an assertion of a static method is one (see processParams()).
+     *
+     * @psalm-capabilities read-props
+     */
+    private function checkAssertionTypes(FunctionLikeStorage $storage): bool
+    {
+        if (!$storage->location) {
+            return true;
+        }
+
+        $valid = true;
+
+        foreach ([$storage->assertions, $storage->if_true_assertions, $storage->if_false_assertions] as $assertions) {
+            foreach ($assertions as $assertion) {
+                foreach ($assertion->rule as $rule) {
+                    $atomic_type = $rule->getAtomicType();
+
+                    if ($atomic_type !== null
+                        && (new Union([$atomic_type]))->setFromDocblock()->check(
+                            $this->source,
+                            $storage->location,
+                            $storage->suppressed_issues + $this->suppressed_issues,
+                            [],
+                            false,
+                        ) === false
+                    ) {
+                        $valid = false;
+                    }
+                }
+            }
+        }
+
+        return $valid;
     }
 
     /**

@@ -6469,6 +6469,36 @@ final class AssertAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'assertionOfAStaticMethodNamingATemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class ParentClass {
+                        /** @psalm-assert T $value */
+                        public static function assertValue(mixed $value): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:48'
+                    . ' - Docblock-defined class, interface or enum named T does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionNamingAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-assert Missing $value */
+                    function assertMissing(mixed $value): void {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalAssertionNamingAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true Missing $value */
+                    function isMissing(mixed $value): bool {
+                        return is_object($value);
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assertionOfAUnionWithAReceiverThatAssertsNothing' => [
                 'code' => '<?php
                     final class A {
