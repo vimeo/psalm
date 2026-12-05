@@ -2,6 +2,7 @@
 
 namespace MongoDB\BSON
 {
+    use ArrayAccess;
     use IteratorAggregate;
     use JsonSerializable;
     use Serializable;
@@ -87,8 +88,9 @@ namespace MongoDB\BSON
     /**
      * @template TValue
      * @template-implements IteratorAggregate<string, TValue>
+     * @template-implements ArrayAccess<string, TValue>
      */
-    final class Document implements IteratorAggregate, Serializable
+    final class Document implements IteratorAggregate, Serializable, ArrayAccess, Type
     {
         private function __construct()
         {
@@ -131,6 +133,29 @@ namespace MongoDB\BSON
         }
 
         final public function toRelaxedExtendedJSON(): string
+        {
+        }
+
+        /** @param string $offset */
+        public function offsetExists($offset): bool
+        {
+        }
+
+        /**
+         * @param string $offset
+         * @return TValue
+         */
+        public function offsetGet($offset)
+        {
+        }
+
+        /** @param string|null $offset */
+        public function offsetSet($offset, $value): void
+        {
+        }
+
+        /** @param string $offset */
+        public function offsetUnset($offset): void
         {
         }
 
@@ -201,8 +226,9 @@ namespace MongoDB\BSON
     /**
      * @template TValue
      * @template-implements IteratorAggregate<int, TValue>
+     * @template-implements ArrayAccess<int, TValue>
      */
-    final class PackedArray implements IteratorAggregate, Serializable
+    final class PackedArray implements IteratorAggregate, Serializable, ArrayAccess, Type
     {
         private function __construct()
         {
@@ -228,6 +254,29 @@ namespace MongoDB\BSON
 
         /** @return array|object */
         final public function toPHP(?array $typeMap = null)
+        {
+        }
+
+        /** @param int $offset */
+        public function offsetExists($offset): bool
+        {
+        }
+
+        /**
+         * @param int $offset
+         * @return TValue
+         */
+        public function offsetGet($offset)
+        {
+        }
+
+        /** @param int|null $offset */
+        public function offsetSet($offset, $value): void
+        {
+        }
+
+        /** @param int $offset */
+        public function offsetUnset($offset): void
         {
         }
 
