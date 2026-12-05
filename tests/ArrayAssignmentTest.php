@@ -4534,6 +4534,48 @@ final class ArrayAssignmentTest extends TestCase
                         $p["a"] = 3;
                     }',
             ],
+            'nonEmptyListStaysNonEmptyAfterAConditionalWriteUnderAnUnknownKeyAndALiteralKey' => [
+                'code' => '<?php
+                    /** @var non-empty-list<string> $p */
+                    $p = ["a"];
+                    /** @var int $j */
+                    $j = 0;
+                    if (rand(0, 1)) {
+                        $p[$j] = "x";
+                        $p[1] = "y";
+                    }',
+                'assertions' => [
+                    '$p===' => 'non-empty-array<int, string>',
+                ],
+            ],
+            'nonEmptyListStaysNonEmptyAfterAConditionalWriteInALoop' => [
+                'code' => '<?php
+                    /** @var non-empty-list<string> $pieces */
+                    $pieces = ["a"];
+                    for ($k = 1, $count = count($pieces); $k < $count; ++$k) {
+                        if (rand(0, 1)) {
+                            $pieces[$k - 1] .= "x";
+                            $pieces[$k] = strtoupper($pieces[$k]);
+                        }
+                    }',
+                'assertions' => [
+                    '$pieces===' => 'non-empty-array<int, string>',
+                ],
+            ],
+            'listThatMayBeEmptyStaysPossiblyEmptyAfterAConditionalWriteUnderAnUnknownKeyAndALiteralKey' => [
+                'code' => '<?php
+                    /** @var list<string> $q */
+                    $q = [];
+                    /** @var int $j */
+                    $j = 0;
+                    if (rand(0, 1)) {
+                        $q[$j] = "x";
+                        $q[1] = "y";
+                    }',
+                'assertions' => [
+                    '$q===' => 'array{0?: string, 1?: string, ...<int, string>}',
+                ],
+            ],
         ];
     }
 
@@ -5570,6 +5612,20 @@ final class ArrayAssignmentTest extends TestCase
                         $p["a"] = 3;
                     }',
                 'error_message' => 'MixedArrayAssignment',
+            ],
+            'shapeMergedWithANonEmptyListKeepsItsKeyAndValueAssociation' => [
+                'code' => '<?php
+                    /** @param array{a: int}|non-empty-list<string> $u */
+                    function takesU(array $u): void {}
+                    takesU(["a" => "not an int"]);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeMergedWithANonEmptyListRejectsAListOfTheWrongItem' => [
+                'code' => '<?php
+                    /** @param array{a: int}|non-empty-list<string> $u */
+                    function takesU(array $u): void {}
+                    takesU([5]);',
+                'error_message' => 'InvalidArgument',
             ],
         ];
     }

@@ -105,6 +105,11 @@ final class TypeCombination
     public bool $objectlike_some_sealed = false;
 
     /**
+     * Whether a keyed array that is a list was combined.
+     */
+    public bool $objectlike_some_list = false;
+
+    /**
      * Keys that a keyed array does not declare, mapped to whether every keyed array lacking the key is unsealed.
      *
      * @var array<string|int, bool>
