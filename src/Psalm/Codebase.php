@@ -1175,6 +1175,16 @@ final class Codebase
     }
 
     /**
+     * @return array<string, true>
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getReportableFiles(): array
+    {
+        return $this->reportable_files;
+    }
+
+    /**
      * Scans all files their related files
      *
      * @param string $step what the round scans, for the performance summary: `scan.project`, `scan.stubs` or

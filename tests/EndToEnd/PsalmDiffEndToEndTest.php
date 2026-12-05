@@ -18,6 +18,7 @@ use function hash;
 use function in_array;
 use function json_decode;
 use function realpath;
+use function substr;
 use function touch;
 use function trim;
 use function unlink;
@@ -336,11 +337,42 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame($full, $this->runDiffProfile(true, 0, taint: true, threads: 2));
         $this->writeTaintSource($source, "'safe'");
         $this->assertSame($safe, $this->runDiffProfile(true, 3, taint: true, threads: 2));
+
+        $contents = file_get_contents($fragments[0]);
+        $this->assertIsString($contents);
+        file_put_contents($fragments[0], substr($contents, 0, -1));
+        $this->writeTaintSource($source, "(string) \$_GET['value']");
+        $this->assertSame($full, $this->runDiffProfile(true, 3, taint: true, threads: 2));
     }
 
     private function writeTaintSource(string $file, string $expression): void
     {
         file_put_contents($file, "<?php final class DiffInput { public static function get(): string { return $expression; } }");
+    }
+
+    public function testTaintDiffReplaysResolutionOnlyWhileTraceFilesAreUnchanged(): void
+    {
+        $this->configureProject();
+        $source = self::$tmpDir . '/src/FileWithErrors.php';
+        $unrelated = self::$tmpDir . '/src/Unrelated.php';
+        $this->writeTaintSource($source, "(string) \$_GET['value']");
+        file_put_contents(self::$tmpDir . '/src/Sink.php', '<?php echo DiffInput::get();');
+        file_put_contents($unrelated, '<?php function plain(): void {}');
+
+        $first = $this->runDiffProfile(true, 3, taint: true, taint_step: 'taint.resolve');
+        $this->assertStringContainsString('TaintedHtml', $first);
+
+        file_put_contents($unrelated, "\n// A comment outside the trace.\n", FILE_APPEND);
+        $replayed = $this->runDiffProfile(true, 1, taint: true, taint_step: 'taint.replayed');
+        $this->assertSame($first, $replayed);
+        $this->assertSame($this->runDiffProfile(false, 3, taint: true), $replayed);
+
+        file_put_contents($source, "\n// A comment in a file in the trace.\n", FILE_APPEND);
+        $updated = $this->runDiffProfile(true, 2, taint: true, taint_step: 'taint.resolve');
+        $this->assertSame($this->runDiffProfile(false, 3, taint: true), $updated);
+
+        file_put_contents($unrelated, "\n// An additional change outside the trace.\n", FILE_APPEND);
+        $this->assertSame($updated, $this->runDiffProfile(true, 1, taint: true, taint_step: 'taint.replayed'));
     }
 
     public function testTaintDiffInvalidatesCliOutputWhenAWebCallerAppears(): void
@@ -429,6 +461,7 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
         array $env = [],
         bool $taint = false,
         int $threads = 1,
+        ?string $taint_step = null,
     ): string {
         $profile = self::$tmpDir . '/diff-profile.json';
         $process = self::newProcess([
@@ -449,9 +482,12 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
         $contents = file_get_contents($profile);
         unlink($profile);
         assert($contents !== false);
-        /** @var array{totals: array{files_analyzed: int}} $data */
+        /** @var array{totals: array{files_analyzed: int}, steps: list<array{name: string}>} $data */
         $data = json_decode($contents, true, 512, JSON_THROW_ON_ERROR);
         $this->assertSame($expected_files, $data['totals']['files_analyzed']);
+        if ($taint_step !== null) {
+            $this->assertContains($taint_step, array_column($data['steps'], 'name'));
+        }
 
         $output = trim($process->getOutput());
         /** @var list<array{severity: string}> $issues */

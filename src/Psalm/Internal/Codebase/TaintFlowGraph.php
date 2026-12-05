@@ -24,6 +24,7 @@ use Psalm\Issue\TaintedHeader;
 use Psalm\Issue\TaintedHtml;
 use Psalm\Issue\TaintedHtmlAttribute;
 use Psalm\Issue\TaintedInclude;
+use Psalm\Issue\TaintedInput;
 use Psalm\Issue\TaintedLdap;
 use Psalm\Issue\TaintedLlmPrompt;
 use Psalm\Issue\TaintedNosql;
@@ -165,6 +166,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $sinks = [];
 
     private NodeTable $table;
+
+    private ?TaintResolutionReport $resolution_report = null;
 
     /**
      * Unspecialized ID => (Specialization key => Specialized ID)
@@ -1226,6 +1229,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $data = get_object_vars($this);
         unset(
             $data['table'],
+            $data['resolution_report'],
             $data['nodes'],
             $data['sources'],
             $data['sinks'],
@@ -1653,8 +1657,9 @@ final class TaintFlowGraph extends DataFlowGraph
         return $out;
     }
 
-    public function connectSinksAndSources(Progress $progress): void
+    public function connectSinksAndSources(Progress $progress, ?TaintResolutionReport $report = null): void
     {
+        $this->resolution_report = $report;
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
         Perf\Collector::step('taint.prepare.sort');
 
@@ -1724,6 +1729,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $this->reportTimingComparisons();
 
+        $this->resolution_report = null;
         $progress->taskDone(0);
     }
 
@@ -2853,7 +2859,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 ),
             };
 
-            IssueBuffer::maybeAdd($issue);
+            $this->emitIssue($issue, $predecessor, $sink);
         }
     }
 
@@ -2885,25 +2891,34 @@ final class TaintFlowGraph extends DataFlowGraph
 
             $reported_locations[$location_key] = true;
 
-            [$compared, $predecessor, $sink] = $found;
+            [$compared, $predecessor, $sink, $secret_origin] = $found;
+            if ($secret_origin !== null) {
+                $this->resolution_report?->recordNode($secret_origin);
+            }
 
-            IssueBuffer::maybeAdd(new TaintedTimingComparison(
+            $this->emitIssue(new TaintedTimingComparison(
                 'Detected ' . $compared . ' compared in a time that depends on how much of it the other value matches:'
                     . ' use hash_equals()',
                 $location,
                 $this->getIssueTrace($predecessor),
                 $this->getPredecessorPath($predecessor) . ' -> ' . $this->getSuccessorPath($sink),
-            ));
+            ), $predecessor, $sink);
         }
 
         $this->timing_flows = $this->timing_sinks = $this->compared_secrets = [];
         $this->comparison_operands = $this->compared_operands = [];
     }
 
+    private function emitIssue(TaintedInput $issue, DataFlowNode $predecessor, DataFlowNode $sink): void
+    {
+        $this->resolution_report?->record($issue, $predecessor, $sink);
+        IssueBuffer::maybeAdd($issue);
+    }
+
     /**
      * What a comparison must not compare, and the flow reaching it, if any
      *
-     * @return array{string, DataFlowNode, DataFlowNode}|null
+     * @return array{string, DataFlowNode, DataFlowNode, ?DataFlowNode}|null
      * @psalm-capabilities read-props
      */
     private function getTimingComparison(string $comparison): ?array
@@ -2916,6 +2931,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $function === null ? 'the secret of ' . self::describe($secret) : 'the result of ' . $function . '()',
                 $secret,
                 $this->table->decode($operand, $this->comparison_operands[$operand]),
+                null,
             ];
         }
 
@@ -2929,13 +2945,13 @@ final class TaintFlowGraph extends DataFlowGraph
                     $origin = $origin->taintSource;
                 }
 
-                return ['the secret of ' . self::describe($origin), ...$flows[$compared_operand]['input']];
+                return ['the secret of ' . self::describe($origin), ...$flows[$compared_operand]['input'], $origin];
             }
         }
 
         foreach ($flows as $part => $flow) {
             if (str_starts_with($part, 'hash ') && isset($flow['input'])) {
-                return ['the result of ' . substr($part, strlen('hash ')) . '()', ...$flow['input']];
+                return ['the result of ' . substr($part, strlen('hash ')) . '()', ...$flow['input'], null];
             }
         }
 
