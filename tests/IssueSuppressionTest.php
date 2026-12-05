@@ -40,6 +40,13 @@ final class IssueSuppressionTest extends TestCase
         $this->project_analyzer->getCodebase()->find_unused_variables = true;
     }
 
+    public function testMergesSuppressionOffsetsForTheSameFile(): void
+    {
+        IssueBuffer::addUnusedSuppressions(['test.php' => [10 => 20]]);
+        IssueBuffer::addUnusedSuppressions(['test.php' => [30 => 40]]);
+        $this->assertSame([10 => 20, 30 => 40], IssueBuffer::getUnusedSuppressions()['test.php']);
+    }
+
     public function testIssueSuppressedOnFunction(): void
     {
         $this->expectException(CodeException::class);
