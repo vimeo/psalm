@@ -4641,9 +4641,11 @@ final class FunctionCallTest extends TestCase
             ],
             'hashHmacAcceptsNonCryptographicAlgorithmsBeforePhp72' => [
                 'code' => '<?php
-                    $a = hash_hmac("crc32", "data", "key");',
+                    $a = hash_hmac("crc32", "data", "key");
+                    $b = hash_pbkdf2("crc32", "password", "salt", 1000);',
                 'assertions' => [
                     '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.1',

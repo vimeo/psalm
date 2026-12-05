@@ -94,7 +94,7 @@ final class HashReturnTypeProvider implements FunctionReturnTypeProviderInterfac
             if (!$atomic_type instanceof TLiteralString
                 || !self::isSupported(
                     strtolower($atomic_type->value),
-                    $function_id === 'hash' || ($function_id === 'hash_hmac' && $analysis_php_version_id < 7_02_00),
+                    $function_id === 'hash' || $analysis_php_version_id < 7_02_00,
                     $analysis_php_version_id,
                 )
             ) {
