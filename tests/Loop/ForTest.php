@@ -196,6 +196,19 @@ final class ForTest extends TestCase
                         }
                     }',
             ],
+            'postExpressionOfABodyThatAlwaysReturnsIsNotReached' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for (; ; print $a->n) {
+                            if ($a === null) {
+                                throw new Exception();
+                            }
+
+                            return;
+                        }
+                    }',
+            ],
             'forCounterIncrementedThroughAReferenceIsWidened' => [
                 'code' => <<<'PHP'
                     <?php
@@ -863,38 +876,6 @@ final class ForTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'postExpressionAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
-                'code' => '<?php
-                    final class A { public int $n = 0; }
-                    function f(?A $a): void {
-                        for (; ; print $a->n) {
-                            if (rand(0, 1)) {
-                                continue;
-                            }
-
-                            if ($a === null) {
-                                return;
-                            }
-                        }
-                    }',
-                'error_message' => 'PossiblyNullPropertyFetch',
-            ],
-            'postExpressionOfALoopAssigningAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
-                'code' => '<?php
-                    final class A { public int $n = 0; }
-                    function f(?A $a): void {
-                        for ($i = 0; ; $i++, print $a->n) {
-                            if (rand(0, 1)) {
-                                continue;
-                            }
-
-                            if ($a === null) {
-                                return;
-                            }
-                        }
-                    }',
-                'error_message' => 'PossiblyNullPropertyFetch',
-            ],
             'forToAnEndItsStartMayExceedMayNotBeEntered' => [
                 'code' => '<?php
                     /**
@@ -1175,6 +1156,67 @@ final class ForTest extends TestCase
                         }
 
                         return $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for (; ; print $a->n) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a === null) {
+                                return;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'postExpressionOfALoopAssigningAfterAContinueTheBodyDidNotNarrowBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public int $n = 0; }
+                    function f(?A $a): void {
+                        for ($i = 0; ; $i++, print $a->n) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a === null) {
+                                return;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+            ],
+            'postExpressionAfterAContinueTheBodyDidNotNarrowAPropertyBeforeIsPossiblyNull' => [
+                'code' => '<?php
+                    final class A { public ?string $s = null; }
+                    function f(A $a): void {
+                        for ($i = 0; ; $i++, print strlen($a->s)) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+
+                            if ($a->s === null) {
+                                return;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'postExpressionReadingAVariableUnsetBeforeAContinueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = 1;
+                        for ($i = 0; ; $i++, print $x) {
+                            if (rand(0, 1)) {
+                                unset($x);
+                                continue;
+                            }
+                        }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],

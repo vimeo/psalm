@@ -108,6 +108,468 @@ final class AssignmentTest extends TestCase
         self::assertSame([17, 26], $lines);
     }
 
+    public function testMixedAssignmentTypedByAnIfOnlyOnTheWaysThroughItsBlock(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list $a */
+                function nestedIf(array $a, bool $b): string {
+                    $type = $a[0];
+                    if ($b) {
+                        if (!in_array($type, ["text/plain", "text/csv"], true)) {
+                            $type = false;
+                        }
+                    }
+                    return (string) $type;
+                }
+
+                /** @param list $a */
+                function nestedThrow(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    }
+                    return (string) $value;
+                }
+
+                /** @param list $a */
+                function checkedInALoop(array $a): string {
+                    $value = $a[0];
+                    foreach ($a as $_) {
+                        if (!is_string($value)) {
+                            continue;
+                        }
+                    }
+                    return (string) $value;
+                }
+
+                /** @param list $a */
+                function assignedAndCheckedInALoop(array $a): string {
+                    $s = "";
+                    foreach ($a as $k => $_) {
+                        $value = $a[$k];
+                        if (!is_string($value)) {
+                            continue;
+                        }
+                        $s .= $value;
+                    }
+                    return $s;
+                }
+
+                /** @param list $a */
+                function assignedAndCheckedInABranch(array $a, bool $b): string {
+                    if ($b) {
+                        $value = $a[0];
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                        return $value;
+                    }
+                    return "";
+                }
+
+                /** @psalm-assert string $v */
+                function assertString($v): void {}
+
+                /** @param list $a */
+                function nestedAssert(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        assert(is_string($value));
+                    }
+                    return (string) $value;
+                }
+
+                /** @param list $a */
+                function nestedPsalmAssert(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        assertString($value);
+                    }
+                    return (string) $value;
+                }
+
+                /** @param list $a */
+                function foreachValue(array $a): string {
+                    $s = "";
+                    foreach ($a as $value) {
+                        if (!is_string($value)) {
+                            continue;
+                        }
+                        $s .= $value;
+                    }
+                    return $s;
+                }
+
+                /** @param list $a */
+                function doBody(array $a): string {
+                    $value = $a[0];
+                    do {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } while (rand(0, 1));
+                    return $value;
+                }
+
+                /** @param list $a */
+                function tryWithoutCatch(array $a): string {
+                    $value = $a[0];
+                    try {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } finally {
+                        echo "done";
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function tryWithCatch(array $a): string {
+                    $value = $a[0];
+                    try {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } catch (RuntimeException $e) {
+                    }
+                    return (string) $value;
+                }
+
+                /** @param list $a */
+                function whileCondition(array $a): string {
+                    $s = "";
+                    while ($value = next($a)) {
+                        if (!is_string($value)) {
+                            continue;
+                        }
+                        $s .= $value;
+                    }
+                    return $s;
+                }
+
+                /** @param list $a */
+                function ifCondition(array $a): string {
+                    if ($value = $a[0]) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    }
+                    return (string) $value;
+                }
+
+                /** @param list $a */
+                function checkedOnEachPass(array $a, bool $b): string {
+                    $s = "";
+                    foreach ($a as $k => $_) {
+                        $value = $a[$k];
+                        if (!is_string($value)) {
+                            continue;
+                        }
+                        $s .= $value;
+                        if ($b) {
+                            $value = $a[0];
+                        }
+                        echo (string) $value;
+                    }
+                    return $s;
+                }
+
+                /** @param list $a */
+                function whileTrueBody(array $a): string {
+                    $value = $a[0];
+                    while (true) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                        break;
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function checkedUnderANullGuard(array $a): int {
+                    $value = $a[0];
+                    if ($value !== null) {
+                        if (!is_numeric($value)) {
+                            throw new RuntimeException();
+                        }
+                        return (int) $value;
+                    }
+                    return 0;
+                }
+
+                /** @param list $a */
+                function doLeftBeforeTheCheck(array $a): string {
+                    $value = $a[0];
+                    do {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } while (rand(0, 1));
+                    return (string) $value;
+                }
+
+                /** @param list $a */
+                function checkedInABranchThatReturns(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                        return $value;
+                    }
+                    return "";
+                }
+
+                /** @param list $a */
+                function checkedInEveryBranchThatReturns(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                        return $value;
+                    } else {
+                        if (!is_string($value)) {
+                            return "";
+                        }
+                        return $value . "!";
+                    }
+                }
+
+                /** @param list $a */
+                function otherBranchReassigns(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } else {
+                        $value = $a[1];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function reassignedOnlyWhenACallInTheConditionRuns(array $a, bool $b): void {
+                    $value = $a[0];
+                    if ($value !== null) {
+                        if ($b || isAnObject($value)) {
+                            $value = null;
+                        }
+                    }
+                    echo (string) $value;
+                }
+
+                function isAnObject(object $o): bool {
+                    return true;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = array_map(
+            static fn(IssueData $issue): int => $issue->line_from,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment',
+            )),
+        );
+
+        // the variable stays mixed when the code around the if may not run it, or a catch leaves it before the check
+        self::assertSame([4, 15, 26, 65, 74, 119, 143, 161, 194, 208, 252], $lines);
+    }
+
+    public function testEveryMixedAssignmentReachingTheIfThatTypesTheVariableIsNotReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list $a */
+                function ifElse(array $a, bool $b): string {
+                    if ($b) {
+                        $value = $a[0];
+                    } else {
+                        $value = $a[1];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function ifWithoutElse(array $a, bool $b): string {
+                    $value = $a[0];
+                    if ($b) {
+                        $value = $a[1];
+                    }
+                    if (!is_string($value)) {
+                        $value = "";
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function elseIfs(array $a, int $i): string {
+                    if ($i === 0) {
+                        $value = $a[0];
+                    } elseif ($i === 1) {
+                        $value = $a[1];
+                    } else {
+                        $value = $a[2];
+                    }
+                    if (!is_string($value)) {
+                        return "";
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function nestedIfElse(array $a, bool $b, bool $c): string {
+                    if ($b) {
+                        if ($c) {
+                            $value = $a[0];
+                        } else {
+                            $value = $a[1];
+                        }
+                    } else {
+                        $value = $a[2];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function reassignedAfterTheIfElse(array $a, bool $b): string {
+                    if ($b) {
+                        $value = $a[0];
+                    } else {
+                        $value = $a[1];
+                    }
+                    echo (string) $value;
+                    $value = $a[2];
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function elseIfsWithAnAssert(array $a): string {
+                    $value = $a[0];
+                    if ($value === 1) {
+                        $name = "one";
+                    } elseif ($value === 2) {
+                        $name = "two";
+                    } else {
+                        assert($value === 3);
+                        $name = "three";
+                    }
+                    return $name;
+                }
+
+                /** @param list $a */
+                function checkedTwice(array $a): string {
+                    $value = $a[0];
+                    if (!is_numeric($value)) {
+                        $value = $a[1];
+                    }
+                    if (!is_numeric($value)) {
+                        $value = 100;
+                    }
+                    return (string) $value;
+                }
+
+                /** @psalm-assert string $v */
+                function assertString($v): void {}
+
+                /** @param list $a */
+                function assertAfterIfElse(array $a, bool $b): string {
+                    if ($b) {
+                        $value = $a[0];
+                    } else {
+                        $value = $a[1];
+                    }
+                    assert(is_string($value));
+                    return $value;
+                }
+
+                /** @param list $a */
+                function psalmAssertAfterIfElse(array $a, bool $b): string {
+                    if ($b) {
+                        $value = $a[0];
+                    } else {
+                        $value = $a[1];
+                    }
+                    assertString($value);
+                    return $value;
+                }
+
+                /** @param list $a */
+                function elseIfsOverwrite(array $a, int $i): string {
+                    $value = $a[0];
+                    echo (string) $value;
+                    if ($i === 0) {
+                        $value = $a[1];
+                    } elseif ($i === 1) {
+                        $value = $a[2];
+                    } else {
+                        $value = $a[3];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function oneBranchTyped(array $a, bool $b): string {
+                    if ($b) {
+                        $value = "";
+                    } else {
+                        $value = $a[0];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = array_map(
+            static fn(IssueData $issue): int => $issue->line_from,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment',
+            )),
+        );
+
+        // only the assignments used as mixed before an if checks them
+        self::assertSame([62, 64, 127], $lines);
+    }
+
     /**
      * @psalm-pure
      */
