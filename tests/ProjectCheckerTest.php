@@ -337,7 +337,10 @@ final class Bat
         self::assertSame([13, 15, 17, 18, 19, 21], $tainted_lines);
     }
 
-    /** @return iterable<string, list{bool}> */
+    /**
+     * @return iterable<string, list{bool}>
+     * @psalm-pure
+     */
     public static function provideTaintAnalysisEntryPoints(): iterable
     {
         yield 'project' => [false];
