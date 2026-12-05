@@ -23558,6 +23558,51 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'keyedStoreOfPhpredisHashFields' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->hSet("h", "safe", "a", "name", (string) $_GET["x"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        echo (string) $redis->hGet("h", "name");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreOfPhpredisHashSetNx' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->hSetNx("h", "name", (string) $_GET["x"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        echo (string) $redis->hGet("h", "name");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreOfPhpredisListPops' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->lPush("jobs", (string) $_GET["x"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        echo (string) $redis->rpoplpush("jobs", "done");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'keyedStoreOfPhpredisBlockingPop' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->lPush("jobs", (string) $_GET["x"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        $popped = $redis->blPop("jobs", 1);
+                        echo (string) ($popped[1] ?? "");
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'keyedStoreOfACallableResult' => [
                 'code' => '<?php
                     interface Cache {
