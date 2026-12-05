@@ -844,6 +844,7 @@ final class AlgebraTest extends TestCase
 
     /**
      * @return list<Clause>
+     * @psalm-capabilities read-props
      */
     private static function clausesOfVars(string $prefix, int $count): array
     {
