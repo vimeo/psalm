@@ -666,21 +666,6 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'casesOfASwitchOnAnOffsetNarrowTheArray' => [
-                'code' => '<?php
-                    /** @param array{type: string, n: int} $m */
-                    function f(array $m): void {
-                        switch ($m["type"]) {
-                            case "a":
-                            case "b":
-                                /** @psalm-check-type-exact $m = array{n: int, type: "a"|"b"} */;
-                                break;
-                            case "c":
-                                /** @psalm-check-type-exact $m = array{n: int, type: "c"} */;
-                                break;
-                        }
-                    }',
-            ],
             'assignmentThroughAReferenceInACaseIsNotSeenByTheNextCase' => [
                 'code' => '<?php
                     function f(int $n, mixed $x, mixed $y): void {

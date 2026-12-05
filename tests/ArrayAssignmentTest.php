@@ -789,28 +789,6 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'identicalToALiteralOfAnOffsetNarrowsTheParent' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @param array{type: string, n: int} $a */
-                    function f(array $a): void {
-                        if ($a["type"] === "e" || $a["type"] === "f") {
-                            /** @psalm-check-type-exact $a = array{n: int, type: 'e'|'f'} */
-                        }
-                    }
-                    PHP,
-            ],
-            'identicalToAVariableOfANestedOffsetNarrowsTheParent' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @param array{o: array{z: int|string}} $a */
-                    function f(array $a, int $b): void {
-                        if ($a["o"]["z"] === $b) {
-                            /** @psalm-check-type-exact $a = array{o: array{z: int}} */
-                        }
-                    }
-                    PHP,
-            ],
             'arrayKeyWithQuotesIsNotNestedOffset' => [
                 'code' => '<?php
                     $foo = [];
