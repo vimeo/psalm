@@ -1173,6 +1173,109 @@ final class WhileTest extends TestCase
                         return $total;
                     }',
             ],
+            'nestedWhileCarriesAVariableTheInnerLoopDefinesToItsNextIteration' => [
+                'code' => '<?php
+                    function f(): array {
+                        $chains = [];
+                        while (rand(0, 1)) {
+                            $chain = [];
+                            while (rand(0, 1)) {
+                                while (rand(0, 1)) {
+                                    if (isset($previous)) {
+                                        $chain[] = $previous;
+                                    }
+                                    $previous = rand(0, 1) ? "a" : 1;
+                                }
+                            }
+                            $chains[] = $chain;
+                        }
+                        /** @psalm-check-type-exact $chains = list<list<"a"|1>> */;
+                        return $chains;
+                    }',
+            ],
+            'nestedWhileKeepsWhatTheInnerLoopDefinesAtAContinue' => [
+                'code' => '<?php
+                    function f(): array {
+                        $out = [];
+                        while (rand(0, 1)) {
+                            while (rand(0, 1)) {
+                                if (rand(0, 1)) {
+                                    $last = "s";
+                                    continue;
+                                }
+                                $out[] = $last ?? null;
+                                unset($last);
+                            }
+                        }
+                        /** @psalm-check-type-exact $out = list<"s"|null> */;
+                        return $out;
+                    }',
+            ],
+            'nestedWhileInnerLoopUnsettingAVariableOfTheOuterOne' => [
+                'code' => '<?php
+                    function f(): ?int {
+                        $x = 1;
+                        while (rand(0, 1)) {
+                            while (rand(0, 1)) {
+                                if (rand(0, 1)) {
+                                    unset($x);
+                                } else {
+                                    $x = 2;
+                                }
+                            }
+                        }
+                        $y = $x ?? null;
+                        /** @psalm-check-type-exact $y = 1|2|null */;
+                        return $y;
+                    }',
+            ],
+            'nestedWhileInnerLoopWithABreak' => [
+                'code' => '<?php
+                    function f(): array {
+                        $out = [];
+                        while (rand(0, 1)) {
+                            while (rand(0, 1)) {
+                                $v = rand(0, 1) ? "a" : 1;
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                                $out[] = $v;
+                            }
+                            $out[] = $v ?? null;
+                        }
+                        /** @psalm-check-type-exact $out = list<"a"|1|null> */;
+                        return $out;
+                    }',
+            ],
+            'nestedLoopWhosePassesDoNotSettleKeepsItsType' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            for ($j = 0; $j < 3; $j++) {
+                                $previous = [$previous ?? 0];
+                            }
+                            /** @psalm-check-type-exact $previous = list{0|list{0}} */;
+                            unset($previous);
+                        }
+                    }',
+            ],
+            'whileNotOfAnAssertingCallEvaluatedOnceNarrowsWhereTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true int $x */
+                    function isFive(mixed $x): bool {
+                        return $x === 5;
+                    }
+
+                    function f(int|string $x): void {
+                        while (!isFive($x)) {
+                            echo "x";
+                        }
+                        /** @psalm-check-type-exact $x = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'whileIntRangeAssignedOnEveryIterationIsNotWidened' => [
                 'code' => '<?php
                     function f(): int {
@@ -3113,6 +3216,67 @@ final class WhileTest extends TestCase
                                 continue;
                             }
                         }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'nestedWhileVariableDefinedOnlyBeforeAContinueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            $n = 1;
+                            while (rand(0, 1)) {
+                                if (rand(0, 1)) {
+                                    echo $x;
+                                }
+                                if (rand(0, $n)) {
+                                    $x = 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'nestedWhileValueOfAnEarlierIterationOfTheInnerLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            while (rand(0, 1)) {
+                                while (rand(0, 1)) {
+                                    if (isset($previous)) {
+                                        echo $previous->foo;
+                                    }
+                                    $previous = 1;
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyFetch',
+            ],
+            'whileReferenceBoundInTheBodyIsSeenByTheNextIteration' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function f(?int $a, int $b): void {
+                        while (rand(0, 1)) {
+                            $a = null;
+                            takesInt($b);
+                            $b =& $a;
+                            $a = 1;
+                        }
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'whileVariableAClosureAssignsByReferenceIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            $c = function () use (&$z): void {
+                                $z = 1;
+                            };
+                            $c();
+                        }
+                        echo $z;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
