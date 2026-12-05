@@ -838,14 +838,15 @@ final class TKeyedArray extends Atomic
             ], $this->from_docblock);
         }
         // the bounds are inferred from the merged properties above: a shape matched against the whole input would
-        // add the types of the other shapes
+        // add the types of the other shapes. A template replaced by its input records no bound, and without the
+        // input would become its bound.
         $disjoint_shapes = [];
         foreach ($this->disjoint_shapes ?? [] as $shape) {
             $disjoint_shapes[] = $shape->replaceTemplateTypesWithStandins(
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                null,
+                $add_lower_bound ? $input_type : null,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,

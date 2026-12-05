@@ -1525,6 +1525,25 @@ final class DisjointArrayShapesTest extends TestCase
                     takes(fn(): array => ["type" => "b", "a" => 1]);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:27',
             ],
+            'closureTakingAShapeOfAnotherTypeThanTheTemplateIsNotAccepted' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @param callable(array{ok: true, value: T}|array{ok: false, error: string}): void $cb
+                     */
+                    function run($v, callable $cb): void {}
+
+                    /** @param array{ok: true, value: int}|array{ok: false, error: string} $r */
+                    function takesInt(array $r): void {}
+
+                    /** @param array{ok: true, value: string}|array{ok: false, error: string} $r */
+                    function takesString(array $r): void {}
+
+                    run(5, "takesInt");
+                    run(5, "takesString");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
+            ],
             'combinedShapeIsACoercionToTheShapesItCombines' => [
                 'code' => '<?php
                     /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
