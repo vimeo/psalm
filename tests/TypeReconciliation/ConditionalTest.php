@@ -2727,6 +2727,56 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass'],
             ],
+            'instanceofClassAlreadyInUnionWithUndefinedClassDropsIntersection' => [
+                'code' => '<?php
+                    class KnownOpen {}
+                    final class FinalKnown {}
+
+                    function getExceptionFirst(): RuntimeException|MissingDbalException {
+                        return new RuntimeException();
+                    }
+
+                    function getUndefinedFirst(): MissingDbalException|RuntimeException {
+                        return new RuntimeException();
+                    }
+
+                    function getMissingPair(): MissingA|MissingB {
+                        /** @var MissingA */
+                        return new KnownOpen();
+                    }
+
+                    function getMissingWithOpen(): MissingA|KnownOpen {
+                        return new KnownOpen();
+                    }
+
+                    function getFinalWithOpen(): FinalKnown|KnownOpen {
+                        return new KnownOpen();
+                    }
+
+                    $e1 = getExceptionFirst();
+                    $narrowed1 = $e1 instanceof RuntimeException ? $e1 : null;
+
+                    $e2 = getUndefinedFirst();
+                    $narrowed2 = $e2 instanceof RuntimeException ? $e2 : null;
+
+                    $m = getMissingPair();
+                    $narrowed3 = $m instanceof MissingA ? $m : null;
+
+                    $x = getMissingWithOpen();
+                    $narrowed4 = $x instanceof MissingA ? $x : null;
+
+                    $y = getFinalWithOpen();
+                    $narrowed5 = $y instanceof MissingThing ? $y : null;',
+                'assertions' => [
+                    '$narrowed1===' => 'RuntimeException|null',
+                    '$narrowed2===' => 'RuntimeException|null',
+                    '$narrowed3===' => 'MissingA|null',
+                    '$narrowed4===' => 'MissingA|null',
+                    '$narrowed5===' => 'KnownOpen&MissingThing|null',
+                ],
+                'ignored_issues' => ['UndefinedClass', 'ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'specificArrayFields' => [
                 'code' => '<?php
                     /**
@@ -8405,6 +8455,60 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => ['ClassMustBeFinal', 'UndefinedClass'],
+            ],
+            'finalClassInstanceofUndefinedClassDoesNotContainType' => [
+                'code' => '<?php
+                    final class FinalKnown {}
+
+                    function a(FinalKnown $f): void {
+                        if ($f instanceof MissingThing) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'undefinedClassInstanceofFinalClassDoesNotContainType' => [
+                'code' => '<?php
+                    final class FinalKnown {}
+
+                    function b(MissingThing $m): void {
+                        if ($m instanceof FinalKnown) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'undefinedClassInstanceofEnumDoesNotContainType' => [
+                'code' => '<?php
+                    enum E {
+                        case A;
+                    }
+
+                    function c(MissingThing $m): void {
+                        if ($m instanceof E) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+                'php_version' => '8.1',
+            ],
+            'enumInstanceofUndefinedClassDoesNotContainType' => [
+                'code' => '<?php
+                    enum E {
+                        case A;
+                    }
+
+                    function d(E $e): void {
+                        if ($e instanceof MissingThing) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+                'php_version' => '8.1',
             ],
             'redundantInstanceofSameUndefinedClass' => [
                 'code' => '<?php
