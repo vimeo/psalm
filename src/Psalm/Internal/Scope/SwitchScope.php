@@ -56,6 +56,25 @@ final class SwitchScope
     public array $negated_clauses = [];
 
     /**
+     * The negations of the earlier labels that only test the switch variable, one per label, by their assertion.
+     * They are kept out of $negated_clauses: a case applies each to the type of the variable once, and only adds the
+     * ones that simplify one of its clauses to them
+     *
+     * @var array<string, Clause>
+     */
+    public array $switch_var_negations = [];
+
+    /**
+     * The variables and references before the switch, narrowed by the first $narrowed_switch_var_negation_count
+     * of $switch_var_negations
+     *
+     * @var array{array<string, Union>, array<string, string>}|null
+     */
+    public ?array $narrowed_by_switch_var_negations = null;
+
+    public int $narrowed_switch_var_negation_count = 0;
+
+    /**
      * The negations of the conditions of cases that fall through: they hold where a later condition is compared, but
      * not in the body it shares with them
      *
