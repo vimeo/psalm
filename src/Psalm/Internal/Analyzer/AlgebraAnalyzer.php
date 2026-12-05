@@ -361,7 +361,7 @@ final class AlgebraAnalyzer
             // the negation of an || is that of each of its operands, which is much smaller than the negation of its CNF
             $operand_formulas = self::getNegatedOrOperandFormulas($stmt, $statements_analyzer);
 
-            if (!$operand_formulas) {
+            if ($operand_formulas === null || $operand_formulas === []) {
                 return;
             }
 
@@ -380,7 +380,7 @@ final class AlgebraAnalyzer
         // dead code
         $operand_formulas ??= self::getNegatedOrOperandFormulas($stmt, $statements_analyzer);
 
-        if (!$operand_formulas) {
+        if ($operand_formulas === null || $operand_formulas === []) {
             return;
         }
 
