@@ -359,6 +359,7 @@ final class TaintFlowGraphTest extends TestCase
      * then again after `echo`), and $_GET["b"] (as f() leaves it)
      *
      * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-capabilities read-props
      */
     public static function providerBoundVariables(): iterable
     {
