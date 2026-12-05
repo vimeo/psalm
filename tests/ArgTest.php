@@ -1472,6 +1472,34 @@ final class ArgTest extends TestCase
                     . ' f cannot be mixed, expecting 1',
                 'error_levels' => ['UndefinedMethod'],
             ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplateTheArgumentWouldWiden' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @param T $a
+                     * @param T $b
+                     */
+                    function f($a, $b): void {}
+                    class A {}
+                    f(1, (new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:26 - Argument 2 of'
+                    . ' f cannot be mixed, expecting int|string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
+            'mixedArgumentFromUntypedExpressionShowsBoundOfTemplateBoundedByAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param K $k
+                     */
+                    function f(string $k): void {}
+                    class A {}
+                    f((new A)->undefined());',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:23 - Argument 1 of'
+                    . ' f cannot be mixed, expecting string',
+                'error_levels' => ['UndefinedMethod'],
+            ],
             'mixedArgumentFromUntypedExpressionShowsClassTemplateBoundByReceiver' => [
                 'code' => '<?php
                     /** @template T */

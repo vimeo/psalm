@@ -242,8 +242,7 @@ final class ArgumentAnalyzer
 
                 $expected_type = null;
 
-                // the class templates are bound by the receiver, the others by the previous arguments or else at
-                // their bounds
+                // the class templates are bound by the receiver, the others as bindTemplatesForAnUntypedArgument() says
                 if ($param_type) {
                     [$expected_type] = self::bindClassTemplates(
                         $statements_analyzer,
@@ -259,7 +258,7 @@ final class ArgumentAnalyzer
                     if ($template_result) {
                         $expected_type = TemplateInferredTypeReplacer::replace(
                             $expected_type,
-                            self::bindUnboundTemplatesToTheirBounds($codebase, $template_result),
+                            self::bindTemplatesForAnUntypedArgument($codebase, $template_result, $param_type),
                             $codebase,
                         );
                     }
@@ -1115,22 +1114,43 @@ final class ArgumentAnalyzer
         return true;
     }
 
-    private static function bindUnboundTemplatesToTheirBounds(
+    /**
+     * What each template stands for in a parameter the argument says nothing about: what the previous arguments bound
+     * it to, unless the argument would widen that (the template is the type of the parameter or in it), or else its
+     * bound
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function bindTemplatesForAnUntypedArgument(
         Codebase $codebase,
         TemplateResult $template_result,
+        Union $param_type,
     ): TemplateResult {
+        $bindable_templates = [];
+
+        foreach ($param_type->getTemplateTypes() as $template_type) {
+            $bindable_templates[$template_type->param_name][$template_type->defining_class] = true;
+        }
+
         $types = [];
 
         foreach ($template_result->getLowerBounds() as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $bounds) {
-                $types[$template_name][$defining_class]
-                    = TemplateStandinTypeReplacer::getReadTypeFromBounds($bounds, $codebase);
+                if (!isset($bindable_templates[$template_name][$defining_class])) {
+                    $types[$template_name][$defining_class]
+                        = TemplateStandinTypeReplacer::getReadTypeFromBounds($bounds, $codebase);
+                }
             }
         }
 
+        // a bound may name a template declared before
         foreach ($template_result->template_types as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $as_type) {
-                $types[$template_name][$defining_class] ??= $as_type;
+                $types[$template_name][$defining_class] ??= TemplateInferredTypeReplacer::replace(
+                    $as_type,
+                    new TemplateResult($template_result->template_types, $types),
+                    $codebase,
+                );
             }
         }
 
