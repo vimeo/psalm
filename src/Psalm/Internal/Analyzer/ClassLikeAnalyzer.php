@@ -25,8 +25,10 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
+use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClass;
 use Psalm\Issue\InvalidTemplateParam;
 use Psalm\Issue\MissingDependency;
@@ -344,6 +346,53 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             '/(^|\\\)(int|float|bool|string|void|null|false|true|object|mixed)$/i',
             $fq_class_name,
         ) || strtolower($fq_class_name) === 'resource';
+    }
+
+    /**
+     * Reports a reference to a class deprecated or internal to other code, from outside that class
+     *
+     * @return bool whether the class is deprecated and referenced from outside it
+     */
+    public static function checkClassReferenceProhibitions(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ClassLikeStorage $storage,
+        string $fq_class_name,
+        CodeLocation $code_location,
+    ): bool {
+        if (strtolower($fq_class_name) === strtolower($context->self ?? '')) {
+            return false;
+        }
+
+        if ($storage->deprecated) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedClass(
+                    'Class ' . $fq_class_name . ' is marked as deprecated',
+                    $code_location,
+                    $fq_class_name,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
+
+        // the initializations pass analyzes the code again
+        if (!$context->collect_initializations
+            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
+        ) {
+            IssueBuffer::maybeAdd(
+                new InternalClass(
+                    $fq_class_name . ' is internal to ' . InternalClass::listToPhrase($storage->internal)
+                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
+                    $code_location,
+                    $fq_class_name,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $storage->deprecated;
     }
 
     /**

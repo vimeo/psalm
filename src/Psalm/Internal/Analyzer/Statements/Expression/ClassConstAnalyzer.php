@@ -15,7 +15,6 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
-use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -28,10 +27,8 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
-use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedConstant;
 use Psalm\Issue\InaccessibleClassConstant;
-use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClassConstantType;
 use Psalm\Issue\InvalidConstantAssignmentValue;
 use Psalm\Issue\InvalidOverride;
@@ -295,16 +292,13 @@ final class ClassConstAnalyzer
                     );
                     $fq_class_name = $const_class_storage->name;
 
-                    if ($const_class_storage->deprecated && $fq_class_name !== $context->self) {
-                        IssueBuffer::maybeAdd(
-                            new DeprecatedClass(
-                                'Class ' . $fq_class_name . ' is deprecated',
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                                $fq_class_name,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
-                    }
+                    ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                        $statements_analyzer,
+                        $context,
+                        $const_class_storage,
+                        $fq_class_name,
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    );
                 }
 
                 if ($first_part_lc === 'static') {
@@ -851,33 +845,14 @@ final class ClassConstAnalyzer
             }
         }
 
-        $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
-
-        if (!$context->collect_initializations
-            && strtolower($fq_class_name) !== strtolower($context->self ?? '')
-            && !NamespaceAnalyzer::isWithinAny($caller_identifier, $const_class_storage->internal)
-        ) {
-            IssueBuffer::maybeAdd(
-                new InternalClass(
-                    $fq_class_name . ' is internal to '
-                        . InternalClass::listToPhrase($const_class_storage->internal)
-                        . ' but called from ' . ($caller_identifier ?: 'root namespace'),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        if ($const_class_storage->deprecated && $fq_class_name !== $context->self) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedClass(
-                    'Class ' . $fq_class_name . ' is deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    $fq_class_name,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+        if (ClassLikeAnalyzer::checkClassReferenceProhibitions(
+            $statements_analyzer,
+            $context,
+            $const_class_storage,
+            $fq_class_name,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+        )) {
+            // the deprecation of the class covers its constants
         } elseif ($const_storage?->deprecated) {
             IssueBuffer::maybeAdd(
                 new DeprecatedConstant(

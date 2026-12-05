@@ -125,6 +125,16 @@ final class StaticPropertyFetchAnalyzer
                     return false;
                 }
             }
+
+            if ($codebase->classlike_storage_provider->has($fq_class_name)) {
+                ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                    $statements_analyzer,
+                    $context,
+                    $codebase->classlike_storage_provider->get($fq_class_name),
+                    $fq_class_name,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                );
+            }
         }
 
         if ($fq_class_name

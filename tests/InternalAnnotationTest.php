@@ -2358,4 +2358,79 @@ final class InternalAnnotationTest extends TestCase
             ),
         );
     }
+
+    public function testDeprecatedInternalClassIsReportedOnEveryReference(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace A {
+                    /**
+                     * @deprecated
+                     * @internal
+                     */
+                    final class Foo {
+                        public static int $p = 0;
+                        public const C = 1;
+                        public static function m(): int {
+                            return 1;
+                        }
+                    }
+                }
+
+                namespace B {
+                    use A\Foo;
+
+                    echo Foo::$p;
+                    echo Foo::C;
+                    echo Foo::class;
+                    Foo::m();
+                    new Foo();
+
+                    final class Bar {
+                        private int $i;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->i = Foo::m();
+                        }
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $deprecated = 'Class A\\Foo is marked as deprecated';
+        $internal = 'A\\Foo is internal to A but called from B';
+
+        $this->assertSame(
+            [
+                ['DeprecatedClass', 19, $deprecated],
+                ['InternalClass', 19, $internal],
+                ['InternalProperty', 19, 'A\\Foo::$p is internal to A but called from B'],
+                ['DeprecatedClass', 20, $deprecated],
+                ['InternalClass', 20, $internal],
+                ['DeprecatedClass', 21, $deprecated],
+                ['InternalClass', 21, $internal],
+                ['DeprecatedClass', 22, $deprecated],
+                ['InternalClass', 22, $internal],
+                ['InternalMethod', 22, 'The method A\\Foo::m is internal to A but called from B'],
+                ['DeprecatedClass', 23, $deprecated],
+                ['InternalClass', 23, $internal],
+                // once, though the initialization pass analyzes init() again
+                ['DeprecatedClass', 33, $deprecated],
+                ['InternalClass', 33, $internal . '\\Bar::init'],
+                ['InternalMethod', 33, 'The method A\\Foo::m is internal to A but called from B\\Bar::init'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 }
