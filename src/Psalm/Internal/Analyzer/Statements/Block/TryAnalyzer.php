@@ -155,6 +155,11 @@ final class TryAnalyzer
             }
         }
 
+        // what the try forgot by assigning its object or array isn't known where an exception leaves it either
+        foreach ($old_context->getItemsForgottenIn($context) as $forgotten_var_id) {
+            $try_context->remove($forgotten_var_id, false);
+        }
+
         if ($try_context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
                 $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(

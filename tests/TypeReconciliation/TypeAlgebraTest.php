@@ -155,6 +155,43 @@ final class TypeAlgebraTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertyNarrowedBeforeASwitchATernaryOrATryIsKeptWhenNoBranchReassignsItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o, int $x): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        switch ($x) {
+                            case 1:
+                                echo 1;
+                                break;
+                        }
+
+                        $_ = rand(0, 1) ? $o->p : null;
+
+                        try {
+                            echo $o->p->imm();
+                        } catch (Exception $e) {
+                            return $o->p->imm();
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'instanceofNarrowingATemplateOfTheClassGivesItsPropertyAMorePreciseType' => [
                 'code' => '<?php
                     interface I {
@@ -6445,6 +6482,137 @@ final class TypeAlgebraTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyNarrowedBeforeASwitchIsForgottenAfterACaseReassigningItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o, int $x): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        switch ($x) {
+                            case 1:
+                                $o = new O();
+                                break;
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyNarrowedBeforeASwitchIsForgottenAfterALastCaseReassigningItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o, int $x): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        switch ($x) {
+                            case 1:
+                                $o = new O();
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyNarrowedBeforeATryIsForgottenAfterItsCatchWhenTheTryReassignsItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        try {
+                            $o = new O();
+                            throw new Exception();
+                        } catch (Exception $e) {
+                        }
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyNarrowedBeforeATernaryIsForgottenAfterABranchReassigningItsObject' => [
+                'code' => '<?php
+                    final class D {
+                        public function imm(): string {
+                            return "";
+                        }
+                    }
+
+                    final class O {
+                        public ?D $p = null;
+                    }
+
+                    function f(O $o): string {
+                        if ($o->p === null) {
+                            return "";
+                        }
+
+                        $_ = rand(0, 1) ? ($o = new O()) : null;
+
+                        return $o->p->imm();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetNarrowedBeforeASwitchIsForgottenAfterACaseReassigningItsArray' => [
+                'code' => '<?php
+                    /** @param array{k: int|null} $a */
+                    function f(array $a, int $x): int {
+                        if ($a["k"] === null) {
+                            return 0;
+                        }
+
+                        switch ($x) {
+                            case 1:
+                                $a = ["k" => null];
+                                break;
+                        }
+
+                        return $a["k"] + 1;
+                    }',
+                'error_message' => 'PossiblyNullOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'assignedAlwaysTrueCallKeepsItsClauses' => [
                 'code' => <<<'PHP'
                     <?php

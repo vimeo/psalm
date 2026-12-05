@@ -272,6 +272,10 @@ final class SwitchAnalyzer
             }
         }
 
+        foreach ($switch_scope->forgotten_items as $forgotten_var_id => $_) {
+            $context->remove($forgotten_var_id, false);
+        }
+
         if ($switch_scope->new_assigned_var_ids) {
             $context->assigned_var_ids += $switch_scope->new_assigned_var_ids;
         }

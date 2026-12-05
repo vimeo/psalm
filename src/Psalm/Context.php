@@ -1653,6 +1653,28 @@ final class Context
     }
 
     /**
+     * The properties and offsets known here that $branch_context, a way to the code after this one, no longer knows
+     * (their object or array was assigned there): they aren't known after it either
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getItemsForgottenIn(Context $branch_context): array
+    {
+        $forgotten = [];
+
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (!isset($branch_context->vars_in_scope[$var_id])
+                && (str_contains($var_id, '->') || str_contains($var_id, '['))
+            ) {
+                $forgotten[] = $var_id;
+            }
+        }
+
+        return $forgotten;
+    }
+
+    /**
      * A key of a list (the one of `array_key_last()`, of a foreach) is a key the list has only as long as the list
      * is the one it was taken from: the types of the variables bound to $list_var_id are free of the binding once
      * the list is assigned, passed by reference, unset from or forgotten. A write under one of its offsets keeps it.

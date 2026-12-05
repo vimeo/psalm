@@ -64,6 +64,7 @@ use function in_array;
 use function is_string;
 use function preg_match;
 use function spl_object_id;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -423,6 +424,23 @@ final class SwitchCaseAnalyzer
 
         if ($case_scope->null_array_offsets_read_at_breaks !== null) {
             $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
+        }
+
+        // what a way out of the case forgot by assigning its object or array
+        if ($case_exit_type !== 'return_throw' && $case_exit_type !== 'continue' && !$ends_unless_breaking) {
+            foreach ($context->getItemsForgottenIn($case_context) as $forgotten_var_id) {
+                $switch_scope->forgotten_items[$forgotten_var_id] = true;
+            }
+        }
+
+        if ($case_scope->break_vars !== null) {
+            foreach ($context->vars_in_scope as $var_id => $_) {
+                if (!isset($case_scope->break_vars[$var_id])
+                    && (str_contains($var_id, '->') || str_contains($var_id, '['))
+                ) {
+                    $switch_scope->forgotten_items[$var_id] = true;
+                }
+            }
         }
 
         // augment the information with data from break statements
