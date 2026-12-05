@@ -1132,6 +1132,7 @@ final class ProjectAnalyzer
             if ($this->parser_cache_provider->hasChanged(
                 $file_path,
                 $this->file_provider->getContents($file_path),
+                include_uncached: true,
             )) {
                 $diff_files[] = $file_path;
             }
@@ -1260,8 +1261,6 @@ final class ProjectAnalyzer
 
     public function finish(float $start_time, string $psalm_version): void
     {
-        $this->codebase->file_reference_provider->removeDeletedFilesFromReferences();
-
         if ($this->project_cache_provider) {
             $this->project_cache_provider->processSuccessfulRun($start_time, $psalm_version);
         }
