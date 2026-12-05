@@ -31,6 +31,7 @@ use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
 use function spl_object_id;
+use function str_contains;
 
 /**
  * @internal
@@ -298,11 +299,34 @@ final class TernaryAnalyzer
             $stmt,
         );
 
+        $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
+
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$if_context->vars_possibly_in_scope,
             ...$t_else_context->vars_possibly_in_scope,
         ];
+
+        // a variable only one branch defines keeps the type it has there, possibly undefined; not when the other
+        // branch may define it too (with a type it doesn't know), or when it was possibly defined before the
+        // branches (by the condition, too)
+        $branches = [[$if_context, $t_else_context], [$t_else_context, $if_context]];
+
+        foreach ($branches as [$branch_context, $other_context]) {
+            foreach ($branch_context->vars_in_scope as $var_id => $type) {
+                if (isset($context->vars_in_scope[$var_id])
+                    || isset($vars_possibly_in_scope_before[$var_id])
+                    || isset($other_context->vars_possibly_in_scope[$var_id])
+                    || str_contains($var_id, '[')
+                    || str_contains($var_id, '->')
+                    || str_contains($var_id, '::')
+                ) {
+                    continue;
+                }
+
+                $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+            }
+        }
 
         // every way past the ternary goes through one of its branches
         $context->null_array_offsets_read = array_intersect_key(
