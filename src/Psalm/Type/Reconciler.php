@@ -775,6 +775,19 @@ class Reconciler
                                 [$key => $result_type] + $existing_types,
                             )
                         ) {
+                            $offset_type = self::getOffsetTypeAfterNarrowingIndex(
+                                $codebase,
+                                $new_key,
+                                $key,
+                                [$key => $result_type] + $existing_types,
+                            );
+
+                            if ($offset_type !== null) {
+                                $existing_types[$new_key] = $offset_type;
+
+                                continue;
+                            }
+
                             // Fix any references to the type before removing it.
                             $references_to_fix = array_keys($reference_graph[$new_key] ?? []);
                             if (count($references_to_fix) > 1) {
@@ -1277,6 +1290,90 @@ class Reconciler
         }
 
         return false;
+    }
+
+    /**
+     * What is known about the offset $var_id once its index $narrowed_var_id has been narrowed to keys of a shape:
+     * what was known before still holds for the narrowed index, within what the shape holds at those keys. Null when
+     * that can't be told.
+     *
+     * @param array<string, Union> $types
+     */
+    private static function getOffsetTypeAfterNarrowingIndex(
+        Codebase $codebase,
+        string $var_id,
+        string $narrowed_var_id,
+        array $types,
+    ): ?Union {
+        $index = '[' . $narrowed_var_id . ']';
+
+        if (!str_ends_with($var_id, $index)) {
+            return null;
+        }
+
+        $array_var_id = substr($var_id, 0, -strlen($index));
+        $known_type = $types[$var_id] ?? null;
+        $array_type = $types[$array_var_id] ?? null;
+        $index_type = $types[$narrowed_var_id] ?? null;
+
+        if (str_contains($array_var_id, $narrowed_var_id)
+            || $known_type === null
+            || $array_type === null
+            || $index_type === null
+            || $known_type->possibly_undefined
+        ) {
+            return null;
+        }
+
+        $value_types = [];
+
+        foreach ($array_type->getAtomicTypes() as $array_atomic_type) {
+            if (!$array_atomic_type instanceof TKeyedArray) {
+                return null;
+            }
+
+            foreach ($index_type->getAtomicTypes() as $index_atomic_type) {
+                if (!$index_atomic_type instanceof TLiteralString && !$index_atomic_type instanceof TLiteralInt) {
+                    return null;
+                }
+
+                $value_type = $array_atomic_type->properties[$index_atomic_type->value] ?? null;
+
+                if ($value_type === null || $value_type->possibly_undefined) {
+                    return null;
+                }
+
+                $value_types[] = $value_type;
+            }
+        }
+
+        return Type::intersectUnionTypes($known_type, Type::combineUnionTypeArray($value_types, $codebase), $codebase);
+    }
+
+    /**
+     * Updates $var_id, which depends on $narrowed_var_id, after the narrowing of a branch condition: it keeps what is
+     * known of an offset whose index was narrowed (see getOffsetTypeAfterNarrowingIndex()), and is forgotten otherwise
+     *
+     * @internal
+     */
+    public static function updateDependentVarOfBranch(
+        Codebase $codebase,
+        Context $branch_context,
+        string $var_id,
+        string $narrowed_var_id,
+    ): void {
+        $offset_type = self::getOffsetTypeAfterNarrowingIndex(
+            $codebase,
+            $var_id,
+            $narrowed_var_id,
+            $branch_context->vars_in_scope,
+        );
+
+        if ($offset_type !== null) {
+            $branch_context->vars_in_scope[$var_id] = $offset_type;
+        } else {
+            $branch_context->removePossibleReference($var_id);
+        }
     }
 
     /**
