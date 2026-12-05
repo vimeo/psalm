@@ -15,6 +15,8 @@ use PHPUnit\Framework\Attributes\RequiresOperatingSystem;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PhpParser;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Name;
 use Psalm\CodeLocation\Raw;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
@@ -40,6 +42,9 @@ use Psalm\Issue\UnusedBaselineEntry;
 use Psalm\Issue\VariableIssue;
 use Psalm\Issue\WeakHash;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Tests\Config\Plugin\FileTypeSelfRegisteringPlugin;
 use Psalm\Tests\Config\Plugin\TestPluginIssue;
 use Psalm\Tests\Config\Plugin\TestPluginIssueDefaultLevel;
@@ -2942,6 +2947,84 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testACallFromAFileTheTaintAnalysisIgnoresDoesntAnalyzeTheInheritedMethodAgain(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                        <directory name="tests" />
+                    </projectFiles>
+                    <taintAnalysis>
+                        <ignoreFiles>
+                            <directory name="tests" />
+                        </ignoreFiles>
+                    </taintAnalysis>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->reportUnusedVariables();
+
+        $handler = new class implements AfterExpressionAnalysisInterface {
+            public static int $analyses_of_the_body = 0;
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof FuncCall && $expr->name instanceof Name
+                    && $expr->name->toLowerString() === 'strtolower'
+                ) {
+                    self::$analyses_of_the_body++;
+                }
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $cwd = (string) getcwd();
+        $this->addFile($cwd . '/src/Base.php', '<?php
+            class Base {
+                public string $name = "";
+
+                public function setName(string $name): string {
+                    $this->name = strtolower($name);
+
+                    return $this->name;
+                }
+            }
+        ');
+        $this->addFile($cwd . '/tests/ChildInATest.php', '<?php
+            class ChildInATest extends Base {
+                public function rename(string $name): string {
+                    return $this->setName($name);
+                }
+            }
+        ');
+        $this->addFile($cwd . '/src/ChildInTheProject.php', '<?php
+            class ChildInTheProject extends Base {
+                public function rename(string $name): string {
+                    return $this->setName($name);
+                }
+            }
+        ');
+
+        $this->analyzeFile($cwd . '/tests/ChildInATest.php', new Context());
+        self::assertSame(0, $handler::$analyses_of_the_body);
+
+        $this->analyzeFile($cwd . '/src/ChildInTheProject.php', new Context());
+        self::assertSame(1, $handler::$analyses_of_the_body);
     }
 
     /**
