@@ -5578,6 +5578,20 @@ final class TypeAlgebraTest extends TestCase
                         /** @psalm-check-type-exact $a = array{k: array{y: 1}} */
                     }',
             ],
+            'offsetThatIsNotSetIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"])) {
+                            if (rand(0, 1)) {
+                                $a["k"]["y"] = 1;
+                            }
+                            /** @psalm-check-type-exact $a = array{k?: array{y: 1}|null, ...<string, mixed>} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
             'variableIsKeptWhenAnOffsetIsWrittenWhereItCannotBe' => [
                 'code' => '<?php
                     /** @param array{x: int} $a */

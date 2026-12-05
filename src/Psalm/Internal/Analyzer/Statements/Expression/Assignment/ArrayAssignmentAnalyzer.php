@@ -520,9 +520,10 @@ final class ArrayAssignmentAnalyzer
 
     /**
      * An array that cannot be (in code a condition proved unreachable) is not made by writing to it, nor changed by
-     * writing to an item a condition proved to have no value where the array has one under its offset (in an empty
-     * array, the offset is only not set): the array and the items the write goes through keep their types. A
-     * property is also never where it is not initialized yet (`!isset($this->p)`), which the write initializes.
+     * writing to an item a condition proved to have no value where the array has one under its offset (an item that
+     * may be undefined, as in an empty array or after `!isset()`, is only not set): the array and the items the
+     * write goes through keep their types. A property is also never where it is not initialized yet
+     * (`!isset($this->p)`), which the write initializes.
      *
      * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts the written item first, then the
      *     arrays holding it
@@ -549,7 +550,8 @@ final class ArrayAssignmentAnalyzer
                 continue;
             }
 
-            $item_types[$item_var_id] = $context->vars_in_scope[$item_var_id] ?? null;
+            $item_type = $context->vars_in_scope[$item_var_id] ?? null;
+            $item_types[$item_var_id] = $item_type;
 
             $array_var_id = ExpressionIdentifier::getExtendedVarId(
                 $child_stmt->var,
@@ -561,7 +563,8 @@ final class ArrayAssignmentAnalyzer
             $item_cannot_be = $item_cannot_be
                 || ($i > 0
                     && $array_var_id !== null
-                    && $item_types[$item_var_id]?->isNever()
+                    && $item_type?->isNever()
+                    && !$item_type->possibly_undefined
                     && isset($context->vars_in_scope[$array_var_id])
                     && self::holdsAnItemUnder(
                         $context->vars_in_scope[$array_var_id],
