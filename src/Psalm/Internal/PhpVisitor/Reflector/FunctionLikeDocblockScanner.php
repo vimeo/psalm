@@ -2389,7 +2389,12 @@ final class FunctionLikeDocblockScanner
             }
         }
 
-        self::boundTemplatesBySignature($storage, $docblock_info, 'fn-' . strtolower($cased_function_id));
+        $storage->template_types = self::boundTemplatesBySignature(
+            $storage->template_types,
+            $storage->params,
+            $docblock_info,
+            'fn-' . strtolower($cased_function_id),
+        );
 
         // a bound read another template before that template's own bound was final
         for ($pass = count($dependent_bounds); $pass > 0; $pass--) {
@@ -2454,22 +2459,31 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
-     * An unbounded template that only types parameters sharing one native type
+     * An unbounded template without default that only types parameters sharing one native type
      * can only hold values of that type
+     *
+     * @psalm-pure
+     * @param array<string, non-empty-array<string, Union>> $template_types
+     * @param list<FunctionLikeParameter> $params
+     * @return array<string, non-empty-array<string, Union>>
      */
     private static function boundTemplatesBySignature(
-        FunctionLikeStorage $storage,
+        array $template_types,
+        array $params,
         FunctionDocblockComment $docblock_info,
         string $defining_id,
-    ): void {
+    ): array {
         $signature_params = [];
 
-        foreach ($storage->params as $param) {
+        foreach ($params as $param) {
             $signature_params[$param->name] = $param;
         }
 
-        foreach ($storage->template_types as $template_name => $bounds) {
-            if (!isset($bounds[$defining_id]) || !$bounds[$defining_id]->isMixed()) {
+        foreach ($template_types as $template_name => $bounds) {
+            if (!isset($bounds[$defining_id])
+                || !$bounds[$defining_id]->isMixed()
+                || isset($docblock_info->template_defaults[$template_name])
+            ) {
                 continue;
             }
 
@@ -2496,9 +2510,11 @@ final class FunctionLikeDocblockScanner
             }
 
             if ($bound !== null && !$bound->isMixed()) {
-                $storage->template_types[$template_name][$defining_id] = $bound;
+                $template_types[$template_name][$defining_id] = $bound;
             }
         }
+
+        return $template_types;
     }
 
     private static function handleUnexpectedTags(
