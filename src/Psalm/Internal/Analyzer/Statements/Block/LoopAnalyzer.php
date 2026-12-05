@@ -246,6 +246,49 @@ final class LoopAnalyzer
             $bounds_before_loop = $type_variable_tracker->snapshotBounds();
             $bounds_at_kept_pass_start = $bounds_before_loop;
 
+            // the types the variables the loop defines start an iteration with
+            $loop_var_types_at_start = [];
+            $unset_in_loop_vars = [];
+            $possibly_defined_in_loop_vars = [];
+
+            $outermost_loop_scope = $loop_scope;
+
+            while ($outermost_loop_scope->loop_parent_context->loop_scope) {
+                $outermost_loop_scope = $outermost_loop_scope->loop_parent_context->loop_scope;
+            }
+
+            $first_node = $stmts[0] ?? $pre_conditions[0] ?? null;
+
+            // an inner loop analysed again by a pass of a loop around it starts with what the variables it defines held
+            // where its last pass started, which saves the passes getting there again at each nesting level. What a
+            // break leaves is taken from the first pass, as the first iteration does it (see BreakAnalyzer), so a loop
+            // with a break starts over.
+            $loop_id = $outermost_loop_scope !== $loop_scope
+                && $first_node
+                && !$is_do
+                && !in_array(ScopeAnalyzer::ACTION_BREAK, $final_actions, true)
+                    ? spl_object_id($first_node)
+                    : null;
+
+            if ($loop_id !== null && isset($outermost_loop_scope->inner_loop_start_vars[$loop_id])) {
+                [$start_types, $start_possibly_defined] = $outermost_loop_scope->inner_loop_start_vars[$loop_id];
+
+                foreach ($start_types as $var_id => $type) {
+                    if (!isset($loop_context->vars_in_scope[$var_id])) {
+                        $loop_var_types_at_start[$var_id] = $type;
+                        $loop_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+                        $loop_context->vars_possibly_in_scope[$var_id] = true;
+                    }
+                }
+
+                foreach ($start_possibly_defined as $var_id => $_) {
+                    if (!isset($loop_context->vars_possibly_in_scope[$var_id])) {
+                        $possibly_defined_in_loop_vars[$var_id] = true;
+                        $loop_context->vars_possibly_in_scope[$var_id] = true;
+                    }
+                }
+            }
+
             IssueBuffer::startRecording();
 
             // what the condition writes is recorded by the passes below, which start with the values before the loop
@@ -317,11 +360,6 @@ final class LoopAnalyzer
             $recorded_issues = IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
 
-            // the types the variables the loop defines start an iteration with
-            $loop_var_types_at_start = [];
-            $unset_in_loop_vars = [];
-            $possibly_defined_in_loop_vars = [];
-
             // the data flow of the last pass is linked to the reads of the first one by one more pass
             $max_passes = $assignment_depth;
             $data_flow_pass_added = false;
@@ -334,9 +372,13 @@ final class LoopAnalyzer
             $bitwise_passes = 0;
             $widening_bounds = null;
             $force_pass = false;
+            // what the variables held where the pass being checked started, before the conditions
+            $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
 
             for ($i = 0; $i < $max_passes; ++$i) {
                 $vars_to_remove = [];
+                // what the variables known before the loop start the next pass with
+                $next_pass_types = [];
 
                 $loop_scope->iteration_count++;
 
@@ -358,12 +400,13 @@ final class LoopAnalyzer
                         // foreach value `$v`) is not restored
                         && isset($pre_loop_context->vars_in_scope[$var_id])
                     ) {
-                        if (!$type->equals($original_parent_context->vars_in_scope[$var_id])) {
-                            $has_changes = true;
+                        $next_type = $type;
+                        $clause_count = count($pre_loop_context->clauses);
 
+                        if (!$type->equals($original_parent_context->vars_in_scope[$var_id])) {
                             // widen the foreach context type with the initial context type
-                            $continue_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $continue_context->vars_in_scope[$var_id],
+                            $next_type = Type::combineUnionTypes(
+                                $next_type,
                                 $original_parent_context->vars_in_scope[$var_id],
                             );
 
@@ -376,16 +419,25 @@ final class LoopAnalyzer
                         if (isset($loop_context->vars_in_scope[$var_id])
                             && !$type->equals($loop_context->vars_in_scope[$var_id])
                         ) {
-                            $has_changes = true;
-
                             // widen the foreach context type with the initial context type
-                            $continue_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $continue_context->vars_in_scope[$var_id],
-                                $loop_context->vars_in_scope[$var_id],
-                            );
+                            $next_type = Type::combineUnionTypes($next_type, $loop_context->vars_in_scope[$var_id]);
 
                             // if there's a change, invalidate related clauses
                             $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                        }
+
+                        // a pass that would start as the last one did goes the same way, so the variable keeps
+                        // what the last one left in it: `$a` assigned in a loop entered with `$a` possibly undefined
+                        // starts the next pass possibly undefined again
+                        if ($next_type !== $type) {
+                            $next_pass_types[$var_id] = $next_type;
+
+                            if (count($pre_loop_context->clauses) !== $clause_count
+                                || !isset($pass_start_types[$var_id])
+                                || !$next_type->equals($pass_start_types[$var_id])
+                            ) {
+                                $has_changes = true;
+                            }
                         }
                     } else {
                         // the next iteration starts with what this one left in the variable (see below)
@@ -478,6 +530,10 @@ final class LoopAnalyzer
 
                 $force_pass = false;
 
+                foreach ($next_pass_types as $var_id => $next_type) {
+                    $continue_context->vars_in_scope[$var_id] = $next_type;
+                }
+
                 foreach ($vars_to_remove as $var_id) {
                     if (!self::isLoopVar($var_id) || isset($continue_context->references_in_scope[$var_id])) {
                         $continue_context->removePossibleReference($var_id);
@@ -507,6 +563,7 @@ final class LoopAnalyzer
                 $continue_context->byref_constraints = $pre_loop_context->byref_constraints;
 
                 $vars_at_iteration_start = self::copyWithoutReferences($continue_context->vars_in_scope);
+                $pass_start_types = $vars_at_iteration_start;
 
                 $analyzer->setMixedCountsForFile($statements_analyzer->getFilePath(), $original_mixed_counts);
                 $bounds_at_kept_pass_start = $type_variable_tracker->snapshotBounds();
@@ -706,6 +763,19 @@ final class LoopAnalyzer
                     ++$max_passes;
                     $data_flow_pass_added = true;
                     $force_pass = true;
+                }
+            }
+
+            // kept for the next analysis of this loop; a variable the body unsets would also have to start possibly
+            // undefined
+            if ($loop_id !== null) {
+                if ($unset_in_loop_vars) {
+                    unset($outermost_loop_scope->inner_loop_start_vars[$loop_id]);
+                } else {
+                    $outermost_loop_scope->inner_loop_start_vars[$loop_id] = [
+                        $loop_var_types_at_start,
+                        $possibly_defined_in_loop_vars,
+                    ];
                 }
             }
 
