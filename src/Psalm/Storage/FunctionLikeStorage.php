@@ -250,8 +250,9 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public bool $is_static = false;
 
     /**
-     * The properties of the objects its parameters hold that the body writes, by parameter name: true when it
-     * assigns the property itself, false when it only writes items or properties of what it holds
+     * The properties of the objects its parameters (and, of a closure, its captured variables) hold that the body
+     * writes, by variable name: true when it assigns the property itself, false when it only writes items or
+     * properties of what it holds
      *
      * @var array<string, array<string, bool>>
      */
@@ -368,7 +369,16 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $taint_source_keys = [];
 
+    /**
+     * The taints added to what the function-like returns: those `@psalm-taint-unescape` adds back to what flows into
+     * it, and {@see self::$returned_taints}
+     */
     public int $added_taints = 0;
+
+    /**
+     * The taints AddTaints handlers add to the expressions the function-like returns: its calls are a source of them
+     */
+    public int $returned_taints = 0;
 
     public int $removed_taints = 0;
 
