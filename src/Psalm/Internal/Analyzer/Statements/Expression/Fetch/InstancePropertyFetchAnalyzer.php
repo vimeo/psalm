@@ -730,6 +730,14 @@ final class InstancePropertyFetchAnalyzer
                             $declaring_property_class,
                         );
 
+                        AtomicPropertyFetchAnalyzer::checkWriteOnlyVirtualPropertyRead(
+                            $statements_analyzer,
+                            $stmt,
+                            $property_id,
+                            $declaring_class_storage->properties[$stmt->name->name] ?? null,
+                            $declaring_class_storage,
+                        );
+
                         PropertyAccessAnalyzer::checkDeprecation(
                             $statements_analyzer,
                             $stmt,

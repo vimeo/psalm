@@ -49,6 +49,8 @@ final class NamespaceAnalyzer extends SourceAnalyzer
          */
         protected SourceAnalyzer $source,
     ) {
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->namespace_name = $this->namespace->name ? $this->namespace->name->toString() : '';
     }
 
