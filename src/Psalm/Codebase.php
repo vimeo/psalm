@@ -221,6 +221,14 @@ final class Codebase
     public ?TaintFlowGraph $taint_flow_graph = null;
 
     /**
+     * Whether the scan records the string starts of the taint analysis (see StringStartScanner) even if the config
+     * doesn't run it, for a server that may run it later
+     *
+     * @internal
+     */
+    public bool $record_string_starts = false;
+
+    /**
      * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
      * built once they all are (see StringStartScanner)
      *
@@ -1218,6 +1226,7 @@ final class Codebase
             $this->analysis_php_version_id,
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
+            $this->scanner->isStubFile($file_path),
         );
     }
 

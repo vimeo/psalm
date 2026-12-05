@@ -1146,7 +1146,7 @@ final class TypeAlgebraTest extends TestCase
                      */
                     function f(array $x, array $row, array $failure): void {
                         if ($x === $row || $x === $failure) {
-                            /** @psalm-check-type-exact $x = array{error?: string, id?: int} */
+                            /** @psalm-check-type-exact $x = array{error: string}|array{id: int} */
                             echo "identical";
                         }
                     }',

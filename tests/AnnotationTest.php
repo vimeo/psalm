@@ -1185,7 +1185,7 @@ final class AnnotationTest extends TestCase
                      * @var string $foo
                      */
 
-                    use StdClass;
+                    use stdClass;
 
                     echo strlen($foo);',
             ],
@@ -1196,7 +1196,7 @@ final class AnnotationTest extends TestCase
                     /**
                      * @var string $foo
                      */
-                    use StdClass;
+                    use stdClass;
 
                     echo strlen($foo);',
             ],
@@ -3238,6 +3238,24 @@ final class AnnotationTest extends TestCase
                     function f(callable $f): void {}
                     PHP,
                 'error_message' => 'InvalidDocblock',
+            ],
+            'unrecognisedPsalmTagOnMethod' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @psalm-foo */
+                        public function m(): void {}
+                    }
+                    PHP,
+                'error_message' => 'Unrecognised annotation @psalm-foo',
+            ],
+            'unrecognisedPsalmTagOnStatement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-foo */
+                    echo "a";
+                    PHP,
+                'error_message' => 'Unrecognised annotation @psalm-foo',
             ],
             'psalmVarWithTooManyTemplateParamsOnProperty' => [
                 'code' => '<?php
