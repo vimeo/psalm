@@ -36,10 +36,10 @@ final class FakeParserCacheProvider extends ParserCacheProvider
     }
 
     #[Override]
-    public function loadStatementsFromCache(string $file_path, ?string $file_content_hash): ?array
+    public function loadStatementsFromCache(string $file_path, string $file_contents): ?array
     {
         $key = self::getKey($file_path);
-        if (!isset(self::$stub_statements[$key]) || self::$stub_contents[$key] !== $file_content_hash) {
+        if (!isset(self::$stub_statements[$key]) || self::$stub_contents[$key] !== $file_contents) {
             return null;
         }
 
@@ -52,13 +52,13 @@ final class FakeParserCacheProvider extends ParserCacheProvider
     #[Override]
     public function saveStatementsToCache(
         string $file_path,
-        string $file_content_hash,
+        string $file_contents,
         array $stmts,
         array $parse_errors,
     ): void {
         if (str_ends_with($file_path, '.phpstub')) {
             $key = self::getKey($file_path);
-            self::$stub_contents[$key] = $file_content_hash;
+            self::$stub_contents[$key] = $file_contents;
             self::$stub_statements[$key] = [serialize($stmts), $parse_errors];
         }
     }
