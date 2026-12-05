@@ -843,6 +843,15 @@ final class IssetTest extends TestCase
                         return is_array($l ?? null) ? count($l) : 0;
                     }
 
+                    function nullableCountable(?array $l): int {
+                        return is_countable($l ?? null) ? count($l) : 0;
+                    }
+
+                    /** @param array<string, list<int>> $a */
+                    function countableOffset(array $a): int {
+                        return is_countable($a["k"] ?? null) ? count($a["k"]) : 0;
+                    }
+
                     if (rand(0, 1)) {
                         $b = "x";
                     }

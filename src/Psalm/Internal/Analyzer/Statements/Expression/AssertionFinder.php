@@ -2773,11 +2773,14 @@ final class AssertionFinder
         $checked_types = [];
 
         foreach ($assertions as $assertion) {
-            if (!$assertion instanceof IsType) {
+            if ($assertion instanceof IsType) {
+                $checked_types[] = $assertion->type;
+            } elseif ($assertion instanceof IsCountable) {
+                $checked_types[] = new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]);
+                $checked_types[] = new TNamedObject('Countable');
+            } else {
                 return [[new IsIsset()], $assertions];
             }
-
-            $checked_types[] = $assertion->type;
         }
 
         $set_type = $coalesce_type->getBuilder();
