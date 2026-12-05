@@ -521,23 +521,12 @@ final class IfElseAnalyzer
             self::addConditionallyDefinedVarClauses($context, $if_context, $if_scope, $pre_if_vars);
         }
 
-        // `if (!is_string($a)) { $a = ""; }`: the condition types the mixed variable where it is false, and the if
-        // assigns it again where it is true, so what it held before is typed whatever the if assigns
         if (!$stmt->else && !$stmt->elseifs) {
-            $typed_vars = [];
-
-            foreach ($if_context->assigned_var_ids as $var_id => $assignment_position) {
-                // assigned in the if, not only before it
-                if ($assignment_position !== ($post_if_context->assigned_var_ids[$var_id] ?? null)
-                    && isset($context->vars_in_scope[$var_id], $else_context->vars_in_scope[$var_id])
-                    && !$else_context->vars_in_scope[$var_id]->hasMixed()
-                    && !self::leavesAMixedAssignment($if_scope, $if_context, $post_if_context, $var_id)
-                ) {
-                    $typed_vars[$var_id] = $else_context->vars_in_scope[$var_id];
-                }
-            }
-
-            self::removeMixedAssignmentsOfNarrowedVars($statements_analyzer, $post_if_context, $typed_vars);
+            self::removeMixedAssignmentsOfNarrowedVars(
+                $statements_analyzer,
+                $post_if_context,
+                self::getVarsTypedByTheIf($if_scope, $if_context, $else_context, $context, $post_if_context),
+            );
         }
 
         if (!in_array(ScopeAnalyzer::ACTION_NONE, $if_scope->final_actions, true)) {
@@ -767,8 +756,40 @@ final class IfElseAnalyzer
     }
 
     /**
+     * `if (!is_string($a)) { $a = ""; }`: the condition types the mixed variable where it is false, and the if
+     * assigns it again where it is true, so what it held before is typed whatever the if assigns
+     *
+     * @return array<string, Union>
+     * @psalm-capabilities read-props
+     */
+    private static function getVarsTypedByTheIf(
+        IfScope $if_scope,
+        Context $if_context,
+        Context $else_context,
+        Context $context,
+        Context $post_if_context,
+    ): array {
+        $typed_vars = [];
+
+        foreach ($if_context->assigned_var_ids as $var_id => $assignment_position) {
+            // assigned in the if, not only before it
+            if ($assignment_position !== ($post_if_context->assigned_var_ids[$var_id] ?? null)
+                && isset($context->vars_in_scope[$var_id], $else_context->vars_in_scope[$var_id])
+                && !$else_context->vars_in_scope[$var_id]->hasMixed()
+                && !self::leavesAMixedAssignment($if_scope, $if_context, $post_if_context, $var_id)
+            ) {
+                $typed_vars[$var_id] = $else_context->vars_in_scope[$var_id];
+            }
+        }
+
+        return $typed_vars;
+    }
+
+    /**
      * Whether the if reaches its end with the variable still mixed from an assignment made before it. An offset of 0
      * marks a variable a call narrowed in a condition: which assignment it holds is not known.
+     *
+     * @psalm-capabilities read-props
      */
     private static function leavesAMixedAssignment(
         IfScope $if_scope,
