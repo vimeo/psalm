@@ -273,6 +273,11 @@ final class AtomicStaticCallAnalyzer
             ) === false) {
                 return;
             }
+
+            // the name may be that of no method of the class
+            if ($stmt->name instanceof PhpParser\Node\Expr) {
+                self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
+            }
         }
 
         if ($codebase->alter_code
