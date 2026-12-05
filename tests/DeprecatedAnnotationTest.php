@@ -70,6 +70,28 @@ final class DeprecatedAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'deprecatedClassUsedInsideClassWithOtherCase' => [
+                'code' => '<?php
+                    /**
+                     * @deprecated
+                     */
+                    final class Foo {
+                        public static int $p = 0;
+                        public const C = 1;
+
+                        public static function barBar(): void {
+                            new foo();
+                            foo::bat();
+                            echo foo::C;
+                            echo foo::$p;
+                            echo foo::class;
+                        }
+
+                        public static function bat(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClass'],
+            ],
             'annotationOnStatement' => [
                 'code' => '<?php
                     /** @deprecated */
