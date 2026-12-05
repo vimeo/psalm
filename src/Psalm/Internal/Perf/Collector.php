@@ -253,7 +253,7 @@ final class Collector
     /** @var ?WeakMap<object, int> a token for each live context an argument was analysed in */
     private static ?WeakMap $arg_contexts = null;
 
-    /** @var ?WeakMap<object, int> the token of the context each argument expression was last analysed in */
+    /** @var ?WeakMap<object, string> the context token and loop pass each argument was last analysed in */
     private static ?WeakMap $arg_nodes = null;
 
     private static int $arg_tokens = 0;
@@ -791,16 +791,17 @@ final class Collector
 
     /**
      * An argument expression of a call is about to be analysed. It counts `measure.args.analyzed`, and
-     * `measure.args.repeated` when the same node was already analysed in the same live context (the call was analysed
-     * again for another type of its receiver, for example). A repeated analysis that runs inside no other one adds its
+     * `measure.args.repeated` when the same node was already analysed in the same live context and loop pass (the call
+     * was analysed again for another type of its receiver, for example). A loop analyses its body again in the same
+     * context, so `$loop_pass` tells its passes apart. A repeated analysis that runs inside no other one adds its
      * wall time to `measure.args.repeated_us`, and counts `measure.args.repeated_closures` for a closure.
      */
-    public static function argStart(object $node, object $context, bool $is_closure): void
+    public static function argStart(object $node, object $context, int $loop_pass, bool $is_closure): void
     {
         self::$arg_contexts ??= new WeakMap();
         self::$arg_nodes ??= new WeakMap();
 
-        $token = self::$arg_contexts[$context] ??= ++self::$arg_tokens;
+        $token = (self::$arg_contexts[$context] ??= ++self::$arg_tokens) . ':' . $loop_pass;
         $repeated = (self::$arg_nodes[$node] ?? null) === $token;
         self::$arg_nodes[$node] = $token;
 

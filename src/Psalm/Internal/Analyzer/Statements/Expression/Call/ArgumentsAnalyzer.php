@@ -425,23 +425,26 @@ final class ArgumentsAnalyzer
                 Collector::argStart(
                     $arg->value,
                     $context,
+                    $context->loop_scope->iteration_count ?? 0,
                     $arg->value instanceof PhpParser\Node\Expr\Closure
                         || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction,
                 );
             }
 
-            $analyzed = ExpressionAnalyzer::analyze(
-                $statements_analyzer,
-                $arg->value,
-                $context,
-                false,
-                null,
-                null,
-                $high_order_template_result,
-            );
-
-            if (Collector::$enabled) {
-                Collector::argEnd();
+            try {
+                $analyzed = ExpressionAnalyzer::analyze(
+                    $statements_analyzer,
+                    $arg->value,
+                    $context,
+                    false,
+                    null,
+                    null,
+                    $high_order_template_result,
+                );
+            } finally {
+                if (Collector::$enabled) {
+                    Collector::argEnd();
+                }
             }
 
             if ($analyzed === false) {

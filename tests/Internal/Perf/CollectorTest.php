@@ -233,22 +233,27 @@ final class CollectorTest extends TestCase
         $inner = new stdClass();
 
         // first type of the receiver
-        Collector::argStart($closure, $context, true);
-        Collector::argStart($inner, $context, false);
+        Collector::argStart($closure, $context, 0, true);
+        Collector::argStart($inner, $context, 0, false);
         Collector::argEnd();
         $this->advance(30);
         Collector::argEnd();
 
         // second type: both are analysed again, the nested one inside the closure's repeated analysis
-        Collector::argStart($closure, $context, true);
+        Collector::argStart($closure, $context, 0, true);
         $this->advance(10);
-        Collector::argStart($inner, $context, false);
+        Collector::argStart($inner, $context, 0, false);
         $this->advance(5);
         Collector::argEnd();
         Collector::argEnd();
 
-        // another loop pass analyses the closure in a new context
-        Collector::argStart($closure, new stdClass(), true);
+        // the next pass of a loop analyses the closure again in the same context
+        Collector::argStart($closure, $context, 1, true);
+        $this->advance(30);
+        Collector::argEnd();
+
+        // a new context
+        Collector::argStart($closure, new stdClass(), 1, true);
         $this->advance(30);
         Collector::argEnd();
 
@@ -258,7 +263,7 @@ final class CollectorTest extends TestCase
         $this->assertNotNull($result);
         $this->assertSame(
             [
-                'measure.args.analyzed' => 5,
+                'measure.args.analyzed' => 6,
                 'measure.args.repeated' => 2,
                 'measure.args.repeated_closures' => 1,
                 'measure.args.repeated_us' => 15,
