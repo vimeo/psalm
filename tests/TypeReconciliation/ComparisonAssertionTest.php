@@ -909,7 +909,7 @@ final class ComparisonAssertionTest extends TestCase
                         }
                     }',
             ],
-            'recursiveCountOfAShapeIsAnyCount' => [
+            'recursiveCountOfAShapeIsAtLeastItsCount' => [
                 'code' => '<?php
                     /** @return array{a: list<int>} */
                     function f(): array {
@@ -918,7 +918,28 @@ final class ComparisonAssertionTest extends TestCase
 
                     $n = count(f(), COUNT_RECURSIVE);',
                 'assertions' => [
-                    '$n===' => 'int<0, max>',
+                    '$n===' => 'int<1, max>',
+                ],
+            ],
+            'recursiveCountSaysWhetherAListIsEmpty' => [
+                'code' => '<?php
+                    /** @return list<list<int>> */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $non_empty = null;
+                    $empty = null;
+                    if (count($x, COUNT_RECURSIVE) > 0) {
+                        $non_empty = $x;
+                    }
+                    if (count($x, COUNT_RECURSIVE) === 0) {
+                        $empty = $x;
+                    }',
+                'assertions' => [
+                    '$non_empty===' => 'non-empty-list<list<int>>|null',
+                    '$empty===' => 'array<never, never>|null',
                 ],
             ],
             'identicalToAUnionOfClassStringsKeepsEachOfThem' => [

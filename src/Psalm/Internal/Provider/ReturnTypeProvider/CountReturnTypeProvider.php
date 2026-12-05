@@ -44,17 +44,6 @@ final class CountReturnTypeProvider implements FunctionReturnTypeProviderInterfa
 
         $node_type_provider = $event->getStatementsSource()->getNodeTypeProvider();
 
-        // COUNT_RECURSIVE also counts the items of the nested arrays
-        if (isset($call_args[1])) {
-            $mode_type = $node_type_provider->getType($call_args[1]->value);
-            if ($mode_type === null
-                || !$mode_type->isSingleIntLiteral()
-                || $mode_type->getSingleIntLiteral()->value !== COUNT_NORMAL
-            ) {
-                return null;
-            }
-        }
-
         $first_arg_type = $node_type_provider->getType($call_args[0]->value);
         if (!$first_arg_type) {
             return null;
@@ -67,31 +56,35 @@ final class CountReturnTypeProvider implements FunctionReturnTypeProviderInterfa
 
         $array_type = $atomic_types['array'];
 
-        if ($array_type instanceof TNonEmptyArray) {
-            return new Union([
-                $array_type->count !== null
-                    ? new TLiteralInt($array_type->count)
-                    : new TIntRange(1, null),
-            ]);
-        }
-
-        if ($array_type instanceof TKeyedArray) {
-            if ($array_type->is_callable) {
-                return Type::getInt(false, 2);
-            }
-            $min = $array_type->getMinCount();
-            $max = $array_type->getMaxCount();
-
-            if ($min === $max) {
-                return new Union([new TLiteralInt($max)]);
-            }
-            return Type::getIntRange($min, $max);
-        }
-
         if ($array_type instanceof TArray && $array_type->isEmptyArray()) {
             return Type::getInt(false, 0);
         }
 
-        return new Union([new TIntRange(0, null)]);
+        if ($array_type instanceof TNonEmptyArray) {
+            $min = $array_type->count ?? 1;
+            $max = $array_type->count;
+        } elseif ($array_type instanceof TKeyedArray) {
+            $min = $array_type->is_callable ? 2 : $array_type->getMinCount();
+            $max = $array_type->is_callable ? 2 : $array_type->getMaxCount();
+        } else {
+            return new Union([new TIntRange(0, null)]);
+        }
+
+        // COUNT_RECURSIVE also counts the items of the nested arrays
+        if (isset($call_args[1])) {
+            $mode_type = $node_type_provider->getType($call_args[1]->value);
+            if ($mode_type === null
+                || !$mode_type->isSingleIntLiteral()
+                || $mode_type->getSingleIntLiteral()->value !== COUNT_NORMAL
+            ) {
+                $max = null;
+            }
+        }
+
+        if ($min === $max) {
+            return new Union([new TLiteralInt($max)]);
+        }
+
+        return Type::getIntRange($min, $max);
     }
 }
