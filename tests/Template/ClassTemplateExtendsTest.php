@@ -111,6 +111,63 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'inheritedConstructorBindsATemplateGivenInsideAnExtendedType' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @return A */
+                        public function get(): mixed { return $this->value; }
+                    }
+
+                    /** @template A */
+                    class Handler {
+                        /** @param Closure(A): void $callback */
+                        public function __construct(private Closure $callback) {}
+
+                        /** @param A $x */
+                        public function handle(mixed $x): void { ($this->callback)($x); }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Holder<list<T>>
+                     */
+                    final class ListHolder extends Holder {}
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @extends Holder<array<K, V>>
+                     */
+                    final class MapHolder extends Holder {}
+
+                    /**
+                     * @template T
+                     * @extends Handler<list<T>>
+                     */
+                    final class ListHandler extends Handler {}
+
+                    /**
+                     * @param list<int> $ints
+                     * @param array<string, float> $map
+                     * @param Closure(list<int>): void $callback
+                     */
+                    function f(array $ints, array $map, Closure $callback): void {
+                        $list = (new ListHolder($ints))->get();
+                        /** @psalm-check-type-exact $list = list<int> */;
+                        $named = (new ListHolder(value: $ints))->get();
+                        /** @psalm-check-type-exact $named = list<int> */;
+                        $map = (new MapHolder($map))->get();
+                        /** @psalm-check-type-exact $map = array<string, float> */;
+                        (new ListHandler($callback))->handle([1]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'extendsFillingATemplateBoundByStaticWithTheFinalClassItself' => [
                 'code' => '<?php
                     /** @template T of static */
@@ -7042,6 +7099,54 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeOfACallback' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Handler {
+                        /** @param Closure(A): void $callback */
+                        public function __construct(private Closure $callback) {}
+
+                        /** @param A $x */
+                        public function handle(mixed $x): void { ($this->callback)($x); }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Handler<list<T>>
+                     */
+                    final class ListHandler extends Handler {}
+
+                    /** @param Closure(list<int>): void $callback */
+                    function f(Closure $callback): void {
+                        (new ListHandler($callback))->handle(["not an int"]);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorChecksTheConstraintOfATemplateGivenInsideAnExtendedType' => [
+                'code' => '<?php
+                    /** @template A */
+                    class Holder {
+                        /** @param A $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T of object
+                     * @extends Holder<list<T>>
+                     */
+                    final class ObjectList extends Holder {}
+
+                    /** @param list<int> $ints */
+                    function f(array $ints): void {
+                        new ObjectList($ints);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:40 - Argument 1 of'
+                    . ' ObjectList::__construct expects list<object>, but list<int> provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'traitMethodImplementingATemplatedInterfaceMethodWithAnotherType' => [
                 'code' => '<?php
                     /** @template T */

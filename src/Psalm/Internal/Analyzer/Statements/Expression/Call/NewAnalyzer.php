@@ -192,6 +192,107 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
+     * A template the class gives to a parent inside another type (`@extends Parent<list<T>>`) is bound by the
+     * arguments of an inherited constructor as it is by those of a constructor of the class: through the parameter
+     * types with the parent templates replaced by what the class gives them.
+     */
+    private static function addBoundsOfTemplatesGivenInsideExtendedTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        ClassLikeStorage $storage,
+        MethodStorage $method_storage,
+        TemplateResult $template_result,
+        string $fq_class_name,
+    ): void {
+        if ($storage->template_types === null || $stmt->isFirstClassCallable()) {
+            return;
+        }
+
+        $extended_result = new TemplateResult([], []);
+
+        foreach ($storage->template_extended_params ?? [] as $extended_class_name => $type_map) {
+            foreach ($type_map as $extended_template_name => $extended_type) {
+                if ($extended_type->getTemplateTypes() !== []
+                    && !($extended_type->isSingleAtomic()
+                        && $extended_type->getSingleAtomic() instanceof TTemplateParam)
+                ) {
+                    $extended_result->lower_bounds[$extended_template_name][$extended_class_name]
+                        = [new TemplateBound($extended_type)];
+                }
+            }
+        }
+
+        if ($extended_result->lower_bounds === []) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $read_result = new TemplateResult($storage->template_types, []);
+
+        foreach ($stmt->getArgs() as $argument_offset => $arg) {
+            $param = null;
+
+            if ($arg->name) {
+                foreach ($method_storage->params as $candidate_param) {
+                    if ($candidate_param->name === $arg->name->name) {
+                        $param = $candidate_param;
+                        break;
+                    }
+                }
+            } else {
+                $param = $method_storage->params[$argument_offset] ?? null;
+            }
+
+            $arg_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if (!$param || !$param->type || !$arg_type || $arg->unpack) {
+                continue;
+            }
+
+            $param_type = TemplateInferredTypeReplacer::replace($param->type, $extended_result, $codebase);
+
+            if ($param_type->getId() === $param->type->getId()) {
+                continue;
+            }
+
+            // a template in a param of a callable is only read without replacing it
+            foreach ([true, false] as $replace) {
+                TemplateStandinTypeReplacer::fillTemplateResult(
+                    $param_type,
+                    $read_result,
+                    $codebase,
+                    $statements_analyzer,
+                    $arg_type,
+                    $argument_offset,
+                    replace: $replace,
+                );
+            }
+        }
+
+        foreach (array_keys($storage->template_types) as $template_name) {
+            if (isset($template_result->lower_bounds[$template_name][$fq_class_name])
+                || isset($template_result->upper_bounds[$template_name][$fq_class_name])
+            ) {
+                continue;
+            }
+
+            $lower_bounds = $read_result->lower_bounds[$template_name][$fq_class_name] ?? null;
+            $upper_bound = $read_result->upper_bounds[$template_name][$fq_class_name] ?? null;
+
+            if ($upper_bound !== null) {
+                $template_result->upper_bounds[$template_name][$fq_class_name] = $upper_bound;
+            }
+
+            // the parameter of a callable that takes the template gives the type the template is, as an argument does
+            $lower_bounds ??= $upper_bound !== null ? [new TemplateBound($upper_bound->type)] : null;
+
+            if ($lower_bounds !== null) {
+                $template_result->lower_bounds[$template_name][$fq_class_name] = $lower_bounds;
+            }
+        }
+    }
+
+    /**
      * The node attribute holding the capabilities a `new` or static call required from its caller,
      * used to decide whether the callee may have changed refined properties or statics.
      */
@@ -2352,6 +2453,18 @@ final class NewAnalyzer extends CallAnalyzer
     ): array {
         $codebase = $statements_analyzer->getCodebase();
         $unconstrainable_templates = self::getUnconstrainableTemplates($codebase, $storage);
+
+        if ($method_storage) {
+            self::addBoundsOfTemplatesGivenInsideExtendedTypes(
+                $statements_analyzer,
+                $stmt,
+                $storage,
+                $method_storage,
+                $template_result,
+                $fq_class_name,
+            );
+        }
+
         $inferred_lower_bounds = self::getInferredLowerBounds($template_result);
         $generic_param_types = [];
 
