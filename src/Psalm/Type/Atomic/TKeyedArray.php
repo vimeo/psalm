@@ -9,6 +9,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -846,7 +847,7 @@ final class TKeyedArray extends Atomic
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $add_lower_bound ? $input_type : null,
+                $add_lower_bound ? self::getInputShapeOf($shape, $input_type, $codebase) : null,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,
@@ -905,6 +906,54 @@ final class TKeyedArray extends Atomic
             return $cloned;
         }
         return $this;
+    }
+
+    /**
+     * The shapes of $input_type that may be $shape: those whose keys may hold what its keys without templates hold
+     */
+    private static function getInputShapeOf(self $shape, ?Atomic $input_type, Codebase $codebase): ?self
+    {
+        if (!$input_type instanceof self) {
+            return null;
+        }
+
+        $input_shapes = [];
+
+        foreach ($input_type->getDisjointShapes() as $input_shape) {
+            if ($input_shape->is_list !== $shape->is_list) {
+                continue;
+            }
+
+            foreach ($shape->properties as $key => $property) {
+                if ($property->possibly_undefined || $property->hasTemplate()) {
+                    continue;
+                }
+
+                $input_property = $input_shape->properties[$key] ?? null;
+
+                if ($input_property === null
+                    || !UnionTypeComparator::canBeContainedBy($codebase, $input_property, $property)
+                ) {
+                    continue 2;
+                }
+            }
+
+            $input_shapes[] = $input_shape;
+        }
+
+        if (count($input_shapes) < 2) {
+            return $input_shapes[0] ?? null;
+        }
+
+        $combined = TypeCombiner::combine($input_shapes, $codebase);
+
+        if (!$combined->isSingle()) {
+            return null;
+        }
+
+        $combined_shape = $combined->getSingleAtomic();
+
+        return $combined_shape instanceof self ? $combined_shape : null;
     }
 
     /**

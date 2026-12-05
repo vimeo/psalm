@@ -441,6 +441,25 @@ final class DisjointArrayShapesTest extends TestCase
                         }
                     });',
             ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromItsOwnShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{k: "a", v: T}|array{k: "b", v: string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{k: "a", v: int}|array{k: "b", v: string} $r */
+                    function takesIntOrString(array $r): void {}
+
+                    $t = run("takesIntOrString");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
             'nullableUnionOfShapesIsNarrowedPerShape' => [
                 'code' => '<?php
                     /** @param array{a: int}|array{b: string}|null $x */
