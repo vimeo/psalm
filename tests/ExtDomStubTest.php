@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ExtDomStubTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -101,6 +103,26 @@ final class ExtDomStubTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'loadXML takes a non-empty string' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(string $body): bool {
+                        $dom = new DOMDocument();
+                        return $dom->loadXML($body);
+                    }
+                    PHP,
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Argument 1 of DOMDocument::loadXML expects non-empty-string',
+            ],
+            'loadHTML takes a non-empty string' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(string $body): bool {
+                        $dom = new DOMDocument();
+                        return $dom->loadHTML($body);
+                    }
+                    PHP,
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:27 - Argument 1 of DOMDocument::loadHTML expects non-empty-string',
+            ],
             'Dom classes are undefined before PHP 8.4' => [
                 'code' => <<<'PHP'
                     <?php

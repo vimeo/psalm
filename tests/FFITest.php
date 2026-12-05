@@ -27,6 +27,30 @@ final class FFITest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'castAcceptsAStringTypeAndKeepsItsVariableArgument' => [
+                'code' => '<?php
+                    function f(FFI $ffi, FFI\CData $data, FFI\CType $type): ?FFI\CData {
+                        $char = $ffi->cast("char*", $data);
+                        $address = $ffi->cast("uintptr_t", $ffi->cast("char*", $data));
+                        $typed = $ffi->cast($type, $data);
+                        /** @psalm-check-type-exact $data = FFI\CData */
+                        return $char ?? $address ?? $typed;
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'castAcceptsNamedArguments' => [
+                'code' => '<?php
+                    function f(FFI $ffi, FFI\CData $data): ?FFI\CData {
+                        return $ffi->cast(ptr: $data, type: "char*");
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'memcmpAcceptsValuesAndVariables' => [
                 'code' => '<?php
                     function getCData(): FFI\CData {

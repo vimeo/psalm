@@ -20,6 +20,65 @@ final class ExtRedisStubTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'a subclass can use the phpredis 6 signatures' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class RedisProxy extends Redis
+                    {
+                        public function flushAll(?bool $sync = null): Redis|bool
+                        {
+                            return parent::flushAll($sync);
+                        }
+
+                        public function hDel(string $key, string $field, string ...$other_fields): Redis|int|false
+                        {
+                            return parent::hDel($key, $field, ...$other_fields);
+                        }
+
+                        public function ping(?string $message = null): Redis|string|bool
+                        {
+                            return parent::ping($message);
+                        }
+
+                        public function unsubscribe(array $channels): Redis|array|bool
+                        {
+                            return parent::unsubscribe($channels);
+                        }
+
+                        public function xrevrange(string $key, string $end, string $start, int $count = -1): Redis|array|bool
+                        {
+                            return parent::xrevrange($key, $end, $start, $count);
+                        }
+
+                        public function zdiffstore(string $dst, array $keys): Redis|int|false
+                        {
+                            return parent::zdiffstore($dst, $keys);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency'],
+                'php_version' => '8.0',
+            ],
+            'set takes a value of any type' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(Redis $redis, ?string $value, int $count): void {
+                        $redis->set('key', $value);
+                        $redis->set('count', $count, ['ex' => 60]);
+                    }
+                    PHP,
+            ],
+            'scan returns a list of keys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(Redis $redis): void {
+                        $iterator = null;
+                        $keys = $redis->scan($iterator, 'user:*');
+                        /** @psalm-check-type-exact $keys = array<int, string>|false */
+                    }
+                    PHP,
+            ],
             'keys returns a list of strings' => [
                 'code' => <<<'PHP'
                     <?php
