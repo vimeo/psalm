@@ -215,7 +215,12 @@ function renderCaps(array $caps): string
 {
     $rows = [];
     foreach ($caps as $project => $sides) {
-        foreach (array_keys(($sides['base'] ?? []) + ($sides['head'] ?? [])) as $name) {
+        // a head that counted none has nothing to compare
+        if ($sides['head'] === null) {
+            continue;
+        }
+
+        foreach (array_keys(($sides['base'] ?? []) + $sides['head']) as $name) {
             $base = $sides['base'] === null ? null : $sides['base'][$name] ?? 0;
             $head = $sides['head'][$name] ?? 0;
             $rows[$name]['head'] = ($rows[$name]['head'] ?? 0) + $head;
