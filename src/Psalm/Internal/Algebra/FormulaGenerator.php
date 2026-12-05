@@ -51,6 +51,7 @@ use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_reverse;
 use function array_values;
 use function count;
 use function in_array;
@@ -928,19 +929,30 @@ final class FormulaGenerator
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
     ): array {
-        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            && !$expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+        $right_sides = [];
+
+        while ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
         ) {
+            $right_sides[] = $expr->right;
+            $expr = $expr->left;
+        }
+
+        if (!$right_sides) {
             return [];
         }
 
-        return [
-            ...self::getVarsAssignedByOredRightSides($expr->left, $this_class_name, $node_data),
-            ...array_diff_key(
-                self::getAssignedVarIds($expr->right, $this_class_name, $node_data),
-                self::getAssignedVarIds($expr->left, $this_class_name, $node_data),
-            ),
-        ];
+        // what the sides on the left of each right side assign, from the leftmost one
+        $left_assigned_var_ids = self::getAssignedVarIds($expr, $this_class_name, $node_data);
+        $var_ids = [];
+
+        foreach (array_reverse($right_sides) as $right_side) {
+            $right_assigned_var_ids = self::getAssignedVarIds($right_side, $this_class_name, $node_data);
+            $var_ids = [...$var_ids, ...array_diff_key($right_assigned_var_ids, $left_assigned_var_ids)];
+            $left_assigned_var_ids += $right_assigned_var_ids;
+        }
+
+        return $var_ids;
     }
 
     /**
