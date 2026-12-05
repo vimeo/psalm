@@ -34,6 +34,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\ImpurePropertyFetch;
+use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\NoInterfaceProperties;
 use Psalm\IssueBuffer;
@@ -44,6 +45,7 @@ use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TEnumCase;
@@ -554,6 +556,14 @@ final class AtomicPropertyFetchAnalyzer
             && $property_storage->readonly
             && !$property_storage->allow_private_mutation;
 
+        self::checkWriteOnlyVirtualPropertyRead(
+            $statements_analyzer,
+            $stmt,
+            $property_id,
+            $property_storage,
+            $declaring_class_storage,
+        );
+
         if ($property_storage !== null) {
             PropertyAccessAnalyzer::checkDeprecation(
                 $statements_analyzer,
@@ -677,6 +687,30 @@ final class AtomicPropertyFetchAnalyzer
             $stmt,
             Type::combineUnionTypes($class_property_type, $stmt_type),
         );
+    }
+
+    public static function checkWriteOnlyVirtualPropertyRead(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        string $property_id,
+        ?PropertyStorage $property_storage,
+        ClassLikeStorage $declaring_class_storage,
+    ): void {
+        if ($property_storage !== null
+            && $property_storage->is_virtual
+            && $property_storage->hook_set !== null
+            && $property_storage->hook_get === null
+            && !$property_storage->is_abstract
+            && !$declaring_class_storage->is_interface
+        ) {
+            IssueBuffer::maybeAdd(
+                new InaccessibleProperty(
+                    'Cannot read write-only property ' . $property_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
