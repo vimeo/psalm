@@ -90,6 +90,28 @@ final class CoreStubsTest extends TestCase
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
+        yield 'hash and hash_hmac can return false before PHP 8.0' => [
+            'code' => '<?php
+                $hash = hash("sha256", "data");
+                $hmac = hash_hmac("sha256", "data", "secret");',
+            'assertions' => [
+                '$hash===' => 'false|non-empty-string',
+                '$hmac===' => 'false|non-empty-string',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '7.4',
+        ];
+        yield 'hash and hash_hmac return a non-empty string from PHP 8.0' => [
+            'code' => '<?php
+                $hash = hash("sha256", "data");
+                $hmac = hash_hmac("sha256", "data", "secret");',
+            'assertions' => [
+                '$hash===' => 'non-empty-string',
+                '$hmac===' => 'non-empty-string',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
         yield 'RecursiveArrayIterator::CHILD_ARRAYS_ONLY (#6464)' => [
             'code' => '<?php
 

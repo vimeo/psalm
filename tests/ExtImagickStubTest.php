@@ -92,6 +92,21 @@ final class ExtImagickStubTest extends TestCase
                     }
                     PHP,
             ],
+            'array returns keep their CallMap shapes' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(Imagick $im, ImagickKernel $kernel): void {
+                        $geometry = $im->getImageGeometry();
+                        $formats = Imagick::queryFormats();
+                        $resolution = $im->getImageResolution();
+                        $matrix = $kernel->getMatrix();
+                        /** @psalm-check-type-exact $geometry = array{height: int, width: int} */
+                        /** @psalm-check-type-exact $formats = list<string> */
+                        /** @psalm-check-type-exact $resolution = array{x: float, y: float} */
+                        /** @psalm-check-type-exact $matrix = list<list<false|float>> */
+                    }
+                    PHP,
+            ],
             'optional parameters and defaults' => [
                 'code' => <<<'PHP'
                     <?php

@@ -4,6 +4,12 @@ class GMP implements Serializable {
     /** @since 8.2 */
     public function __construct(int|string $num = 0, int $base = 0) {}
 
+    /**
+     * @since 8.2
+     * @param int|string $num
+     */
+    public function __construct($num = 0, int $base = 0) {}
+
     public function __toString(): string {}
 
     public function serialize(): string {}

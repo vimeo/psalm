@@ -2,6 +2,7 @@
 
 namespace MongoDB\BSON
 {
+    use ArrayAccess;
     use IteratorAggregate;
     use JsonSerializable;
     use Serializable;
@@ -87,8 +88,9 @@ namespace MongoDB\BSON
     /**
      * @template TValue
      * @template-implements IteratorAggregate<string, TValue>
+     * @template-implements ArrayAccess<string, TValue>
      */
-    final class Document implements IteratorAggregate, Serializable
+    final class Document implements IteratorAggregate, Serializable, ArrayAccess
     {
         private function __construct()
         {
@@ -118,6 +120,32 @@ namespace MongoDB\BSON
         }
 
         final public function has(string $key): bool
+        {
+        }
+
+        /** @param mixed $key */
+        final public function offsetExists($key): bool
+        {
+        }
+
+        /**
+         * @param mixed $key
+         * @return TValue
+         */
+        final public function offsetGet($key)
+        {
+        }
+
+        /**
+         * @param mixed $key
+         * @param mixed $value
+         */
+        final public function offsetSet($key, $value): void
+        {
+        }
+
+        /** @param mixed $key */
+        final public function offsetUnset($key): void
         {
         }
 
@@ -201,8 +229,9 @@ namespace MongoDB\BSON
     /**
      * @template TValue
      * @template-implements IteratorAggregate<int, TValue>
+     * @template-implements ArrayAccess<int, TValue>
      */
-    final class PackedArray implements IteratorAggregate, Serializable
+    final class PackedArray implements IteratorAggregate, Serializable, ArrayAccess
     {
         private function __construct()
         {
@@ -223,6 +252,32 @@ namespace MongoDB\BSON
         }
 
         final public function has(int $index): bool
+        {
+        }
+
+        /** @param mixed $index */
+        final public function offsetExists($index): bool
+        {
+        }
+
+        /**
+         * @param mixed $index
+         * @return TValue
+         */
+        final public function offsetGet($index)
+        {
+        }
+
+        /**
+         * @param mixed $index
+         * @param mixed $value
+         */
+        final public function offsetSet($index, $value): void
+        {
+        }
+
+        /** @param mixed $index */
+        final public function offsetUnset($index): void
         {
         }
 

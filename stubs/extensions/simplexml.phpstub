@@ -56,6 +56,7 @@ class SimpleXMLElement implements Traversable, Countable
      */
     public function saveXML(?string $filename = null) {}
 
+    /** @return array<string, string> */
     public function getNamespaces(bool $recursive = false): array {}
 
     /** @return array|false */

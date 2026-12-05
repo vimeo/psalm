@@ -3404,6 +3404,20 @@ final class MethodCallTest extends TestCase
                         return $foo;
                     }',
             ],
+            'simpleXmlGetNamespacesReturnsPrefixesAndUris' => [
+                'code' => '<?php
+                    function f(SimpleXMLElement $xml): void {
+                        $namespaces = $xml->getNamespaces(true);
+                        /** @psalm-check-type-exact $namespaces = array<string, string> */
+                    }',
+            ],
+            'pdoErrorInfoReturnsItsShape' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $info = $pdo->errorInfo();
+                        /** @psalm-check-type-exact $info = array{0: null|string, 1: int|null, 2: null|string, 3?: mixed, 4?: mixed} */
+                    }',
+            ],
             'pdoStatementFetchColumn' => [
                 'code' => '<?php
                     /** @return scalar|null|false */
