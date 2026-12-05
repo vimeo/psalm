@@ -74,7 +74,7 @@ final class GlobalAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-globals
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     private static function forgetOtherFiles(StatementsAnalyzer $statements_analyzer): void
     {

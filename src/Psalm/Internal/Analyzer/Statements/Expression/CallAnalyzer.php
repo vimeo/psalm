@@ -355,10 +355,6 @@ abstract class CallAnalyzer
         FunctionLikeStorage $function_storage,
         array $args,
     ): void {
-        if (!$args) {
-            return;
-        }
-
         $param_property_mutations = ParamPropertyMutationResolver::getParamPropertyMutations(
             $statements_analyzer,
             $function_storage,
