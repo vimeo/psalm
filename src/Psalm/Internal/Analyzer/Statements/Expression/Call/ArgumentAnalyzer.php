@@ -1143,11 +1143,22 @@ final class ArgumentAnalyzer
             }
         }
 
-        // a bound may name a template declared before
+        $unbound_templates = [];
+
         foreach ($template_result->template_types as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $as_type) {
-                $types[$template_name][$defining_class] ??= TemplateInferredTypeReplacer::replace(
-                    $as_type,
+                if (!isset($types[$template_name][$defining_class])) {
+                    $types[$template_name][$defining_class] = $as_type;
+                    $unbound_templates[] = [$template_name, $defining_class];
+                }
+            }
+        }
+
+        // a bound may name another template, whatever the order they are declared in
+        foreach ($unbound_templates as $_) {
+            foreach ($unbound_templates as [$template_name, $defining_class]) {
+                $types[$template_name][$defining_class] = TemplateInferredTypeReplacer::replace(
+                    $types[$template_name][$defining_class],
                     new TemplateResult($template_result->template_types, $types),
                     $codebase,
                 );
