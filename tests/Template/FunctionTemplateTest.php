@@ -5024,6 +5024,94 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unboundedTemplateIsBoundedByNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is int ? string : int)
+                     */
+                    function format(int|string $value): int|string {
+                        return is_int($value) ? (string) $value : strlen($value);
+                    }
+
+                    $a = format(5);
+                    $b = format("x");',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unboundedTemplateIsBoundedByNullableNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value = null): ?int {
+                        return $value;
+                    }
+
+                    $a = id(null);
+                    $b = id(5);',
+                'assertions' => [
+                    '$a===' => 'null',
+                    '$b===' => '5',
+                ],
+                'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'unboundedTemplateOfParamsWithDifferentNativeTypesStaysUnbounded' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function either(int $a, string $b): mixed {
+                        return $a;
+                    }
+
+                    $a = either(1, "a");',
+                'assertions' => [
+                    '$a===' => '\'a\'|1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unboundedTemplateInsideParamTypeStaysUnbounded' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $a
+                     * @param array<T> $b
+                     * @return T
+                     */
+                    function first(int $a, array $b): mixed {
+                        return $a;
+                    }
+
+                    $a = first(1, ["a"]);',
+                'assertions' => [
+                    '$a===' => '\'a\'|1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classTemplateIsNotBoundedByNativeParamType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function set(int $value): void {}
+                    }
+
+                    /** @param Box<string> $box */
+                    function takesStringBox(Box $box): void {}',
+            ],
         ];
     }
 
@@ -6514,6 +6602,88 @@ final class FunctionTemplateTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'argumentOutsideNativeTypeOfUnboundedTemplateParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int|string $value): int|string {
+                        return $value;
+                    }
+
+                    id(1.5);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mixedArgumentForUnboundedTemplateParamWithNativeType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value): int {
+                        return $value;
+                    }
+
+                    function f(mixed $m): void {
+                        id($m);
+                    }',
+                'error_message' => 'MixedArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentOutsideNativeTypeOfUnboundedVariadicTemplateParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T ...$values
+                     * @return list<T>
+                     */
+                    function ids(int ...$values): array {
+                        return array_values($values);
+                    }
+
+                    ids(1, 1.5);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+            ],
+            'templateBoundedByTemplateBoundedByNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $a
+                     * @param U $b
+                     * @return U
+                     */
+                    function second(int $a, $b) {
+                        return $b;
+                    }
+
+                    second(1, "x");',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+            ],
+            'explicitTemplateBoundIsKeptOverNativeParamType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int|string $value): int|string {
+                        return $value;
+                    }
+
+                    id("x");',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }

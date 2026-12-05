@@ -81,6 +81,7 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function ltrim;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -2388,6 +2389,8 @@ final class FunctionLikeDocblockScanner
             }
         }
 
+        self::boundTemplatesBySignature($storage, $docblock_info, 'fn-' . strtolower($cased_function_id));
+
         // a bound read another template before that template's own bound was final
         for ($pass = count($dependent_bounds); $pass > 0; $pass--) {
             $settled = true;
@@ -2448,6 +2451,54 @@ final class FunctionLikeDocblockScanner
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
 
         return array_merge($template_types ?: [], $storage->template_types);
+    }
+
+    /**
+     * An unbounded template that only types parameters sharing one native type
+     * can only hold values of that type
+     */
+    private static function boundTemplatesBySignature(
+        FunctionLikeStorage $storage,
+        FunctionDocblockComment $docblock_info,
+        string $defining_id,
+    ): void {
+        $signature_params = [];
+
+        foreach ($storage->params as $param) {
+            $signature_params[$param->name] = $param;
+        }
+
+        foreach ($storage->template_types as $template_name => $bounds) {
+            if (!isset($bounds[$defining_id]) || !$bounds[$defining_id]->isMixed()) {
+                continue;
+            }
+
+            $template_regex = '/(?<![\w\\\\$-])' . preg_quote($template_name, '/') . '(?![\w\\\\-])/';
+            $bound = null;
+
+            foreach ($docblock_info->params as $docblock_param) {
+                if (!preg_match($template_regex, $docblock_param['type'])) {
+                    continue;
+                }
+
+                $param = $signature_params[ltrim($docblock_param['name'], '.$')] ?? null;
+
+                if (trim($docblock_param['type']) !== $template_name
+                    || $param === null
+                    || $param->signature_type === null
+                    || ($bound !== null && $bound->getId() !== $param->signature_type->getId())
+                ) {
+                    $bound = null;
+                    break;
+                }
+
+                $bound = $param->signature_type;
+            }
+
+            if ($bound !== null && !$bound->isMixed()) {
+                $storage->template_types[$template_name][$defining_id] = $bound;
+            }
+        }
     }
 
     private static function handleUnexpectedTags(
