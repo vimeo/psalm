@@ -320,7 +320,7 @@ class Reconciler
 
             // a sealed shape has no key it doesn't list (the first pass of a loop doesn't have all keys yet)
             $array_without_offset = !$did_type_exist && !$inside_loop && ($has_isset || $has_inverted_key_exists)
-                ? self::getSealedShapesWithoutOffset($key, $types_before_reconciling, $existing_types)
+                ? self::getSealedShapesWithoutOffset($key, $existing_types)
                 : null;
             $array_key_parts = $array_without_offset !== null
                 ? array_slice(self::breakUpPathIntoParts($key), 0, -3)
@@ -2300,15 +2300,11 @@ class Reconciler
      * The type of the array of an offset key with a literal key, when it is only sealed shapes that don't list that
      * key
      *
-     * @param array<string, Union> $types_before_reconciling
      * @param array<string, Union> $existing_types
      * @psalm-external-mutation-free
      */
-    private static function getSealedShapesWithoutOffset(
-        string $key,
-        array $types_before_reconciling,
-        array $existing_types,
-    ): ?Union {
+    private static function getSealedShapesWithoutOffset(string $key, array $existing_types): ?Union
+    {
         $key_parts = self::breakUpPathIntoParts($key);
 
         if (count($key_parts) < 4 || $key_parts[count($key_parts) - 3] !== '[') {
@@ -2324,7 +2320,8 @@ class Reconciler
         }
 
         $base_key = implode('', array_slice($key_parts, 0, -3));
-        $array_type = $types_before_reconciling[$base_key] ?? $existing_types[$base_key] ?? null;
+        // the array as assertions reconciled before have left it
+        $array_type = $existing_types[$base_key] ?? null;
 
         if ($array_type === null
             || $array_type->possibly_undefined
