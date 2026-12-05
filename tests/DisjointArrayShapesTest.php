@@ -377,7 +377,7 @@ final class DisjointArrayShapesTest extends TestCase
 
                     $x = f();',
                 'assertions' => [
-                    '$x===' => 'array{b?: int|string, ...<string, int>}',
+                    '$x===' => 'non-empty-array{b?: int|string, ...<string, int>}',
                 ],
             ],
             'moreShapesThanTheLimitAreOneShape' => [
@@ -545,7 +545,7 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{a: null, tag: 1}|array{b: string, tag: 2}',
                 ],
             ],
-            'truthyShapeWithMoreOptionalKeysThanShapesKeptApartStaysOneShape' => [
+            'truthyShapeWithMoreOptionalKeysThanShapesKeptApartIsOneNonEmptyShape' => [
                 'code' => '<?php
                     /** @return array{k0?: int, k1?: int, k2?: int, k3?: int, k4?: int, k5?: int, k6?: int, k7?: int, k8?: int} */
                     function f(): array {
@@ -558,7 +558,7 @@ final class DisjointArrayShapesTest extends TestCase
                         $y = $x;
                     }',
                 'assertions' => [
-                    '$y===' => 'array{k0?: int, k1?: int, k2?: int, k3?: int, k4?: int, k5?: int, k6?: int, k7?: int, k8?: int}|null',
+                    '$y===' => 'non-empty-array{k0?: int, k1?: int, k2?: int, k3?: int, k4?: int, k5?: int, k6?: int, k7?: int, k8?: int}|null',
                 ],
             ],
             'unionOfShapesReturnedByAClosureIsInParentheses' => [

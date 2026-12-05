@@ -879,11 +879,32 @@ final class TypeCombinationTest extends TestCase
                 ],
             ],
             'keyLackedBySealedShapesThenByAnUnsealedOneIsOptional' => [
-                'array{a?: int, b?: int, c?: int, ...<string, int>}',
+                'non-empty-array{a?: int, b?: int, c?: int, ...<string, int>}',
                 [
                     'array{a: int}',
                     'array{b: int}',
                     'array{c: int, ...<string, int>}',
+                ],
+            ],
+            'unsealedShapesWithOnlyOptionalKeysThatAreNonEmptyAreNonEmpty' => [
+                'non-empty-array{a?: int, b?: int, ...<int, string>}',
+                [
+                    'non-empty-array{a?: int, ...<int, string>}',
+                    'non-empty-array{b?: int, ...<int, string>}',
+                ],
+            ],
+            'unsealedShapeWithOnlyOptionalKeysThatIsNonEmptyAndOneThatMayBeEmptyMayBeEmpty' => [
+                'array{a?: int, ...<string, int>}',
+                [
+                    'non-empty-array{a?: int, ...<string, int>}',
+                    'array{a?: int, ...<string, int>}',
+                ],
+            ],
+            'unsealedShapeWithOnlyOptionalKeysThatIsNonEmptyAndTheEmptyArrayMayBeEmpty' => [
+                'array{a?: int, ...<string, int>}',
+                [
+                    'non-empty-array{a?: int, ...<string, int>}',
+                    'array<never, never>',
                 ],
             ],
             'complexArrayFallback2' => [

@@ -1048,6 +1048,86 @@ final class EmptyTest extends TestCase
                         }
                     }',
             ],
+            'unsealedShapeWithOnlyOptionalKeysIsNonEmptyWhenCountedOrTruthy' => [
+                'code' => '<?php
+                    /** @return array{a?: int, ...<string, string>} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $a = f();
+                    $b = f();
+                    $c = f();
+                    $d = f();
+                    if (!count($a) || !$b || empty($c) || count($d) < 3) {
+                        exit;
+                    }
+                    $n = count($a);',
+                'assertions' => [
+                    '$a===' => 'non-empty-array{a?: int, ...<string, string>}',
+                    '$b===' => 'non-empty-array{a?: int, ...<string, string>}',
+                    '$c===' => 'non-empty-array{a?: int, ...<string, string>}',
+                    '$d===' => 'non-empty-array{a?: int, ...<string, string>}',
+                    '$n===' => 'int<1, max>',
+                ],
+            ],
+            'countedUnsealedShapeWithOnlyOptionalKeysIsANonEmptyArray' => [
+                'code' => '<?php
+                    /** @param non-empty-array $x */
+                    function test(array $x): array {
+                        return $x;
+                    }
+
+                    function setup(ReflectionFunction $closure): void {
+                        $statics = [];
+
+                        if ($v = $closure->getClosureThis()) {
+                            $statics = ["this" => $v];
+                        }
+
+                        $statics = $statics + $closure->getStaticVariables();
+
+                        if (\count($statics)) {
+                            test($statics);
+                        }
+                        if ($statics) {
+                            test($statics);
+                        }
+                    }',
+            ],
+            'unsettingAKeyOfANonEmptyUnsealedShapeMakesItPossiblyEmpty' => [
+                'code' => '<?php
+                    /** @return non-empty-array{a?: int, b?: int, ...<string, string>} */
+                    function f(): array {
+                        return ["c" => "c"];
+                    }
+
+                    $x = f();
+                    unset($x["a"]);',
+                'assertions' => [
+                    '$x===' => 'array{b?: int, ...<string, string>}',
+                ],
+            ],
+            'notIssetKeyOfANonEmptySealedShapeLeavesTheOtherKey' => [
+                'code' => '<?php
+                    /** @return non-empty-array{a?: int, b?: int, c?: int} */
+                    function f(): array {
+                        return ["c" => 1];
+                    }
+
+                    $x = f();
+                    $y = f();
+                    if (isset($x["a"])) {
+                        exit;
+                    }
+                    if (isset($y["a"]) || isset($y["b"])) {
+                        exit;
+                    }',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{b?: int, c?: int}',
+                    '$y===' => 'array{c: int}',
+                ],
+            ],
         ];
     }
 
@@ -1058,6 +1138,25 @@ final class EmptyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unsealedShapeWithOnlyOptionalKeysIsNotANonEmptyOne' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: int, ...<string, string>} $x */
+                    function takesNonEmpty(array $x): void {}
+
+                    /** @param array{a?: int, ...<string, string>} $x */
+                    function f(array $x): void {
+                        takesNonEmpty($x);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'falsyNonEmptyUnsealedShapeIsImpossible' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: int, ...<string, string>} $x */
+                    function f(array $x): void {
+                        if (!$x) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'emptyOnDefinedBool' => [
                 'code' => '<?php
                     function f(bool $c): bool {

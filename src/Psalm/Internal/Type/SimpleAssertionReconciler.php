@@ -701,7 +701,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if (count($shape->properties) > TypeCombiner::MAX_DISJOINT_SHAPES) {
             Perf\Collector::cap('shapes.disjoint');
 
-            return $shape;
+            return $shape->setNonEmpty();
         }
 
         $shapes = [];
@@ -832,6 +832,8 @@ final class SimpleAssertionReconciler extends Reconciler
                     }
                 } else {
                     $redundant = false;
+                    $existing_var_type->removeType('array');
+                    $existing_var_type->addType($array_atomic_type->setNonEmpty());
                 }
             }
 
@@ -3021,11 +3023,12 @@ final class SimpleAssertionReconciler extends Reconciler
                 $types [] = $array_atomic_type->setProperties($properties);
             } elseif ($array_atomic_type instanceof TKeyedArray
                 && !$array_atomic_type->is_list
-                && $array_atomic_type->fallback_params === null
                 && !$array_atomic_type->isNonEmpty()
             ) {
                 unset($types['array']);
-                $types [] = self::getShapesWithAnItem($array_atomic_type);
+                $types [] = $array_atomic_type->fallback_params === null
+                    ? self::getShapesWithAnItem($array_atomic_type)
+                    : $array_atomic_type->setNonEmpty();
             }
         }
 

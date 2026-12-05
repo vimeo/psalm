@@ -2883,6 +2883,11 @@ final class TypeParser
 
         $type = $parse_tree->value;
 
+        $non_empty = $type === 'non-empty-array' || $type === 'non-empty-list';
+        if ($non_empty) {
+            $type = substr($type, 10);
+        }
+
         $had_optional = false;
         $had_explicit = false;
         $had_implicit = false;
@@ -3032,6 +3037,10 @@ final class TypeParser
 
         // `array{}` and `list{}` are empty, while `array{...}` and `list{...<T>}` have no fields but are open
         if (!$properties && $sealed && ($extra_params === null || $extra_params === [])) {
+            if ($non_empty) {
+                throw new TypeParseTreeException('A non-empty shape cannot be empty');
+            }
+
             return new TArray([Type::getNever($from_docblock), Type::getNever($from_docblock)], $from_docblock);
         }
 
@@ -3078,11 +3087,18 @@ final class TypeParser
                 Type::getMixed(false, $from_docblock),
             ];
 
+            if ($non_empty) {
+                return $is_list
+                    ? Type::getNonEmptyListAtomic($fallback_params[1], $from_docblock)
+                    : new TNonEmptyArray($fallback_params, null, null, 'non-empty-array', $from_docblock);
+            }
+
             return $is_list
                 ? Type::getListAtomic($fallback_params[1], $from_docblock)
                 : new TArray($fallback_params, $from_docblock);
         }
-        return $callable
+
+        $keyed_array = $callable
             ? TKeyedArray::makeCallable(
                 $properties,
                 $class_strings,
@@ -3097,8 +3113,9 @@ final class TypeParser
                 ),
                 $is_list,
                 $from_docblock,
-            )
-        ;
+            );
+
+        return $non_empty && $keyed_array instanceof TKeyedArray ? $keyed_array->setNonEmpty() : $keyed_array;
     }
 
     /**

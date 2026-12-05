@@ -372,6 +372,44 @@ final class TypeParseTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerNonEmptyShape(): iterable
+    {
+        yield 'unsealed shape with only optional keys' => [
+            'non-empty-array{a?: int, ...<string, string>}',
+            'non-empty-array{a?: int, ...<string, string>}',
+        ];
+        yield 'sealed shape with several optional keys' => [
+            'non-empty-array{a?: int, b?: string}',
+            'non-empty-array{a?: int, b?: string}',
+        ];
+        yield 'sealed shape with one optional key' => ['non-empty-array{a?: int}', 'array{a: int}'];
+        yield 'shape with a required key' => [
+            'non-empty-array{a: int, b?: int, ...}',
+            'array{a: int, b?: int, ...<array-key, mixed>}',
+        ];
+        yield 'list shape' => ['non-empty-list{0?: int, 1?: string}', 'list{0: int, 1?: string}'];
+        yield 'unsealed shape without keys' => ['non-empty-array{...<string, int>}', 'non-empty-array<string, int>'];
+        yield 'unsealed list shape without keys' => ['non-empty-list{...<int>}', 'non-empty-list<int>'];
+    }
+
+    #[DataProvider('providerNonEmptyShape')]
+    public function testNonEmptyShape(string $type, string $id): void
+    {
+        $this->assertSame($id, Type::parseString($type)->getId());
+    }
+
+    public function testEmptyNonEmptyShapeIsRejected(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('A non-empty shape cannot be empty');
+
+        Type::parseString('non-empty-array{}');
+    }
+
+    /**
      * @return iterable<string, array{string}>
      * @psalm-pure
      */

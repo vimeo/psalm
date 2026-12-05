@@ -61,6 +61,18 @@ final class KeyedArrayComparator
 
         $all_types_contain = true;
 
+        if ($container_type_part instanceof TKeyedArray
+            && $container_type_part->is_non_empty
+            && $input_type_part instanceof TKeyedArray
+            && !$input_type_part->isNonEmpty()
+        ) {
+            $all_types_contain = false;
+
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+        }
+
         $input_properties = $input_type_part->properties;
         foreach ($container_type_part->properties as $key => $container_property_type) {
             if (!isset($input_properties[$key])) {
