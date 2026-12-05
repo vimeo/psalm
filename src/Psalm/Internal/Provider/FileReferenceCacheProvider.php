@@ -16,6 +16,11 @@ use Psalm\Internal\Codebase\MutationLevelResolver;
  *
  * @psalm-import-type FileMapType from Analyzer
  * @psalm-import-type MutationInfo from MutationLevelResolver
+ * @psalm-type AnalysisSnapshot = array{
+ *     project: array<string, string>,
+ *     external: array<string, string>,
+ *     declarations: string,
+ * }
  * @internal
  */
 final class FileReferenceCacheProvider
@@ -25,6 +30,7 @@ final class FileReferenceCacheProvider
     private const ANALYZED_METHODS_CACHE_NAME = 'analyzed_methods';
     private const METHOD_DEPENDENCIES_CACHE_NAME = 'class_method_dependencies';
     private const ISSUES_CACHE_NAME = 'issues';
+    private const ANALYZED_FILES_CACHE_NAME = 'analysis_snapshot';
     private const FILE_MAPS_CACHE_NAME = 'file_maps';
     private const TYPE_COVERAGE_CACHE_NAME = 'type_coverage';
     private const UNKNOWN_MEMBER_CACHE_NAME = 'unknown_member_references';
@@ -41,6 +47,30 @@ final class FileReferenceCacheProvider
     public function consolidate(): void
     {
         $this->cache->consolidate();
+    }
+
+    /**
+     * @return AnalysisSnapshot|null
+     */
+    public function getAnalysisSnapshot(): ?array
+    {
+        /** @var array{snapshot?: AnalysisSnapshot}|null $snapshot */
+        $snapshot = $this->cache->getItem(self::ANALYZED_FILES_CACHE_NAME);
+
+        return $snapshot['snapshot'] ?? null;
+    }
+
+    /** @param AnalysisSnapshot $snapshot */
+    public function setAnalysisSnapshot(array $snapshot): void
+    {
+        $this->cache->saveItem(self::ANALYZED_FILES_CACHE_NAME, ['snapshot' => $snapshot]);
+    }
+
+    public function invalidateAnalysisSnapshot(): void
+    {
+        if ($this->cache->hasItem(self::ANALYZED_FILES_CACHE_NAME)) {
+            $this->cache->saveItem(self::ANALYZED_FILES_CACHE_NAME, []);
+        }
     }
 
     public function getCachedFileReferences(): ?array
