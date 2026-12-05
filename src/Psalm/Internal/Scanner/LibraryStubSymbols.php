@@ -39,7 +39,6 @@ final class LibraryStubSymbols
      * class-likes and the functions each of them declares
      *
      * @return array<string, array{list<string>, list<lowercase-string>}>
-     * @psalm-capabilities read-globals|write-globals
      */
     public static function get(?string $dir): array
     {
