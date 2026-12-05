@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Context;
@@ -14,6 +15,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
+use Psalm\Type;
 use Psalm\Type\TaintKind;
 use ReflectionMethod;
 use ReflectionProperty;
@@ -304,6 +306,112 @@ final class TaintFlowGraphTest extends TestCase
         }
     }
 
+    /**
+     * The paths `=` from the parent nodes of a type into a node are added once while no other path into that node
+     * replaces one of them
+     */
+    public function testAssignmentPathsAreAddedAgainOnceAnotherPathReplacesOne(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $location = new Raw('$a = 1;', $file_path, 'somefile.php', 0, 4);
+
+        $graph = new TaintFlowGraph();
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $global = DataFlowNode::getForGlobalVariable('a');
+        $type = Type::getString()->setParentNodes([$a, $b]);
+        $edges = new ReflectionProperty(DataFlowGraph::class, 'forward_edges');
+
+        $this->assertFalse($graph->hasAssignmentPaths($type, $global));
+        $graph->addAssignmentPaths($type, $global);
+        $this->assertTrue($graph->hasAssignmentPaths($type, $global));
+        $this->assertFalse($graph->hasAssignmentPaths(Type::getString()->setParentNodes([$a, $b]), $global));
+
+        // a path into another node
+        $graph->addPath($global, $b, '=');
+        $this->assertTrue($graph->hasAssignmentPaths($type, $global));
+
+        // as a by-reference parameter leaves it
+        $graph->addPath($b, $global, 'param-out');
+        $this->assertFalse($graph->hasAssignmentPaths($type, $global));
+        /** @var array<string, array<string, Path>> $forward_edges */
+        $forward_edges = $edges->getValue($graph);
+        $this->assertSame('param-out', $forward_edges[$b->id][$global->id]->type);
+
+        $graph->addAssignmentPaths($type, $global);
+        $this->assertTrue($graph->hasAssignmentPaths($type, $global));
+        /** @var array<string, array<string, Path>> $forward_edges */
+        $forward_edges = $edges->getValue($graph);
+        $this->assertSame('=', $forward_edges[$a->id][$global->id]->type);
+        $this->assertSame('=', $forward_edges[$b->id][$global->id]->type);
+
+        $graph->addGraph(new TaintFlowGraph());
+        $this->assertFalse($graph->hasAssignmentPaths($type, $global));
+    }
+
+    /**
+     * The paths into what the variable is bound to: from what `global` reads, $_GET["a"] (written by the return,
+     * then again after `echo`), and $_GET["b"] (as f() leaves it)
+     *
+     * @return iterable<string, array{string, string, list<string>}>
+     */
+    public static function providerBoundVariables(): iterable
+    {
+        yield 'global' => ['global $x;', DataFlowNode::getForGlobalVariable('x')->id, ['=', '=', 'param-out']];
+        yield 'static' => ['static $x;', DataFlowNode::getForStaticVariable('f', '$x')->id, ['=', 'param-out']];
+    }
+
+    /**
+     * What a variable bound to a global or a static variable holds flows into it after each statement, though a
+     * return wrote the path from what it held then already
+     */
+    /**
+     * @param list<string> $expected_path_types
+     */
+    #[DataProvider('providerBoundVariables')]
+    public function testBoundVariableFlowsIntoWhatItIsBoundToAfterAReturn(
+        string $binding,
+        string $bound_id,
+        array $expected_path_types,
+    ): void {
+        $this->project_analyzer->trackTaintedInputs();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $code = '<?php
+            function f(bool $b): void {
+                ' . $binding . '
+                $x = $_GET["a"];
+                if ($b) {
+                    return;
+                }
+                echo "a";
+                $x = $_GET["b"];
+            }';
+        $path = self::$src_dir_path . 'somefile.php';
+        $this->file_provider->registerFile($path, $code);
+        $codebase->scanner->addFileToShallowScan($path);
+        $codebase->addFilesToAnalyze([$path => $path]);
+        $codebase->scanFiles();
+
+        $graph = new TaintFlowGraph();
+        $codebase->taint_flow_graph = $graph;
+        (new FileAnalyzer($this->project_analyzer, $path, $codebase->config->shortenFileName($path)))
+            ->analyze(new Context());
+
+        /** @var array<string, array<string, Path>> $forward_edges */
+        $forward_edges = (new ReflectionProperty(DataFlowGraph::class, 'forward_edges'))->getValue($graph);
+        $path_types = [];
+
+        foreach ($forward_edges as $edges) {
+            if (isset($edges[$bound_id])) {
+                $path_types[] = $edges[$bound_id]->type;
+            }
+        }
+
+        $this->assertSame($expected_path_types, $path_types);
+    }
     /**
      * A source or sink with the row of the node of its id is written once, so after a round trip it must still have
      * that row, and one with another row (here, with taints) must keep its own.

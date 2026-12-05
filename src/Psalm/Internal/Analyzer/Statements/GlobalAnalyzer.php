@@ -56,6 +56,13 @@ final class GlobalAnalyzer
     private static ?string $globals_written_by_file = null;
 
     /**
+     * The nodes of the global variables bound after a statement (see taintBoundGlobals()), by name
+     *
+     * @var array<string, DataFlowNode>
+     */
+    private static array $global_variable_nodes = [];
+
+    /**
      * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
@@ -255,18 +262,25 @@ final class GlobalAnalyzer
         $var_ids = $context->is_global ? $context->vars_in_scope : $context->by_ref_param_out_nodes;
 
         foreach ($var_ids as $var_id => $_) {
-            if (!self::isBoundToGlobal($context, $var_id)
-                || !isset($context->vars_in_scope[$var_id])
-                || !$context->vars_in_scope[$var_id]->parent_nodes
+            $type = $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type === null
+                || !$type->parent_nodes
+                || !self::isBoundToGlobal($context, $var_id)
             ) {
                 continue;
             }
 
-            $global_node = self::getGlobalNode($taint_flow_graph, substr($var_id, 1));
+            $name = substr($var_id, 1);
 
-            foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
-                $taint_flow_graph->addPath($parent_node, $global_node, '=');
+            if ($taint_flow_graph->hasAssignmentPaths(
+                $type,
+                self::$global_variable_nodes[$name] ??= DataFlowNode::getForGlobalVariable($name),
+            )) {
+                continue;
             }
+
+            $taint_flow_graph->addAssignmentPaths($type, self::getGlobalNode($taint_flow_graph, $name));
         }
     }
 

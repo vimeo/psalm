@@ -175,9 +175,7 @@ final class StaticAnalyzer
                 continue;
             }
 
-            foreach ($context->vars_in_scope[$var_id]->parent_nodes as $parent_node) {
-                $taint_flow_graph->addPath($parent_node, $out_node, '=');
-            }
+            $taint_flow_graph->addAssignmentPaths($context->vars_in_scope[$var_id], $out_node);
         }
     }
 }

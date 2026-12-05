@@ -51,6 +51,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
+use WeakMap;
 
 use function array_column;
 use function array_flip;
@@ -383,6 +384,14 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $impure_functions = [];
 
     /**
+     * The types whose parent nodes all have the path that addAssignmentPaths() adds into a node, by its id: no other
+     * path into that node has replaced one of them since
+     *
+     * @var array<string, WeakMap<Union, true>>
+     */
+    private array $assigned_types = [];
+
+    /**
      * @psalm-capabilities read-props
      */
     public function __construct()
@@ -650,6 +659,8 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
+        unset($this->assigned_types[$to->id]);
+
         // a key or a name in a path type can have a + too
         if (str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1) {
             // each step leads to a node of its own, as two nodes have one path
@@ -686,6 +697,41 @@ final class TaintFlowGraph extends DataFlowGraph
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * Whether addAssignmentPaths($type, $node) would add no path: they are all there already
+     *
+     * @psalm-mutation-free
+     */
+    public function hasAssignmentPaths(Union $type, DataFlowNode $node): bool
+    {
+        return isset($this->assigned_types[$node->id][$type]);
+    }
+
+    /**
+     * Adds paths `=` into $node from the parent nodes of $type. What a variable bound to a global or a static
+     * variable holds flows into it after each statement, most often with the type it had after the previous one:
+     * then the paths are there already (see hasAssignmentPaths()).
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addAssignmentPaths(Union $type, DataFlowNode $node): void
+    {
+        if ($this->hasAssignmentPaths($type, $node)) {
+            return;
+        }
+
+        foreach ($type->parent_nodes as $parent_node) {
+            parent::addPath($parent_node, $node, '=');
+        }
+
+        if (!isset($this->assigned_types[$node->id])) {
+            /** @var WeakMap<Union, true> */
+            $this->assigned_types[$node->id] = new WeakMap();
+        }
+
+        $this->assigned_types[$node->id][$type] = true;
     }
 
     /**
@@ -1492,6 +1538,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addGraph(self $other): void
     {
+        $this->assigned_types = [];
+
         if ($this->table->isEmpty() && $this->nodes === [] && $this->sources === [] && $this->sinks === []) {
             // the rows of the first graph merged are rows of a copy of its table
             $this->table = clone $other->table;
