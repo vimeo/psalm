@@ -3173,6 +3173,45 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'instanceofOfAnOffsetOfAMixedValueCheckedWithIssetNarrowsIt' => [
+                'code' => '<?php
+                    interface D {}
+
+                    function intKey(array $config, int $mode): void {
+                        if (isset($config["x"][$mode])) {
+                            if ($config["x"][$mode] instanceof D) {
+                                $d = $config["x"][$mode];
+                                /** @psalm-check-type-exact $d = D */;
+                            }
+                        }
+                    }
+
+                    function stringKey(array $config, string $key): void {
+                        if (isset($config["x"][$key])) {
+                            if ($config["x"][$key] instanceof D) {
+                                $d = $config["x"][$key];
+                                /** @psalm-check-type-exact $d = D */;
+                            }
+                        }
+                    }
+
+                    function inAnElseif(array $config, int $mode, bool $c): void {
+                        if (isset($config["x"][$mode])) {
+                            if ($c) {
+                            } elseif ($config["x"][$mode] instanceof D) {
+                                $d = $config["x"][$mode];
+                                /** @psalm-check-type-exact $d = D */;
+                            }
+                        }
+                    }
+
+                    function inATernary(array $config, int $mode): ?D {
+                        if (isset($config["x"][$mode])) {
+                            return $config["x"][$mode] instanceof D ? $config["x"][$mode] : null;
+                        }
+                        return null;
+                    }',
+            ],
             'parentOfAnIntOffsetCheckedWithIssetMayBeAString' => [
                 'code' => '<?php
                     function f(array $a): string {

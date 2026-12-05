@@ -134,6 +134,7 @@ final class ElseIfAnalyzer
             $else_context,
             $codebase,
             false,
+            $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
         $entry_clauses = [];
