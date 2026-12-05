@@ -3149,7 +3149,7 @@ class Reconciler
         bool $is_one_of_several_keys,
         bool $offset_is_set,
         ?int $last_list_offset_set,
-    ): ?TKeyedArray {
+    ): TKeyedArray|TArray|null {
         $properties = $shape->properties;
 
         // only one of the keys the offset can be holds what the assertion says, and which one is not known: the
