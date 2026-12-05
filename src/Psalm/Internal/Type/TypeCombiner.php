@@ -93,6 +93,12 @@ final class TypeCombiner
     public const MAX_DISJOINT_SHAPES = 8;
 
     /**
+     * Any greater number of literals of one kind is merged to their scalar type. 512 keeps every set of a 9-bit
+     * mask, such as capability sets.
+     */
+    public const LITERAL_LIMIT = 512;
+
+    /**
      * Combines the parts of a declared type. A type variable that stands for `never` until bound adds no value to a
      * union, but what is passed for a param of that type (`T|null`) still binds it.
      *
@@ -124,8 +130,7 @@ final class TypeCombiner
      * @psalm-external-mutation-free
      * @param  non-empty-list<Atomic>    $types
      * @param  int    $literal_limit any greater number of literal types than this
-     *                               will be merged to a scalar; 512 keeps every set of a
-     *                               9-bit mask, such as capability sets
+     *                               will be merged to a scalar
      * @param  bool   $overwrite_array_values whether $overwrite_empty_array applies to the values of the arrays too,
      *                               and not only to the empty arrays among them
      */
@@ -134,7 +139,7 @@ final class TypeCombiner
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 512,
+        int $literal_limit = self::LITERAL_LIMIT,
         bool $overwrite_array_values = true,
     ): Union {
         if (count($types) === 1) {
@@ -2718,7 +2723,7 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                     true,
-                    512,
+                    self::LITERAL_LIMIT,
                     false,
                 );
 
@@ -2738,7 +2743,7 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                     true,
-                    512,
+                    self::LITERAL_LIMIT,
                     false,
                 );
             }
