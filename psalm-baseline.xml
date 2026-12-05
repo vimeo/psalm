@@ -1255,8 +1255,6 @@
       <code><![CDATA[self::$stubbed_functions]]></code>
       <code><![CDATA[self::$stubbed_functions]]></code>
       <code><![CDATA[self::$stubbed_functions]]></code>
-      <code><![CDATA[self::$stubbed_functions]]></code>
-      <code><![CDATA[self::$stubbed_functions]]></code>
     </ImpureStaticProperty>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$stub]]></code>
@@ -3024,7 +3022,7 @@
             null,
             false,
             true,
-            500,
+            TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         )]]></code>
       <code><![CDATA[Type::combineUnionTypes($property, $value_type)]]></code>

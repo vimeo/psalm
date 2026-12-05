@@ -395,6 +395,12 @@ final class Psalm
             self::clearCache($config);
         }
 
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
+        }
+
         if (isset($options['consolidate-cache'])) {
             self::consolidateCache($config, $current_dir);
         }
@@ -428,7 +434,6 @@ final class Psalm
             $threads,
             $scanThreads,
             $progress,
-            $plugins,
             $find_references_to,
             $run_taint_analysis,
         );
