@@ -529,6 +529,42 @@ final class ClassLikeStringTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isAWithStringsNarrowsBothTheObjectsAndTheClassStringsOfAUnion' => [
+                'code' => '<?php
+                    interface X {
+                        public static function doX(): void;
+                    }
+
+                    interface Y {
+                        public static function doY(): void;
+                    }
+
+                    /** @return X|class-string<X> */
+                    function getX(): object|string {
+                        return X::class;
+                    }
+
+                    /** @return X|string */
+                    function getXOrString(): object|string {
+                        return "";
+                    }
+
+                    $v = getX();
+                    $w = getXOrString();
+
+                    if (is_a($v, Y::class, true) && is_a($w, Y::class, true)) {
+                        $v::doX();
+                        $v::doY();
+                        $objectOrClassString = $v;
+                        $objectOrString = $w;
+                    }',
+                'assertions' => [
+                    '$objectOrClassString===' => 'X&Y|class-string<X&Y>',
+                    '$objectOrString===' => 'X&Y|class-string<Y>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getClassCombinedWithOtherStringsIsNonFalsy' => [
                 'code' => '<?php
                     interface Shape {}
