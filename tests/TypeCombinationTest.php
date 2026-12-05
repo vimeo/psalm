@@ -82,12 +82,12 @@ final class TypeCombinationTest extends TestCase
     {
         $ints = array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i), range(1, 513));
         $strings = array_map(static fn(int $i): TLiteralString => new TLiteralString('s' . $i), range(1, 513));
-        $floats = array_map(static fn(int $i): TLiteralFloat => new TLiteralFloat($i + 0.5), range(1, 513));
+        $floats = array_map(static fn(int $i): TLiteralFloat => new TLiteralFloat((float) $i + 0.5), range(1, 513));
 
         Collector::start(null, []);
 
         try {
-            $this->assertTrue(TypeCombiner::combine(array_slice($ints, 0, 512))->allIntLiterals());
+            $this->assertTrue(TypeCombiner::combine([$ints[0], ...array_slice($ints, 1, 511)])->allIntLiterals());
             $this->assertSame('int<0, max>', TypeCombiner::combine($ints)->getId());
             $this->assertSame('non-falsy-string', TypeCombiner::combine($strings)->getId());
             $this->assertSame('float', TypeCombiner::combine($floats)->getId());
