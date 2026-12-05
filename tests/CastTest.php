@@ -8,12 +8,30 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
+use function implode;
+use function range;
+use function sort;
+
 use const DIRECTORY_SEPARATOR;
+use const SORT_STRING;
 
 final class CastTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    /**
+     * @param list<int> $values
+     * @psalm-pure
+     */
+    private static function sortedLiteralUnion(array $values, string $prefix, string $suffix): string
+    {
+        $literals = array_map(static fn(int $value): string => $prefix . $value . $suffix, $values);
+        sort($literals, SORT_STRING);
+
+        return implode('|', $literals);
+    }
 
     /**
      * @psalm-pure
@@ -403,6 +421,43 @@ final class CastTest extends TestCase
             ',
             'assertions' => [
                 '$string===' => "'-1'|'-2'|'-3'|'-4'|'-5'|'0'|'1'|'2'|'3'",
+            ],
+        ];
+        yield 'castIntRangeKeepsLiteralsUpToTheLiteralLimit' => [
+            'code' => '<?php
+                /**
+                 * @var int<1, 128> $widest
+                 * @var int<1, 129> $tooWide
+                 */
+                $string = (string) $widest;
+                $wideString = (string) $tooWide;
+                $float = (float) $widest;
+                $wideFloat = (float) $tooWide;
+            ',
+            'assertions' => [
+                '$string===' => self::sortedLiteralUnion(range(1, 128), "'", "'"),
+                '$wideString===' => 'decimal-int-string',
+                '$float===' => self::sortedLiteralUnion(range(1, 128), 'float(', ')'),
+                '$wideFloat===' => 'float',
+            ],
+        ];
+        yield 'castOfAnIntRangeComparedInALoop' => [
+            'code' => '<?php
+                /**
+                 * @var int $code
+                 * @var string $line
+                 */
+                while (true) {
+                    if ($code < 100 || $code > 599 || $line !== (string) $code) {
+                        continue;
+                    }
+
+                    $matched = $line;
+                    break;
+                }
+            ',
+            'assertions' => [
+                '$matched===' => 'decimal-int-string',
             ],
         ];
         yield 'arrayCastToStringIsTheArrayLiteral' => [

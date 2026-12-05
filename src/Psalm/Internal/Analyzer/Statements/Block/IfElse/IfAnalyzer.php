@@ -30,7 +30,6 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_any;
-use function array_combine;
 use function array_diff;
 use function array_diff_key;
 use function array_filter;
@@ -41,7 +40,6 @@ use function array_key_first;
 use function array_key_last;
 use function array_keys;
 use function array_merge;
-use function array_reduce;
 use function count;
 use function in_array;
 use function preg_match;
@@ -81,18 +79,14 @@ final class IfAnalyzer
             $outer_context->clauses,
             static fn(Clause $clause): bool => (bool) $clause->possibilities,
         )) {
-            $omit_keys = array_reduce(
-                $outer_context->clauses,
-                /**
-                 * @param array<string> $carry
-                 * @return array<string>
-                 */
-                static fn(array $carry, Clause $clause): array
-                    => array_merge($carry, array_keys($clause->possibilities)),
-                [],
-            );
+            $omit_keys = [];
 
-            $omit_keys = array_combine($omit_keys, $omit_keys);
+            foreach ($outer_context->clauses as $clause) {
+                foreach ($clause->possibilities as $key => $_) {
+                    $omit_keys[$key] = $key;
+                }
+            }
+
             $omit_keys = array_diff_key($omit_keys, Algebra::getTruthsFromFormula($outer_context->clauses));
 
             // the outer clauses only get in the way when they assert something of the variable the condition doesn't,
@@ -191,7 +185,6 @@ final class IfAnalyzer
         $assigned_var_ids = $if_context->assigned_var_ids;
         $possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
         $if_context->assigned_var_ids = [];
-        $if_context->fully_assigned_var_ids = [];
         $if_context->possibly_assigned_var_ids = [];
 
         if ($statements_analyzer->analyze(
@@ -225,9 +218,7 @@ final class IfAnalyzer
             $if_scope->phantom_classes_of_blocks[] = $if_context->phantom_classes;
         }
 
-        /** @var array<string, int> */
         $new_assigned_var_ids = $if_context->assigned_var_ids;
-        /** @var array<string, bool> */
         $new_possibly_assigned_var_ids = $if_context->possibly_assigned_var_ids;
 
         $if_context->assigned_var_ids = array_merge($assigned_var_ids, $new_assigned_var_ids);
@@ -236,11 +227,11 @@ final class IfAnalyzer
             $new_possibly_assigned_var_ids,
         );
 
-        $outer_context->references_rebound_in_blocks
+        $if_scope->references_rebound_in_blocks
             += $outer_context->mergeConstraintsOfReferencesReboundIn($if_context, $stmt->stmts, $codebase);
 
         foreach ($if_context->byref_constraints as $var_id => $byref_constraint) {
-            if (isset($outer_context->references_rebound_in_blocks[$var_id])) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
                 continue;
             }
 
@@ -642,7 +633,6 @@ final class IfAnalyzer
         }
 
         $if_scope->possibly_assigned_var_ids += $possibly_assigned_var_ids;
-        $if_scope->reassigned_var_ids += $if_context->fully_assigned_var_ids;
 
         if ($if_scope->redefined_vars === null) {
             $if_scope->redefined_vars = $redefined_vars;
@@ -658,10 +648,14 @@ final class IfAnalyzer
                         $codebase,
                     );
 
-                    if (isset($outer_context->vars_in_scope[$redefined_var])
-                        && $if_scope->redefined_vars[$redefined_var]->equals(
-                            $outer_context->vars_in_scope[$redefined_var],
-                        )
+                    $outer_type = $outer_context->vars_in_scope[$redefined_var] ?? null;
+
+                    // a value that is fresh in every branch but not before, like `new B` and a null, isn't redefined:
+                    // the type from before is kept, without the freshness
+                    if ($outer_type !== null
+                        && $if_scope->redefined_vars[$redefined_var]
+                            ->setProperties(['reference_free' => $outer_type->reference_free])
+                            ->equals($outer_type)
                     ) {
                         unset($if_scope->redefined_vars[$redefined_var]);
                     }

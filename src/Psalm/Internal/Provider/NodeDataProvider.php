@@ -16,6 +16,7 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Stmt\If_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeAbstract;
+use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\NodeTypeProvider;
 use Psalm\Storage\Assertion;
@@ -35,6 +36,20 @@ final class NodeDataProvider implements NodeTypeProvider
      * @var SplObjectStorage<Node,list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>|null>
      */
     private SplObjectStorage $node_assertions;
+
+    /**
+     * The formulas of `&&` and `||` expressions, with the conditional id and negation they were made for
+     *
+     * @var SplObjectStorage<Expr, array{int, bool, list<Clause>}>
+     */
+    private SplObjectStorage $formulas;
+
+    /**
+     * What `||` expressions reconciled where their left side is false, for the `||` they are the left side of
+     *
+     * @var SplObjectStorage<Expr, NegatedLeftReconciliation>
+     */
+    private SplObjectStorage $negated_left_reconciliations;
 
     /** @var SplObjectStorage<Node, array<int, Possibilities>> */
     private SplObjectStorage $node_if_true_assertions;
@@ -82,6 +97,8 @@ final class NodeDataProvider implements NodeTypeProvider
     {
         $this->node_types = new SplObjectStorage();
         $this->node_assertions = new SplObjectStorage();
+        $this->formulas = new SplObjectStorage();
+        $this->negated_left_reconciliations = new SplObjectStorage();
         $this->node_if_true_assertions = new SplObjectStorage();
         $this->node_if_false_assertions = new SplObjectStorage();
         $this->node_literal_prefixes = new SplObjectStorage();
@@ -156,6 +173,49 @@ final class NodeDataProvider implements NodeTypeProvider
         }
 
         return $this->node_assertions[$node] ?? null;
+    }
+
+    /**
+     * @param list<Clause> $clauses
+     */
+    public function setFormula(Expr $node, int $conditional_object_id, bool $inside_negation, array $clauses): void
+    {
+        $this->formulas[$node] = [$conditional_object_id, $inside_negation, $clauses];
+    }
+
+    /**
+     * @return array{int, bool, list<Clause>}|null
+     * @psalm-capabilities read-props
+     */
+    public function getFormula(Expr $node): ?array
+    {
+        return $this->formulas[$node] ?? null;
+    }
+
+    /**
+     * Forgets the formula of an expression analysed again, whose operands may have other types
+     */
+    public function forgetFormula(Expr $node): void
+    {
+        unset($this->formulas[$node]);
+    }
+
+    public function setNegatedLeftReconciliation(Expr $node, NegatedLeftReconciliation $reconciliation): void
+    {
+        $this->negated_left_reconciliations[$node] = $reconciliation;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    public function getNegatedLeftReconciliation(Expr $node): ?NegatedLeftReconciliation
+    {
+        return $this->negated_left_reconciliations[$node] ?? null;
+    }
+
+    public function forgetNegatedLeftReconciliation(Expr $node): void
+    {
+        unset($this->negated_left_reconciliations[$node]);
     }
 
     /**

@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
@@ -425,6 +426,10 @@ final class ArrayAnalyzer
             if ($item_key_type = $statements_analyzer->node_data->getType($item->key)) {
                 $key_type = $item_key_type;
 
+                if ($item_key_type->isFromTypeVariable()) {
+                    $array_creation_info->has_key_from_type_variable = true;
+                }
+
                 // null is what a nullable type that is asked to be ignored (e.g. a return type) doesn't have
                 if ($key_type->ignore_nullable_issues && $key_type->isNullable() && !$key_type->isNull()) {
                     $key_type_without_null = $key_type->getBuilder();
@@ -519,7 +524,7 @@ final class ArrayAnalyzer
                 if ($item_value_type->parent_nodes) {
                     $var_location = new CodeLocation($statements_analyzer->getSource(), $item);
 
-                    $key_path_suffix = $item_key_value !== null
+                    $key_path_suffix = $item_key_value !== null && $item_key_type?->isFromTypeVariable() !== true
                         ? '-\'' . $item_key_value . '\''
                         : ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $item->key) ?? '';
 
@@ -532,7 +537,7 @@ final class ArrayAnalyzer
 
                     $added_taints = 0;
                     $removed_taints = 0;
-                    if ($item_value_type->allSpecificLiterals()) {
+                    if ($item_value_type->allSpecificLiterals() && !$item_value_type->isFromTypeVariable()) {
                         // literal values carry no taint
                         $removed_taints = TaintKind::ALL;
                     } elseif ($taint_flow_graph) {
@@ -567,7 +572,7 @@ final class ArrayAnalyzer
 
                 if ($item_key_type
                     && $item_key_type->parent_nodes
-                    && $item_key_value === null
+                    && ($item_key_value === null || $item_key_type->isFromTypeVariable())
                 ) {
                     $var_location = new CodeLocation($statements_analyzer->getSource(), $item);
 
@@ -580,7 +585,7 @@ final class ArrayAnalyzer
 
                     $added_taints = 0;
                     $removed_taints = 0;
-                    if ($item_key_type->allSpecificLiterals()) {
+                    if ($item_key_type->allSpecificLiterals() && !$item_key_type->isFromTypeVariable()) {
                         // literal keys carry no taint
                         $removed_taints = TaintKind::ALL;
                     } elseif ($taint_flow_graph) {
@@ -644,6 +649,10 @@ final class ArrayAnalyzer
             ) {
                 $array_creation_info->property_types[$item_key_value] = $item_value_type;
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
                 $array_creation_info->addItemKeyTypes($key_type);
                 $array_creation_info->addItemValueTypes($item_value_type);
@@ -654,6 +663,10 @@ final class ArrayAnalyzer
             ) {
                 $array_creation_info->property_types[$item_key_value] = Type::getMixed();
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
                 $array_creation_info->addItemKeyTypes($key_type);
                 $array_creation_info->item_value_atomic_types[] = new TMixed();
@@ -670,6 +683,10 @@ final class ArrayAnalyzer
         TArray|TKeyedArray $array_type,
     ): Union {
         $parent_nodes = $array_creation_info->parent_taint_nodes;
+
+        if ($array_creation_info->has_key_from_type_variable) {
+            $array_type = $array_type->setFromTypeVariable(true);
+        }
 
         if ($array_creation_info->unpacked_nodes
             && ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed())

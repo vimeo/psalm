@@ -196,6 +196,85 @@ final class ConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'identicalArraysOfUnrelatedInterfacesIntersectTheirValues' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @param array<A> $x
+                     * @param array<B> $y
+                     */
+                    function f(array $x, array $y): void {
+                        if ($x === $y) {
+                            /** @psalm-check-type-exact $x = array<array-key, A&B> */;
+                            /** @psalm-check-type-exact $y = array<array-key, A&B> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<A> $x
+                     * @param array<int, B> $y
+                     */
+                    function g(array $x, array $y): void {
+                        if ($x === $y) {
+                            /** @psalm-check-type-exact $x = list<A&B> */;
+                            /** @psalm-check-type-exact $y = list<A&B> */;
+                        }
+                    }',
+            ],
+            'identicalArraysOfAnInterfaceAndItsImplementationKeepTheNarrower' => [
+                'code' => '<?php
+                    interface A {}
+                    final class C implements A {}
+
+                    /**
+                     * @param array<A> $x
+                     * @param array<C> $y
+                     */
+                    function f(array $x, array $y): void {
+                        if ($x === $y) {
+                            /** @psalm-check-type-exact $x = array<array-key, C> */;
+                            /** @psalm-check-type-exact $y = array<array-key, C> */;
+                        }
+                    }',
+            ],
+            'isScalarOfACallableKeepsItsCallableString' => [
+                'code' => '<?php
+                    /** @var callable|int $c */
+                    $c = rand(0, 1) ? "strlen" : 5;
+
+                    $scalar = null;
+                    $other = null;
+
+                    if (is_scalar($c)) {
+                        $scalar = $c;
+                    } else {
+                        $other = $c;
+                    }',
+                'assertions' => [
+                    '$scalar===' => 'callable-string|int|null',
+                    '$other===' => 'callable-array{0: class-string|object, 1: non-empty-string}|callable-object|null',
+                ],
+            ],
+            'isScalarOfATemplateBoundedByACallableIsPossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $c
+                     */
+                    function takesTemplate($c): void {
+                        if (is_scalar($c)) {
+                            echo $c;
+                        }
+                    }
+
+                    function negated(callable $c): void {
+                        if (!is_scalar($c)) {
+                            echo "not a string";
+                        }
+                    }',
+            ],
             'strictFalseComparisonOfACoalesceWithNullIsReachableAfterATruthyCoalesce' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $context */
@@ -3328,6 +3407,100 @@ final class ConditionalTest extends TestCase
                         if ($a === $b) {}
                     }',
             ],
+            'literalUnionsCanBeIdenticalWhenTheyShareALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|1|2 $a
+                     * @param "b"|3 $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'intRangesThatDoNotIntersectDoNotHideAnIdenticalPart' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 5>|float $a
+                     * @param int<10, 20>|float $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'literalCanBeIdenticalToANonLiteralOfTheOtherUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|1 $a
+                     * @param "c"|non-empty-string $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'enumCaseUnionsCanBeIdenticalWhenTheyShareACase' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /**
+                     * @param Suit::Hearts|Suit::Spades $a
+                     * @param Suit::Spades|Suit::Clubs $b
+                     */
+                    function f(Suit $a, Suit $b): void {
+                        if ($a === $b) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumCaseUnionIsNarrowedByIdentity' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                        case Diamonds;
+                    }
+
+                    /** @return Suit::Hearts|Suit::Spades|Suit::Clubs */
+                    function g(): Suit {
+                        return Suit::Hearts;
+                    }
+
+                    $s = g();
+
+                    if ($s === Suit::Hearts || $s === Suit::Clubs) {
+                        $t = $s;
+                    } else {
+                        $t = null;
+                    }',
+                'assertions' => [
+                    '$t===' => 'enum(Suit::Clubs)|enum(Suit::Hearts)|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'literalOfAUnionOfLiteralsIsNarrowedByIdentity' => [
+                'code' => '<?php
+                    /** @return "a"|"b"|"c"|1|2 */
+                    function g() {
+                        return 1;
+                    }
+
+                    $s = g();
+
+                    if ($s === "a" || $s === 2) {
+                        $t = $s;
+                    } else {
+                        $t = null;
+                    }',
+                'assertions' => [
+                    '$t===' => "'a'|2|null",
+                ],
+            ],
             'preventCombinatorialExpansion' => [
                 'code' => '<?php
                     function gameOver(
@@ -5659,7 +5832,7 @@ final class ConditionalTest extends TestCase
                     }
                     ',
             ],
-            'SKIPPED-ctypeDigitNarrowsIntToARange' => [ // #13913
+            'ctypeDigitNarrowsIntToARange' => [
                 'code' => '<?php
                     $int = rand(-1000, 1000);
 
@@ -5669,6 +5842,108 @@ final class ConditionalTest extends TestCase
                     ',
                 'assertions' => [
                     '$int' => 'int<48, 1000>',
+                ],
+            ],
+            'ctypeDigitKeepsTheIntsOfAUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param int|string $id
+                     * @return int<48, max>|numeric-string
+                     */
+                    function ofIntOrString($id) {
+                        if (ctype_digit($id)) {
+                            return $id;
+                        }
+
+                        return 256;
+                    }
+
+                    /**
+                     * @param array-key $key
+                     * @return int<48, max>|numeric-string
+                     */
+                    function ofArrayKey($key) {
+                        if (ctype_digit($key)) {
+                            return $key;
+                        }
+
+                        return 256;
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @param T $id
+                     * @return T|null
+                     */
+                    function ofTemplate($id) {
+                        if (ctype_digit($id)) {
+                            return $id;
+                        }
+
+                        return null;
+                    }
+
+                    /** @return int<48, max> */
+                    function ofNullableInt(?int $id): int {
+                        if ($id !== null && ctype_digit($id)) {
+                            return $id;
+                        }
+
+                        return 256;
+                    }
+
+                    /** @return int<300, 1000> */
+                    function ofProperty(stdClass $o): int {
+                        /** @var int<-1000, 1000> */
+                        $o->id = 0;
+
+                        if (ctype_digit($o->id) && !ctype_lower($o->id) && $o->id >= 300) {
+                            return $o->id;
+                        }
+
+                        return 300;
+                    }
+                    ',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'ctypeDigitNarrowsLiteralIntsToTheCharacterCodesAndTheDecimalDigits' => [
+                'code' => '<?php
+                    /** @var -5|5|48|57|58|255|256 */
+                    $int = 48;
+
+                    if (!ctype_digit($int)) {
+                        die;
+                    }
+
+                    /** @var int<-200, 300> */
+                    $range = 50;
+
+                    if (!ctype_digit($range)) {
+                        die;
+                    }
+                    ',
+                'assertions' => [
+                    '$int===' => '48|57|256',
+                    '$range===' => 'int<48, 300>',
+                ],
+            ],
+            'ctypeDigitOfAnIntDoesNotNarrowWhereItFails' => [
+                'code' => '<?php
+                    $int = rand(-1000, 1000);
+                    $digit = null;
+
+                    if (ctype_digit($int)) {
+                        $digit = $int;
+                    } elseif (ctype_lower($int)) {
+                        $digit = $int;
+                    } else {
+                        $int = $int + 1;
+                    }
+                    ',
+                'assertions' => [
+                    '$int' => 'int<-999, 1001>',
+                    '$digit' => 'int<48, 1000>|null',
                 ],
             ],
             'ctypeLowerMakesStringLowercase' => [
@@ -5751,7 +6026,7 @@ final class ConditionalTest extends TestCase
                     }
                     PHP,
             ],
-            'SKIPPED-ctypeLowerNarrowsIntToARange' => [ // #13913
+            'ctypeLowerNarrowsIntToARange' => [
                 'code' => '<?php
                     $int = rand(-1000, 1000);
 
@@ -7596,6 +7871,52 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'postStepComparedWithAnIntLiteralAssertsTheShiftedValue' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function drain(): void {
+                            if ($this->n-- === 2) {
+                                /** @psalm-check-type-exact $this->n = 1 */
+                            } else {
+                                /** @psalm-check-type-exact $this->n = int */
+                            }
+                        }
+                    }
+
+                    function up(int $x): void {
+                        if ($x++ == 0) {
+                            /** @psalm-check-type-exact $x = 1 */
+                        }
+                    }
+
+                    function notFinished(int $x): void {
+                        if ($x-- !== 0) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $x = -1 */
+                    }
+
+                    function float(float $f): void {
+                        if ($f-- === 0.0) {
+                            /** @psalm-check-type-exact $f = float */
+                        }
+                    }
+
+                    function atTheLimit(int $x): void {
+                        if ($x++ === 9223372036854775807) {
+                            /** @psalm-check-type-exact $x = int */
+                        }
+                    }
+
+                    function writtenByTheOtherOperand(int $i): void {
+                        if ($i++ !== ($i = 0)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $i = 0 */
+                    }',
+            ],
             'typeChecksOfAnEmptyOrNonEmptyScalarGiveTheExactPartsOfEachKind' => [
                 'code' => '<?php
                     /** @param non-empty-scalar $v */
@@ -8107,6 +8428,40 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'comparisonWithAConstantThatIsTrueOrFalseNarrowsLikeTheLiteral' => [
+                'code' => '<?php
+                    const YES = true;
+
+                    final class Flag {
+                        public const OFF = false;
+                    }
+
+                    /** @param int<1, max> $times */
+                    function sayHi(int $times): void {
+                        echo str_repeat("hi", $times);
+                    }
+
+                    function viaGlobalConstant(int $times): void {
+                        if (($times > 0) === YES) {
+                            sayHi($times);
+                        }
+                    }
+
+                    function viaClassConstant(?string $s): string {
+                        if (Flag::OFF !== is_string($s)) {
+                            return $s;
+                        }
+
+                        return "";
+                    }
+
+                    function viaLooseComparison(?string $s): string {
+                        return ($s === null) == Flag::OFF ? $s : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
         ];
     }
 
@@ -8117,6 +8472,48 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isScalarOfAClosureIsNeverTrue' => [
+                'code' => '<?php
+                    function f(Closure $c): void {
+                        if (is_scalar($c)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'ctypeDigitDoesNotMakeAnIntAString' => [
+                'code' => '<?php
+                    /** @param int|string $id */
+                    function f($id): string {
+                        if (ctype_digit($id)) {
+                            return $id;
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'ctypeDigitOfAnIntThatIsNoDigitIsNeverTrue' => [
+                'code' => '<?php
+                    /** @param int<0, 9> $digit */
+                    function f(int $digit): void {
+                        if (ctype_digit($digit)) {
+                            echo "digit";
+                        }
+                    }',
+                'error_message' => 'is never int<48, 57>|int<256, max>|numeric-string',
+            ],
+            'isStringOfACallableThatIsNotAScalarIsNeverTrue' => [
+                'code' => '<?php
+                    function f(callable $c): void {
+                        if (!is_scalar($c)) {
+                            if (is_string($c)) {
+                                echo "never";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'coalesceWithFalseInADisjunctionDoesNotEstablishTheKey' => [
                 'code' => '<?php
                     /** @param array{k?: string} $a */
@@ -8725,6 +9122,67 @@ final class ConditionalTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'differentLiteralUnionsCannotBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|"1" $a
+                     * @param "c"|1|2 $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'literalUnionCannotBeIdenticalToANumericString' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b" $a
+                     * @param numeric-string $b
+                     */
+                    function f($a, string $b): void {
+                        if ($a === $b) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'differentEnumCasesCannotBeIdentical' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /**
+                     * @param Suit::Hearts|Suit::Spades $a
+                     * @param Suit::Clubs $b
+                     */
+                    function f(Suit $a, Suit $b): bool {
+                        return $a === $b;
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumCaseUnionCannotBeIdenticalToAnotherCase' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /** @param Suit::Hearts|Suit::Spades $s */
+                    function f(Suit $s): void {
+                        if ($s === Suit::Clubs) {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -9447,6 +9905,27 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'comparisonWithAConstantThatIsFalseNarrowsTheElseBranch' => [
+                'code' => '<?php
+                    const NO = false;
+
+                    function f(?string $s): string {
+                        if (is_string($s) === NO) {
+                            return "";
+                        }
+
+                        return $s ?? "";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            ],
+            'comparisonOfABoolConstantWithTheLiteralKeepsTheConstantAsTheSubject' => [
+                'code' => '<?php
+                    const NO = false;
+
+                    if (NO === true) {}',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25'
+                    . ' - false does not contain true',
             ],
         ];
     }

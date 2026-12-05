@@ -82,6 +82,27 @@ final class TKeyedArray extends Atomic
     public ?array $disjoint_shapes = null;
 
     /**
+     * Whether only a docblock says what the shape or list adds to the native `array` of a signature: an assertion on
+     * that (`array_is_list()`) contradicts the docblock, not the signature
+     *
+     * @internal
+     */
+    public bool $refines_native_array = false;
+
+    /**
+     * @internal
+     */
+    public function setRefinesNativeArray(bool $refines_native_array): self
+    {
+        if ($refines_native_array === $this->refines_native_array) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->refines_native_array = $refines_native_array;
+        return $cloned;
+    }
+
+    /**
      * @param list<TKeyedArray> $disjoint_shapes
      */
     public function setDisjointShapes(array $disjoint_shapes): self
@@ -387,6 +408,13 @@ final class TKeyedArray extends Atomic
 
     public function getGenericKeyType(bool $possibly_undefined = false): Union
     {
+        $key_type = $this->getUnmarkedGenericKeyType($possibly_undefined);
+
+        return $this->from_type_variable ? $key_type->setFromTypeVariable(true) : $key_type;
+    }
+
+    private function getUnmarkedGenericKeyType(bool $possibly_undefined): Union
+    {
         if ($this->is_list) {
             if ($this->fallback_params) {
                 return Type::getListKey();
@@ -436,7 +464,7 @@ final class TKeyedArray extends Atomic
             null,
             false,
             true,
-            500,
+            TypeCombiner::LITERAL_LIMIT,
             $possibly_undefined,
         );
     }
@@ -445,6 +473,20 @@ final class TKeyedArray extends Atomic
      * @return TArray|TNonEmptyArray
      */
     public function getGenericArrayType(?string $list_var_id = null): TArray
+    {
+        $array_type = $this->getUnmarkedGenericArrayType($list_var_id);
+
+        if (!$this->from_type_variable) {
+            return $array_type;
+        }
+
+        return $array_type->setFromTypeVariable(true)->setTypeParams([
+            $array_type->type_params[0]->setFromTypeVariable(true),
+            $array_type->type_params[1],
+        ]);
+    }
+
+    private function getUnmarkedGenericArrayType(?string $list_var_id): TArray
     {
         $key_types = [];
         $value_type = null;

@@ -24,6 +24,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\InvalidClass;
@@ -628,7 +629,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 continue;
             }
 
-            if (IssueBuffer::accepts(
+            // what the class has from the missing class-like is unknown: the analysis stops here, also in a loop
+            if (IssueBuffer::acceptsOrRecords(
                 new MissingDependency(
                     $fq_class_name . ' depends on class or interface '
                         . $dependency_class_name . ' that does not exist',
@@ -1168,7 +1170,22 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     if (isset($parent_storage->template_covariants[$i])) {
                         $parent_variance = $parent_storage->getTemplateVariance($i);
 
-                        foreach ($extended_type->getAtomicTypes() as $t) {
+                        // an invariant param is invariant at any depth of its type: `list<T>` too, but not in the
+                        // bound of a template, which an argument for that template doesn't change
+                        if ($parent_variance === TemplateVariance::Invariant) {
+                            $template_collector = new TemplateTypeCollector(with_bounds: false);
+                            $template_collector->traverseArray($extended_type->getAtomicTypes());
+                            $extended_templates = [];
+
+                            foreach ($template_collector->getTemplateTypes() as $template) {
+                                $extended_templates[$template->param_name . ':' . $template->defining_class]
+                                    = $template;
+                            }
+                        } else {
+                            $extended_templates = $extended_type->getAtomicTypes();
+                        }
+
+                        foreach ($extended_templates as $t) {
                             if (!$t instanceof TTemplateParam
                                 || $storage->template_types === null
                                 || ($local_offset
@@ -1257,6 +1274,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             $extended_type,
                             null,
                             null,
+                        );
+
+                        // `static` in the bound is the class extending it: exactly that class, when it is final
+                        $template_type_copy = TypeExpander::expandUnion(
+                            $codebase,
+                            $template_type_copy,
+                            $parent_storage->name,
+                            $storage->name,
+                            $parent_storage->parent_class,
+                            true,
+                            false,
+                            $storage->final,
                         );
 
                         $lower_bound = $parent_storage->template_lower_bounds[$template_name] ?? null;

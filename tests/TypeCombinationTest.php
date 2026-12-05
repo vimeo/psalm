@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
@@ -13,15 +14,25 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_column;
+use function array_keys;
+use function array_map;
 use function array_reverse;
+use function array_slice;
 use function ini_get;
 use function ini_set;
+use function range;
 
 final class TypeCombinationTest extends TestCase
 {
@@ -67,6 +78,50 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('string', TypeCombiner::combine([...$words, new TLiteralString('')])->getId());
     }
 
+    public function testCombiningCountsTheLiteralLimitOnceForEachKindItWidens(): void
+    {
+        $ints = array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i), range(1, 513));
+        $strings = array_map(static fn(int $i): TLiteralString => new TLiteralString('s' . $i), range(1, 513));
+        $floats = array_map(static fn(int $i): TLiteralFloat => new TLiteralFloat((float) $i + 0.5), range(1, 513));
+
+        Collector::start(null, []);
+
+        try {
+            $this->assertTrue(TypeCombiner::combine([new TLiteralInt(1), ...array_slice($ints, 1, 511)])->allIntLiterals());
+            $this->assertSame('int<0, max>', TypeCombiner::combine($ints)->getId());
+            $this->assertSame('non-falsy-string', TypeCombiner::combine($strings)->getId());
+            $this->assertSame('float', TypeCombiner::combine($floats)->getId());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            ['literals.combine.float' => 1, 'literals.combine.int' => 1, 'literals.combine.string' => 1],
+            array_column($result['caps'], 'count', 'name'),
+        );
+    }
+
+    public function testCombiningALiteralAlreadyHeldKeepsTheLiteralsAndMergesTheFlags(): void
+    {
+        $literals = TypeCombiner::combine([new TLiteralString('a'), new TLiteralString('b'), new TLiteralInt(1)]);
+        $held = (new Union([new TLiteralString('a')]))->setPossiblyUndefined(true);
+
+        $combined = Type::combineUnionTypes($literals, $held);
+        $this->assertSame("'a'|'b'|1", $combined->getId());
+        $this->assertTrue($combined->possibly_undefined);
+
+        $this->assertSame('1|non-falsy-string', Type::combineUnionTypes($literals, $held, null, false, true, 2)->getId());
+
+        $with_string = Type::combineUnionTypes(
+            new Union([new TLiteralString(''), new TLiteralString('b'), new TNonEmptyString()]),
+            new Union([new TLiteralString('b')]),
+        );
+        $this->assertSame('string', $with_string->getId());
+    }
+
     public function testStaticIsKeptOnlyWhenEveryCombinedObjectIsStatic(): void
     {
         $static = new TNamedObject('Exception', true);
@@ -76,6 +131,30 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('Exception', TypeCombiner::combine([$plain, $static])->getId());
         $this->assertSame('Exception', TypeCombiner::combine([$static, $plain, $static])->getId());
         $this->assertSame('Exception&static', TypeCombiner::combine([$static, $static])->getId());
+    }
+
+    public function testCombiningUnionsPreservesMemberOrderAndDocblockOrigin(): void
+    {
+        $class = new TNamedObject('Record', true, true);
+        $combined = Type::combineUnionTypes(
+            new Union([$class]),
+            new Union([new TInt(), new TFalse(true)]),
+        );
+
+        $members = $combined->getAtomicTypes();
+        $this->assertSame(['int', 'false', 'Record'], array_keys($members));
+        $this->assertTrue($combined->from_docblock);
+        $this->assertTrue($members['int']->from_docblock);
+        $this->assertEquals($class->setFromDocblock(true), $members['Record']);
+    }
+
+    public function testLegacyNeverClassKeepsExplicitNeverFlag(): void
+    {
+        $never = Type::parseString('never', 80_000)->getSingleAtomic();
+        $combined = TypeCombiner::combine([$never, new TNull()]);
+
+        $this->assertInstanceOf(TNamedObject::class, $combined->getAtomicTypes()['never']);
+        $this->assertTrue($combined->explicit_never);
     }
 
     public function testFloatsThatPrintAlikeAreKeptApart(): void
@@ -336,6 +415,60 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'numericStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'nonEmptyLiteralStringAndNumericString' => [
+                'non-empty-string',
+                [
+                    'non-empty-literal-string',
+                    'numeric-string',
+                ],
+            ],
+            'numericStringAndNonEmptyLowercaseString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-lowercase-string',
+                ],
+            ],
+            'nonFalsyStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'non-falsy-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'nonEmptyStringAndNonEmptyLiteralString' => [
+                'non-empty-string',
+                [
+                    'non-empty-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'numericStringAndLowercaseString' => [
+                'string',
+                [
+                    'numeric-string',
+                    'lowercase-string',
+                ],
+            ],
+            'boolAbsorbsFalse' => [
+                'bool',
+                ['bool', 'false'],
+            ],
+            'allBuiltinScalarTypesCollapseToScalar' => [
+                'scalar',
+                ['int', 'float', 'bool', 'string'],
+            ],
+            'literalIntIsAbsorbedByInt' => [
+                'int|string',
+                ['string', '3', 'int'],
+            ],
             'unsealedArrayKeyDeclaredInOneAndMissingInTheOtherTakesTheFallback' => [
                 'non-empty-array<array-key, mixed>',
                 [
@@ -605,6 +738,29 @@ final class TypeCombinationTest extends TestCase
                 [
                     'array{a: int, ...<string, mixed>}',
                     'array{a?: string}',
+                ],
+            ],
+            'keyLackedBySealedShapesKeepsTheTypesOfTheShapesDeclaringIt' => [
+                'array{a: int, b?: int|string, c?: int, d?: int, e?: int, f?: int, g?: int, h?: int, i?: int, j?: int}',
+                [
+                    'array{a: int, b: int}',
+                    'array{a: int, c: int}',
+                    'array{a: int, d: int}',
+                    'array{a: int, e: int}',
+                    'array{a: int, f: int}',
+                    'array{a: int, g: int}',
+                    'array{a: int, h: int}',
+                    'array{a: int, i: int}',
+                    'array{a: int, j: int}',
+                    'array{a: int, b: string}',
+                ],
+            ],
+            'keyLackedBySealedShapesThenByAnUnsealedOneIsOptional' => [
+                'array{a?: int, b?: int, c?: int, ...<string, int>}',
+                [
+                    'array{a: int}',
+                    'array{b: int}',
+                    'array{c: int, ...<string, int>}',
                 ],
             ],
             'complexArrayFallback2' => [
@@ -1046,6 +1202,48 @@ final class TypeCombinationTest extends TestCase
                 [
                     'Traversable<mixed, mixed>&Iterator',
                     'Traversable<mixed, mixed>&Iterator',
+                ],
+            ],
+            'iterableIsNotIntersectedWithWhatOnlyAnotherIterableIs' => [
+                'iterable<mixed, mixed>',
+                [
+                    'iterable<int, string>',
+                    'iterable&Countable',
+                ],
+            ],
+            'iterablesIntersectedWithDifferentTypesAreNotIntersected' => [
+                'iterable<mixed, mixed>',
+                [
+                    'iterable&Countable',
+                    'iterable&Stringable',
+                ],
+            ],
+            'iterablesIntersectedWithTheSameTypeStayIntersected' => [
+                'iterable<int, int|string>&Countable',
+                [
+                    'iterable<int, string>&Countable',
+                    'iterable<int, int>&Countable',
+                ],
+            ],
+            'traversableIsNotIntersectedWithWhatOnlyAnotherTraversableIs' => [
+                'Traversable<int, int|string>',
+                [
+                    'Traversable<int, string>&Countable',
+                    'Traversable<int, int>',
+                ],
+            ],
+            'genericObjectsIntersectedWithDifferentArgumentsOfAGenericAreKeptApart' => [
+                'I<int>&J<array{a: int}>|I<int>&J<array{b: int}>',
+                [
+                    'I<int>&J<array{a: int}>',
+                    'I<int>&J<array{b: int}>',
+                ],
+            ],
+            'genericObjectsIntersectedWithAGenericOfDifferentArgumentsAreKeptApart' => [
+                'I<int>&J<int>|I<int>&J<string>',
+                [
+                    'I<int>&J<string>',
+                    'I<int>&J<int>',
                 ],
             ],
             'objectLikePlusArrayEqualsArray' => [
@@ -1587,6 +1785,20 @@ final class TypeCombinationTest extends TestCase
                 [
                     'numeric-string',
                     'non-empty-string',
+                ],
+            ],
+            'combineNumericAndNonEmptyLowercaseString' => [
+                'non-empty-string',
+                [
+                    'numeric-string',
+                    'non-empty-lowercase-string',
+                ],
+            ],
+            'combineCallableAndNumericString' => [
+                'non-empty-string',
+                [
+                    'callable-string',
+                    'numeric-string',
                 ],
             ],
             'combineNonEmptyLowercaseAndNonFalsyString' => [

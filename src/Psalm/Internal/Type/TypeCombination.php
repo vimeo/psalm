@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -16,6 +17,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -103,11 +105,24 @@ final class TypeCombination
     public bool $objectlike_some_sealed = false;
 
     /**
+     * Whether a keyed array that is a list was combined.
+     */
+    public bool $objectlike_some_list = false;
+
+    /**
      * Keys that a keyed array does not declare, mapped to whether every keyed array lacking the key is unsealed.
      *
      * @var array<string|int, bool>
      */
     public array $objectlike_missing_keys = [];
+
+    /**
+     * Keys of objectlike_entries that a sealed keyed array lacking them would still change: the others are
+     * already possibly undefined and, while objectlike_same_fallback_key holds, missing from a sealed array.
+     *
+     * @var array<string|int, true>
+     */
+    public array $objectlike_unsettled_keys = [];
 
     /**
      * What iterating over any of the iterables combined may do (arrays do nothing).
@@ -133,9 +148,24 @@ final class TypeCombination
     public ?array $class_string_types = [];
 
     /**
+     * [is_interface, is_enum] shared by every class-string merged into the same `class_string_types` key.
+     * Holds only non-plain kinds; an absent key means a plain class-string.
+     *
+     * @var array<string, array{bool, bool}>
+     */
+    public array $class_string_kinds = [];
+
+    /**
      * @var array<string, TNamedObject|TTemplateParam|TIterable|TObject>
      */
     public array $extra_types = [];
+
+    /**
+     * What the generic objects and the iterables combined under a key are intersected with: only what all of them are
+     *
+     * @var array<string, array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>>
+     */
+    public array $extra_types_by_key = [];
 
     public ?bool $all_arrays_lists = null;
 
