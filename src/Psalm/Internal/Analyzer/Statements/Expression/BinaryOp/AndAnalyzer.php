@@ -469,7 +469,6 @@ final class AndAnalyzer
      *
      * @param array<string, Union> $vars_in_scope_after the variables left after the operand
      * @param array<string, int> $assigned_var_ids
-     * @psalm-capabilities read-props|write-props
      */
     private static function forgetWhatAssignmentsMadeStale(
         Context $context,
