@@ -66,6 +66,9 @@ final class StringStartsScanTest extends TestCase
         RuntimeCaches::clearAll();
     }
 
+    /**
+     * @psalm-external-mutation-free
+     */
     #[Override]
     public function tearDown(): void
     {
@@ -210,6 +213,7 @@ final class StringStartsScanTest extends TestCase
 
     /**
      * @return list<string>
+     * @psalm-capabilities read-props
      */
     private function getKeys(Providers $providers): array
     {
@@ -227,6 +231,9 @@ final class StringStartsScanTest extends TestCase
             ->return_string_start;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function getFilePath(Config $config): string
     {
         return $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Lock.php';
