@@ -1907,27 +1907,17 @@ function sha1(string $string, bool $binary = false): string {}
  * @psalm-pure
  * @psalm-flow ($data) -> return
  * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
- * @return non-empty-string
+ * @return non-empty-string|false
  */
-function hash(string $algo, string $data, bool $binary = false): string {}
-
-/**
- * @psalm-pure
- * @psalm-flow ($data) -> return
- * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
- * @param array{seed: scalar} $options
- * @return non-empty-string
- * @php-from 8.1
- */
-function hash(string $algo, string $data, bool $binary = false, array $options = []): string {}
+function hash(string $algo, string $data, bool $binary = false) {}
 
 /**
  * @psalm-pure
  * @psalm-flow ($data, $key) -> return
  * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
- * @return non-empty-string
+ * @return non-empty-string|false
  */
-function hash_hmac(string $algo, string $data, string $key, bool $binary = false): string {}
+function hash_hmac(string $algo, string $data, string $key, bool $binary = false) {}
 
 /**
  * @psalm-pure

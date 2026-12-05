@@ -3430,6 +3430,14 @@ final class MethodCallTest extends TestCase
                     '$namespaces===' => 'array<string, string>',
                 ],
             ],
+            'simpleXmlElementGetDocNamespacesReturnsItsCallMapType' => [
+                'code' => '<?php
+                    $xml = new SimpleXMLElement("<a/>");
+                    $namespaces = $xml->getDocNamespaces(true);',
+                'assertions' => [
+                    '$namespaces===' => 'array<string, string>|false',
+                ],
+            ],
             'pdoStatementFetchAllColumn' => [
                 'code' => '<?php
                     /** @return list<scalar|null|resource> */
@@ -5942,6 +5950,56 @@ final class MethodCallTest extends TestCase
                 'error_message' => 'TooFewArguments',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'domDocumentLoadXmlTakesNonEmptyString' => [
+                'code' => '<?php
+                    function f(string $body): bool {
+                        return (new DOMDocument())->loadXML($body);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:61 - Argument 1 of DOMDocument::loadXML expects non-empty-string, but parent type string provided',
+            ],
+            'domDocumentLoadHtmlTakesNonEmptyString' => [
+                'code' => '<?php
+                    function f(string $body): bool {
+                        return (new DOMDocument())->loadHTML($body);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:62 - Argument 1 of DOMDocument::loadHTML expects non-empty-string, but parent type string provided',
+            ],
+            'mysqliExecuteQueryTakesNonEmptyString' => [
+                'code' => '<?php
+                    function f(mysqli $db, string $query): void {
+                        $db->execute_query($query);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:44 - Argument 1 of mysqli::execute_query expects non-empty-string, but parent type string provided',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'mysqliExecuteQueryTakesListParams' => [
+                'code' => '<?php
+                    function f(mysqli $db, array $params): void {
+                        $db->execute_query("SELECT ?", $params);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:56 - Argument 2 of mysqli::execute_query expects list<mixed>|null, but parent type array<array-key, mixed> provided',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'mysqliExecuteQueryFunctionTakesNonEmptyString' => [
+                'code' => '<?php
+                    function f(mysqli $db, string $query): void {
+                        mysqli_execute_query($db, $query);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:51 - Argument 2 of mysqli_execute_query expects non-empty-string, but parent type string provided',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'mysqliExecuteQueryFunctionTakesListParams' => [
+                'code' => '<?php
+                    function f(mysqli $db, array $params): void {
+                        mysqli_execute_query($db, "SELECT ?", $params);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:63 - Argument 3 of mysqli_execute_query expects list<mixed>|null, but parent type array<array-key, mixed> provided',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'dateTimeInterfaceMicrosecondBeforeEightFour' => [
                 'code' => '<?php

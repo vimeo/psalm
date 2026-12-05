@@ -1068,6 +1068,7 @@ final class PreloaderList {
         \Psalm\Internal\Provider\ReturnTypeProvider\GetClassMethodsReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\GetObjectVarsReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\GetParentClassReturnTypeProvider::class,
+        \Psalm\Internal\Provider\ReturnTypeProvider\HashReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\HexdecReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\HrtimeReturnTypeProvider::class,
         \Psalm\Internal\Provider\ReturnTypeProvider\ImagickPixelColorReturnTypeProvider::class,
