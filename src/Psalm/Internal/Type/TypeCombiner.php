@@ -653,7 +653,8 @@ final class TypeCombiner
             }
         }
 
-        // the combiner gives up the literals for any string past the limit, even one it holds
+        // refused whenever the literals could reach the limit, where the combiner widens them (for any string past
+        // it, even one it holds)
         if (count($literals[0]) + count($atomics) > self::LITERAL_LIMIT
             || count($literals[1]) + count($atomics) > self::LITERAL_LIMIT
         ) {
