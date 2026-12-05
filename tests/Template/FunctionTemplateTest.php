@@ -706,6 +706,27 @@ final class FunctionTemplateTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InvalidReturnType'],
             ],
+            'staticReturnDoesNotBoundTemplate' => [
+                'code' => '<?php
+                    class Base {
+                        /**
+                         * @template T
+                         * @param list<T> $values
+                         * @return T
+                         */
+                        public function pick(array $values): static {
+                            return $values[0];
+                        }
+                    }
+                    final class Child extends Base {}
+
+                    $child = (new Base())->pick([new Child()]);',
+                'assertions' => [
+                    '$child===' => 'Child',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'isStringOfATemplateBoundedByNumericNarrowsItToANumericString' => [
                 'code' => '<?php
                     /**

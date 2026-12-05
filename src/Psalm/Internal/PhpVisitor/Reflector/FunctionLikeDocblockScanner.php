@@ -2487,6 +2487,8 @@ final class FunctionLikeDocblockScanner
             && !$signature_return_type->isVoid()
             && !$signature_return_type->isNever()
             && !$signature_return_type->isMixed()
+            // the class `static` stands for depends on the call
+            && !$signature_return_type->hasStaticObject()
             ? $signature_return_type
             : null;
 
