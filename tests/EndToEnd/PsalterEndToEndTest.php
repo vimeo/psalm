@@ -827,4 +827,55 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             );
         }
     }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideProjectPhpVersions')]
+    public function testPsalterAltersCodeForTheProjectPhpVersion(?string $php_version, array $args): void
+    {
+        $this->writeAProjectWithAFunctionNamedMatch($php_version, "function match(int \$a) { return \$a; }\n");
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalter, '--no-progress', '--issues=MissingReturnType', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getOutput() . $process->getErrorOutput());
+        $this->assertStringContainsString(
+            'function match(int $a): int',
+            (string) file_get_contents(self::$tmpDir . '/src/A.php'),
+            $process->getOutput() . $process->getErrorOutput(),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{?string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideProjectPhpVersions(): iterable
+    {
+        yield 'phpVersion of the config' => ['7.4', ['--no-cache']];
+        yield 'phpVersion of the config, with the cache' => ['7.4', []];
+        yield 'require.php of composer.json' => [null, ['--no-cache']];
+        yield '--php-version over the config' => ['8.0', ['--no-cache', '--php-version=7.4']];
+    }
+
+    /**
+     * Writes src/A.php, which parses only for PHP 7: match is a keyword since PHP 8.0. Without $php_version, the
+     * project is for PHP 7.1, the require.php of its composer.json
+     */
+    private function writeAProjectWithAFunctionNamedMatch(?string $php_version, string $declarations): void
+    {
+        $this->runPsalmInit(null, $php_version);
+        $psalm_xml = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
+        file_put_contents(
+            self::$tmpDir . '/psalm.xml',
+            str_replace('<psalm', '<psalm runTaintAnalysis="false"', $psalm_xml),
+        );
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        file_put_contents(self::$tmpDir . '/src/A.php', "<?php\n\nnamespace App;\n\n" . $declarations);
+    }
 }
