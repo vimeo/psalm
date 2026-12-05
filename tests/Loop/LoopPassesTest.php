@@ -34,6 +34,17 @@ final class LoopPassesTest extends TestCase
     }
 
     /**
+     * The data-flow nodes of a type are new at each pass: they don't count as a change
+     */
+    #[DataProvider('providerLoops')]
+    public function testPassesOverTheLoopBodyWithTaintAnalysis(string $code, int $expected_passes): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->testPassesOverTheLoopBody($code, $expected_passes);
+    }
+
+    /**
      * @return iterable<string, array{string, int}>
      * @psalm-pure
      */
@@ -115,6 +126,90 @@ final class LoopPassesTest extends TestCase
                 }',
             6,
         ];
+        yield 'nestedWhileDefiningVariablesByReference' => [
+            '<?php
+                function counted(): void {}
+
+                function next_el(?int &$el): bool {
+                    $el = rand(0, 9);
+                    return rand(0, 1) === 1;
+                }
+
+                function f(): void {
+                    while (next_el($a)) {
+                        while (next_el($b)) {
+                            while (next_el($c)) {
+                                counted();
+                            }
+                        }
+                    }
+                }',
+            4,
+        ];
+        yield 'nestedWhileInSwitchCasesDefiningVariablesByReference' => [
+            '<?php
+                function counted(): void {}
+
+                function next_el(?int &$el): bool {
+                    $el = rand(0, 9);
+                    return rand(0, 1) === 1;
+                }
+
+                function f(): void {
+                    while (next_el($a)) {
+                        switch ($a) {
+                            case 1:
+                                while (next_el($b)) {
+                                    switch ($b) {
+                                        case 2:
+                                            while (next_el($c)) {
+                                                counted();
+                                            }
+                                            break;
+                                    }
+                                }
+                                break;
+                        }
+                    }
+                }',
+            4,
+        ];
+        yield 'nestedForeachDefiningAVariable' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<list<list<string>>> $list */
+                function f(array $list): void {
+                    foreach ($list as $l) {
+                        foreach ($l as $m) {
+                            foreach ($m as $s) {
+                                counted();
+                                $previous = $s;
+                            }
+                        }
+                    }
+                }',
+            4,
+        ];
+        yield 'nestedLoopWithABreakStartsOver' => [
+            '<?php
+                function counted(): void {}
+
+                function f(): void {
+                    while (rand(0, 1)) {
+                        $n = 1;
+                        while (rand(0, 1)) {
+                            counted();
+                            $previous = rand(0, $n);
+                            if ($previous) {
+                                break;
+                            }
+                        }
+                        unset($previous);
+                    }
+                }',
+            4,
+        ];
         yield 'bitwiseOrOfOneFlagTakesNoMorePasses' => [
             '<?php
                 function counted(): void {}
@@ -150,7 +245,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $flags;
                 }',
-            6,
+            5,
         ];
     }
 }

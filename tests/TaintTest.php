@@ -5005,6 +5005,54 @@ final class TaintTest extends TestCase
 
                     (new A())->{$_GET}();',
             ],
+            'methodNamedByInputNarrowedToALiteralReachingMagicCall' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    $name = (string) $_GET["method"];
+
+                    if ($name === "find") {
+                        (new Record())->$name();
+                    }',
+            ],
+            'methodNamedByAnIntReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    (new Record())->{(int) $_GET["method"]}();',
+            ],
+            'propertyNamedByInputUnsetIsNotReadThroughMagicGet' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __get(string $name): mixed {
+                            return null;
+                        }
+
+                        public function __unset(string $name): void {}
+                    }
+
+                    function run(Record $record): void {
+                        unset($record->{(string) $_GET["name"]});
+                    }',
+            ],
             'arrayWalkCallbackWritingSafeValuesByReference' => [
                 'code' => '<?php
                     $items = ["a"];
@@ -27600,6 +27648,19 @@ final class TaintTest extends TestCase
                     echo $s;',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedInputCarriedByAnInnerLoopThroughTwoIterations' => [
+                'code' => '<?php
+                    while (rand(0, 1)) {
+                        while (rand(0, 1)) {
+                            if (isset($b)) {
+                                echo $b;
+                            }
+                            $b = $a ?? "";
+                            $a = (string) $_GET["a"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedInputThroughRecursivePropertyCycle' => [
                 'code' => '<?php
                     final class Node {
@@ -30472,6 +30533,210 @@ final class TaintTest extends TestCase
 
                     (new A())->dispatch((string) $_GET["method"]);',
                 'error_message' => 'TaintedCallable',
+            ],
+            'taintNameOfAMethodCallReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    (new Record())->{input()}();',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAMethodCallReachingTheBodyOfMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @param list<mixed> $arguments */
+                        public function __call(string $name, array $arguments): mixed {
+                            echo $name;
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    (new Record())->{input()}();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintNameOfAMethodCallReachingMagicCallOfASubclass' => [
+                'code' => '<?php
+                    abstract class Record {}
+
+                    final class Model extends Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    function run(Record $record): void {
+                        $record->{input()}();
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAStaticCallReachingMagicCallStatic' => [
+                'code' => '<?php
+                    final class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    Record::{input()}();',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAStaticCallFromAnObjectReachingMagicCall' => [
+                'code' => '<?php
+                    class Record {
+                        /**
+                         * @psalm-taint-sink sql $name
+                         * @param list<mixed> $arguments
+                         */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+
+                        public function run(string $name): void {
+                            self::$name();
+                        }
+                    }
+
+                    /** @psalm-taint-escape callable */
+                    function input(): string {
+                        return (string) $_GET["name"];
+                    }
+
+                    (new Record())->run(input());',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAnIssetReachingMagicIsset' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __isset(string $name): bool {
+                            return true;
+                        }
+                    }
+
+                    function run(Record $record): bool {
+                        return isset($record->{(string) $_GET["name"]});
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfANullCoalescingReachingMagicIsset' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __isset(string $name): bool {
+                            return true;
+                        }
+                    }
+
+                    function run(Record $record): mixed {
+                        return $record->{(string) $_GET["name"]} ?? null;
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAnUnsetReachingMagicUnset' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __unset(string $name): void {}
+                    }
+
+                    function run(Record $record): void {
+                        unset($record->{(string) $_GET["name"]});
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintNameOfAnEmptyReachingMagicIsset' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @psalm-taint-sink sql $name */
+                        public function __isset(string $name): bool {
+                            return true;
+                        }
+                    }
+
+                    function run(Record $record): bool {
+                        return empty($record->{(string) $_GET["name"]});
+                    }',
+                'error_message' => 'TaintedSql',
+            ],
+            'taintArgumentOfAMethodCallNamedByAValueReachingMagicCall' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @param list<mixed> $arguments */
+                        public function __call(string $name, array $arguments): mixed {
+                            echo (string) $arguments[0];
+                            return null;
+                        }
+                    }
+
+                    function run(Record $record, string $name): void {
+                        $record->$name((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintArgumentOfAStaticCallNamedByAValueReachingMagicCallStatic' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @param list<mixed> $arguments */
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            echo (string) $arguments[0];
+                            return null;
+                        }
+                    }
+
+                    function run(string $name): void {
+                        Record::$name((string) $_GET["x"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintReturnOfMagicCallThroughAMethodNamedByAValue' => [
+                'code' => '<?php
+                    final class Record {
+                        /** @param list<mixed> $arguments */
+                        public function __call(string $name, array $arguments): string {
+                            return (string) $_GET["y"];
+                        }
+                    }
+
+                    function run(Record $record, string $name): void {
+                        echo $record->$name();
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'taintCallingAnOffsetOverwrittenThroughAnUnknownKey' => [
                 'code' => '<?php

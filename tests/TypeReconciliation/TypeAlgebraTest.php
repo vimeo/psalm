@@ -3523,6 +3523,112 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'orOfAndsTooLargeToNegateWithNoDeadOperandIsNotReported' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, int $x1, int $x2, int $x3, int $x4, int $x5, int $x6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3)) {
+                            return;
+                        }
+
+                        if (!is_string($a1) && $x1 > 1
+                            || !is_string($a2) && $x2 > 1
+                            || !is_string($a3) && $x3 > 1
+                            || is_string($a4) && $x4 > 1
+                            || is_string($a5) && $x5 > 1
+                            || is_string($a6) && $x6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'orOfAndsTooLargeToNegateAssigningTheVariablesItTestsIsNotParadoxical' => [
+                'code' => '<?php
+                    /** @return mixed */
+                    function fetch() {
+                        return rand(0, 1) ? "a" : 1;
+                    }
+
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, bool $g1, bool $g2, bool $g3, bool $g4, bool $g5, bool $g6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6)) {
+                            return;
+                        }
+
+                        if ($g1 && is_string($a1 = fetch())
+                            || $g2 && is_string($a2 = fetch())
+                            || $g3 && is_string($a3 = fetch())
+                            || $g4 && is_string($a4 = fetch())
+                            || $g5 && is_string($a5 = fetch())
+                            || $g6 && is_string($a6 = fetch())
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'orOfAndsTooLargeToNegateComparedInASwitchIsNotParadoxical' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     * @param mixed $a7
+                     * @param mixed $a8
+                     * @param mixed $a9
+                     * @param mixed $a10
+                     * @param mixed $a11
+                     * @param mixed $a12
+                     * @param mixed $a13
+                     * @param mixed $a14
+                     * @param mixed $a15
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, $a7, $a8, $a9, $a10, $a11, $a12, $a13, $a14, $a15, bool $g1, bool $g2, bool $g3, bool $g4, bool $g5, bool $g6, bool $g7, bool $g8, bool $g9, bool $g10, bool $g11, bool $g12, bool $g13, bool $g14, bool $g15): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6) || is_string($a7) || is_string($a8) || is_string($a9) || is_string($a10) || is_string($a11) || is_string($a12) || is_string($a13) || is_string($a14) || is_string($a15)) {
+                            return;
+                        }
+
+                        switch (false) {
+                            case is_string($a1) && $g1
+                                || is_string($a2) && $g2
+                                || is_string($a3) && $g3
+                                || is_string($a4) && $g4
+                                || is_string($a5) && $g5
+                                || is_string($a6) && $g6
+                                || is_string($a7) && $g7
+                                || is_string($a8) && $g8
+                                || is_string($a9) && $g9
+                                || is_string($a10) && $g10
+                                || is_string($a11) && $g11
+                                || is_string($a12) && $g12
+                                || is_string($a13) && $g13
+                                || is_string($a14) && $g14
+                                || is_string($a15) && $g15:
+                                echo "match";
+                                break;
+                        }
+                    }',
+                'assertions' => [],
+            ],
             'orOperandOfAVariableAssignedInTheOrIsNotParadoxical' => [
                 'code' => '<?php
                     function h(): string {
@@ -5446,6 +5552,56 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction'],
             ],
+            'arrayIsKeptWhenAnOffsetOfAnItemIsWrittenWhereTheItemCannotBe' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<int<0, max>, list{"", int}> $t
+                     * @param int<0, max> $i
+                     */
+                    function f(array $t, int $i): void {
+                        if ($t[$i][0] !== "") {
+                            $t[$i][0] = "g";
+                        }
+                        $item = $t[$i];
+                        /** @psalm-check-type-exact $t = non-empty-array<int<0, max>, list{"", int}> */
+                        /** @psalm-check-type-exact $item = list{"", int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'offsetOfAnEmptyArrayIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = [];
+                        if (isset($a["k"])) {}
+                        $a["k"]["y"] = 1;
+                        /** @psalm-check-type-exact $a = array{k: array{y: 1}} */
+                    }',
+            ],
+            'offsetThatIsNotSetIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"])) {
+                            if (rand(0, 1)) {
+                                $a["k"]["y"] = 1;
+                            }
+                            /** @psalm-check-type-exact $a = array{k?: array{y: 1}|null, ...<string, mixed>} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'offsetThatDoesNotExistIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"]["n"]) && !array_key_exists("k", $a)) {
+                            $a["k"]["x"] = "y";
+                            /** @psalm-check-type-exact $a = array{k: array{x: "y"}, ...<string, array<string, string>>} */
+                        }
+                    }',
+            ],
             'variableIsKeptWhenAnOffsetIsWrittenWhereItCannotBe' => [
                 'code' => '<?php
                     /** @param array{x: int} $a */
@@ -7365,6 +7521,54 @@ final class TypeAlgebraTest extends TestCase
                         return "c";
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:99',
+            ],
+            'deadOperandOfAnOrOfAndsTooLargeToNegateIsParadoxical' => [
+                'code' => '<?php
+                    /** @param mixed $a */
+                    function f($a, int $x1, int $y1, int $x2, int $y2, int $x3, int $y3, int $x4, int $y4, int $x5, int $y5, int $x6, int $y6): void {
+                        if (is_string($a)) {
+                            return;
+                        }
+
+                        if ($x1 > 1 && $y1 > 1
+                            || $x2 > 1 && $y2 > 1
+                            || is_string($a)
+                            || $x3 > 1 && $y3 > 1
+                            || $x4 > 1 && $y4 > 1
+                            || $x5 > 1 && $y5 > 1
+                            || $x6 > 1 && $y6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'orOfAndsTooLargeToNegateWithOnlyDeadOperandsIsParadoxical' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $a1
+                     * @param mixed $a2
+                     * @param mixed $a3
+                     * @param mixed $a4
+                     * @param mixed $a5
+                     * @param mixed $a6
+                     */
+                    function f($a1, $a2, $a3, $a4, $a5, $a6, int $x1, int $x2, int $x3, int $x4, int $x5, int $x6): void {
+                        if (is_string($a1) || is_string($a2) || is_string($a3) || is_string($a4) || is_string($a5) || is_string($a6)) {
+                            return;
+                        }
+
+                        if (is_string($a1) && $x1 > 1
+                            || is_string($a2) && $x2 > 1
+                            || is_string($a3) && $x3 > 1
+                            || is_string($a4) && $x4 > 1
+                            || is_string($a5) && $x5 > 1
+                            || is_string($a6) && $x6 > 1
+                        ) {
+                            echo "if";
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:29 - Condition (($a1 is string) && ($x1 is >1)) contradicts',
             ],
             'operandOfAnImpossibleTypeAtTheEndOfALongChainOfOrs' => [
                 'code' => '<?php

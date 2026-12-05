@@ -117,7 +117,13 @@ final class TemplateInferredTypeReplacer
                 $atomic_type = self::expandStaticOfCall($codebase, $atomic_type, $template_result);
             }
 
-            $atomic_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+            $replaced_type = $atomic_type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+
+            $atomic_type = $codebase
+                && $atomic_type instanceof TGenericObject
+                && $replaced_type instanceof TGenericObject
+                ? StarProjection::readStars($atomic_type, $replaced_type, $template_result, $codebase)
+                : $replaced_type;
 
             if ($atomic_type instanceof TTemplateParam) {
                 $template_type = self::replaceTemplateParam(

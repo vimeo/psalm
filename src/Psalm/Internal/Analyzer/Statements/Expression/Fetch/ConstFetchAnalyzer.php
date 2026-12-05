@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -41,6 +42,7 @@ use function implode;
 use function in_array;
 use function preg_match;
 use function preg_quote;
+use function spl_object_id;
 use function str_contains;
 use function str_replace;
 use function strtolower;
@@ -238,6 +240,59 @@ final class ConstFetchAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * Counts the constants a loop of top-level code define()s as declared in all of the loop, as an iteration may
+     * read what an earlier one declared
+     *
+     * @param array<PhpParser\Node> $loop_nodes
+     */
+    public static function declareLoopConstants(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $loop_nodes,
+    ): void {
+        if (!self::getDeclaredConstants($statements_analyzer, $context)) {
+            return;
+        }
+
+        $finder = new NodeFinder();
+        $deferred_calls = [];
+
+        // an iteration doesn't run the calls of the functions it only declares
+        foreach ($finder->findInstanceOf($loop_nodes, PhpParser\Node\FunctionLike::class) as $function) {
+            foreach ($finder->findInstanceOf([$function], PhpParser\Node\Expr\FuncCall::class) as $call) {
+                $deferred_calls[spl_object_id($call)] = true;
+            }
+        }
+
+        foreach ($finder->findInstanceOf($loop_nodes, PhpParser\Node\Expr\FuncCall::class) as $call) {
+            if (isset($deferred_calls[spl_object_id($call)])
+                || !$call->name instanceof PhpParser\Node\Name
+                || $call->name->toLowerString() !== 'define'
+                || $call->isPartialFunctionApplication()
+            ) {
+                continue;
+            }
+
+            $args = ArgumentsAnalyzer::getCallMapArgs('define', $call->getArgs());
+
+            if (!isset($args[0], $args[1])) {
+                continue;
+            }
+
+            $const_name = self::getConstName(
+                $args[0]->value,
+                $statements_analyzer->node_data,
+                $statements_analyzer->getCodebase(),
+                $statements_analyzer->getAliases(),
+            );
+
+            if ($const_name !== null) {
+                $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($const_name)] = true;
+            }
+        }
     }
 
     /**

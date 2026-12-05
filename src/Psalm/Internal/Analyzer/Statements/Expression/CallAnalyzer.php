@@ -73,6 +73,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -396,28 +397,76 @@ abstract class CallAnalyzer
                 continue;
             }
 
-            foreach ($mutations as $name => $writes_property) {
-                $property_id = $arg_var_id . '->' . $name;
+            self::forgetWrittenProperties($statements_analyzer, $context, $arg_var_id, $mutations);
+        }
+    }
 
-                if ($writes_property) {
-                    $context->forgetAssignedProperty($property_id);
-                } else {
-                    $context->forgetPropertyOfHeldObject($property_id);
-                }
+    /**
+     * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
+     * the variables they captured
+     */
+    public static function forgetCapturedPropertiesWrittenByClosure(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callable,
+    ): void {
+        foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
+            if (!$closure instanceof TClosure || $closure->callable_id === null) {
+                continue;
+            }
 
-                if (isset($context->vars_in_scope[$arg_var_id])) {
-                    $context->vars_in_scope[$arg_var_id] = self::forgetPropertyInCreationShape(
-                        $statements_analyzer->getCodebase(),
-                        $context->vars_in_scope[$arg_var_id],
-                        $name,
-                    );
-                }
+            // a closure declared in another file captured none of the variables of this one
+            $storage = $statements_analyzer->getCodebase()->file_storage_provider
+                ->get($statements_analyzer->getFilePath())
+                ->functions[$closure->callable_id] ?? null;
 
-                $context->forgetMethodResultsDependingOn($property_id);
+            if ($storage === null || !$storage->captured_vars) {
+                continue;
+            }
 
-                if ($context->inside_conditional) {
-                    $context->assigned_var_ids[$property_id] ??= 0;
-                }
+            $written = ParamPropertyMutationResolver::getCapturedPropertyMutations(
+                $statements_analyzer,
+                $storage,
+                $context,
+            );
+
+            foreach ($written as $var_name => $mutations) {
+                self::forgetWrittenProperties($statements_analyzer, $context, '$' . $var_name, $mutations);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, bool> $mutations the properties of $var_id written, as in
+     *                                       FunctionLikeStorage::$param_property_mutations
+     */
+    private static function forgetWrittenProperties(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        array $mutations,
+    ): void {
+        foreach ($mutations as $name => $writes_property) {
+            $property_id = $var_id . '->' . $name;
+
+            if ($writes_property) {
+                $context->forgetAssignedProperty($property_id);
+            } else {
+                $context->forgetPropertyOfHeldObject($property_id);
+            }
+
+            if (isset($context->vars_in_scope[$var_id])) {
+                $context->vars_in_scope[$var_id] = self::forgetPropertyInCreationShape(
+                    $statements_analyzer->getCodebase(),
+                    $context->vars_in_scope[$var_id],
+                    $name,
+                );
+            }
+
+            $context->forgetMethodResultsDependingOn($property_id);
+
+            if ($context->inside_conditional) {
+                $context->assigned_var_ids[$property_id] ??= 0;
             }
         }
     }
