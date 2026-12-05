@@ -460,68 +460,7 @@ final class SwitchCaseAnalyzer
             $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
         }
 
-        // augment the information with data from break statements
-        if ($case_scope->break_vars !== null) {
-            if ($switch_scope->possibly_redefined_vars === null) {
-                $switch_scope->possibly_redefined_vars = array_intersect_key(
-                    $case_scope->break_vars,
-                    $context->vars_in_scope,
-                );
-            } else {
-                foreach ($case_scope->break_vars as $var_id => $type) {
-                    if (isset($context->vars_in_scope[$var_id])) {
-                        $switch_scope->possibly_redefined_vars[$var_id] = Type::combineUnionTypes(
-                            $type,
-                            $switch_scope->possibly_redefined_vars[$var_id] ?? null,
-                        );
-                    }
-                }
-            }
-
-            $switch_scope->new_vars_possibly_in_scope = [
-                ...array_diff_key($case_scope->vars_possibly_in_scope_at_breaks, $context->vars_possibly_in_scope),
-                ...$switch_scope->new_vars_possibly_in_scope,
-            ];
-
-            if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
-                $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
-            } elseif ($switch_scope->new_vars_in_scope !== null) {
-                foreach ($switch_scope->new_vars_in_scope as $var_id => $type) {
-                    if (isset($case_scope->break_vars[$var_id])) {
-                        if (!$ends_unless_breaking && !isset($case_context->vars_in_scope[$var_id])) {
-                            unset($switch_scope->new_vars_in_scope[$var_id]);
-                        } elseif (str_ends_with($var_id, ']')
-                            && $type->possibly_undefined !== $case_scope->break_vars[$var_id]->possibly_undefined
-                        ) {
-                            unset($switch_scope->new_vars_in_scope[$var_id]);
-                            $switch_scope->unknown_offsets[$var_id] = true;
-                        } else {
-                            $switch_scope->new_vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $case_scope->break_vars[$var_id],
-                                $type,
-                            );
-                        }
-                    } else {
-                        unset($switch_scope->new_vars_in_scope[$var_id]);
-                    }
-                }
-            }
-
-            if ($switch_scope->redefined_vars !== null) {
-                foreach ($switch_scope->redefined_vars as $var_id => $type) {
-                    if (isset($case_scope->break_vars[$var_id])) {
-                        $switch_scope->redefined_vars[$var_id] = Type::combineUnionTypes(
-                            $case_scope->break_vars[$var_id],
-                            $type,
-                        );
-                    } else {
-                        unset($switch_scope->redefined_vars[$var_id]);
-                    }
-                }
-            } elseif ($case_exit_type === 'return_throw' || $ends_unless_breaking) {
-                $switch_scope->redefined_vars = array_intersect_key($case_scope->break_vars, $context->vars_in_scope);
-            }
-        }
+        self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
 
         unset($case_scope->parent_context);
         unset($case_context->case_scope);
@@ -1101,6 +1040,82 @@ final class SwitchCaseAnalyzer
         IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $case_equality_expr);
 
         return $case_equality_expr;
+    }
+
+    /**
+     * Augments the information with data from break statements
+     */
+    private static function addBreakVars(
+        Context $context,
+        Context $case_context,
+        CaseScope $case_scope,
+        SwitchScope $switch_scope,
+        string $case_exit_type,
+        bool $ends_unless_breaking,
+    ): void {
+        if ($case_scope->break_vars === null) {
+            return;
+        }
+
+        if ($switch_scope->possibly_redefined_vars === null) {
+            $switch_scope->possibly_redefined_vars = array_intersect_key(
+                $case_scope->break_vars,
+                $context->vars_in_scope,
+            );
+        } else {
+            foreach ($case_scope->break_vars as $var_id => $type) {
+                if (isset($context->vars_in_scope[$var_id])) {
+                    $switch_scope->possibly_redefined_vars[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $switch_scope->possibly_redefined_vars[$var_id] ?? null,
+                    );
+                }
+            }
+        }
+
+        $switch_scope->new_vars_possibly_in_scope = [
+            ...array_diff_key($case_scope->vars_possibly_in_scope_at_breaks, $context->vars_possibly_in_scope),
+            ...$switch_scope->new_vars_possibly_in_scope,
+        ];
+
+        if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
+            $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
+        } elseif ($switch_scope->new_vars_in_scope !== null) {
+            foreach ($switch_scope->new_vars_in_scope as $var_id => $type) {
+                if (isset($case_scope->break_vars[$var_id])) {
+                    if (!$ends_unless_breaking && !isset($case_context->vars_in_scope[$var_id])) {
+                        unset($switch_scope->new_vars_in_scope[$var_id]);
+                    } elseif (str_ends_with($var_id, ']')
+                        && $type->possibly_undefined !== $case_scope->break_vars[$var_id]->possibly_undefined
+                    ) {
+                        unset($switch_scope->new_vars_in_scope[$var_id]);
+                        $switch_scope->unknown_offsets[$var_id] = true;
+                    } else {
+                        $switch_scope->new_vars_in_scope[$var_id] = Type::combineUnionTypes(
+                            $case_scope->break_vars[$var_id],
+                            $type,
+                        );
+                    }
+                } else {
+                    unset($switch_scope->new_vars_in_scope[$var_id]);
+                }
+            }
+        }
+
+        if ($switch_scope->redefined_vars !== null) {
+            foreach ($switch_scope->redefined_vars as $var_id => $type) {
+                if (isset($case_scope->break_vars[$var_id])) {
+                    $switch_scope->redefined_vars[$var_id] = Type::combineUnionTypes(
+                        $case_scope->break_vars[$var_id],
+                        $type,
+                    );
+                } else {
+                    unset($switch_scope->redefined_vars[$var_id]);
+                }
+            }
+        } elseif ($case_exit_type === 'return_throw' || $ends_unless_breaking) {
+            $switch_scope->redefined_vars = array_intersect_key($case_scope->break_vars, $context->vars_in_scope);
+        }
     }
 
     private static function forgetVarsChangedIn(
