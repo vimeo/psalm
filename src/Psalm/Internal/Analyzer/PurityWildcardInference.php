@@ -105,6 +105,11 @@ final class PurityWildcardInference
         string $receiver_class,
         array $class_template_params,
     ): ?array {
+        // no class template param to mark
+        if ($class_template_params === []) {
+            return null;
+        }
+
         $found = self::getParamPath($statements_analyzer, $receiver);
 
         if ($found === null || !$codebase->classlike_storage_provider->has($receiver_class)) {

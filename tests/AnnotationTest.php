@@ -522,6 +522,64 @@ final class AnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nonEmptyMixedTakesTruthyValuesAndMixedReturnsAnything' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    /** @param mixed $m */
+                    function anything($m): void {
+                        echo json_encode($m);
+                    }
+
+                    /** @return non-empty-mixed */
+                    function truthy() {
+                        return 1;
+                    }
+
+                    /** @return mixed */
+                    function whatever() {
+                        return null;
+                    }
+
+                    nem(1);
+                    nem("a");
+                    nem([1]);
+                    nem(truthy());
+                    anything(null);
+                    anything(false);',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'nonEmptyMixedValueIsAValidNonEmptyMixedReturn' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @return non-empty-mixed
+                     */
+                    function f($x) {
+                        if (!$x) {
+                            throw new RuntimeException();
+                        }
+
+                        return $x;
+                    }
+
+                    /** @return non-empty-mixed */
+                    function g() {
+                        return f(1);
+                    }
+
+                    /**
+                     * @param mixed $x
+                     * @return non-empty-mixed
+                     */
+                    function h($x) {
+                        return f($x);
+                    }',
+            ],
             'invalidInlineDocblockIsSuppressedByTheFunction' => [
                 'code' => '<?php
                     /** @psalm-suppress InvalidDocblock */
@@ -1127,7 +1185,7 @@ final class AnnotationTest extends TestCase
                      * @var string $foo
                      */
 
-                    use StdClass;
+                    use stdClass;
 
                     echo strlen($foo);',
             ],
@@ -1138,7 +1196,7 @@ final class AnnotationTest extends TestCase
                     /**
                      * @var string $foo
                      */
-                    use StdClass;
+                    use stdClass;
 
                     echo strlen($foo);',
             ],
@@ -2838,6 +2896,44 @@ final class AnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nonEmptyMixedParamDoesNotTakeNull' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem(null);',
+                'error_message' => 'NullArgument',
+            ],
+            'nonEmptyMixedParamDoesNotTakeFalse' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem(false);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'nonEmptyMixedParamMayNotTakeZeroOrAnEmptyArray' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem([]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'nonEmptyMixedReturnDoesNotTakeNull' => [
+                'code' => '<?php
+                    /** @return non-empty-mixed */
+                    function r() {
+                        return null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'invalidArrayKeyTypeIsShownWhole' => [
                 'code' => '<?php
                     /**
@@ -3075,6 +3171,23 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
+            'unrecognisedPsalmAnnotationOnGlobalConst' => [
+                'code' => '<?php
+                    /** @psalm-foo */
+                    const X = 1;',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'unrecognisedPsalmAnnotationOnDeprecatedNamespacedConst' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @deprecated
+                     * @psalm-foo
+                     */
+                    const X = 1;',
+                'error_message' => 'InvalidDocblock',
+            ],
             'intMaskOfAPartiallyQualifiedConstantDoesNotFallBackToTheGlobalOne' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3142,6 +3255,24 @@ final class AnnotationTest extends TestCase
                     function f(callable $f): void {}
                     PHP,
                 'error_message' => 'InvalidDocblock',
+            ],
+            'unrecognisedPsalmTagOnMethod' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @psalm-foo */
+                        public function m(): void {}
+                    }
+                    PHP,
+                'error_message' => 'Unrecognised annotation @psalm-foo',
+            ],
+            'unrecognisedPsalmTagOnStatement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-foo */
+                    echo "a";
+                    PHP,
+                'error_message' => 'Unrecognised annotation @psalm-foo',
             ],
             'psalmVarWithTooManyTemplateParamsOnProperty' => [
                 'code' => '<?php

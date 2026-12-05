@@ -6,11 +6,15 @@ namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Algebra;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
+use function implode;
+use function range;
 use function sort;
 use function str_ends_with;
 
@@ -150,6 +154,51 @@ final class ConditionalTest extends TestCase
         );
     }
 
+    public function testConditionOfTheMostFormulaClausesKeepsTheirCorrelations(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(?int $x, ?int $y, int $v): void {
+                    if (($x === null || $y !== null) && ' . self::excludedInts(Algebra::MAX_FORMULA_CLAUSES - 1) . ') {
+                        if ($x !== null) {
+                            /** @psalm-check-type-exact $y = int */;
+                        }
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testConditionOfMoreFormulaClausesIsAnalysed(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(?int $x, ?int $y, int $v): void {
+                    if (($x === null || $y !== null) && ' . self::excludedInts(Algebra::MAX_FORMULA_CLAUSES) . ') {
+                        if ($x !== null) {
+                            echo $y;
+                        }
+                    } elseif ($x !== null) {
+                        /** @psalm-check-type-exact $x = int */;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    /**
+     * @return non-empty-string a conjunction of $count clauses
+     * @psalm-pure
+     */
+    private static function excludedInts(int $count): string
+    {
+        return implode(' && ', array_map(static fn(int $i): string => '$v !== ' . $i, range(1, $count)));
+    }
+
     public function testRepeatedNullsafeFetchIdenticalToABoolLiteralIsStillRedundant(): void
     {
         $this->testConfig->throw_exception = false;
@@ -189,6 +238,50 @@ final class ConditionalTest extends TestCase
         );
     }
 
+    public function testNarrowingUndefinedClassWithAnotherUndefinedClassOnlyReportsUndefinedClass(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Broadcaster
+            {
+                public function __construct(private MissingHubInterface $hub) {}
+
+                public function viaIsA(): void
+                {
+                    if (is_a($this->hub, MissingFrankenHub::class)) {
+                        echo "a";
+                    }
+                }
+
+                public function viaInstanceOf(): void
+                {
+                    if ($this->hub instanceof MissingFrankenHub) {
+                        echo "b";
+                    }
+                }
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . '@' . $issue->line_from;
+        }
+
+        self::assertSame(
+            [
+                'UndefinedClass@4',
+                'UndefinedClass@8',
+                'MixedArgument@8',
+                'UndefinedClass@15',
+            ],
+            $issues,
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -196,6 +289,87 @@ final class ConditionalTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'looseEqualityOfArraysOfDifferentValueTypesKeepsBoth' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $li
+                     * @param list<string> $ls
+                     * @param array<string, float> $af
+                     */
+                    function f(array $li, array $ls, array $af): void {
+                        if ($li == $ls) {
+                            /** @psalm-check-type-exact $li = list<int> */;
+                            /** @psalm-check-type-exact $ls = list<string> */;
+                        }
+
+                        if ($af != $ls) {
+                            /** @psalm-check-type-exact $af = array<string, float> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<list<int>> $lli
+                     * @param list<list<string>> $lls
+                     */
+                    function nested(array $lli, array $lls): void {
+                        if ($lli == $lls) {
+                            /** @psalm-check-type-exact $lli = list<list<int>> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $li
+                     * @param list<bool> $lb
+                     */
+                    function boolValues(array $li, array $lb): void {
+                        if ($li == $lb) {
+                            /** @psalm-check-type-exact $li = list<int> */;
+                        }
+                    }',
+            ],
+            'looseEqualityOfArraysOfTheSameValueKindNarrowsLikeIdentity' => [
+                'code' => '<?php
+                    /** @param list<string> $ls */
+                    function literalList(array $ls): void {
+                        if ($ls == ["foo", "bar"]) {
+                            /** @psalm-check-type-exact $ls = list{"foo", "bar"} */;
+                        }
+                    }
+
+                    /** @param array<string, string> $as */
+                    function literalShape(array $as): void {
+                        if ($as == ["a" => "x"]) {
+                            /** @psalm-check-type-exact $as = array{a: "x"} */;
+                        }
+                    }
+
+                    /** @param list<int> $li */
+                    function literalInts(array $li): void {
+                        if ($li == [1, 2]) {
+                            /** @psalm-check-type-exact $li = list{1, 2} */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $li
+                     * @param list<positive-int> $lp
+                     */
+                    function narrowerList(array $li, array $lp): void {
+                        if ($li == $lp) {
+                            /** @psalm-check-type-exact $li = list<int<1, max>> */;
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $li
+                     * @param non-empty-list<positive-int> $lp
+                     */
+                    function nonEmptyList(array $li, array $lp): void {
+                        if ($li == $lp) {
+                            /** @psalm-check-type-exact $li = non-empty-list<int<1, max>> */;
+                        }
+                    }',
+            ],
             'identicalArraysOfUnrelatedInterfacesIntersectTheirValues' => [
                 'code' => '<?php
                     interface A {}
@@ -2645,6 +2819,137 @@ final class ConditionalTest extends TestCase
                       echo "cool";
                     }',
             ],
+            'isAAndInstanceofBetweenUndefinedClasses' => [
+                'code' => '<?php
+                    final class Broadcaster
+                    {
+                        public function __construct(private MissingHubInterface $hub) {}
+
+                        public function viaIsA(): void
+                        {
+                            if (is_a($this->hub, MissingFrankenHub::class)) {
+                                $h = $this->hub;
+                                /** @psalm-check-type-exact $h = MissingFrankenHub&MissingHubInterface */
+                                echo "a";
+                            }
+                        }
+
+                        public function viaInstanceOf(): void
+                        {
+                            if ($this->hub instanceof MissingFrankenHub) {
+                                $h = $this->hub;
+                                /** @psalm-check-type-exact $h = MissingFrankenHub&MissingHubInterface */
+                                echo "b";
+                            }
+                        }
+
+                        /** @param MissingHubInterface|int $union */
+                        public function viaUnion(mixed $union): void
+                        {
+                            if ($union instanceof MissingFrankenHub) {
+                                /** @psalm-check-type-exact $union = MissingFrankenHub&MissingHubInterface */
+                                echo "c";
+                            }
+                        }
+
+                        /**
+                         * @template T of MissingHubInterface
+                         * @param T $value
+                         */
+                        public function viaTemplate(object $value): void
+                        {
+                            if ($value instanceof MissingFrankenHub) {
+                                /** @psalm-check-type-exact $value = MissingFrankenHub&T */
+                                echo "d";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'isAAndInstanceofBetweenUndefinedAndOpenClass' => [
+                'code' => '<?php
+                    class KnownOpen {}
+
+                    function checkOpenWithMissing(KnownOpen $o): void {
+                        if (is_a($o, MissingFrankenHub::class)) {
+                            /** @psalm-check-type-exact $o = KnownOpen&MissingFrankenHub */
+                            echo "a";
+                        }
+                    }
+
+                    function checkMissingWithOpen(MissingHubInterface $m): void {
+                        if ($m instanceof KnownOpen) {
+                            /** @psalm-check-type-exact $m = KnownOpen&MissingHubInterface */
+                            echo "b";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'ClassMustBeFinal'],
+            ],
+            'isAWithClassStringOfUndefinedClasses' => [
+                'code' => '<?php
+                    /** @param class-string<MissingHubInterface> $hub_class */
+                    function checkClassString(string $hub_class): void {
+                        if (is_a($hub_class, MissingFrankenHub::class, true)) {
+                            /** @psalm-check-type-exact $hub_class = class-string<MissingFrankenHub&MissingHubInterface> */
+                            echo "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass'],
+            ],
+            'instanceofClassAlreadyInUnionWithUndefinedClassDropsIntersection' => [
+                'code' => '<?php
+                    class KnownOpen {}
+                    final class FinalKnown {}
+
+                    function getExceptionFirst(): RuntimeException|MissingDbalException {
+                        return new RuntimeException();
+                    }
+
+                    function getUndefinedFirst(): MissingDbalException|RuntimeException {
+                        return new RuntimeException();
+                    }
+
+                    function getMissingPair(): MissingA|MissingB {
+                        /** @var MissingA */
+                        return new KnownOpen();
+                    }
+
+                    function getMissingWithOpen(): MissingA|KnownOpen {
+                        return new KnownOpen();
+                    }
+
+                    function getFinalWithOpen(): FinalKnown|KnownOpen {
+                        return new KnownOpen();
+                    }
+
+                    $e1 = getExceptionFirst();
+                    $narrowed1 = $e1 instanceof RuntimeException ? $e1 : null;
+
+                    $e2 = getUndefinedFirst();
+                    $narrowed2 = $e2 instanceof RuntimeException ? $e2 : null;
+
+                    $m = getMissingPair();
+                    $narrowed3 = $m instanceof MissingA ? $m : null;
+
+                    $x = getMissingWithOpen();
+                    $narrowed4 = $x instanceof MissingA ? $x : null;
+
+                    $y = getFinalWithOpen();
+                    $narrowed5 = $y instanceof MissingThing ? $y : null;',
+                'assertions' => [
+                    '$narrowed1===' => 'RuntimeException|null',
+                    '$narrowed2===' => 'RuntimeException|null',
+                    '$narrowed3===' => 'MissingA|null',
+                    '$narrowed4===' => 'MissingA|null',
+                    '$narrowed5===' => 'KnownOpen&MissingThing|null',
+                ],
+                'ignored_issues' => ['UndefinedClass', 'ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'specificArrayFields' => [
                 'code' => '<?php
                     /**
@@ -3406,6 +3711,100 @@ final class ConditionalTest extends TestCase
                     function foo(array $a, array $b) : void {
                         if ($a === $b) {}
                     }',
+            ],
+            'literalUnionsCanBeIdenticalWhenTheyShareALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|1|2 $a
+                     * @param "b"|3 $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'intRangesThatDoNotIntersectDoNotHideAnIdenticalPart' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 5>|float $a
+                     * @param int<10, 20>|float $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'literalCanBeIdenticalToANonLiteralOfTheOtherUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|1 $a
+                     * @param "c"|non-empty-string $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+            ],
+            'enumCaseUnionsCanBeIdenticalWhenTheyShareACase' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /**
+                     * @param Suit::Hearts|Suit::Spades $a
+                     * @param Suit::Spades|Suit::Clubs $b
+                     */
+                    function f(Suit $a, Suit $b): void {
+                        if ($a === $b) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'enumCaseUnionIsNarrowedByIdentity' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                        case Diamonds;
+                    }
+
+                    /** @return Suit::Hearts|Suit::Spades|Suit::Clubs */
+                    function g(): Suit {
+                        return Suit::Hearts;
+                    }
+
+                    $s = g();
+
+                    if ($s === Suit::Hearts || $s === Suit::Clubs) {
+                        $t = $s;
+                    } else {
+                        $t = null;
+                    }',
+                'assertions' => [
+                    '$t===' => 'enum(Suit::Clubs)|enum(Suit::Hearts)|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'literalOfAUnionOfLiteralsIsNarrowedByIdentity' => [
+                'code' => '<?php
+                    /** @return "a"|"b"|"c"|1|2 */
+                    function g() {
+                        return 1;
+                    }
+
+                    $s = g();
+
+                    if ($s === "a" || $s === 2) {
+                        $t = $s;
+                    } else {
+                        $t = null;
+                    }',
+                'assertions' => [
+                    '$t===' => "'a'|2|null",
+                ],
             ],
             'preventCombinatorialExpansion' => [
                 'code' => '<?php
@@ -7219,6 +7618,68 @@ final class ConditionalTest extends TestCase
                     '$r===' => '1|2|non-empty-array<array-key, string>',
                 ],
             ],
+            'implicitElseNarrowsAVarTheIfAssigns' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            $v = (string) $v;
+                        }
+                        /** @psalm-check-type-exact $v = null|string */
+                        echo "a";
+                    }',
+            ],
+            'implicitElseOfALeavingIfNarrows' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b): string {
+                        if ($b) {
+                            $s = null;
+                        }
+                        if ($s === null) {
+                            return "a";
+                        }
+                        /** @psalm-check-type-exact $s = string */
+                        return $s;
+                    }',
+            ],
+            'implicitElseDefinesAnOffsetTheIfAssigns' => [
+                'code' => '<?php
+                    /** @param array{a?: int} $arr */
+                    function f(array $arr): void {
+                        if (!isset($arr["a"])) {
+                            $arr["a"] = 0;
+                        }
+                        /** @psalm-check-type-exact $arr = array{a: int} */
+                        echo "a";
+                    }',
+            ],
+            'elseAfterElseifNarrowsByEveryCondition' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            echo "int";
+                        } elseif (is_string($v)) {
+                            echo "string";
+                        } else {
+                            /** @psalm-check-type-exact $v = null */
+                            echo "null";
+                        }
+                    }',
+            ],
+            'implicitElseAfterLeavingElseifNarrowsByEveryCondition' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            return;
+                        } elseif (is_string($v)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $v = null */
+                        echo "null";
+                    }',
+            ],
             'ifElseKnowsVarAssignedInOrCondition' => [
                 'code' => '<?php
                     /** @return string[] */
@@ -8470,6 +8931,104 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'scalarInstanceofUndefinedClassDoesNotContainType' => [
+                'code' => '<?php
+                    function f(int|string $x): void {
+                        if ($x instanceof MissingFrankenHub) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+                'php_version' => '8.0',
+            ],
+            'classInstanceofTraitDoesNotContainType' => [
+                'code' => '<?php
+                    trait SomeTrait {}
+                    class SomeClass {}
+
+                    function f(SomeClass $c): void {
+                        if ($c instanceof SomeTrait) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['ClassMustBeFinal', 'UndefinedClass'],
+            ],
+            'finalClassInstanceofUndefinedClassDoesNotContainType' => [
+                'code' => '<?php
+                    final class FinalKnown {}
+
+                    function a(FinalKnown $f): void {
+                        if ($f instanceof MissingThing) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'undefinedClassInstanceofFinalClassDoesNotContainType' => [
+                'code' => '<?php
+                    final class FinalKnown {}
+
+                    function b(MissingThing $m): void {
+                        if ($m instanceof FinalKnown) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'undefinedClassInstanceofEnumDoesNotContainType' => [
+                'code' => '<?php
+                    enum E {
+                        case A;
+                    }
+
+                    function c(MissingThing $m): void {
+                        if ($m instanceof E) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+                'php_version' => '8.1',
+            ],
+            'enumInstanceofUndefinedClassDoesNotContainType' => [
+                'code' => '<?php
+                    enum E {
+                        case A;
+                    }
+
+                    function d(E $e): void {
+                        if ($e instanceof MissingThing) {
+                            echo "unreachable";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+                'php_version' => '8.1',
+            ],
+            'redundantInstanceofSameUndefinedClass' => [
+                'code' => '<?php
+                    function f(MissingHubInterface $hub): void {
+                        if ($hub instanceof MissingHubInterface) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'negatedInstanceofSameUndefinedClassDoesNotContainType' => [
+                'code' => '<?php
+                    function f(MissingHubInterface $hub): void {
+                        if (!$hub instanceof MissingHubInterface) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => ['UndefinedClass'],
+            ],
             'varAssignedUnderConditionIsPossiblyUndefinedAfterTheConditionChanges' => [
                 'code' => '<?php
                     function f(bool $b): void {
@@ -9028,6 +9587,67 @@ final class ConditionalTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'differentLiteralUnionsCannotBeIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|"1" $a
+                     * @param "c"|1|2 $b
+                     */
+                    function f($a, $b): void {
+                        if ($a === $b) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'literalUnionCannotBeIdenticalToANumericString' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b" $a
+                     * @param numeric-string $b
+                     */
+                    function f($a, string $b): void {
+                        if ($a === $b) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'differentEnumCasesCannotBeIdentical' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /**
+                     * @param Suit::Hearts|Suit::Spades $a
+                     * @param Suit::Clubs $b
+                     */
+                    function f(Suit $a, Suit $b): bool {
+                        return $a === $b;
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'enumCaseUnionCannotBeIdenticalToAnotherCase' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                        case Clubs;
+                    }
+
+                    /** @param Suit::Hearts|Suit::Spades $s */
+                    function f(Suit $s): void {
+                        if ($s === Suit::Clubs) {}
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
