@@ -211,6 +211,7 @@ final class TypeHintResolver
 
             $codebase->scanner->queueClassLikeForScanning($fq_type_string);
             $file_storage->referenced_classlikes[strtolower($fq_type_string)] = $fq_type_string;
+            $file_storage->classlikes_in_declared_types[strtolower($fq_type_string)] = true;
         } else {
             $lower_hint = strtolower($hint->getFirst());
 
@@ -229,6 +230,7 @@ final class TypeHintResolver
 
                 $codebase->scanner->queueClassLikeForScanning($fq_type_string);
                 $file_storage->referenced_classlikes[strtolower($fq_type_string)] = $fq_type_string;
+                $file_storage->classlikes_in_declared_types[strtolower($fq_type_string)] = true;
             }
         }
 

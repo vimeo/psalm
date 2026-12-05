@@ -22,6 +22,7 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function array_key_exists;
 use function array_keys;
 use function count;
 use function get_object_vars;
@@ -79,6 +80,20 @@ final class InheritedConstructorInitializations
      */
     private ?array $analysed_methods = null;
 
+    /**
+     * Constructor => the names its own body uses, or null if it accesses a member by a dynamic name
+     *
+     * @var array<lowercase-string, list<string>|null>
+     */
+    private array $constructor_names = [];
+
+    /**
+     * The classlikes named in a declared type of the codebase
+     *
+     * @var array<lowercase-string, true>|null
+     */
+    private ?array $classlikes_in_declared_types = null;
+
     /** How many results were reused */
     private int $reuse_count = 0;
 
@@ -92,6 +107,8 @@ final class InheritedConstructorInitializations
     public function clear(): void
     {
         $this->results = [];
+        $this->constructor_names = [];
+        $this->classlikes_in_declared_types = null;
     }
 
     /** @psalm-external-mutation-free */
@@ -136,7 +153,7 @@ final class InheritedConstructorInitializations
 
         foreach ($this->results[$input_key] ?? [] as $result) {
             $names_key = implode(',', $result['names']);
-            $class_keys[$names_key] ??= self::getClassKey($codebase, $subject_storage, $method_id, $result['names']);
+            $class_keys[$names_key] ??= $this->getClassKey($codebase, $subject_storage, $method_id, $result['names']);
 
             if ($class_keys[$names_key] !== $result['class_key']) {
                 continue;
@@ -163,7 +180,20 @@ final class InheritedConstructorInitializations
             return;
         }
 
-        if (count($this->results[$input_key] ?? []) >= self::MAX_RESULTS_PER_INPUT) {
+        $method_id_lc = strtolower((string) $method_id);
+
+        // the names of the constructor are among those of every result: if they already rule the subclass out, the
+        // result can't be stored
+        if (count($this->results[$input_key] ?? []) >= self::MAX_RESULTS_PER_INPUT
+            || (array_key_exists($method_id_lc, $this->constructor_names)
+                && ($this->constructor_names[$method_id_lc] === null
+                    || $this->getClassKey(
+                        $codebase,
+                        $subject_storage,
+                        $method_id,
+                        $this->constructor_names[$method_id_lc],
+                    ) === null))
+        ) {
             $file_analyzer->getMethodMutations($method_id, $context);
 
             return;
@@ -186,6 +216,12 @@ final class InheritedConstructorInitializations
             $mixed_member_names = $codebase->analyzer->stopCapturingMixedMemberNames();
         }
 
+        if (!array_key_exists($method_id_lc, $this->constructor_names)) {
+            $this->constructor_names[$method_id_lc] = $analysed_methods
+                ? self::collectNames($codebase, [$analysed_methods[0]])
+                : null;
+        }
+
         // an issue can name the subclass, and the config can report it for one subclass and not another; the
         // suppressions of the analysed code are the same for every subclass
         if (IssueBuffer::getUncoveredIssueCount() !== $issue_count) {
@@ -198,7 +234,7 @@ final class InheritedConstructorInitializations
             return;
         }
 
-        $class_key = self::getClassKey($codebase, $subject_storage, $method_id, $names);
+        $class_key = $this->getClassKey($codebase, $subject_storage, $method_id, $names);
 
         if ($class_key === null) {
             return;
@@ -403,9 +439,12 @@ final class InheritedConstructorInitializations
     /**
      * How the subclass resolves each of the names: two subclasses with the same key go through the same analysis
      *
+     * The analysis can compare `$this` with a type declared outside of the analysed code (a parameter of a function it
+     * calls): a subclass that such a type names, or that a class it names extends, isn't keyed.
+     *
      * @param list<string> $names
      */
-    private static function getClassKey(
+    private function getClassKey(
         Codebase $codebase,
         ClassLikeStorage $storage,
         MethodIdentifier $method_id,
@@ -485,12 +524,21 @@ final class InheritedConstructorInitializations
             ]),
         ];
 
-        $short_name_lc = strtolower(substr($storage->name, (int) strrpos('\\' . $storage->name, '\\')));
+        $classlikes_in_declared_types = $this->getClasslikesInDeclaredTypes($codebase);
+        $short_names_lc = [];
+
+        foreach ([$subject_lc => true] + $storage->dependent_classlikes as $class_lc => $_) {
+            if (isset($classlikes_in_declared_types[$class_lc])) {
+                return null;
+            }
+
+            $short_names_lc[substr($class_lc, (int) strrpos('\\' . $class_lc, '\\'))] = true;
+        }
 
         foreach ($names as $name) {
             $name_lc = strtolower($name);
 
-            if ($name_lc === $short_name_lc) {
+            if (isset($short_names_lc[$name_lc])) {
                 return null;
             }
 
@@ -538,6 +586,22 @@ final class InheritedConstructorInitializations
         }
 
         return implode("\n", $parts);
+    }
+
+    /**
+     * @return array<lowercase-string, true>
+     */
+    private function getClasslikesInDeclaredTypes(Codebase $codebase): array
+    {
+        if ($this->classlikes_in_declared_types === null) {
+            $this->classlikes_in_declared_types = [];
+
+            foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
+                $this->classlikes_in_declared_types += $file_storage->classlikes_in_declared_types;
+            }
+        }
+
+        return $this->classlikes_in_declared_types;
     }
 
     /**

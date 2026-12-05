@@ -49,6 +49,7 @@ final class TypeScanner extends TypeVisitor
 
                 if ($this->file_storage) {
                     $this->file_storage->referenced_classlikes[$fq_classlike_name_lc] = $type->value;
+                    $this->file_storage->classlikes_in_declared_types[$fq_classlike_name_lc] = true;
                 }
             }
         }
@@ -65,6 +66,7 @@ final class TypeScanner extends TypeVisitor
                 $fq_classlike_name_lc = strtolower($type->fq_classlike_name);
 
                 $this->file_storage->referenced_classlikes[$fq_classlike_name_lc] = $type->fq_classlike_name;
+                $this->file_storage->classlikes_in_declared_types[$fq_classlike_name_lc] = true;
             }
         }
 
@@ -80,6 +82,7 @@ final class TypeScanner extends TypeVisitor
                 $fq_classlike_name_lc = strtolower($type->value);
 
                 $this->file_storage->referenced_classlikes[$fq_classlike_name_lc] = $type->value;
+                $this->file_storage->classlikes_in_declared_types[$fq_classlike_name_lc] = true;
             }
         }
 

@@ -315,6 +315,27 @@ final class InheritedConstructorInitializationsTest extends TestCase
             ],
         ];
 
+        yield 'subclassNamedByTheSignatureOfACalledFunction' => [
+            '<?php
+            function takesParent(Parent1 $p): void {}
+            abstract class Base {
+                /** @var string */
+                protected $a;
+                public function __construct() {
+                    takesParent($this);
+                }
+            }
+            class Parent1 extends Base {}
+            class Other extends Base {}',
+            [
+                'ArgumentTypeCoercion:7 Argument 1 of takesParent expects Parent1, but parent type Base&static provided',
+                'PropertyNotSetInConstructor:5 Property Base::$a',
+                'PropertyNotSetInConstructor:10 Property Parent1::$a',
+                'InvalidArgument:7 Argument 1 of takesParent expects Parent1, but Other&static provided',
+                'PropertyNotSetInConstructor:11 Property Other::$a',
+            ],
+        ];
+
         yield 'propertyRedeclaredBySubclasses' => [
             '<?php
             abstract class Base {

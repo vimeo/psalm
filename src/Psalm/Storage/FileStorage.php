@@ -29,6 +29,14 @@ final class FileStorage
     public array $referenced_classlikes = [];
 
     /**
+     * The classlikes named in the types the file declares
+     *
+     * @internal
+     * @var array<lowercase-string, true>
+     */
+    public array $classlikes_in_declared_types = [];
+
+    /**
      * The extensions whose stubs declare the functions the code calls, the constants it fetches and the symbols its
      * strings name
      *
