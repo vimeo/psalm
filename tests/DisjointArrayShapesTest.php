@@ -446,7 +446,7 @@ final class DisjointArrayShapesTest extends TestCase
                         takes($y);
                     }',
             ],
-            'templateOfAUnionOfShapesIsInferredFromTheShapeTheArgumentFits' => [
+            'templateOfAUnionOfShapesIsStillInferredFromTheArgument' => [
                 'code' => '<?php
                     /**
                      * @template T
@@ -737,6 +737,22 @@ final class DisjointArrayShapesTest extends TestCase
                     takes(["type" => "b", "b" => ""]);
                     takes(["type" => "a", "b" => "oops"]);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:27',
+            ],
+            'argumentOfAShapeWithAWrongValueIsNotBlamedOnItsKeys' => [
+                'code' => '<?php
+                    /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                    function takes(array $x): void {}
+
+                    takes(["type" => "a", "a" => "1"]);',
+                'error_message' => 'but array{a: \'1\', type: \'a\'} provided',
+            ],
+            'argumentWithAKeyNoShapeHasIsBlamedOnIt' => [
+                'code' => '<?php
+                    /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
+                    function takes(array $x): void {}
+
+                    takes(["type" => "a", "a" => 1, "c" => true]);',
+                'error_message' => 'with additional array shape fields (c) was provided',
             ],
             'returnMixingTheKeysOfTwoShapesIsNotAccepted' => [
                 'code' => '<?php

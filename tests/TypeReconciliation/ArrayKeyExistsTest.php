@@ -822,7 +822,7 @@ final class ArrayKeyExistsTest extends TestCase
                      */
                     function intKeys(array $optionalKeys, int $key): void {
                         if (array_key_exists($key, $optionalKeys)) {
-                            /** @psalm-check-type-exact $optionalKeys = array{1?: \'a\', 2?: \'b\'} */;
+                            /** @psalm-check-type-exact $optionalKeys = array{1: \'a\', 2?: \'b\'}|array{1?: \'a\', 2: \'b\'} */;
                         }
                     }',
             ],

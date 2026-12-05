@@ -237,6 +237,7 @@ final class KeyedArrayComparator
 
         foreach ($input_shapes as $input_shape) {
             $input_shape_comparison = new TypeComparisonResult();
+            $all_missing_shape_fields = true;
 
             foreach ($container_shapes as $container_shape) {
                 $shape_comparison = new TypeComparisonResult();
@@ -262,7 +263,22 @@ final class KeyedArrayComparator
                 $input_shape_comparison->type_coerced_from_mixed
                     = $input_shape_comparison->type_coerced_from_mixed === true
                         || $shape_comparison->type_coerced_from_mixed === true;
-                $input_shape_comparison->missing_shape_fields ??= $shape_comparison->missing_shape_fields;
+                $input_shape_comparison->type_coerced_from_as_mixed
+                    = $input_shape_comparison->type_coerced_from_as_mixed === true
+                        || $shape_comparison->type_coerced_from_as_mixed === true;
+                $input_shape_comparison->type_coerced_from_scalar
+                    = $input_shape_comparison->type_coerced_from_scalar === true
+                        || $shape_comparison->type_coerced_from_scalar === true;
+                $input_shape_comparison->scalar_type_match_found
+                    = $input_shape_comparison->scalar_type_match_found === true
+                        || $shape_comparison->scalar_type_match_found === true;
+
+                // extra keys are the reason only if every shape rejects the input for them
+                if ($shape_comparison->missing_shape_fields === null) {
+                    $all_missing_shape_fields = false;
+                } elseif ($all_missing_shape_fields) {
+                    $input_shape_comparison->missing_shape_fields ??= $shape_comparison->missing_shape_fields;
+                }
             }
 
             $all_contained = false;
@@ -273,7 +289,10 @@ final class KeyedArrayComparator
 
             $atomic_comparison_result->mergeFailedPart($input_shape_comparison);
 
-            if ($input_shape_comparison->missing_shape_fields && !$input_shape_comparison->type_coerced) {
+            if ($all_missing_shape_fields
+                && $input_shape_comparison->missing_shape_fields
+                && !$input_shape_comparison->type_coerced
+            ) {
                 $atomic_comparison_result->missing_shape_fields = $input_shape_comparison->missing_shape_fields;
             }
         }
