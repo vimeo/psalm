@@ -68,7 +68,9 @@ final class PluginCacheDependenciesTest extends TestCase
     public function testAPluginClassAmongTheProjectFilesDependsOnlyOnItsFile(): void
     {
         $this->write('src/PsalmPlugin.php', "<?php\nnamespace App;\nfinal class PsalmPlugin {}\n");
-        $config = $this->newConfig(['App\\' => 'src']);
+        $this->write('vendor/composer/installed.json', '{"packages": []}');
+        // the path of Composer's autoloader
+        $config = $this->newConfig(['App\\' => 'vendor/composer/../../src']);
         $config->addPluginClass('App\PsalmPlugin');
 
         $before = $config->getPluginCacheDependencies();

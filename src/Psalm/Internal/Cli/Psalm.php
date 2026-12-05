@@ -396,6 +396,7 @@ final class Psalm
         }
 
         // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
         foreach ($plugins as $plugin_path) {
             $config->addPluginPath($plugin_path);
         }
@@ -1331,10 +1332,6 @@ final class Psalm
         }
     }
 
-    /**
-     * @param list<string> $plugins
-     * @param-out list<string> $plugins
-     */
     private static function configureShepherd(Config $config, array $options, array &$plugins): void
     {
         $is_shepherd_enabled = isset($options['shepherd']) || getenv('PSALM_SHEPHERD');

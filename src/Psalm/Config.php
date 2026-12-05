@@ -2219,6 +2219,12 @@ final class Config
                 continue;
             }
 
+            // the paths of Composer's autoloader go through vendor/composer/../..
+            $real_file = realpath($file);
+            if ($real_file !== false) {
+                $file = $real_file;
+            }
+
             $plugin_files = [$file];
             // with a plugin class among the files of the project, or at its root, every change to the project, or to
             // the cache, would be a change to the plugin
