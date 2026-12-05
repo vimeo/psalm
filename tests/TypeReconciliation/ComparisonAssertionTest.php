@@ -685,11 +685,44 @@ final class ComparisonAssertionTest extends TestCase
                         }
 
                         public function isExactlySelf(object $o): bool {
-                            return get_debug_type($o) === self::class;
+                            if (get_debug_type($o) === self::class) {
+                                /** @psalm-check-type-exact $o = Child */
+                                return true;
+                            }
+
+                            return false;
                         }
 
                         public function isExactlyParent(object $o): bool {
-                            return get_debug_type($o) !== parent::class;
+                            if (get_debug_type($o) === parent::class) {
+                                /** @psalm-check-type-exact $o = Base */
+                                return true;
+                            }
+
+                            return false;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparedWithSelfInTrait' => [
+                'code' => '<?php
+                    trait T {
+                        public function f(object $o): string {
+                            if (get_debug_type($o) === self::class) {
+                                return $o->onlyInClass();
+                            }
+
+                            return "";
+                        }
+                    }
+
+                    final class UsesT {
+                        use T;
+
+                        public function onlyInClass(): string {
+                            return "";
                         }
                     }',
                 'assertions' => [],
