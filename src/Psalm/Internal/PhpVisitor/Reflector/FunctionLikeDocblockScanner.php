@@ -2392,6 +2392,7 @@ final class FunctionLikeDocblockScanner
         $storage->template_types = self::boundTemplatesBySignature(
             $storage->template_types,
             $storage->params,
+            $storage->signature_return_type,
             $docblock_info,
             'fn-' . strtolower($cased_function_id),
         );
@@ -2459,8 +2460,8 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
-     * An unbounded template without default that only types parameters sharing one native type
-     * can only hold values of that type
+     * A template without bound nor default can only hold values of the native type of the parameters it types,
+     * when it types them alone and they share one native type, and a value it returns has the native return type
      *
      * @psalm-capabilities read-props
      * @param array<string, non-empty-array<string, Union>> $template_types
@@ -2470,6 +2471,7 @@ final class FunctionLikeDocblockScanner
     private static function boundTemplatesBySignature(
         array $template_types,
         array $params,
+        ?Union $signature_return_type,
         FunctionDocblockComment $docblock_info,
         string $defining_id,
     ): array {
@@ -2478,6 +2480,15 @@ final class FunctionLikeDocblockScanner
         foreach ($params as $param) {
             $signature_params[$param->name] = $param;
         }
+
+        $return_bound = $docblock_info->return_type !== null
+            && $signature_return_type !== null
+            && !$signature_return_type->by_ref
+            && !$signature_return_type->isVoid()
+            && !$signature_return_type->isNever()
+            && !$signature_return_type->isMixed()
+            ? $signature_return_type
+            : null;
 
         foreach ($template_types as $template_name => $bounds) {
             if (!isset($bounds[$defining_id])
@@ -2507,6 +2518,13 @@ final class FunctionLikeDocblockScanner
                 }
 
                 $bound = $param->signature_type;
+            }
+
+            if ($bound === null
+                && $return_bound !== null
+                && trim((string) $docblock_info->return_type) === $template_name
+            ) {
+                $bound = $return_bound;
             }
 
             if ($bound !== null && !$bound->isMixed()) {

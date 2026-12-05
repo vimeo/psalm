@@ -219,7 +219,7 @@ $users->save(2, new DateTime()); // InvalidArgument
 
 ## Template constraints
 
-`@template T of Type` only allows `Type` and its subtypes for `T`. Inside the function or class, a `T` value can be used as a `Type`. A template without a constraint allows any type, except for a function template without default whose `@param T` parameters all have the same native type: that native type is its constraint.
+`@template T of Type` only allows `Type` and its subtypes for `T`. Inside the function or class, a `T` value can be used as a `Type`. A template without a constraint allows any type, except for a function template without default: its constraint is the native type of its `@param T` parameters if they all have the same one, or else the native return type if the function has `@return T`.
 
 ```php
 <?php
@@ -258,6 +258,18 @@ function id(int|string $value): int|string {
 
 $a = id(5); // 5
 id(1.5); // InvalidScalarArgument
+
+/**
+ * @template T
+ * @param class-string<T> $class
+ * @return T
+ */
+function load(string $class, int $id): Model {
+    throw new RuntimeException("No $class with id $id");
+}
+
+$user = load(User::class, 1); // User
+load(DateTime::class, 1); // InvalidArgument
 ```
 
 A templated class written without type arguments stands for its constraints: `Repository` is `Repository<Model>`, and a `Repository<User>` is not a `Repository<Model>` (see [Template covariance](#template-covariance)). Only a template without a constraint accepts every type argument there. To accept every `Repository`, use a [star projection](#star-projection).

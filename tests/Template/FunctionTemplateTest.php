@@ -674,6 +674,38 @@ final class FunctionTemplateTest extends TestCase
                     /** @param Box<string> $box */
                     function takesStringBox(Box $box): void {}',
             ],
+            'unboundedTemplateIsBoundedByNativeReturnType' => [
+                'code' => '<?php
+                    interface Shape {}
+                    final class Circle implements Shape {}
+
+                    /**
+                     * @template T
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function create(string $class): Shape {
+                        return new $class();
+                    }
+
+                    $circle = create(Circle::class);',
+                'assertions' => [
+                    '$circle===' => 'Circle',
+                ],
+            ],
+            'voidReturnDoesNotBoundTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<T> $values
+                     * @return T
+                     */
+                    function first(array $values): void {}
+
+                    first(["x"]);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidReturnType'],
+            ],
             'isStringOfATemplateBoundedByNumericNarrowsItToANumericString' => [
                 'code' => '<?php
                     /**
@@ -6435,6 +6467,55 @@ final class FunctionTemplateTest extends TestCase
                     id(0);',
                 'error_message' => 'PossiblyInvalidArgument',
                 'error_levels' => [],
+            ],
+            'classStringOutsideNativeReturnTypeOfUnboundedTemplate' => [
+                'code' => '<?php
+                    interface Shape {}
+                    final class Car {}
+
+                    /**
+                     * @template T
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function create(string $class): Shape {
+                        return new $class();
+                    }
+
+                    create(Car::class);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+            ],
+            'argumentOutsideNativeReturnTypeOfUnboundedTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param non-empty-array<T> $values
+                     * @return T
+                     */
+                    function first(array $values): int {
+                        return reset($values);
+                    }
+
+                    first(["x"]);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+            ],
+            'nativeParamTypeBoundsTemplateBeforeNativeReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function id(int $value): int|string {
+                        return $value;
+                    }
+
+                    id("x");',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'methodTemplateBoundAfterTheClassStringOfAFinalClassWasExcluded' => [
                 'code' => '<?php
