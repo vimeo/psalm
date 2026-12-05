@@ -8,6 +8,7 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -114,6 +115,23 @@ final class MissingExtensionRequirementTest extends TestCase
             }');
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testExtensionsOfASymbolFollowTheAnalysedAndLowestPhpVersions(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->assertSame(['standard' => 8_01_00], InternalCallMapHandler::getExtensions('random_int', false, 8_01_00));
+
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->assertSame(
+            ['standard' => 8_01_00, 'random' => 8_02_00],
+            InternalCallMapHandler::getExtensions('random_int', false, 8_01_00),
+        );
+        $this->assertSame(['random' => 8_02_00], InternalCallMapHandler::getExtensions('random_int', false, 8_02_00));
+        $this->assertSame(['random' => 8_03_00], InternalCallMapHandler::getExtensions('\\Random_Int', false, null));
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->assertSame(['standard' => 8_01_00], InternalCallMapHandler::getExtensions('random_int', false, 8_01_00));
     }
 
     public function testFunctionOfAnExtensionInAnOlderPhpComposerAllows(): void

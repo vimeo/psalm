@@ -411,6 +411,25 @@ final class InternalCallMapHandlerTest extends TestCase
         $this->assertSame('false|string', $php74_entries[0]->return_type?->getId());
     }
 
+    public function testIntroducingPhpVersionFollowsTheAnalysedPhpVersion(): void
+    {
+        $project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(new FakeFileProvider(), new FakeParserCacheProvider()),
+        );
+
+        $project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->assertSame(8_01_00, InternalCallMapHandler::getIntroducingPhpVersionId('array_is_list'));
+        $this->assertSame(8_01_00, InternalCallMapHandler::getIntroducingPhpVersionId('Array_Is_List'));
+        $this->assertNull(InternalCallMapHandler::getIntroducingPhpVersionId('not_a_native_function'));
+
+        $project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->assertNull(InternalCallMapHandler::getIntroducingPhpVersionId('array_is_list'));
+
+        $project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->assertSame(8_01_00, InternalCallMapHandler::getIntroducingPhpVersionId('array_is_list'));
+    }
+
     public function testPhpredisAuthParamsAcceptAclCredentials(): void
     {
         $project_analyzer = new ProjectAnalyzer(

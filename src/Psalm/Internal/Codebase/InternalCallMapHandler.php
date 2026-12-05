@@ -127,6 +127,21 @@ final class InternalCallMapHandler
     private static ?array $callmap_introductions = null;
 
     /**
+     * The extensions the callmaps give a symbol, by `<analysis callmap version>:<lowest callmap version>:<0 for a
+     * function or method, 1 for a class>:<lowercase symbol>`
+     *
+     * @var array<string, array<string, int>>
+     */
+    private static array $callmap_symbol_extensions = [];
+
+    /**
+     * Whether each lowercase function or `class::method` is part of an extension bundled with PHP
+     *
+     * @var array<string, bool>
+     */
+    private static array $bundled_with_php = [];
+
+    /**
      * @param  list<PhpParser\Node\Arg>   $args
      */
     public static function getCallableFromCallMapById(
@@ -511,6 +526,35 @@ final class InternalCallMapHandler
         $key = strtolower(ltrim($function_or_class, '\\'));
         $map = $is_class ? 1 : 0;
 
+        $memo_key = $analysis_version . ':' . $lowest_version . ':' . $map . ':' . $key;
+        $extensions = self::$callmap_symbol_extensions[$memo_key]
+            ??= self::getCallMapExtensions($key, $map, $analysis_version, $lowest_version);
+
+        if ($extensions === []) {
+            $location = $is_class
+                ? ($codebase->classlike_storage_provider->has($key)
+                    ? $codebase->classlike_storage_provider->get($key)->location
+                    : null)
+                : ($codebase->functions->getAllStubbedFunctions()[$key] ?? null)?->location;
+            $extension = $location !== null ? $codebase->config->getExtensionOfStub($location->file_path) : null;
+            if ($extension !== null) {
+                $extensions[$extension] = $lowest_version_id;
+            }
+        }
+
+        return $extensions;
+    }
+
+    /**
+     * @param 0|1 $map
+     * @return array<string, int>
+     */
+    private static function getCallMapExtensions(
+        string $key,
+        int $map,
+        int $analysis_version,
+        int $lowest_version,
+    ): array {
         $extensions = [];
         foreach (self::CALLMAP_VERSIONS as $version) {
             if ($version < $lowest_version || $version > $analysis_version) {
@@ -532,18 +576,6 @@ final class InternalCallMapHandler
 
             if ($extension !== null && !isset($extensions[$extension])) {
                 $extensions[$extension] = intdiv($version, 10) * 10_000 + $version % 10 * 100;
-            }
-        }
-
-        if ($extensions === []) {
-            $location = $is_class
-                ? ($codebase->classlike_storage_provider->has($key)
-                    ? $codebase->classlike_storage_provider->get($key)->location
-                    : null)
-                : ($codebase->functions->getAllStubbedFunctions()[$key] ?? null)?->location;
-            $extension = $location !== null ? $codebase->config->getExtensionOfStub($location->file_path) : null;
-            if ($extension !== null) {
-                $extensions[$extension] = $lowest_version_id;
             }
         }
 
@@ -942,6 +974,11 @@ final class InternalCallMapHandler
     }
 
     private static function isBundledWithPhp(string $key): bool
+    {
+        return self::$bundled_with_php[$key] ??= self::reflectIsBundledWithPhp($key);
+    }
+
+    private static function reflectIsBundledWithPhp(string $key): bool
     {
         try {
             if (str_contains($key, '::')) {
