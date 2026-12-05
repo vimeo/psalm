@@ -137,6 +137,7 @@ use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_push;
+use function array_unshift;
 use function array_values;
 use function assert;
 use function count;
@@ -3310,17 +3311,37 @@ final class AssertionFinder
             $source,
         );
 
+        $var_type = $source instanceof StatementsAnalyzer ? $source->node_data->getType($base_conditional) : null;
+
         if ($var_name) {
             $if_types[$var_name] = [[self::withPolarity(
                 $strict ? new NotNonEmptyCountable() : new Falsy(),
                 $negated,
             )]];
+
+            // only an array is identical to `[]`: a countable object, or any other value, never is
+            if ($strict
+                && $var_type
+                && !$var_type->isArray()
+                && ($var_type->hasArray()
+                    || $var_type->hasMixed()
+                    || $var_type->hasIterable()
+                    || $var_type->hasTemplate())
+            ) {
+                $is_array = new IsType(new Atomic\TArray([Type::getArrayKey(), Type::getMixed()]));
+
+                if ($negated) {
+                    $if_types[$var_name][0][] = $is_array->getNegation();
+                } else {
+                    array_unshift($if_types[$var_name], [$is_array]);
+                }
+            }
         }
 
         if ($strict
             && $codebase
             && $source instanceof StatementsAnalyzer
-            && ($var_type = $source->node_data->getType($base_conditional))
+            && $var_type
         ) {
             self::reportNeverIdenticalValue(
                 $source,

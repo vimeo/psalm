@@ -901,6 +901,51 @@ final class EmptyTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'UndefinedGlobalVariable'],
             ],
+            'identicalToEmptyArrayLeavesOnlyTheEmptyArray' => [
+                'code' => '<?php
+                    final class Data {}
+
+                    /** @return array<never, never> */
+                    function ofAnObject(array|Data $param): array {
+                        if ([] === $param) {
+                            return $param;
+                        }
+
+                        return [];
+                    }
+
+                    /**
+                     * @param list<int>|false $param
+                     * @return array<never, never>
+                     */
+                    function ofFalse(array|false $param): array {
+                        return $param === [] ? $param : [];
+                    }
+
+                    /** @return array<never, never> */
+                    function ofMixed(mixed $param): array {
+                        if ($param === []) {
+                            return $param;
+                        }
+
+                        return [];
+                    }
+
+                    /**
+                     * @param ArrayObject<int, int>|array<int, int> $param
+                     * @return ArrayObject<int, int>|non-empty-array<int, int>
+                     */
+                    function notIdentical(ArrayObject|array $param): ArrayObject|array {
+                        if ($param !== []) {
+                            return $param;
+                        }
+
+                        return [1];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'notEmptyOffsetWithoutIdDefinesArrayInLoop' => [
                 'code' => '<?php
                     /** @var list<array{string, string, string}> $menu */
@@ -1352,6 +1397,21 @@ final class EmptyTest extends TestCase
                     assert(isset($a["a"]));
                     if (empty($a["a"])) {}',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'notIdenticalToEmptyArrayKeepsTheOtherTypes' => [
+                'code' => '<?php
+                    final class Data {}
+
+                    function f(array|Data $param): Data {
+                        if ($param !== []) {
+                            return $param;
+                        }
+
+                        return new Data();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'emptyOffsetWithoutIdKeepsArrayPossiblyUndefined' => [
                 'code' => '<?php
