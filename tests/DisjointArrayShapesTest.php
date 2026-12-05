@@ -347,6 +347,28 @@ final class DisjointArrayShapesTest extends TestCase
                     '$a===' => 'int|null',
                 ],
             ],
+            'templateOfOneShapeIsNotInferredFromTheOtherShapesOfTheArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array{k: "x", a: T}|array{k: "y", a: int} $x
+                     * @return T
+                     */
+                    function bound(array $x) {
+                        /** @var T */
+                        return $x["a"];
+                    }
+
+                    /** @return array{k: "x", a: string}|array{k: "y", a: int} */
+                    function get(): array {
+                        return ["k" => "x", "a" => "s"];
+                    }
+
+                    $t = bound(get());',
+                'assertions' => [
+                    '$t===' => 'string',
+                ],
+            ],
             'shapesOfATemplatedCallableParamAreKeptApart' => [
                 'code' => '<?php
                     /**

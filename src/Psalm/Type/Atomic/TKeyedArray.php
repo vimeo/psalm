@@ -837,13 +837,15 @@ final class TKeyedArray extends Atomic
                 $never, $never,
             ], $this->from_docblock);
         }
+        // the bounds are inferred from the merged properties above: a shape matched against the whole input would
+        // add the types of the other shapes
         $disjoint_shapes = [];
         foreach ($this->disjoint_shapes ?? [] as $shape) {
             $disjoint_shapes[] = $shape->replaceTemplateTypesWithStandins(
                 $template_result,
                 $codebase,
                 $statements_analyzer,
-                $input_type,
+                null,
                 $input_arg_offset,
                 $calling_class,
                 $calling_function,
