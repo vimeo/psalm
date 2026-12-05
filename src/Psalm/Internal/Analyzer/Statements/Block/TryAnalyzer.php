@@ -24,10 +24,12 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_diff;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
+use function array_values;
 use function in_array;
 use function is_string;
 use function strpos;
@@ -172,6 +174,10 @@ final class TryAnalyzer
             && $context->loop_scope->final_actions
             && !in_array(ScopeAnalyzer::ACTION_NONE, $context->loop_scope->final_actions, true);
 
+        // a variable the body assigns only right before a return, which can't throw, is never seen so by a catch
+        $assigned_before_a_return = self::getVarsOnlyAssignedBeforeAReturn($stmt->stmts);
+        $newly_assigned_var_ids = array_diff_key($newly_assigned_var_ids, $assigned_before_a_return);
+
         if (!$all_catches_leave) {
             // the code after the try is also reached from a catch, which an exception thrown anywhere in the body
             // enters: the clauses of the body hold only where it ended normally
@@ -182,7 +188,10 @@ final class TryAnalyzer
             }
 
             // a branch of the body keeps the clauses that hold at its end, not where an exception may leave it
-            $context->removeClausesOfVarsChangedSince($old_context->parent_remove_vars);
+            $context->removeClausesOfVarsChangedSince(
+                array_intersect_key($context->parent_remove_vars, $assigned_before_a_return)
+                    + $old_context->parent_remove_vars,
+            );
         } else {
             foreach ($newly_assigned_var_ids as $assigned_var_id => $_) {
                 $try_context->removeVarFromConflictingClauses($assigned_var_id);
@@ -682,5 +691,106 @@ final class TryAnalyzer
         $context->has_returned = ($body_has_returned && $all_catches_leave) || $finally_has_returned;
 
         return null;
+    }
+
+    /**
+     * The variables the statements use only in an assignment followed by a `return` that can't throw
+     * (`if ($c) { $x = null; return; }`), looking into the branches of an `if`
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return array<string, true>
+     */
+    private static function getVarsOnlyAssignedBeforeAReturn(array $stmts): array
+    {
+        $assigned_var_ids = [];
+        $other_nodes = [];
+
+        self::collectAssignmentsBeforeAReturn($stmts, $assigned_var_ids, $other_nodes);
+
+        if ($assigned_var_ids === []) {
+            return [];
+        }
+
+        $vars = (new PhpParser\NodeFinder())->findInstanceOf($other_nodes, PhpParser\Node\Expr\Variable::class);
+
+        foreach ($vars as $var) {
+            if (is_string($var->name)) {
+                unset($assigned_var_ids['$' . $var->name]);
+            }
+        }
+
+        return $assigned_var_ids;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param array<string, true> $assigned_var_ids
+     * @param list<PhpParser\Node> $other_nodes the nodes of the statements outside of those assignments
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function collectAssignmentsBeforeAReturn(
+        array $stmts,
+        array &$assigned_var_ids,
+        array &$other_nodes,
+    ): void {
+        $stmts = array_values($stmts);
+
+        foreach ($stmts as $i => $stmt) {
+            $next_stmt = $stmts[$i + 1] ?? null;
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Expression
+                && $stmt->expr instanceof PhpParser\Node\Expr\Assign
+                && $stmt->expr->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->expr->var->name)
+                && $next_stmt instanceof PhpParser\Node\Stmt\Return_
+                && self::cannotThrow($next_stmt->expr)
+            ) {
+                $assigned_var_ids['$' . $stmt->expr->var->name] = true;
+                $other_nodes[] = $stmt->expr->expr;
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\If_) {
+                $other_nodes[] = $stmt->cond;
+                self::collectAssignmentsBeforeAReturn($stmt->stmts, $assigned_var_ids, $other_nodes);
+
+                foreach ($stmt->elseifs as $elseif) {
+                    $other_nodes[] = $elseif->cond;
+                    self::collectAssignmentsBeforeAReturn($elseif->stmts, $assigned_var_ids, $other_nodes);
+                }
+
+                if ($stmt->else) {
+                    self::collectAssignmentsBeforeAReturn($stmt->else->stmts, $assigned_var_ids, $other_nodes);
+                }
+            } elseif ($stmt instanceof PhpParser\Node\Stmt\Block) {
+                self::collectAssignmentsBeforeAReturn($stmt->stmts, $assigned_var_ids, $other_nodes);
+            } else {
+                $other_nodes[] = $stmt;
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function cannotThrow(?PhpParser\Node\Expr $expr): bool
+    {
+        if ($expr === null
+            || $expr instanceof PhpParser\Node\Scalar
+            || $expr instanceof PhpParser\Node\Expr\Variable
+            || ($expr instanceof PhpParser\Node\Expr\ConstFetch
+                && in_array(strtolower($expr->name->toString()), ['true', 'false', 'null'], true))
+        ) {
+            return true;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($expr->items as $item) {
+                if (!self::cannotThrow($item->key) || !self::cannotThrow($item->value) || $item->unpack) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
     }
 }
