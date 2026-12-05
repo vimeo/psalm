@@ -42,6 +42,8 @@ use ReflectionClass;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
+use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_key_exists;
 use function array_keys;
@@ -383,8 +385,6 @@ final class Psalm
 
         $show_info = self::initShowInfo($options);
 
-        $is_diff = false; // self::initIsDiff($options);
-
         $find_references_to = isset($options['find-references-to']) && is_string($options['find-references-to'])
             ? $options['find-references-to']
             : null;
@@ -409,8 +409,12 @@ final class Psalm
             self::clearGlobalCache($config);
         }
 
+        $diff_session = $paths_to_check === null && !$run_taint_analysis && self::canUseDiff($options, $config)
+            ? DiffCacheSession::start($config)
+            : null;
+
         Perf\Collector::step('providers');
-        $providers = ProjectBootstrap::initProviders($options, $config, $current_dir);
+        $providers = ProjectBootstrap::initProviders($options, $config, $current_dir, $diff_session);
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
 
@@ -440,15 +444,11 @@ final class Psalm
 
         $start_time = microtime(true);
 
-        if ($config->run_taint_analysis || $run_taint_analysis) {
-            $is_diff = false;
-        }
-
         // Prime cache
         InternalCallMapHandler::getCallMap();
 
         if ($paths_to_check === null) {
-            $project_analyzer->check($current_dir, $is_diff);
+            $project_analyzer->check($current_dir, diff_session: $diff_session);
         } elseif ($paths_to_check) {
             $project_analyzer->checkPaths($paths_to_check);
         }
@@ -648,12 +648,23 @@ final class Psalm
             && ($options['show-info'] === false || $options['show-info'] === 'true' || $options['show-info'] === '1');
     }
 
-    /*private static function initIsDiff(array $options): bool
+    /** @param array<string, mixed> $options */
+    private static function canUseDiff(array $options, Config $config): bool
     {
-        return !isset($options['no-diff'])
-            && !isset($options['set-baseline'])
-            && !isset($options['update-baseline']);
-    }*/
+        return isset($options['diff'])
+            && !$config->run_taint_analysis
+            && !$config->find_unused_code
+            && !$config->all_constants_global
+            && in_array(ini_get('auto_prepend_file'), ['', false], true)
+            && in_array(ini_get('opcache.preload'), ['', false], true)
+            // Only options that cannot change the contents of a full analysis snapshot are allowed.
+            && array_diff_key($options, array_fill_keys([
+                'diff', 'c', 'root', 'r', 'threads', 'scan-threads', 'php-version', 'error-level',
+                'output-format', 'report', 'report-show-info', 'show-info', 'monochrome', 'm',
+                'no-progress', 'long-progress', 'no-suggestions', 'use-baseline', 'ignore-baseline',
+                'debug-performance', 'profile', 'no-taint-analysis',
+            ], true)) === [];
+    }
 
     /**
      * @param array<int, string> $args
@@ -1421,8 +1432,11 @@ final class Psalm
                 If greater than one, Psalm will run the scan on multiple threads, speeding things up (if specified, takes priority over the --threads flag).
                 `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
 
+            --diff
+                Reuses analysis results for unchanged files when the project and its plugins support it.
+
             --no-diff
-                Turns off Psalm’s diff mode, checks all files regardless of whether they’ve changed.
+                Runs a full analysis (the default).
 
             --php-version=PHP_VERSION
                 Explicitly set PHP version to analyse code against.
