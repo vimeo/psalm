@@ -1030,12 +1030,98 @@ final class TemplateInferredTypeReplacer
             return true;
         }
 
+        foreach ($overlapping_atomic_types as $conditional_atomic_type) {
+            if (self::mayHoldACommonObject($codebase, $candidate, $conditional_atomic_type)) {
+                return false;
+            }
+        }
+
         return !UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
             new Union([$candidate]),
             new Union($overlapping_atomic_types),
             false,
         );
+    }
+
+    /**
+     * Whether an object can be of two unrelated class-likes (a class implementing two interfaces, or extending a
+     * class and implementing an interface), or an array of the one can be of the other through such objects
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function mayHoldACommonObject(Codebase $codebase, Atomic $candidate, Atomic $conditional): bool
+    {
+        if ($candidate instanceof TNamedObject && $conditional instanceof TNamedObject) {
+            return self::classLikesMayShareAnObject($codebase, $candidate->value, $conditional->value);
+        }
+
+        $candidate_value_type = self::getArrayValueType($candidate);
+        $conditional_value_type = self::getArrayValueType($conditional);
+
+        if ($candidate_value_type === null || $conditional_value_type === null) {
+            return false;
+        }
+
+        foreach ($candidate_value_type->getAtomicTypes() as $candidate_value) {
+            foreach ($conditional_value_type->getAtomicTypes() as $conditional_value) {
+                if (self::mayHoldACommonObject($codebase, $candidate_value, $conditional_value)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function classLikesMayShareAnObject(Codebase $codebase, string $a, string $b): bool
+    {
+        if (!$codebase->classlike_storage_provider->has($a) || !$codebase->classlike_storage_provider->has($b)) {
+            return false;
+        }
+
+        $a_storage = $codebase->classlike_storage_provider->get($a);
+        $b_storage = $codebase->classlike_storage_provider->get($b);
+
+        if ($a_storage->is_enum || $b_storage->is_enum) {
+            return false;
+        }
+
+        // related class-likes are compared with their type arguments by the caller
+        // (`Traversable<int, int>` and `Traversable<string, string>` share no object)
+        if ($a_storage->name === $b_storage->name
+            || isset($a_storage->class_implements[strtolower($b_storage->name)])
+            || isset($a_storage->parent_interfaces[strtolower($b_storage->name)])
+            || isset($b_storage->class_implements[strtolower($a_storage->name)])
+            || isset($b_storage->parent_interfaces[strtolower($a_storage->name)])
+        ) {
+            return false;
+        }
+
+        if ($a_storage->is_interface) {
+            return $b_storage->is_interface || (!$b_storage->final && !$b_storage->is_trait);
+        }
+
+        return $b_storage->is_interface && !$a_storage->final && !$a_storage->is_trait;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getArrayValueType(Atomic $type): ?Union
+    {
+        if ($type instanceof TArray) {
+            return $type->type_params[1];
+        }
+
+        if ($type instanceof TKeyedArray) {
+            return $type->getGenericValueType();
+        }
+
+        return null;
     }
 
     /**
