@@ -61,6 +61,36 @@ final class IssetTest extends TestCase
         );
     }
 
+    public function testIssetOfSeveralNonNullableVariablesIsOneRedundantConditionEach(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(int $i, string $s): void {
+                if (isset($i, $s)) {
+                    echo $i . $s;
+                }
+            }');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ': ' . $issue->message;
+        }
+
+        sort($issues);
+
+        self::assertSame(
+            [
+                'RedundantCondition 3:21: Type int for $i is never null',
+                'RedundantCondition 3:21: Type string for $s is never null',
+            ],
+            $issues,
+        );
+    }
+
     public function testIssetNarrowingOfObjectShapeIsForgottenAfterACallWhenPropertiesAreForgotten(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -2249,6 +2279,102 @@ final class IssetTest extends TestCase
                         }
                     }',
             ],
+            'issetChecksAVariableOnlyWhenTheOnesBeforeItAreSet' => [ // #15688
+                'code' => '<?php
+                    function f(array $a, ?int $b): bool {
+                        return isset($b, $a[$b]);
+                    }',
+            ],
+            'issetOfThreeVariablesChecksEachAfterTheOnesBeforeIt' => [
+                'code' => '<?php
+                    function f(array $a, ?int $b, ?string $c): bool {
+                        return isset($b, $c, $a[$b][$c]);
+                    }',
+            ],
+            'issetOfSeveralVariablesNarrowsThemInTheIfBody' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, ?int $b): string {
+                        if (isset($b, $a[$b])) {
+                            return $a[$b];
+                        }
+
+                        return "";
+                    }',
+            ],
+            'negatedIssetOfSeveralVariablesNarrowsThemAfterwards' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, ?int $b): string {
+                        if (!isset($b, $a[$b])) {
+                            return "";
+                        }
+
+                        return $a[$b];
+                    }',
+            ],
+            'issetOfSeveralVariablesInATernary' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a, ?int $b): string {
+                        return isset($b, $a[$b]) ? $a[$b] : "";
+                    }',
+            ],
+            'issetOfSeveralVariablesDoesNotNarrowThemOutsideACondition' => [
+                'code' => '<?php
+                    $b = rand(0, 1) ? 1 : null;
+                    $r = isset($b, $_GET[$b]);',
+                'assertions' => [
+                    '$b===' => '1|null',
+                    '$r===' => 'bool',
+                ],
+            ],
+            'issetOfSeveralPropertiesOfThis' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $i = null;
+                        /** @var array<int, string> */
+                        public array $a = [];
+
+                        public function f(): string {
+                            if (isset($this->i, $this->a[$this->i])) {
+                                return $this->a[$this->i];
+                            }
+
+                            return "";
+                        }
+                    }',
+            ],
+            'variableAssignedInALaterIssetArgumentIsSetWhereTheIssetIsTrue' => [
+                'code' => '<?php
+                    function f(array $a, ?int $b): int {
+                        if (isset($b, $a[$i = 0])) {
+                            return $i;
+                        }
+
+                        return 0;
+                    }
+
+                    function g(array $a, ?int $b): int {
+                        if (!isset($b, $a[$i = 0])) {
+                            return 0;
+                        }
+
+                        return $i;
+                    }
+
+                    function h(array $a, ?int $b): int {
+                        return isset($b, $a[$i = 0]) ? $i : 0;
+                    }
+
+                    function k(array $a, ?int $b): int {
+                        while (isset($b, $a[$i = 0])) {
+                            return $i;
+                        }
+
+                        return 0;
+                    }',
+            ],
             'assertOnPossiblyDefined' => [
                 'code' => '<?php
                     function crashes(): void {
@@ -4165,6 +4291,29 @@ final class IssetTest extends TestCase
                 'error_message' => 'RedundantConditionGivenDocblockType',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'issetChecksAnOffsetBeforeTheVariablesAfterIt' => [
+                'code' => '<?php
+                    function f(array $a, ?int $b): bool {
+                        return isset($a[$b], $b);
+                    }',
+                'error_message' => 'PossiblyNullArrayOffset',
+            ],
+            'issetOfANonNullableVariableBeforeAnotherOneIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i, ?string $s): bool {
+                        return isset($i, $s);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Type int for $i is never null',
+            ],
+            'negatedIssetOfANonNullableVariableBeforeAnotherOneIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i, ?string $s): void {
+                        if (!isset($i, $s)) {
+                            echo "unset";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Type int for $i is never null',
             ],
             'variableNotSetByTheEmptyBranchOfAnIssetCheckIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
