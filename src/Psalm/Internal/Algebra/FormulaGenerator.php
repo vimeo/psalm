@@ -395,6 +395,7 @@ final class FormulaGenerator
                     $source,
                     $codebase,
                     !$inside_negation,
+                    $cache,
                 ),
             );
         }

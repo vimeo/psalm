@@ -1247,6 +1247,35 @@ final class WhileTest extends TestCase
                         return $out;
                     }',
             ],
+            'nestedLoopWhosePassesDoNotSettleKeepsItsType' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            for ($j = 0; $j < 3; $j++) {
+                                $previous = [$previous ?? 0];
+                            }
+                            /** @psalm-check-type-exact $previous = list{0|list{0}} */;
+                            unset($previous);
+                        }
+                    }',
+            ],
+            'whileNotOfAnAssertingCallEvaluatedOnceNarrowsWhereTheLoopIsLeft' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true int $x */
+                    function isFive(mixed $x): bool {
+                        return $x === 5;
+                    }
+
+                    function f(int|string $x): void {
+                        while (!isFive($x)) {
+                            echo "x";
+                        }
+                        /** @psalm-check-type-exact $x = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'whileIntRangeAssignedOnEveryIterationIsNotWidened' => [
                 'code' => '<?php
                     function f(): int {
@@ -3223,6 +3252,33 @@ final class WhileTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyFetch',
+            ],
+            'whileReferenceBoundInTheBodyIsSeenByTheNextIteration' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function f(?int $a, int $b): void {
+                        while (rand(0, 1)) {
+                            $a = null;
+                            takesInt($b);
+                            $b =& $a;
+                            $a = 1;
+                        }
+                    }',
+                'error_message' => 'NullArgument',
+            ],
+            'whileVariableAClosureAssignsByReferenceIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(): void {
+                        while (rand(0, 1)) {
+                            $c = function () use (&$z): void {
+                                $z = 1;
+                            };
+                            $c();
+                        }
+                        echo $z;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'whileTrueVariableUndefinedAtABreakIsPossiblyUndefined' => [
                 'code' => '<?php

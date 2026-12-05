@@ -374,6 +374,7 @@ final class LoopAnalyzer
             $force_pass = false;
             // what the variables held where the pass being checked started, before the conditions
             $pass_start_types = self::copyWithoutReferences($pre_loop_context->vars_in_scope);
+            $settled = false;
 
             for ($i = 0; $i < $max_passes; ++$i) {
                 $vars_to_remove = [];
@@ -428,11 +429,15 @@ final class LoopAnalyzer
 
                         // a pass that would start as the last one did goes the same way, so the variable keeps
                         // what the last one left in it: `$a` assigned in a loop entered with `$a` possibly undefined
-                        // starts the next pass possibly undefined again
+                        // starts the next pass possibly undefined again. A reference may have been bound in the
+                        // meantime (`$b =& $a`), which its type doesn't show.
                         if ($next_type !== $type) {
                             $next_pass_types[$var_id] = $next_type;
 
-                            if (count($pre_loop_context->clauses) !== $clause_count
+                            if (isset($continue_context->references_in_scope[$var_id])
+                                || isset($continue_context->references_to_external_scope[$var_id])
+                                || in_array($var_id, $continue_context->references_in_scope, true)
+                                || count($pre_loop_context->clauses) !== $clause_count
                                 || !isset($pass_start_types[$var_id])
                                 || !$next_type->equals($pass_start_types[$var_id])
                             ) {
@@ -525,6 +530,8 @@ final class LoopAnalyzer
 
                 // if there are no changes to the types, no need to re-examine
                 if (!$has_changes && !$force_pass) {
+                    $settled = true;
+
                     break;
                 }
 
@@ -766,10 +773,21 @@ final class LoopAnalyzer
                 }
             }
 
-            // kept for the next analysis of this loop; a variable the body unsets would also have to start possibly
-            // undefined
+            // the check before a pass adds what the previous one possibly defined: the last pass has none after it
+            $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+
+            // kept for the next analysis of this loop when the variables it defines no longer change; a variable the
+            // body unsets would also have to start possibly undefined
             if ($loop_id !== null) {
-                if ($unset_in_loop_vars) {
+                if ($unset_in_loop_vars
+                    || (!$settled && !self::doLoopVarsEndAsTheyStarted(
+                        $continue_context,
+                        $loop_scope,
+                        $loop_var_types_at_start,
+                        $original_parent_context,
+                        $always_assigned_before_loop_body_vars,
+                    ))
+                ) {
                     unset($outermost_loop_scope->inner_loop_start_vars[$loop_id]);
                 } else {
                     $outermost_loop_scope->inner_loop_start_vars[$loop_id] = [
@@ -2087,6 +2105,44 @@ final class LoopAnalyzer
      *
      * @psalm-pure
      */
+    /**
+     * Whether the variables the loop defines end the last pass with what they started it with, as the check before
+     * the next pass sees them
+     *
+     * @param array<string, Union> $loop_var_types_at_start
+     * @param list<string> $always_assigned_before_loop_body_vars
+     */
+    private static function doLoopVarsEndAsTheyStarted(
+        Context $continue_context,
+        LoopScope $loop_scope,
+        array $loop_var_types_at_start,
+        Context $original_parent_context,
+        array $always_assigned_before_loop_body_vars,
+    ): bool {
+        foreach ($continue_context->vars_in_scope as $var_id => $type) {
+            if (self::isLoopVar($var_id)
+                && !isset($original_parent_context->vars_in_scope[$var_id])
+                && !in_array($var_id, $always_assigned_before_loop_body_vars, true)
+                && !isset($loop_var_types_at_start[$var_id])
+            ) {
+                return false;
+            }
+        }
+
+        foreach ($loop_var_types_at_start as $var_id => $start_type) {
+            $at_end = $continue_context->has_returned ? null : $continue_context->vars_in_scope[$var_id] ?? null;
+            $at_continues = $loop_scope->possibly_defined_loop_vars[$var_id] ?? null;
+
+            if ((!$at_end && !$at_continues)
+                || !Type::combineUnionTypes($at_end, $at_continues)->setPossiblyUndefined(false)->equals($start_type)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static function isLoopVar(string $var_id): bool
     {
         return !str_contains($var_id, '[')
