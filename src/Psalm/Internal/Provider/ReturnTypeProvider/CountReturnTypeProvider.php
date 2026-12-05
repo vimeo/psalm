@@ -17,6 +17,8 @@ use Psalm\Type\Union;
 
 use function count;
 
+use const COUNT_NORMAL;
+
 /**
  * @internal
  */
@@ -40,7 +42,20 @@ final class CountReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             return null;
         }
 
-        $first_arg_type = $event->getStatementsSource()->getNodeTypeProvider()->getType($call_args[0]->value);
+        $node_type_provider = $event->getStatementsSource()->getNodeTypeProvider();
+
+        // COUNT_RECURSIVE also counts the items of the nested arrays
+        if (isset($call_args[1])) {
+            $mode_type = $node_type_provider->getType($call_args[1]->value);
+            if ($mode_type === null
+                || !$mode_type->isSingleIntLiteral()
+                || $mode_type->getSingleIntLiteral()->value !== COUNT_NORMAL
+            ) {
+                return null;
+            }
+        }
+
+        $first_arg_type = $node_type_provider->getType($call_args[0]->value);
         if (!$first_arg_type) {
             return null;
         }

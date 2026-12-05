@@ -157,6 +157,7 @@ use function strtolower;
 use function substr;
 
 use const ARRAY_FILTER_USE_KEY;
+use const COUNT_NORMAL;
 use const PHP_INT_MAX;
 use const PHP_INT_MIN;
 
@@ -2190,6 +2191,21 @@ final class AssertionFinder
     }
 
     /**
+     * Whether the expression counts the items of an array, and not those of the arrays nested in it too
+     * (`COUNT_RECURSIVE`)
+     */
+    private static function isTopLevelCountCall(PhpParser\Node\Expr $expr, FileSource $source): bool
+    {
+        if (!self::isFunctionCallToOneOf($expr, $source, ['count', 'sizeof'], 1)) {
+            return false;
+        }
+
+        $args = $expr->getArgs();
+
+        return !isset($args[1]) || self::getIntLiteralValue($source, $args[1]->value) === COUNT_NORMAL;
+    }
+
+    /**
      * @param Identical|Equal|NotIdentical|NotEqual $conditional
      * @return false|int
      */
@@ -2343,13 +2359,13 @@ final class AssertionFinder
         FileSource $source,
         ?int &$min_count,
     ): bool|int {
-        if (self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1)
+        if (self::isTopLevelCountCall($conditional->left, $source)
             && ($conditional instanceof BinaryOp\Greater || $conditional instanceof BinaryOp\GreaterOrEqual)
         ) {
             $assignment_to = self::ASSIGNMENT_TO_RIGHT;
             $compare_to = $conditional->right;
             $comparison_adjustment = $conditional instanceof BinaryOp\Greater ? 1 : 0;
-        } elseif (self::isFunctionCallToOneOf($conditional->right, $source, ['count', 'sizeof'], 1)
+        } elseif (self::isTopLevelCountCall($conditional->right, $source)
             && ($conditional instanceof BinaryOp\Smaller || $conditional instanceof BinaryOp\SmallerOrEqual)
         ) {
             $assignment_to = self::ASSIGNMENT_TO_LEFT;
@@ -2379,7 +2395,7 @@ final class AssertionFinder
         FileSource $source,
         ?int &$max_count,
     ): bool|int {
-        $left_count = self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1);
+        $left_count = self::isTopLevelCountCall($conditional->left, $source);
 
         $operator_less_than_or_equal =
             $conditional instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
@@ -2397,7 +2413,7 @@ final class AssertionFinder
             return $max_count < 0 ? false : self::ASSIGNMENT_TO_RIGHT;
         }
 
-        $right_count = self::isFunctionCallToOneOf($conditional->right, $source, ['count', 'sizeof'], 1);
+        $right_count = self::isTopLevelCountCall($conditional->right, $source);
 
         $operator_greater_than_or_equal =
             $conditional instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
@@ -2426,7 +2442,7 @@ final class AssertionFinder
         FileSource $source,
         ?int &$count,
     ): bool|int {
-        $left_count = self::isFunctionCallToOneOf($conditional->left, $source, ['count', 'sizeof'], 1);
+        $left_count = self::isTopLevelCountCall($conditional->left, $source);
 
         $right_value = $left_count ? self::getIntLiteralValue($source, $conditional->right) : null;
 
@@ -2437,7 +2453,7 @@ final class AssertionFinder
             return self::ASSIGNMENT_TO_RIGHT;
         }
 
-        $right_count = self::isFunctionCallToOneOf($conditional->right, $source, ['count', 'sizeof'], 1);
+        $right_count = self::isTopLevelCountCall($conditional->right, $source);
 
         $left_value = $right_count ? self::getIntLiteralValue($source, $conditional->left) : null;
 

@@ -728,6 +728,8 @@ final class SimpleAssertionReconciler extends Reconciler
     {
         $required_properties = [];
         $optional_properties = [];
+        // the keys that can be set, all defined
+        $defined_properties = [];
         foreach ($shape->properties as $key => $property) {
             if ($property->possibly_undefined) {
                 // a key that can't be set is never one of the items, nor are those after it in a list
@@ -737,9 +739,9 @@ final class SimpleAssertionReconciler extends Reconciler
                     }
                     continue;
                 }
-                $optional_properties[$key] = $property->setPossiblyUndefined(false);
+                $optional_properties[$key] = $defined_properties[$key] = $property->setPossiblyUndefined(false);
             } else {
-                $required_properties[$key] = $property;
+                $required_properties[$key] = $defined_properties[$key] = $property;
             }
         }
 
@@ -748,8 +750,8 @@ final class SimpleAssertionReconciler extends Reconciler
             return [];
         }
 
-        if ($shape->is_list) {
-            $properties = array_slice($required_properties + $optional_properties, 0, $count);
+        if ($shape->is_list || $missing_count === count($optional_properties)) {
+            $properties = array_slice($defined_properties, 0, $count, true);
             assert($properties !== []);
 
             return [$shape->setProperties($properties)];
