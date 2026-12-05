@@ -826,6 +826,34 @@ final class AlgebraTest extends TestCase
         $this->assertTrue($clauses[0]->contains(self::clause(['$a' => [new IsType(new TLiteralInt(7))]])));
     }
 
+    public function testCombineOredClausesGivesUpOnMorePairsThanSimplifyCnfHandles(): void
+    {
+        $clauses = Algebra::combineOredClauses(self::clausesOfVars('$a', 300), self::clausesOfVars('$b', 300), 3);
+
+        $this->assertCount(1, $clauses);
+        $this->assertTrue($clauses[0]->wedge);
+    }
+
+    public function testCombineOredClausesCombinesAsManyPairsAsSimplifyCnfHandles(): void
+    {
+        $clauses = Algebra::combineOredClauses(self::clausesOfVars('$a', 256), self::clausesOfVars('$b', 256), 3);
+
+        $this->assertCount(65_536, $clauses);
+        $this->assertFalse($clauses[0]->wedge);
+    }
+
+    /**
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    private static function clausesOfVars(string $prefix, int $count): array
+    {
+        return array_map(
+            static fn(int $i): Clause => self::clause([$prefix . $i => [new IsType(new TInt())]]),
+            range(1, $count),
+        );
+    }
+
     #[DataProvider('providerBoundsOredTogether')]
     public function testCombineOredClausesDropsBoundsThatCoverEveryNumber(
         Assertion $left,

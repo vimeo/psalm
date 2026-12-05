@@ -52,7 +52,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`algebra.simplify_cnf.unknown_clauses`|a formula of more than 50 clauses has only clauses on unknown expressions: it is not simplified|
 |`algebra.simplify_cnf.no_resolution_pass`|a formula has 256 clauses or more: `(A ∨ X) ∧ (¬A ∨ Y) ∧ (X ∨ Y)` is not simplified|
 |`algebra.group_impossibilities.upper_bound`, `.complexity`|negating a formula would make more than 20,000 clauses: it is not negated|
-|`algebra.combine_ored_clauses`|an `\|\|` has a side with more than 60,000 clauses: it says nothing|
+|`algebra.combine_ored_clauses`|the two sides of an `\|\|` would make more than 65,536 pairs of clauses: it says nothing|
 |`if.too_many_clauses`|the condition of an `if` has more than 200 clauses: it says nothing|
 |`elseif.too_many_clauses`|the conditions of an `if`/`elseif` chain reach 20,000 clauses: what holds after it is forgotten|
 |`switch.too_many_negated_clauses`, `switch.too_many_case_clauses`|a `case` follows cases of 50 clauses or more, or adds its own to reach 50: they are not combined|
