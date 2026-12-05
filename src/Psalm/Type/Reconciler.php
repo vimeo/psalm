@@ -645,6 +645,7 @@ class Reconciler
                     && self::isAssertedSet($key, $old_new_types)
                 ) {
                     $existing_types[$key] = $existing_types[$key]->setPossiblyUndefined(false);
+                    $changed_var_ids[$key] = true;
                 }
 
                 continue;
