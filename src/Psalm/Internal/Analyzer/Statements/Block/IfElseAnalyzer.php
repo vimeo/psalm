@@ -308,6 +308,7 @@ final class IfElseAnalyzer
                     ...$pre_assignment_else_redefined_vars,
                     ...array_intersect_key($else_context->vars_in_scope, $reassigned_var_ids),
                 ],
+                $assigned_in_conditional_var_ids === [],
             );
         } elseif ($stmt->elseifs
             && !$stmt->else
@@ -318,6 +319,7 @@ final class IfElseAnalyzer
                 $statements_analyzer,
                 $post_if_context,
                 $else_context->getRedefinedVars($context->vars_in_scope, true),
+                $assigned_in_conditional_var_ids === [],
             );
         }
 
@@ -735,12 +737,17 @@ final class IfElseAnalyzer
      * A mixed variable that is narrowed by the conditions it is checked against is not reported where it is
      * assigned: the first use of the variable is the check.
      *
+     * The MixedAssignment an enclosing loop recorded (in an earlier pass of the loop it is in) is removed too, but only
+     * when the conditions assign nothing and call nothing writing a property: the passes of such a loop don't agree
+     * on what a condition assigned, so the issue stays reported then.
+     *
      * @param array<string, Union> $narrowed_vars
      */
     private static function removeMixedAssignmentsOfNarrowedVars(
         StatementsAnalyzer $statements_analyzer,
         Context $post_if_context,
         array $narrowed_vars,
+        bool $outer_levels = false,
     ): void {
         foreach ($narrowed_vars as $var_id => $reconciled_type) {
             $first_appearance = $statements_analyzer->getFirstAppearance($var_id);
@@ -766,6 +773,7 @@ final class IfElseAnalyzer
                     $statements_analyzer->getFilePath(),
                     'MixedAssignment',
                     $post_if_context->assigned_var_ids[$var_id] ?? $first_appearance->raw_file_start,
+                    $outer_levels,
                 );
             }
         }

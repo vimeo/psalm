@@ -570,10 +570,12 @@ final class IssueBuffer
     /**
      * @psalm-external-mutation-free
      */
-    private static function removeRecordedIssue(string $issue_type, int $file_offset): void
+    private static function removeRecordedIssue(string $issue_type, int $file_offset, bool $outer_levels): void
     {
         // the issue may have been recorded by an outer loop: the one the statement removing it is in is a level deeper
-        for ($level = self::$recording_level; $level > 0; --$level) {
+        $lowest_level = $outer_levels ? 1 : self::$recording_level;
+
+        for ($level = self::$recording_level; $level >= $lowest_level; --$level) {
             $filtered_issues = [];
 
             foreach (self::$recorded_issues[$level] as $issue) {
@@ -591,12 +593,18 @@ final class IssueBuffer
     /**
      * This will try to remove an issue that has been added for emission
      *
+     * @param bool $outer_levels whether the issue may also be one an enclosing loop recorded, which only holds when
+     *                           the statement removing it really runs after it (not a speculative analysis)
      * @psalm-external-mutation-free
      */
-    public static function remove(string $file_path, string $issue_type, int $file_offset): void
-    {
+    public static function remove(
+        string $file_path,
+        string $issue_type,
+        int $file_offset,
+        bool $outer_levels = false,
+    ): void {
         if (self::$recording_level > 0) {
-            self::removeRecordedIssue($issue_type, $file_offset);
+            self::removeRecordedIssue($issue_type, $file_offset, $outer_levels);
         }
 
         if (!isset(self::$issues_data[$file_path])) {
