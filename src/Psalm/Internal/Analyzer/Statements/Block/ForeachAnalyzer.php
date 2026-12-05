@@ -517,6 +517,7 @@ final class ForeachAnalyzer
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
 
         $loop_scope = new LoopScope($foreach_context, $context);
+        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
 
         $loop_scope->protected_var_ids = $context->protected_var_ids;
 
@@ -524,24 +525,16 @@ final class ForeachAnalyzer
 
         $vars_possibly_in_scope_before_loop = $context->vars_possibly_in_scope;
 
-        $outer_next_block_start = $statements_analyzer->setNextBlockStart(
-            (int) ($stmt->keyVar ?? $stmt->valueVar)->getAttribute('startFilePos'),
+        $loop_result = LoopAnalyzer::analyze(
+            $statements_analyzer,
+            $stmt->stmts,
+            [],
+            [],
+            $loop_scope,
+            $inner_loop_context,
+            false,
+            $always_non_empty_array,
         );
-
-        try {
-            $loop_result = LoopAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->stmts,
-                [],
-                [],
-                $loop_scope,
-                $inner_loop_context,
-                false,
-                $always_non_empty_array,
-            );
-        } finally {
-            $statements_analyzer->setNextBlockStart($outer_next_block_start);
-        }
 
         if ($iterates_nothing) {
             self::reportWhatIsNotDueToANeverItem();

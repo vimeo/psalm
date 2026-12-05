@@ -53,6 +53,7 @@ final class DoAnalyzer
         }
 
         $loop_scope = new LoopScope($do_context, $context);
+        $loop_scope->body_start = $statements_analyzer->getBlockStart();
         $loop_scope->protected_var_ids = $context->protected_var_ids;
 
         $first_iteration_issues = self::analyzeDoNaively($statements_analyzer, $stmt, $do_context, $loop_scope);
@@ -288,7 +289,7 @@ final class DoAnalyzer
 
         IssueBuffer::startRecording();
 
-        $statements_analyzer->analyze($stmt->stmts, $do_context);
+        $statements_analyzer->analyze($stmt->stmts, $do_context, null, $loop_scope->body_start);
         // the conditions and the next pass don't run right after what the body assigned
         $loop_scope->pass_assigned_types = [];
 

@@ -730,7 +730,7 @@ final class IfElseAnalyzer
     }
 
     /**
-     * Each branch reaching the end of the if may hold the value of another assignment of a mixed variable
+     * Each branch reaching the end of the if may leave a mixed variable with the value of another assignment
      */
     private static function addBranchAssignmentOffsets(Context $context, IfScope $if_scope): void
     {
@@ -739,7 +739,6 @@ final class IfElseAnalyzer
 
             if (!isset($context->vars_in_scope[$var_id])
                 || !$context->vars_in_scope[$var_id]->hasMixed()
-                || count($if_scope->end_contexts) < 2
             ) {
                 continue;
             }
@@ -747,19 +746,20 @@ final class IfElseAnalyzer
             $offsets = [];
 
             foreach ($if_scope->end_contexts as $end_context) {
-                $branch_offsets = StatementsAnalyzer::getAssignmentOffsets($end_context, $var_id);
-
-                if (!$branch_offsets) {
+                if (!isset($end_context->vars_in_scope[$var_id])) {
                     continue 2;
                 }
 
-                $offsets = [...$offsets, ...$branch_offsets];
+                if ($end_context->vars_in_scope[$var_id]->hasMixed()) {
+                    $offsets = [...$offsets, ...StatementsAnalyzer::getAssignmentOffsets($end_context, $var_id)];
+                }
             }
 
-            $offsets = array_values(array_unique($offsets));
-
-            if (count($offsets) > 1 && in_array($context->assigned_var_ids[$var_id] ?? null, $offsets, true)) {
-                $context->branch_assigned_var_offsets[$var_id] = $offsets;
+            if ($offsets && isset($context->assigned_var_ids[$var_id])) {
+                $context->branch_assigned_var_offsets[$var_id] = [
+                    $context->assigned_var_ids[$var_id],
+                    array_values(array_unique($offsets)),
+                ];
             }
         }
     }

@@ -205,6 +205,64 @@ final class AssignmentTest extends TestCase
                         $s .= $value;
                     }
                     return $s;
+                }
+
+                /** @param list $a */
+                function doBody(array $a): string {
+                    $value = $a[0];
+                    do {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } while (rand(0, 1));
+                    return $value;
+                }
+
+                /** @param list $a */
+                function tryWithoutCatch(array $a): string {
+                    $value = $a[0];
+                    try {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } finally {
+                        echo "done";
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function tryWithCatch(array $a): string {
+                    $value = $a[0];
+                    try {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } catch (RuntimeException $e) {
+                    }
+                    return (string) $value;
+                }
+
+                /** @param list $a */
+                function whileCondition(array $a): string {
+                    $s = "";
+                    while ($value = next($a)) {
+                        if (!is_string($value)) {
+                            continue;
+                        }
+                        $s .= $value;
+                    }
+                    return $s;
+                }
+
+                /** @param list $a */
+                function ifCondition(array $a): string {
+                    if ($value = $a[0]) {
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    }
+                    return (string) $value;
                 }',
         );
 
@@ -218,8 +276,8 @@ final class AssignmentTest extends TestCase
             )),
         );
 
-        // the variable stays mixed when the branch around the if is not run
-        self::assertSame([4, 15, 26, 65, 74], $lines);
+        // the variable stays mixed when the code around the if may not run it, or a catch leaves it before the check
+        self::assertSame([4, 15, 26, 65, 74, 119, 143], $lines);
     }
 
     public function testEveryMixedAssignmentReachingTheIfThatTypesTheVariableIsNotReported(): void
@@ -325,6 +383,36 @@ final class AssignmentTest extends TestCase
                     }
                     assertString($value);
                     return $value;
+                }
+
+                /** @param list $a */
+                function elseIfsOverwrite(array $a, int $i): string {
+                    $value = $a[0];
+                    echo (string) $value;
+                    if ($i === 0) {
+                        $value = $a[1];
+                    } elseif ($i === 1) {
+                        $value = $a[2];
+                    } else {
+                        $value = $a[3];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list $a */
+                function oneBranchTyped(array $a, bool $b): string {
+                    if ($b) {
+                        $value = "";
+                    } else {
+                        $value = $a[0];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
                 }',
         );
 
@@ -339,7 +427,7 @@ final class AssignmentTest extends TestCase
         );
 
         // only the assignments used as mixed before an if checks them
-        self::assertSame([62, 64], $lines);
+        self::assertSame([62, 64, 101], $lines);
     }
 
     /**

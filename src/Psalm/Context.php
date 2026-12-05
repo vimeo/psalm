@@ -443,11 +443,11 @@ final class Context
     public array $assigned_var_ids = [];
 
     /**
-     * The assignments of a mixed variable that reach this point through the branches of an if, while the one in
-     * $assigned_var_ids is among them
+     * The assignments of a mixed variable that reach this point through the branches of an if, leaving it mixed,
+     * while the variable is not assigned again: $assigned_var_ids still has the assignment it had after the if
      *
      * @internal
-     * @var array<string, non-empty-list<int>>
+     * @var array<string, array{int, list<int>}>
      */
     public array $branch_assigned_var_offsets = [];
 

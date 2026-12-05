@@ -91,8 +91,6 @@ use function assert;
 use function count;
 use function explode;
 use function fwrite;
-use function in_array;
-use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_replace;
@@ -194,11 +192,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * Where the statements being analysed start: the code before them may not run them
      */
     private int $block_start = 0;
-
-    /**
-     * Where the statements analysed next start, when code before the first of them runs before every run of them
-     */
-    private ?int $next_block_start = null;
 
     /**
      * The first statement of a method guarding the instances of a class with `@psalm-cli-only-instances`, or of a
@@ -305,24 +298,26 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * Checks an array of statements for validity
      *
      * @param  array<PhpParser\Node\Stmt>   $stmts
+     * @param  ?int $block_start where the code that runs before every run of the statements starts, if before them
      * @return null|false
      */
     public function analyze(
         array $stmts,
         Context $context,
         ?Context $global_context = null,
+        ?int $block_start = null,
     ): ?bool {
         if (!$stmts) {
             return null;
         }
         $this->depth++;
         $outer_block_start = $this->block_start;
-        $outer_next_block_start = $this->next_block_start;
-        $block_start = $this->next_block_start ?? $stmts[0]->getAttribute('startFilePos');
-        $this->next_block_start = null;
+        $first_stmt_start = reset($stmts)->getStartFilePos();
 
-        if (is_int($block_start)) {
+        if ($block_start !== null) {
             $this->block_start = $block_start;
+        } elseif ($first_stmt_start >= 0) {
+            $this->block_start = $first_stmt_start;
         }
 
         try {
@@ -389,7 +384,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
         } finally {
             $this->depth--;
             $this->block_start = $outer_block_start;
-            $this->next_block_start = $outer_next_block_start;
         }
     }
 
@@ -1478,17 +1472,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * A foreach assigns its key and value before every run of its statements
-     *
-     * @return ?int the previous start
-     * @psalm-external-mutation-free
+     * @psalm-mutation-free
      */
-    public function setNextBlockStart(?int $offset): ?int
+    public function getBlockStart(): int
     {
-        $previous = $this->next_block_start;
-        $this->next_block_start = $offset;
-
-        return $previous;
+        return $this->block_start;
     }
 
     /**
@@ -1503,9 +1491,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return [];
         }
 
-        $offsets = $context->branch_assigned_var_offsets[$var_id] ?? [];
+        [$assignment_after_branches, $offsets] = $context->branch_assigned_var_offsets[$var_id] ?? [null, []];
 
-        return in_array($context->assigned_var_ids[$var_id], $offsets, true)
+        return $assignment_after_branches === $context->assigned_var_ids[$var_id]
             ? $offsets
             : [$context->assigned_var_ids[$var_id]];
     }
@@ -1527,18 +1515,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
             fn(int $offset): bool => $offset >= $this->block_start,
         );
 
-        if (!$assignment_offsets) {
-            return;
-        }
-
-        if ($this->shouldCountMixed($context)
-            && (!$this->source instanceof FunctionLikeAnalyzer
-                || !isset($this->source->getFunctionLikeStorage($this)->param_lookup[substr($var_id, 1)]))
-        ) {
-            $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
-        }
-
         foreach ($assignment_offsets as $offset) {
+            if ($this->shouldCountMixed($context)) {
+                $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
+            }
+
             IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset);
         }
     }
