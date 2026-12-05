@@ -909,7 +909,8 @@ final class TKeyedArray extends Atomic
     }
 
     /**
-     * The shapes of $input_type that may be $shape: those whose keys may hold what its keys without templates hold
+     * The shapes of $input_type that may be $shape: those that have its keys, whose keys may hold what its keys
+     * without templates hold, and that have no other key when it is sealed
      */
     private static function getInputShapeOf(self $shape, ?Atomic $input_type, Codebase $codebase): ?self
     {
@@ -925,16 +926,28 @@ final class TKeyedArray extends Atomic
             }
 
             foreach ($shape->properties as $key => $property) {
-                if ($property->possibly_undefined || $property->hasTemplate()) {
+                if ($property->possibly_undefined) {
                     continue;
                 }
 
                 $input_property = $input_shape->properties[$key] ?? null;
 
-                if ($input_property === null
-                    || !UnionTypeComparator::canBeContainedBy($codebase, $input_property, $property)
+                if ($input_property === null) {
+                    continue 2;
+                }
+
+                if (!$property->hasTemplate()
+                    && !UnionTypeComparator::canBeContainedBy($codebase, $input_property, $property)
                 ) {
                     continue 2;
+                }
+            }
+
+            if ($shape->fallback_params === null) {
+                foreach ($input_shape->properties as $key => $input_property) {
+                    if (!$input_property->possibly_undefined && !isset($shape->properties[$key])) {
+                        continue 2;
+                    }
                 }
             }
 

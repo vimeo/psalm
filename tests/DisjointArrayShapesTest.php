@@ -460,6 +460,44 @@ final class DisjointArrayShapesTest extends TestCase
                     '$t===' => 'int',
                 ],
             ],
+            'callableTakingTheExpectedShapesInfersTheTemplateFromTheShapeWithoutOtherKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(array{v: T}|array{v: string, x: int}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param array{v: int}|array{v: string, x: int} $r */
+                    function takesShapes(array $r): void {}
+
+                    $t = run("takesShapes");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
+            'callableTakingTheExpectedListsInfersTheTemplateFromTheListOfItsLength' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable(list{T}|list{string, string}): void $cb
+                     * @return T
+                     */
+                    function run(callable $cb) {
+                        throw new RuntimeException();
+                    }
+
+                    /** @param list{int}|list{string, string} $r */
+                    function takesLists(array $r): void {}
+
+                    $t = run("takesLists");',
+                'assertions' => [
+                    '$t===' => 'int',
+                ],
+            ],
             'nullableUnionOfShapesIsNarrowedPerShape' => [
                 'code' => '<?php
                     /** @param array{a: int}|array{b: string}|null $x */
