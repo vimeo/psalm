@@ -50,7 +50,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
-use function assert;
+use function array_map;
 use function count;
 use function filter_var;
 use function is_int;
@@ -103,27 +103,8 @@ final class ArrayAnalyzer
         $array_type = self::getAtomicArrayType($statements_analyzer, $array_creation_info, $stmt, $codebase);
 
         if ($shape_creation_infos !== null) {
-            $shape_array_types = [];
-
-            IssueBuffer::startRecording();
-            foreach ($shape_creation_infos as $shape_creation_info) {
-                $shape_array_types[] = self::getAtomicArrayType(
-                    $statements_analyzer,
-                    $shape_creation_info,
-                    $stmt,
-                    $codebase,
-                );
-            }
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
-
-            $shape_array_type = TypeCombiner::combine($shape_array_types, $codebase);
-            if ($shape_array_type->isSingle()) {
-                $shape_array_atomic_type = $shape_array_type->getSingleAtomic();
-                if ($shape_array_atomic_type instanceof TArray || $shape_array_atomic_type instanceof TKeyedArray) {
-                    $array_type = $shape_array_atomic_type;
-                }
-            }
+            $array_type = self::getShapeArrayType($statements_analyzer, $shape_creation_infos, $stmt, $codebase)
+                ?? $array_type;
         }
 
         $statements_analyzer->node_data->setType(
@@ -144,13 +125,12 @@ final class ArrayAnalyzer
      */
     public static function getTypePerDisjointShape(Union $type): array
     {
-        if (!$type->hasDisjointShapes()) {
+        $atomic_types = $type->getAtomicTypes();
+        $array_type = $atomic_types['array'] ?? null;
+
+        if (!$array_type instanceof TKeyedArray || $array_type->disjoint_shapes === null) {
             return [$type];
         }
-
-        $atomic_types = $type->getAtomicTypes();
-        $array_type = $atomic_types['array'];
-        assert($array_type instanceof TKeyedArray && $array_type->disjoint_shapes !== null);
 
         $types = [];
         foreach ($array_type->disjoint_shapes as $shape) {
@@ -158,6 +138,42 @@ final class ArrayAnalyzer
         }
 
         return $types;
+    }
+
+    /**
+     * The arrays built with each shape kept apart in the arrays unpacked, combined
+     *
+     * @param non-empty-list<ArrayCreationInfo> $shape_creation_infos
+     */
+    private static function getShapeArrayType(
+        StatementsAnalyzer $statements_analyzer,
+        array $shape_creation_infos,
+        PhpParser\Node\Expr\Array_ $stmt,
+        Codebase $codebase,
+    ): TArray|TKeyedArray|null {
+        IssueBuffer::startRecording();
+        $shape_array_types = array_map(
+            static fn(ArrayCreationInfo $shape_creation_info): TArray|TKeyedArray => self::getAtomicArrayType(
+                $statements_analyzer,
+                $shape_creation_info,
+                $stmt,
+                $codebase,
+            ),
+            $shape_creation_infos,
+        );
+        IssueBuffer::clearRecordingLevel();
+        IssueBuffer::stopRecording();
+
+        $shape_array_type = TypeCombiner::combine($shape_array_types, $codebase);
+        if (!$shape_array_type->isSingleAtomic()) {
+            return null;
+        }
+
+        $shape_array_atomic_type = $shape_array_type->getSingleAtomic();
+
+        return $shape_array_atomic_type instanceof TArray || $shape_array_atomic_type instanceof TKeyedArray
+            ? $shape_array_atomic_type
+            : null;
     }
 
     private static function getAtomicArrayType(
@@ -428,6 +444,9 @@ final class ArrayAnalyzer
         return [$cast_types, $kept_types === [] ? null : $template->replaceAs(new Union($kept_types))];
     }
 
+    /**
+     * @param non-empty-list<ArrayCreationInfo>|null $shape_creation_infos
+     */
     private static function analyzeArrayItem(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
@@ -447,31 +466,14 @@ final class ArrayAnalyzer
                 return;
             }
 
-            $unpacked_shape_types = self::getTypePerDisjointShape($unpacked_array_type);
-            if (count($unpacked_shape_types) > 1 || $shape_creation_infos !== null) {
-                $previous_creation_infos = $shape_creation_infos ?? [clone $array_creation_info];
-                if (count($previous_creation_infos) * count($unpacked_shape_types) > self::MAX_SHAPE_COMBINATIONS) {
-                    $unpacked_shape_types = [$unpacked_array_type];
-                }
-
-                $shape_creation_infos = [];
-                IssueBuffer::startRecording();
-                foreach ($previous_creation_infos as $previous_creation_info) {
-                    foreach ($unpacked_shape_types as $unpacked_shape_type) {
-                        $shape_creation_info = clone $previous_creation_info;
-                        self::handleUnpackedArray(
-                            $statements_analyzer,
-                            $shape_creation_info,
-                            $item,
-                            $unpacked_shape_type,
-                            $codebase,
-                        );
-                        $shape_creation_infos[] = $shape_creation_info;
-                    }
-                }
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
-            }
+            $shape_creation_infos = self::addUnpackedArrayToShapes(
+                $statements_analyzer,
+                $array_creation_info,
+                $shape_creation_infos,
+                $item,
+                $unpacked_array_type,
+                $codebase,
+            );
 
             self::handleUnpackedArray(
                 $statements_analyzer,
@@ -550,24 +552,8 @@ final class ArrayAnalyzer
             }
         }
 
-        $shape_item_keys = [];
-        if ($shape_creation_infos !== null) {
-            IssueBuffer::startRecording();
-            foreach ($shape_creation_infos as $i => $shape_creation_info) {
-                $shape_item_keys[$i] = self::addItemKey(
-                    $statements_analyzer,
-                    $shape_creation_info,
-                    $item,
-                    $key_type,
-                    $item_key_value,
-                    $key_is_int_literal,
-                    $key_is_class_string,
-                    $codebase,
-                );
-            }
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
-        }
+        $explicit_key_type = $key_type;
+        $explicit_key_value = $item_key_value;
 
         $item_key = self::addItemKey(
             $statements_analyzer,
@@ -728,27 +714,113 @@ final class ArrayAnalyzer
         );
 
         if ($shape_creation_infos !== null) {
-            IssueBuffer::startRecording();
-            foreach ($shape_creation_infos as $i => $shape_creation_info) {
-                if ($shape_item_keys[$i] === null) {
-                    continue;
-                }
+            self::addItemToShapes(
+                $statements_analyzer,
+                $shape_creation_infos,
+                $item,
+                $explicit_key_type,
+                $explicit_key_value,
+                $key_is_int_literal,
+                $key_is_class_string,
+                $item_value_type,
+                $codebase,
+            );
+        }
+    }
 
-                [$shape_item_key_value, $shape_key_type, $shape_item_is_list_item] = $shape_item_keys[$i];
-                self::addItemValue(
+    /**
+     * Adds an unpacked array to the arrays built with each shape kept apart in the arrays unpacked, once it or an
+     * array unpacked before has such shapes
+     *
+     * @param non-empty-list<ArrayCreationInfo>|null $shape_creation_infos
+     * @return non-empty-list<ArrayCreationInfo>|null
+     */
+    private static function addUnpackedArrayToShapes(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayCreationInfo $array_creation_info,
+        ?array $shape_creation_infos,
+        PhpParser\Node\ArrayItem $item,
+        Union $unpacked_array_type,
+        Codebase $codebase,
+    ): ?array {
+        $unpacked_shape_types = self::getTypePerDisjointShape($unpacked_array_type);
+        if (count($unpacked_shape_types) === 1 && $shape_creation_infos === null) {
+            return null;
+        }
+
+        $previous_creation_infos = $shape_creation_infos ?? [clone $array_creation_info];
+        if (count($previous_creation_infos) * count($unpacked_shape_types) > self::MAX_SHAPE_COMBINATIONS) {
+            $unpacked_shape_types = [$unpacked_array_type];
+        }
+
+        $shape_creation_infos = [];
+        IssueBuffer::startRecording();
+        foreach ($previous_creation_infos as $previous_creation_info) {
+            foreach ($unpacked_shape_types as $unpacked_shape_type) {
+                $shape_creation_info = clone $previous_creation_info;
+                self::handleUnpackedArray(
                     $statements_analyzer,
                     $shape_creation_info,
                     $item,
-                    $shape_item_key_value,
-                    $shape_key_type,
-                    $shape_item_is_list_item,
-                    $item_value_type,
+                    $unpacked_shape_type,
                     $codebase,
                 );
+                $shape_creation_infos[] = $shape_creation_info;
             }
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
         }
+        IssueBuffer::clearRecordingLevel();
+        IssueBuffer::stopRecording();
+
+        return $shape_creation_infos;
+    }
+
+    /**
+     * Adds an item that isn't unpacked to the arrays built with each shape kept apart in the arrays unpacked
+     *
+     * @param non-empty-list<ArrayCreationInfo> $shape_creation_infos
+     */
+    private static function addItemToShapes(
+        StatementsAnalyzer $statements_analyzer,
+        array $shape_creation_infos,
+        PhpParser\Node\ArrayItem $item,
+        ?Union $key_type,
+        int|string|null $item_key_value,
+        bool $key_is_int_literal,
+        bool $key_is_class_string,
+        Union $item_value_type,
+        Codebase $codebase,
+    ): void {
+        IssueBuffer::startRecording();
+        foreach ($shape_creation_infos as $shape_creation_info) {
+            $shape_item_key = self::addItemKey(
+                $statements_analyzer,
+                $shape_creation_info,
+                $item,
+                $key_type,
+                $item_key_value,
+                $key_is_int_literal,
+                $key_is_class_string,
+                $codebase,
+            );
+
+            if ($shape_item_key === null) {
+                continue;
+            }
+
+            [$shape_item_key_value, $shape_key_type, $shape_item_is_list_item] = $shape_item_key;
+            self::addItemValue(
+                $statements_analyzer,
+                $shape_creation_info,
+                $item,
+                $shape_item_key_value,
+                $shape_key_type,
+                $shape_item_is_list_item,
+                $item_value_type,
+                $codebase,
+            );
+        }
+        IssueBuffer::clearRecordingLevel();
+        IssueBuffer::stopRecording();
     }
 
     /**

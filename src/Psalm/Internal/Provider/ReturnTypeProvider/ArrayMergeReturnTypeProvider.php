@@ -106,7 +106,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $next_arg_lists = [];
 
         foreach (ArrayAnalyzer::getTypePerDisjointShape($type) as $shape_type) {
-            $unpacked_list = $unpack && $shape_type->isSingle() ? $shape_type->getSingleAtomic() : null;
+            $unpacked_list = $unpack && $shape_type->isSingleAtomic() ? $shape_type->getSingleAtomic() : null;
 
             if (!$unpacked_list instanceof TKeyedArray
                 || $unpacked_list->fallback_params !== null
@@ -139,6 +139,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
     /**
      * @param list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getReturnTypeForArgs(array $args, string $function_id, Codebase $codebase): ?Union
     {
