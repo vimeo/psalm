@@ -27,6 +27,8 @@ use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\NestedAssertions;
+use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -523,10 +525,13 @@ final class OrAnalyzer
         $below = $statements_analyzer->node_data->getNegatedLeftReconciliation($stmt->left);
         $statements_analyzer->node_data->forgetNegatedLeftReconciliation($stmt->left);
 
+        // a nested assertion narrows other variables than its own, in the same reconciliation
+        $isolated = !$right_context->references_in_scope && !self::hasNestedAssertions($negated_type_assertions);
+
         if ($below
+            && $isolated
             && $below->inside_loop === $inside_loop
             && $below->negated === $negated
-            && !$right_context->references_in_scope
         ) {
             foreach ($below->vars as $var_id => $reconciled) {
                 [$type_before, $assertions, $active_offsets, $referenced, $type, $changed] = $reconciled;
@@ -557,11 +562,8 @@ final class OrAnalyzer
                     }
                 }
 
-                // the reconciliation of a variable removes what was known of the expressions that contain it
-                foreach ([...$existing_types, ...$new_types] as $other_var_id => $_) {
-                    if ($other_var_id !== $var_id && str_contains($other_var_id, $var_id)) {
-                        continue 2;
-                    }
+                if (self::isInOtherKey($var_id, [...$existing_types, ...$new_types])) {
+                    continue;
                 }
 
                 $existing_types[$var_id] = $type;
@@ -612,7 +614,7 @@ final class OrAnalyzer
 
         $vars = [];
 
-        if (!$right_context->references_in_scope) {
+        if ($isolated) {
             foreach ($negated_type_assertions as $var_id => $parts) {
                 $type_before = $right_context->vars_in_scope[$var_id] ?? null;
                 $type = $vars_in_scope[$var_id] ?? null;
@@ -623,6 +625,8 @@ final class OrAnalyzer
                     || $type_before->isFromTypeVariable()
                     || $type->failed_reconciliation
                     || $type->isNever()
+                    // what is reconciled for an item or a property of the variable changes it too
+                    || self::isInOtherKey($var_id, [...$right_context->vars_in_scope, ...$negated_type_assertions])
                 ) {
                     continue;
                 }
@@ -758,6 +762,43 @@ final class OrAnalyzer
         }
 
         return $excluded;
+    }
+
+    /**
+     * Whether another key contains the variable: the reconciliation of the variable removes what was known of it, and
+     * the reconciliation of an item or property of the variable changes the variable
+     *
+     * @param array<string, mixed> $keys
+     * @psalm-pure
+     */
+    private static function isInOtherKey(string $var_id, array $keys): bool
+    {
+        foreach ($keys as $key => $_) {
+            if ($key !== $var_id && str_contains($key, $var_id)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, list<list<Assertion>>> $new_types
+     * @psalm-pure
+     */
+    private static function hasNestedAssertions(array $new_types): bool
+    {
+        foreach ($new_types as $parts) {
+            foreach ($parts as $part) {
+                foreach ($part as $assertion) {
+                    if ($assertion instanceof NestedAssertions || $assertion instanceof NotNestedAssertions) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

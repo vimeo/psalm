@@ -120,6 +120,34 @@ final class TypeAlgebraTest extends TestCase
         );
     }
 
+    public function testIssuesOfALongChainOfOrsWithAnAssertionNestedInAnAssignment(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param 1|2|3|4|5 $i */
+                function f(int $i, bool $b): bool {
+                    return $i === 1 || ($z = $i === 2) || $i === 3 || $b || $i === 4;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                "RedundantConditionGivenDocblockType 4:59 Docblock-defined type 3 for \$i is never 2",
+                "RedundantConditionGivenDocblockType 4:77 Docblock-defined type 4 for \$i is never 2",
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':'
+                    . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
