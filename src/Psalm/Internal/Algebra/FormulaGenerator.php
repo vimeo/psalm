@@ -281,7 +281,8 @@ final class FormulaGenerator
                 return $bool_comparison_clauses;
             }
 
-            $nullsafe_expansion = self::expandNullsafePropertyNullComparison($conditional, $source);
+            $nullsafe_expansion = self::expandNullsafePropertyNullComparison($conditional, $source)
+                ?? self::expandNullsafeChainNullComparison($conditional, $this_class_name, $source);
 
             if ($nullsafe_expansion !== null) {
                 return self::getFormula(
@@ -1799,6 +1800,103 @@ final class FormulaGenerator
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
             ? new VirtualBooleanOr($receiver_comparison, $property_comparison, $attributes)
             : new VirtualBooleanAnd($receiver_comparison, $property_comparison, $attributes);
+    }
+
+    /**
+     * A chain with several `?->` that is null only by short-circuiting (`$a?->b?->c()`) is null exactly when the
+     * receiver of its last `?->` is (`$a?->b`), which is expanded in turn. With a single `?->`, AssertionFinder asserts
+     * on its receiver.
+     */
+    private static function expandNullsafeChainNullComparison(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr {
+        if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && !$conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+        ) {
+            return null;
+        }
+
+        if (self::isNullLiteral($conditional->right)) {
+            $chain = $conditional->left;
+            $null_operand = $conditional->right;
+            $chain_is_left = true;
+        } elseif (self::isNullLiteral($conditional->left)) {
+            $chain = $conditional->right;
+            $null_operand = $conditional->left;
+            $chain_is_left = false;
+        } else {
+            return null;
+        }
+
+        if ($chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || NullsafeChainState::of($chain) !== NullsafeChainState::ShortCircuit
+        ) {
+            return null;
+        }
+
+        $receiver = null;
+        $nullsafe_links = 0;
+        $calls = [];
+        $link = $chain;
+
+        while ($link instanceof PhpParser\Node\Expr\PropertyFetch
+            || $link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $link instanceof PhpParser\Node\Expr\MethodCall
+            || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            if ($link instanceof PhpParser\Node\Expr\MethodCall
+                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $calls[] = $link;
+            }
+
+            if ($link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $nullsafe_links++;
+                $receiver ??= $link->var;
+            }
+
+            $link = $link->var;
+        }
+
+        if ($receiver === null || $nullsafe_links < 2) {
+            return null;
+        }
+
+        $receiver_id = ExpressionIdentifier::getExtendedVarId(
+            self::withoutNullsafeFetches($receiver),
+            $this_class_name,
+            $source,
+        );
+
+        if ($receiver_id === null) {
+            return null;
+        }
+
+        // an argument that writes a receiver of the chain (`$a?->b?->c($a = null)`) changes what it is
+        foreach ($calls as $call) {
+            if (self::argumentsMayReassign(
+                $call,
+                $receiver_id,
+                $this_class_name,
+                $source,
+                self::getNodeData($source),
+            )) {
+                return null;
+            }
+        }
+
+        $traverser = new PhpParser\NodeTraverser(new PhpParser\NodeVisitor\CloningVisitor());
+        $receiver = $traverser->traverse([$receiver])[0] ?? null;
+
+        if (!$receiver instanceof PhpParser\Node\Expr) {
+            return null;
+        }
+
+        return self::createComparison($conditional, $receiver, $null_operand, $chain_is_left);
     }
 
     /**
