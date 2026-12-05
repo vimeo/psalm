@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Block;
 
 use PhpParser;
+use PhpParser\Node\Stmt\Do_;
+use PhpParser\Node\Stmt\For_;
+use PhpParser\Node\Stmt\Foreach_;
+use PhpParser\Node\Stmt\While_;
 use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\Context;
@@ -79,18 +83,15 @@ final class LoopAnalyzer
     private static ?WeakMap $assignment_mappers = null;
 
     /**
-     * Checks an array of statements in a loop
+     * Checks the statements of a loop
      *
-     * @param  PhpParser\Node\Stmt          $loop_stmt the loop the other nodes come from
-     * @param  list<PhpParser\Node\Stmt>    $stmts
      * @param  list<PhpParser\Node\Expr>    $pre_conditions
      * @param  PhpParser\Node\Expr[]        $post_expressions
      * @return false|null
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt $loop_stmt,
-        array $stmts,
+        Do_|For_|Foreach_|While_ $loop_stmt,
         array $pre_conditions,
         array $post_expressions,
         LoopScope $loop_scope,
@@ -99,6 +100,7 @@ final class LoopAnalyzer
         bool $always_enters_loop = false,
         bool $only_last_condition_decides = false,
     ): ?bool {
+        $stmts = $loop_stmt->stmts;
         $loop_context = $loop_scope->loop_context;
         $loop_parent_context = $loop_scope->loop_parent_context;
 
@@ -1267,7 +1269,6 @@ final class LoopAnalyzer
         if (self::analyze(
             $statements_analyzer,
             $stmt,
-            $stmt->stmts,
             $pre_conditions,
             $post_expressions,
             $loop_scope,

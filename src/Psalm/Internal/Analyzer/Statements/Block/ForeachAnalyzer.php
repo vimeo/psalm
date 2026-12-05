@@ -527,7 +527,6 @@ final class ForeachAnalyzer
         $loop_result = LoopAnalyzer::analyze(
             $statements_analyzer,
             $stmt,
-            $stmt->stmts,
             [],
             [],
             $loop_scope,
