@@ -26,7 +26,9 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -820,7 +822,8 @@ final class IfElseAnalyzer
 
     /**
      * Whether a branch only intersected the objects of a variable with interfaces or `callable-object`, which doesn't
-     * change the type of their properties: the variable is of the same classes before and after
+     * change the type of their properties, or only changed what the shape of a `(object) [...]` object records of
+     * them: the variable is of the same classes before and after
      *
      * @psalm-pure
      */
@@ -829,19 +832,47 @@ final class IfElseAnalyzer
         $classes = [];
 
         foreach ($before->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TNamedObject) {
+            $class = self::getObjectClass($atomic_type);
+
+            if ($class === null) {
                 return false;
             }
 
-            $classes[strtolower($atomic_type->value)] = true;
+            $classes[$class] = true;
         }
 
         foreach ($after->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TNamedObject || !isset($classes[strtolower($atomic_type->value)])) {
+            $class = self::getObjectClass($atomic_type);
+
+            if ($class === null || !isset($classes[$class])) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * The lowercase class of an object, `stdclass` for the shape of a `(object) [...]` object
+     *
+     * @psalm-pure
+     */
+    private static function getObjectClass(Atomic $atomic_type): ?string
+    {
+        if ($atomic_type instanceof TNamedObject) {
+            return strtolower($atomic_type->value);
+        }
+
+        if ($atomic_type instanceof TObjectWithProperties) {
+            foreach ($atomic_type->getIntersectionTypes() as $intersection_type) {
+                if ($intersection_type instanceof TNamedObject
+                    && strtolower($intersection_type->value) === 'stdclass'
+                ) {
+                    return 'stdclass';
+                }
+            }
+        }
+
+        return null;
     }
 }

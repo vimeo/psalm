@@ -464,6 +464,25 @@ abstract class CallAnalyzer
                 $context->forgetAssignedProperty($property_id);
             } else {
                 $context->forgetPropertyOfHeldObject($property_id);
+
+                // which properties of the object it holds were written is not recorded
+                if (isset($context->vars_in_scope[$property_id])) {
+                    $held_type = $context->vars_in_scope[$property_id];
+
+                    foreach ($held_type->getAtomicTypes() as $atomic) {
+                        if ($atomic instanceof TObjectWithProperties) {
+                            foreach ($atomic->properties as $held_name => $_) {
+                                $held_type = self::forgetPropertyInCreationShape(
+                                    $statements_analyzer->getCodebase(),
+                                    $held_type,
+                                    (string) $held_name,
+                                );
+                            }
+                        }
+                    }
+
+                    $context->vars_in_scope[$property_id] = $held_type;
+                }
             }
 
             if (isset($context->vars_in_scope[$var_id])) {

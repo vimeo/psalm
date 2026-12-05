@@ -1266,7 +1266,13 @@ final class InstancePropertyAssignmentAnalyzer
                 if (($lhs_type_part instanceof TNamedObject
                         && strtolower($lhs_type_part->value) === 'stdclass')
                     || ($lhs_type_part instanceof TObjectWithProperties
-                        && isset($lhs_type_part->properties[$prop_name]))
+                        && (isset($lhs_type_part->properties[$prop_name])
+                            // a shape of `(object) [...]` describes a stdClass, which holds any property as assigned
+                            || array_any(
+                                $lhs_type_part->getIntersectionTypes(),
+                                static fn(Atomic $type): bool => $type instanceof TNamedObject
+                                    && strtolower($type->value) === 'stdclass',
+                            )))
                 ) {
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
