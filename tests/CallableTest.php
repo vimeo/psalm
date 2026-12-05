@@ -1709,7 +1709,7 @@ final class CallableTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
-            'invokeFirstClassCallableOfGenericMethodReturningStatic' => [
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOfAFinalClass' => [
                 'code' => '<?php
                     /** @template T */
                     final class Box {
@@ -1724,6 +1724,18 @@ final class CallableTest extends TestCase
                         public function withValue(mixed $u): array { return [$this, $u]; }
                     }
 
+                    /** @param Box<int> $box */
+                    function f(Box $box): void {
+                        $p = $box->withValue(...);
+                        $a = $p("x");
+                        /** @psalm-check-type-exact $a = list{Box<int>, \'x\'} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOfAClass' => [
+                'code' => '<?php
                     /** @template T */
                     class OpenBox {
                         /** @param T $v */
@@ -1737,6 +1749,18 @@ final class CallableTest extends TestCase
                         public function withValue(mixed $u): array { return [$this, $u, $this->v]; }
                     }
 
+                    /** @param OpenBox<int> $open_box */
+                    function f(OpenBox $open_box): void {
+                        $p = $open_box->withValue(...);
+                        $b = $p("x");
+                        /** @psalm-check-type-exact $b = list{OpenBox<int>, \'x\', int} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOfAClassWithoutTemplates' => [
+                'code' => '<?php
                     class Plain {
                         /**
                          * @template U
@@ -1746,23 +1770,76 @@ final class CallableTest extends TestCase
                         public function withValue(mixed $u): array { return [$this, $u]; }
                     }
 
-                    /**
-                     * @param Box<int> $box
-                     * @param OpenBox<int> $open_box
-                     * @return list<mixed>
-                     */
-                    function f(Box $box, OpenBox $open_box, Plain $plain): array {
-                        $p = $box->withValue(...);
-                        $a = $p("x");
-                        /** @psalm-check-type-exact $a = list{Box<int>, \'x\'} */;
-                        $p = $open_box->withValue(...);
-                        $b = $p("x");
-                        /** @psalm-check-type-exact $b = list{OpenBox<int>, \'x\', int} */;
+                    function f(Plain $plain): void {
                         $p = $plain->withValue(...);
                         $c = $p("x");
                         /** @psalm-check-type-exact $c = list{Plain, \'x\'} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOnThisInAFinalClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class FinalBox {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
 
-                        return [$a, $b, $c];
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u]; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->v; }
+
+                        /** @return T */
+                        public function inside(): mixed {
+                            $p = $this->withValue(...);
+                            $r = $p("x");
+                            $g = $r[0]->get();
+                            /** @psalm-check-type-exact $g = T */;
+                            $u = $r[1];
+                            /** @psalm-check-type-exact $u = \'x\' */;
+
+                            return $g;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokeFirstClassCallableOfGenericMethodReturningStaticOnThisInAClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class OpenBox {
+                        /** @param T $v */
+                        public function __construct(public mixed $v) {}
+
+                        /**
+                         * @template U
+                         * @param U $u
+                         * @return array{static, U}
+                         */
+                        public function withValue(mixed $u): array { return [$this, $u]; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->v; }
+
+                        /** @return T */
+                        public function inside(): mixed {
+                            $p = $this->withValue(...);
+                            $r = $p("x");
+                            $g = $r[0]->get();
+                            /** @psalm-check-type-exact $g = T */;
+                            $u = $r[1];
+                            /** @psalm-check-type-exact $u = \'x\' */;
+
+                            return $g;
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

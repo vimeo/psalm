@@ -1686,7 +1686,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $codebase,
                     TypeExpander::expandUnion($codebase, new Union([$closure]), null, null, null),
                     $class_storage->name,
-                    $class_storage->name,
+                    $static_type,
                     $class_storage->parent_class,
                     true,
                     false,
