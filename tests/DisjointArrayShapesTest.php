@@ -68,6 +68,28 @@ final class DisjointArrayShapesTest extends TestCase
                     '$y===' => 'array{0: int, 1: string}|array{a: bool}',
                 ],
             ],
+            'listsOfDifferentLengthsStayApartWhenAnotherListIsAdded' => [
+                'code' => '<?php
+                    $a = rand(0, 1) === 1;
+                    $b = rand(0, 1) === 1;
+                    $x = $b ? ($a ? ["pipe", "r"] : ["file", "y", "w"]) : ["file", "x", "w"];',
+                'assertions' => [
+                    '$x===' => 'list{\'file\', \'x\'|\'y\', \'w\'}|list{\'pipe\', \'r\'}',
+                ],
+            ],
+            'returnsOfListsOfDifferentLengthsFitTheirUnion' => [
+                'code' => '<?php
+                    /** @return list{"pipe", "r"}|list{"file", string, "w"} */
+                    function f(bool $a, bool $b): array {
+                        if ($a) {
+                            return ["pipe", "r"];
+                        }
+                        if ($b) {
+                            return ["file", "y", "w"];
+                        }
+                        return ["file", "x", "w"];
+                    }',
+            ],
             'branchesAssigningDifferentShapesAreKeptApart' => [
                 'code' => '<?php
                     $x = rand(0, 1) ? ["a" => 1] : ["b" => "x"];',
@@ -446,6 +468,43 @@ final class DisjointArrayShapesTest extends TestCase
                         takes($y);
                     }',
             ],
+            'shapeWithAnOptionalKeyFitsTheShapesThatKeyPicks' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b: string}|array{a: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: int, b?: string} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+            ],
+            'shapeFittingOneShapeAsItIsNeedsNoCastForAnother' => [
+                'code' => '<?php
+                    /** @param array{a: string, b?: int}|array{a: stringable-object, c?: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: stringable-object} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+            ],
+            'valuesOfAShapeFitAnArrayOfAUnionOfShapesOneByOne' => [
+                'code' => '<?php
+                    /** @return array<string, array{a: int, c: int}|array{b: string}> */
+                    function f(): array {
+                        return [
+                            "k1" => ["a" => 1, "c" => 1],
+                            "k2" => ["a" => 2, "c" => 2],
+                            "k3" => ["a" => 3, "c" => 3],
+                            "k4" => ["a" => 4, "c" => 4],
+                            "k5" => ["a" => 5, "c" => 5],
+                            "k6" => ["a" => 6, "c" => 6],
+                            "k7" => ["a" => 7, "c" => 7],
+                            "k8" => ["a" => 8, "c" => 8],
+                            "k9" => ["b" => "x"],
+                        ];
+                    }',
+            ],
             'templateOfAUnionOfShapesIsStillInferredFromTheArgument' => [
                 'code' => '<?php
                     /**
@@ -714,20 +773,6 @@ final class DisjointArrayShapesTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
-            'emptyArrayIsNotAssignableToAUnionOfShapes' => [
-                'code' => '<?php
-                    class Foo {
-                        /** @var array{foo: string}|array{bar: string} */
-                        private array $fooOrBar = ["foo" => "a"];
-
-                        public function set(): void {
-                            $this->fooOrBar = ["foo" => "hello"];
-                            $this->fooOrBar = ["bar" => "hello"];
-                            $this->fooOrBar = [];
-                        }
-                    }',
-                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:47',
-            ],
             'argumentMixingTheKeysOfTwoShapesIsNotAccepted' => [
                 'code' => '<?php
                     /** @param array{type: "a", a: int}|array{type: "b", b: string} $x */
@@ -753,6 +798,17 @@ final class DisjointArrayShapesTest extends TestCase
 
                     takes(["type" => "a", "a" => 1, "c" => true]);',
                 'error_message' => 'with additional array shape fields (c) was provided',
+            ],
+            'argumentWithAKeyAShapeLacksIsNoParentTypeOfIt' => [
+                'code' => '<?php
+                    /** @param array{active: false, label: "...", url: null}|array{active: bool, label: string, page: array-key, url: ?string} $x */
+                    function takes(array $x): void {}
+
+                    /** @param list<string>|string $label */
+                    function f($label, ?int $page, ?string $url): void {
+                        takes(["url" => $url, "label" => $label, "page" => $page, "active" => false]);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'returnMixingTheKeysOfTwoShapesIsNotAccepted' => [
                 'code' => '<?php
@@ -804,6 +860,20 @@ final class DisjointArrayShapesTest extends TestCase
                     takes(["a", "b"]);
                     takes([1, "b"]);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:27',
+            ],
+            'emptyArrayIsNotAssignableToAUnionOfShapes' => [
+                'code' => '<?php
+                    class Foo {
+                        /** @var array{foo: string}|array{bar: string} */
+                        private array $fooOrBar = ["foo" => "a"];
+
+                        public function set(): void {
+                            $this->fooOrBar = ["foo" => "hello"];
+                            $this->fooOrBar = ["bar" => "hello"];
+                            $this->fooOrBar = [];
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:47',
             ],
         ];
     }

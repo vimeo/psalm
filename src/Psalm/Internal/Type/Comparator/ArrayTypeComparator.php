@@ -110,7 +110,18 @@ final class ArrayTypeComparator
             $container_type_part = $container_type_part->getGenericArrayType();
         }
 
+        $input_values = null;
+
         if ($input_type_part instanceof TKeyedArray) {
+            // each value fits on its own: combined, the values may merge shapes the container keeps apart
+            $input_values = [];
+            foreach ($input_type_part->properties as $property) {
+                $input_values[] = $property->setPossiblyUndefined(false);
+            }
+            if ($input_type_part->fallback_params !== null) {
+                $input_values[] = $input_type_part->fallback_params[1];
+            }
+
             $input_type_part = $input_type_part->getGenericArrayType();
         }
 
@@ -139,21 +150,23 @@ final class ArrayTypeComparator
                 continue;
             }
 
-            if ($input_param->isNever()
-                && $container_type_part instanceof TNonEmptyArray
-            ) {
-                return false;
+            if ($input_param->isNever()) {
+                if ($container_type_part instanceof TNonEmptyArray) {
+                    return false;
+                }
+
+                continue;
             }
 
-            $param_comparison_result = new TypeComparisonResult();
+            foreach ($i === 1 && $input_values !== null ? $input_values : [$input_param] as $input_part) {
+                $param_comparison_result = new TypeComparisonResult();
 
-            if (!$input_param->isNever()) {
                 if (!UnionTypeComparator::isContainedBy(
                     $codebase,
-                    $input_param,
+                    $input_part,
                     $container_param,
-                    $input_param->ignore_nullable_issues,
-                    $input_param->ignore_falsable_issues,
+                    $input_part->ignore_nullable_issues,
+                    $input_part->ignore_falsable_issues,
                     $param_comparison_result,
                     $allow_interface_equality,
                 )) {

@@ -1253,7 +1253,7 @@ final class TypeCombiner
             if ($type->is_callable
                 || $type->fallback_params !== null
                 || $type->is_non_empty
-                || ($type->is_list && !$type->allShapeKeysAlwaysDefined())
+                || ($type->is_list && !self::allShapeKeysAlwaysDefined($type))
             ) {
                 $combination->objectlike_shapes = null;
             } elseif ($combination->objectlike_shapes !== null) {
@@ -2581,6 +2581,22 @@ final class TypeCombiner
         }
 
         return $shapes;
+    }
+
+    /**
+     * Whether each shape kept apart in $type has all its keys, not only the shape of their combined properties.
+     *
+     * @psalm-pure
+     */
+    private static function allShapeKeysAlwaysDefined(TKeyedArray $type): bool
+    {
+        foreach ($type->getDisjointShapes() as $shape) {
+            if (!$shape->allShapeKeysAlwaysDefined()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
