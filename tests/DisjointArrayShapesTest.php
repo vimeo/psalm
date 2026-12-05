@@ -5,8 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
+use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Union;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +20,34 @@ final class DisjointArrayShapesTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * Shapes nested in shapes share their types: rebuilding them for each shape would be exponential in the depth
+     */
+    public function testShapesWithNoTemplateAreKeptWhenTheTemplatesOfTheArrayAreReplaced(): void
+    {
+        $tree = Type::getInt();
+        for ($i = 0; $i < 3; $i++) {
+            $tree = TypeCombiner::combine([
+                TKeyedArray::make(['a' => Type::getTrue(), 'next' => $tree]),
+                TKeyedArray::make(['a' => Type::getFalse(), 'next' => $tree]),
+            ]);
+        }
+
+        $array = TKeyedArray::make([
+            'value' => new Union([new TTemplateParam('T', Type::getMixed(), 'fn-f')]),
+            'tree' => $tree,
+        ]);
+
+        $replaced = $array->replaceTemplateTypesWithArgTypes(
+            new TemplateResult(['T' => ['fn-f' => Type::getMixed()]], ['T' => ['fn-f' => Type::getString()]]),
+            null,
+        );
+
+        $this->assertInstanceOf(TKeyedArray::class, $replaced);
+        $this->assertSame('string', $replaced->properties['value']->getId());
+        $this->assertSame($tree, $replaced->properties['tree']);
+    }
 
     /**
      * @psalm-pure

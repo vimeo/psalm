@@ -247,6 +247,11 @@ final class TemplateInferredTypeReplacer
             }
         }
 
+        // a union with no template is kept, so that the types it shares with others are not rebuilt for each of them
+        if ($new_types === [] && $types === array_values($union->getAtomicTypes())) {
+            return $union;
+        }
+
         if ($is_mixed) {
             if (!$new_types) {
                 throw new UnexpectedValueException('This array should be full');
