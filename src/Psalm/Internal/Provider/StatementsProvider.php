@@ -195,18 +195,20 @@ final class StatementsProvider
         $existing_statements_copy = null;
         $file_changes = null;
         if ($do_diff) {
-            $existing_file_contents = $this->parser_cache_provider->getHash($file_path);
+            $existing = $this->parser_cache_provider->loadPreviousStatements($file_path);
 
-            $existing = $this->parser_cache_provider->loadStatementsFromCache(
-                $file_path,
-                $existing_file_contents,
-            );
+            if ($existing !== null) {
+                [$existing_statements, $existing_parse_errors, $existing_file_contents] = $existing;
 
-            $existing_statements = $existing[0] ?? null;
-
-            // Race condition, another thread wrote the same data we already have
-            if ($existing_file_contents === $file_contents && $existing !== null) {
-                return $this->useCachedStatements($file_path, $file_contents, ...$existing);
+                // Race condition, another thread wrote the same data we already have
+                if ($existing_file_contents === $file_contents) {
+                    return $this->useCachedStatements(
+                        $file_path,
+                        $file_contents,
+                        $existing_statements,
+                        $existing_parse_errors,
+                    );
+                }
             }
 
             $file_changes = null;

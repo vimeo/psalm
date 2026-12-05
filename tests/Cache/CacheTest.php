@@ -6,6 +6,7 @@ namespace Psalm\Tests\Cache;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -32,6 +33,7 @@ use function chmod;
 use function explode;
 use function file_get_contents;
 use function file_put_contents;
+use function filemtime;
 use function function_exists;
 use function glob;
 use function hash;
@@ -304,7 +306,7 @@ final class CacheTest extends TestCase
         yield 'not persistent without array cache' => [CacheMode::Memory, false, true];
     }
 
-    /** Callers such as ParserCacheProvider keep the previous file contents as the hash to compare them */
+    /** Callers such as ParserCacheProvider compare the stored hash with the hash of the current contents */
     public function testGetHashReturnsTheStoredHashAndNotThePayload(): void
     {
         $this->newCache()->saveItem(self::KEY, 'the payload', 'the hash');
@@ -326,6 +328,56 @@ final class CacheTest extends TestCase
         $cache = $this->newCache();
         self::assertSame('the hash', $cache->getHash(self::KEY));
         self::assertNull($cache->getItem(self::KEY, 'the hash'));
+    }
+
+    /** The consolidated index, which every run reads whole, holds a hash of each file, not the file */
+    public function testParserCacheIndexHoldsNoFileContents(): void
+    {
+        $contents = '<?php // ' . str_repeat('the contents of the file ', 20);
+        $provider = $this->newParserCacheProvider();
+        $provider->saveStatementsToCache(self::KEY, $contents, [], []);
+        $provider->consolidate();
+
+        $index = file_get_contents($this->entryDirectory() . '/consolidated');
+        self::assertNotFalse($index);
+        self::assertStringNotContainsString('the contents of the file', $index);
+        self::assertSame(hash('xxh128', $contents), $this->newParserCacheProvider()->getHash(self::KEY));
+    }
+
+    /** The contents the cached statements were parsed from come back for the diff with the next version */
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testParserCacheKeepsThePreviousContentsForTheDiff(bool $consolidate): void
+    {
+        $contents = '<?php echo 1;';
+        $provider = $this->newParserCacheProvider();
+        $provider->saveStatementsToCache(self::KEY, $contents, [], []);
+        if ($consolidate) {
+            $provider->consolidate();
+        }
+
+        $provider = $this->newParserCacheProvider();
+        self::assertFalse($provider->hasChanged(self::KEY, $contents));
+        self::assertTrue($provider->hasChanged(self::KEY, '<?php echo 2;'));
+        self::assertNotNull($provider->loadStatementsFromCache(self::KEY, $contents));
+        self::assertNull($provider->loadStatementsFromCache(self::KEY, '<?php echo 2;'));
+        self::assertSame([[], [], $contents], $provider->loadPreviousStatements(self::KEY));
+        self::assertNull($provider->loadPreviousStatements('src/B.php'));
+    }
+
+    /** Entries of the earlier format, whose hash was the contents themselves, are not read */
+    public function testParserCacheIgnoresEntriesOfTheEarlierFormat(): void
+    {
+        $earlier = new Cache($this->newConfig(), 'php-parser', [
+            '',
+            PHP_PARSER_VERSION,
+            (string) filemtime(__DIR__ . '/../../src/Psalm/Internal/Provider/StatementsProvider.php'),
+        ]);
+        $earlier->saveItem(self::KEY, [[], []], '<?php echo 1;');
+
+        $provider = $this->newParserCacheProvider();
+        self::assertNull($provider->getHash(self::KEY));
+        self::assertNull($provider->loadPreviousStatements(self::KEY));
     }
 
     public function testMissesRaiseNoWarning(): void
