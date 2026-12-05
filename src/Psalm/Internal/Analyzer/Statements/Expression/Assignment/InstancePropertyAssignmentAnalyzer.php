@@ -10,7 +10,6 @@ use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\PropertyItem;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -80,7 +79,6 @@ use function array_merge;
 use function array_pop;
 use function count;
 use function explode;
-use function in_array;
 use function reset;
 use function str_ends_with;
 use function strtolower;
@@ -1252,15 +1250,6 @@ final class InstancePropertyAssignmentAnalyzer
         // Hack has a similar issue: https://github.com/facebook/hhvm/issues/5164
         if ($lhs_type_part instanceof TObject
             || $codebase->classlikes->isUniversalObjectCrate($lhs_type_part->value, $prop_name)
-            || in_array(
-                strtolower($lhs_type_part->value),
-                Config::getInstance()->getUniversalObjectCrates() + [
-                    'dateinterval',
-                    'domdocument',
-                    'domnode',
-                ],
-                true,
-            )
         ) {
             if ($var_id) {
                 if (($lhs_type_part instanceof TNamedObject

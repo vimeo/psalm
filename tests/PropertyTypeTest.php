@@ -1208,6 +1208,15 @@ final class PropertyTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'declaredPropertiesOfDomAndDateIntervalAreWritableAndStdClassTakesAnyProperty' => [
+                'code' => '<?php
+                    function f(DateInterval $i, DOMDocument $d, DOMNode $n, DOMElement $e, stdClass $s): void {
+                        $d->formatOutput = true;
+                        $n->nodeValue = "x";
+                        $e->nodeValue = "y";
+                        $s->anything = 1;
+                    }',
+            ],
             'staticInThePropertyTypeOfAParentIsTheClassOfTheObjectRead' => [
                 'code' => '<?php
                     class Node {
@@ -6289,6 +6298,34 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'undefinedPropertyIsNotWritableOnDateInterval' => [
+                'code' => '<?php
+                    function f(DateInterval $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DateInterval::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMDocument' => [
+                'code' => '<?php
+                    function f(DOMDocument $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMDocument::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMNode' => [
+                'code' => '<?php
+                    function f(DOMNode $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMNode::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMElement' => [
+                'code' => '<?php
+                    function f(DOMElement $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMElement::$undefinedProperty is not defined',
+            ],
             'promotedPropertyOfTheParentReadInAnArgumentOfItsConstructor' => [
                 'code' => '<?php
                     class A {
