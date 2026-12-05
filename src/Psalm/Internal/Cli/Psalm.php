@@ -409,8 +409,8 @@ final class Psalm
             self::clearGlobalCache($config);
         }
 
-        $diff_session = $paths_to_check === null && !$run_taint_analysis && self::canUseDiff($options, $config)
-            ? DiffCacheSession::start($config)
+        $diff_session = $paths_to_check === null && self::canUseDiff($options, $config)
+            ? DiffCacheSession::start($config, $run_taint_analysis || $config->run_taint_analysis)
             : null;
 
         Perf\Collector::step('providers');
@@ -652,7 +652,6 @@ final class Psalm
     private static function canUseDiff(array $options, Config $config): bool
     {
         return isset($options['diff'])
-            && !$config->run_taint_analysis
             && !$config->find_unused_code
             && !$config->all_constants_global
             && in_array(ini_get('auto_prepend_file'), ['', false], true)
@@ -662,7 +661,7 @@ final class Psalm
                 'diff', 'c', 'root', 'r', 'threads', 'scan-threads', 'php-version', 'error-level',
                 'output-format', 'report', 'report-show-info', 'show-info', 'monochrome', 'm',
                 'no-progress', 'long-progress', 'no-suggestions', 'use-baseline', 'ignore-baseline',
-                'debug-performance', 'profile', 'no-taint-analysis',
+                'debug-performance', 'profile', 'taint-analysis', 'no-taint-analysis',
             ], true)) === [];
     }
 

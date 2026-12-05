@@ -41,7 +41,7 @@ final class DiffCacheSession
     ) {
     }
 
-    public static function start(Config $config): ?self
+    public static function start(Config $config, bool $taint): ?self
     {
         set_error_handler(static fn(): bool => true);
         try {
@@ -51,7 +51,7 @@ final class DiffCacheSession
             }
 
             // Ordinary and path-limited runs can write cache entries without participating in this session.
-            $directory = $base . DIRECTORY_SEPARATOR . 'diff';
+            $directory = $base . DIRECTORY_SEPARATOR . ($taint ? 'taint-diff' : 'diff');
             if (is_link($directory) || (!is_dir($directory) && !mkdir($directory, 0700) && !is_dir($directory))) {
                 return null;
             }

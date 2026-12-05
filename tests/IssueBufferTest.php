@@ -266,6 +266,18 @@ final class IssueBufferTest extends TestCase
      * The issues of a group that two workers send, in either order, leave the one at the earliest location: by file
      * path, then line, then column. An issue of another type or message, or of no group, stays.
      */
+    public function testCachedTaintReportsKeepDistinctTracesAtTheSameSink(): void
+    {
+        $first = self::issue('a.php', 3, 4, 'first', group_key: null, type: 'TaintedHtml');
+        $second = self::issue('a.php', 3, 4, 'second', group_key: null, type: 'TaintedHtml');
+        $first->taint_trace = [['label' => 'first source', 'entry_path_type' => '']];
+        $second->taint_trace = [['label' => 'second source', 'entry_path_type' => '']];
+
+        IssueBuffer::clear();
+        IssueBuffer::addIssues(['/path/a.php' => [$first, $second]]);
+        self::assertSame([$first, $second], IssueBuffer::getIssuesDataForFile('/path/a.php'));
+    }
+
     #[DataProvider('providerWorkerOrders')]
     public function testGroupedIssuesOfTwoWorkersLeaveTheEarliest(bool $reverse): void
     {
