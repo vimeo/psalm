@@ -966,6 +966,21 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'orOperandRepeatingOnlyAnInArrayConditionIsNoParadox' => [
+                'code' => '<?php
+                    /** @param list<string> $allowed */
+                    function f(string $a, array $allowed, ?int $b): void {
+                        if (!in_array($a, $allowed, true)) {
+                            return;
+                        }
+                        if (!in_array($a, $allowed, true) || $b === null) {
+                            echo "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'matchingAnotherPatternThatRemovesTheSameTaintsIsADifferentCondition' => [
                 'code' => '<?php
                     function f(string $value): int {

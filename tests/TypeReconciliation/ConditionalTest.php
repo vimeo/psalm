@@ -7488,6 +7488,68 @@ final class ConditionalTest extends TestCase
                     '$r===' => '1|2|non-empty-array<array-key, string>',
                 ],
             ],
+            'implicitElseNarrowsAVarTheIfAssigns' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            $v = (string) $v;
+                        }
+                        /** @psalm-check-type-exact $v = null|string */
+                        echo "a";
+                    }',
+            ],
+            'implicitElseOfALeavingIfNarrows' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b): string {
+                        if ($b) {
+                            $s = null;
+                        }
+                        if ($s === null) {
+                            return "a";
+                        }
+                        /** @psalm-check-type-exact $s = string */
+                        return $s;
+                    }',
+            ],
+            'implicitElseDefinesAnOffsetTheIfAssigns' => [
+                'code' => '<?php
+                    /** @param array{a?: int} $arr */
+                    function f(array $arr): void {
+                        if (!isset($arr["a"])) {
+                            $arr["a"] = 0;
+                        }
+                        /** @psalm-check-type-exact $arr = array{a: int} */
+                        echo "a";
+                    }',
+            ],
+            'elseAfterElseifNarrowsByEveryCondition' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            echo "int";
+                        } elseif (is_string($v)) {
+                            echo "string";
+                        } else {
+                            /** @psalm-check-type-exact $v = null */
+                            echo "null";
+                        }
+                    }',
+            ],
+            'implicitElseAfterLeavingElseifNarrowsByEveryCondition' => [
+                'code' => '<?php
+                    /** @param int|string|null $v */
+                    function f($v): void {
+                        if (is_int($v)) {
+                            return;
+                        } elseif (is_string($v)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $v = null */
+                        echo "null";
+                    }',
+            ],
             'ifElseKnowsVarAssignedInOrCondition' => [
                 'code' => '<?php
                     /** @return string[] */
