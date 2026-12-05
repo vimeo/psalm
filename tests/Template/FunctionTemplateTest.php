@@ -111,6 +111,33 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templateIntersectedWithAClassIsNotNullOrFalse' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param V&C $value
+                     */
+                    function ofNullable(mixed $value): int {
+                        return $value->c();
+                    }
+
+                    /**
+                     * @template V of C|false
+                     * @param V&C $value
+                     */
+                    function ofFalsable(mixed $value): int {
+                        return $value->c();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'resourceIsAValidTemplateDefaultOfAFunction' => [
                 'code' => '<?php
                     /**
@@ -5034,6 +5061,25 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'templateBoundByAClassOrNullIsPossiblyNull' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param V $value
+                     */
+                    function f(mixed $value): int {
+                        return $value->c();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'isResourceOfATemplateBoundByIntIsImpossible' => [
                 'code' => '<?php
                     /**
