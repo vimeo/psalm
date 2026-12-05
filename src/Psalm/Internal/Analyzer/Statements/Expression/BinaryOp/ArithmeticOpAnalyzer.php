@@ -151,6 +151,12 @@ final class ArithmeticOpAnalyzer
             $right_type_parts = self::expandNumericTemplates($right_type);
             $left_type_parts = self::expandNumericTemplates($left_type);
 
+            // the shapes kept apart in an array are each added to each shape of the other
+            if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
+                $right_type_parts = self::expandDisjointShapes($right_type_parts);
+                $left_type_parts = self::expandDisjointShapes($left_type_parts);
+            }
+
             if ($context !== null
                 && $context->inside_loop
                 && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)
@@ -277,6 +283,28 @@ final class ArithmeticOpAnalyzer
         }
 
         return $parts;
+    }
+
+    /**
+     * @param list<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function expandDisjointShapes(array $parts): array
+    {
+        $expanded_parts = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof TKeyedArray && $part->disjoint_shapes !== null) {
+                foreach ($part->disjoint_shapes as $shape) {
+                    $expanded_parts[] = $shape;
+                }
+            } else {
+                $expanded_parts[] = $part;
+            }
+        }
+
+        return $expanded_parts;
     }
 
     /**

@@ -1392,7 +1392,7 @@ final class ForeachTest extends TestCase
 
                         unset($row);
 
-                        /** @psalm-check-type-exact $rows = list<array{extra?: 1, label: string}> */
+                        /** @psalm-check-type-exact $rows = list<array{extra: 1, label: \'a\'}|array{label: string}> */
                         echo count($rows);
                     }',
                 'assertions' => [],
