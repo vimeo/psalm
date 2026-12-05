@@ -2193,6 +2193,8 @@ final class AssertionFinder
     /**
      * Whether the count() call counts the items of an array, and not those of the arrays nested in it too
      * (`COUNT_RECURSIVE`): either says whether the array has items, only it says how many
+     *
+     * @psalm-capabilities read-props
      */
     private static function isTopLevelCount(PhpParser\Node\Expr $expr, FileSource $source): bool
     {
