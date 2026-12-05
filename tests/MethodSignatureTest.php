@@ -19,8 +19,11 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function dirname;
+use function str_ends_with;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -481,6 +484,90 @@ final class MethodSignatureTest extends TestCase
         );
     }
 
+    public function testParamTypeAddedToAnUntypedParamOfTheOverriddenMethodIsReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    /** @param mixed $arg */
+                    abstract public function run($arg, string $b): void;
+                    /** @param mixed $x */
+                    public static function s($x): void {}
+                    /** @param mixed ...$rest */
+                    public function v(...$rest): void {}
+                    /** @param string $d */
+                    public function documented($d): void {}
+                }
+
+                final class B extends A {
+                    public function run(array|false $arg, string $b): void {}
+                    public static function s(int $x): void {}
+                    public function v(int ...$rest): void {}
+                    public function documented(string $d): void {}
+                }
+
+                interface I {
+                    /** @param mixed $x */
+                    public function i($x): void;
+                }
+
+                final class J implements I {
+                    public function i(int $x): void {}
+                }
+
+                trait T {
+                    /** @param mixed $x */
+                    abstract public function t($x): void;
+                }
+
+                final class K {
+                    use T;
+                    public function t(int $x): void {}
+                }
+
+                abstract class Ctor {
+                    /** @param mixed $x */
+                    abstract public function __construct($x);
+                }
+
+                final class CtorImpl extends Ctor {
+                    public function __construct(int $x) {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // PHP: "Declaration of B::run(array|false $arg, string $b) must be compatible with A::run($arg, string $b)"
+        self::assertSame(
+            [
+                "MethodSignatureMismatch: Argument 1 of B::run has wrong type 'array<array-key, mixed>|false',"
+                    . " expecting 'mixed' as defined by A::run",
+                "MethodSignatureMismatch: Argument 1 of B::s has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' A::s',
+                "MethodSignatureMismatch: Argument 1 of B::v has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' A::v',
+                "MethodSignatureMismatch: Argument 1 of B::documented has wrong type 'string', expecting 'mixed' as"
+                    . ' defined by A::documented',
+                "MethodSignatureMismatch: Argument 1 of J::i has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' I::i',
+                "TraitMethodSignatureMismatch: Argument 1 of K::t has wrong type 'int', expecting 'mixed' as defined"
+                    . ' by T::t',
+                "ConstructorSignatureMismatch: Argument 1 of CtorImpl::__construct has wrong type 'int', expecting"
+                    . " 'mixed' as defined by Ctor::__construct",
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_ends_with($issue->type, 'SignatureMismatch'),
+                )),
+            ),
+        );
+    }
+
     public function testOverrideOfAMethodDocumentedWithAToStringObjectIsComparedWithItsNativeStringParam(): void
     {
         $this->testConfig->throw_exception = false;
@@ -771,6 +858,40 @@ final class MethodSignatureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'paramTypeAddedWhereTheOverriddenMethodIsNotCompared' => [ // #11689
+                'code' => '<?php
+                    class A {
+                        /** @param mixed $x */
+                        public function __construct($x) {}
+                        /** @param mixed $x */
+                        private function p($x): void {}
+                        /** @param mixed $x */
+                        public function accepted($x): void {}
+                        /** @param mixed $x */
+                        public function same($x): void {}
+                    }
+
+                    final class B extends A {
+                        public function __construct(int $x) {}
+                        private function p(int $x): void {}
+                        public function accepted(mixed $x): void {}
+                        /** @param mixed $x */
+                        public function same($x): void {}
+                    }
+
+                    trait T {
+                        /** @param mixed $x */
+                        public function u($x): void {}
+                    }
+
+                    final class K {
+                        use T;
+                        public function u(int $x): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedMethod', 'UnusedParam'],
+                'php_version' => '8.0',
+            ],
             'overrideWithAConditionalReturnOnAParameterKeepsItsTemplateBoundedByTheInheritedType' => [
                 'code' => '<?php
                     interface LocatorInterface {
@@ -1234,7 +1355,8 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                // the override adds a native type, which is reported on its own
+                'ignored_issues' => ['MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'inheritedParamTypeOfAnOverrideWidenedToMixedIsMixed' => [

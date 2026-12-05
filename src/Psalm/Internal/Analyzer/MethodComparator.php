@@ -1174,11 +1174,13 @@ final class MethodComparator
             }
         }
 
+        $wrong_docblock_type = false;
+
         if ($implementer_param->type
             && $guide_param->type
             && $implementer_param->type->getId() !== $guide_param->type->getId()
         ) {
-            self::compareMethodDocblockParams(
+            $wrong_docblock_type = self::compareMethodDocblockParams(
                 $codebase,
                 $i,
                 $guide_classlike_storage,
@@ -1190,6 +1192,31 @@ final class MethodComparator
                 $cased_implementer_method_id,
                 $guide_param->type,
                 $implementer_param->type,
+                $code_location,
+                $suppressed_issues,
+            );
+        }
+
+        // a param that PHP code declares without a type takes anything (a stub may only leave the type out), so a
+        // type on the overriding param is a fatal error: reported unless its type was reported against the docblock
+        if ($prevent_method_signature_mismatch
+            && !$wrong_docblock_type
+            && $implementer_param->signature_type
+            && !$guide_param->signature_type
+            && $guide_classlike_storage->user_defined
+            && !$guide_classlike_storage->stubbed
+        ) {
+            self::compareMethodSignatureParams(
+                $codebase,
+                $i,
+                $guide_classlike_storage,
+                $implementer_classlike_storage,
+                $guide_method_storage,
+                $implementer_method_storage,
+                $guide_param,
+                $implementer_param->signature_type,
+                $cased_guide_method_id,
+                $cased_implementer_method_id,
                 $code_location,
                 $suppressed_issues,
             );
@@ -1343,7 +1370,8 @@ final class MethodComparator
                 . $cased_implementer_method_id
                 . ' has wrong type \''
                 . $implementer_param_signature_type . '\', expecting \''
-                . $guide_param_signature_type . '\' as defined by '
+                . ($guide_param_signature_type ? (string) $guide_param_signature_type : 'mixed')
+                . '\' as defined by '
                 . $cased_guide_method_id;
             $location = $implementer_method_storage->params[$i]->location
                 && $config->isInProjectDirs($implementer_method_storage->params[$i]->location->file_path)
@@ -1385,7 +1413,7 @@ final class MethodComparator
         Union $implementer_param_type,
         CodeLocation $code_location,
         array $suppressed_issues,
-    ): void {
+    ): bool {
         $implementer_method_storage_param_type = TypeExpander::expandUnion(
             $codebase,
             $implementer_param_type,
@@ -1543,9 +1571,13 @@ final class MethodComparator
                         ),
                         $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
                     );
+
+                    return true;
                 }
             }
         }
+
+        return false;
     }
 
     /**
