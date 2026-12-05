@@ -125,16 +125,20 @@ final class StaticPropertyFetchAnalyzer
                     return false;
                 }
             }
+        }
 
-            if ($codebase->classlike_storage_provider->has($fq_class_name)) {
-                ClassLikeAnalyzer::checkClassReferenceProhibitions(
-                    $statements_analyzer,
-                    $context,
-                    $codebase->classlike_storage_provider->get($fq_class_name),
-                    $fq_class_name,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                );
-            }
+        $class_storage_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
+        if ($codebase->classlike_storage_provider->has($class_storage_name)) {
+            $referenced_class_storage = $codebase->classlike_storage_provider->get($class_storage_name);
+
+            ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                $statements_analyzer,
+                $context,
+                $referenced_class_storage,
+                $referenced_class_storage->name,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            );
         }
 
         if ($fq_class_name

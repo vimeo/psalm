@@ -2372,16 +2372,24 @@ final class InternalAnnotationTest extends TestCase
                      * @deprecated
                      * @internal
                      */
-                    final class Foo {
+                    class Foo {
                         public static int $p = 0;
                         public const C = 1;
                         public static function m(): int {
                             return 1;
                         }
                     }
+
+                    /**
+                     * @deprecated
+                     */
+                    interface DeprecatedInterface {
+                        public const C = 1;
+                    }
                 }
 
                 namespace B {
+                    use A\DeprecatedInterface;
                     use A\Foo;
 
                     echo Foo::$p;
@@ -2389,6 +2397,8 @@ final class InternalAnnotationTest extends TestCase
                     echo Foo::class;
                     Foo::m();
                     new Foo();
+                    echo DeprecatedInterface::C;
+                    echo DeprecatedInterface::class;
 
                     final class Bar {
                         private int $i;
@@ -2405,27 +2415,90 @@ final class InternalAnnotationTest extends TestCase
         );
         $this->analyzeFile($file_path, new Context(), false);
 
-        $deprecated = 'Class A\\Foo is marked as deprecated';
-        $internal = 'A\\Foo is internal to A but called from B';
+        $deprecated = 'Class A\Foo is marked as deprecated';
+        $internal = 'A\Foo is internal to A but called from B';
+        $deprecated_interface = 'Interface A\DeprecatedInterface is marked as deprecated';
 
         $this->assertSame(
             [
-                ['DeprecatedClass', 19, $deprecated],
-                ['InternalClass', 19, $internal],
-                ['InternalProperty', 19, 'A\\Foo::$p is internal to A but called from B'],
-                ['DeprecatedClass', 20, $deprecated],
-                ['InternalClass', 20, $internal],
-                ['DeprecatedClass', 21, $deprecated],
-                ['InternalClass', 21, $internal],
-                ['DeprecatedClass', 22, $deprecated],
-                ['InternalClass', 22, $internal],
-                ['InternalMethod', 22, 'The method A\\Foo::m is internal to A but called from B'],
-                ['DeprecatedClass', 23, $deprecated],
-                ['InternalClass', 23, $internal],
+                ['DeprecatedClass', 27, $deprecated],
+                ['InternalClass', 27, $internal],
+                ['InternalProperty', 27, 'A\Foo::$p is internal to A but called from B'],
+                ['DeprecatedClass', 28, $deprecated],
+                ['InternalClass', 28, $internal],
+                // naming the class does not use it, as in a type
+                ['DeprecatedClass', 29, $deprecated],
+                ['DeprecatedClass', 30, $deprecated],
+                ['InternalClass', 30, $internal],
+                ['InternalMethod', 30, 'The method A\Foo::m is internal to A but called from B'],
+                ['DeprecatedClass', 31, $deprecated],
+                ['InternalClass', 31, $internal],
+                ['DeprecatedInterface', 32, $deprecated_interface],
+                ['DeprecatedInterface', 33, $deprecated_interface],
                 // once, though the initialization pass analyzes init() again
-                ['DeprecatedClass', 33, $deprecated],
-                ['InternalClass', 33, $internal . '\\Bar::init'],
-                ['InternalMethod', 33, 'The method A\\Foo::m is internal to A but called from B\\Bar::init'],
+                ['DeprecatedClass', 43, $deprecated],
+                ['InternalClass', 43, $internal . '\Bar::init'],
+                ['InternalMethod', 43, 'The method A\Foo::m is internal to A but called from B\Bar::init'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testDeprecatedInternalClassIsReportedThroughAnAliasAndParent(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $foo_file_path = self::$src_dir_path . 'foo.php';
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $foo_file_path,
+            '<?php
+                namespace A;
+
+                /**
+                 * @deprecated
+                 * @internal
+                 */
+                class Foo {
+                    public static int $p = 0;
+                }
+
+                \class_alias(Foo::class, \'A\FooAlias\');',
+        );
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace B;
+
+                use A\Foo;
+                use A\FooAlias;
+
+                echo FooAlias::$p;
+
+                final class Child extends Foo {
+                    public function f(): int {
+                        return parent::$p;
+                    }
+                }',
+        );
+        $this->analyzeFile($foo_file_path, new Context(), false);
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $deprecated = 'Class A\Foo is marked as deprecated';
+
+        $this->assertSame(
+            [
+                ['DeprecatedClass', 7, $deprecated],
+                ['InternalClass', 7, 'A\Foo is internal to A but called from B'],
+                ['InternalProperty', 7, 'A\FooAlias::$p is internal to A but called from B'],
+                ['DeprecatedClass', 9, $deprecated],
+                ['InternalClass', 9, 'A\Foo is internal to A but called from B\Child'],
+                ['DeprecatedClass', 11, $deprecated],
+                ['InternalClass', 11, 'A\Foo is internal to A but called from B\Child::f'],
+                ['InternalProperty', 11, 'A\Foo::$p is internal to A but called from B\Child::f'],
             ],
             array_map(
                 static fn(IssueData $issue): array => [$issue->type, $issue->line_from, $issue->message],

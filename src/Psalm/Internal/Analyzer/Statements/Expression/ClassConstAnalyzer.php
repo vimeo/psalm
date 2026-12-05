@@ -286,7 +286,7 @@ final class ClassConstAnalyzer
             }
 
             if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->name === 'class') {
-                if ($codebase->classlikes->classExists($fq_class_name, null, $context)) {
+                if ($codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
                     $const_class_storage = $codebase->classlike_storage_provider->get(
                         $codebase->classlikes->getUnAliasedName($fq_class_name),
                     );
@@ -298,6 +298,7 @@ final class ClassConstAnalyzer
                         $const_class_storage,
                         $fq_class_name,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        false,
                     );
                 }
 
@@ -845,40 +846,41 @@ final class ClassConstAnalyzer
             }
         }
 
-        if (ClassLikeAnalyzer::checkClassReferenceProhibitions(
+        // the deprecation of the class covers its constants
+        if (!ClassLikeAnalyzer::checkClassReferenceProhibitions(
             $statements_analyzer,
             $context,
             $const_class_storage,
             $fq_class_name,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         )) {
-            // the deprecation of the class covers its constants
-        } elseif ($const_storage?->deprecated) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedConstant(
-                    'Constant ' . $const_id . ' is deprecated',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        } elseif (!$const_class_storage->user_defined) {
-            $builtin_message = PhpDeprecations::getClassConstantMessage(
-                [
-                    $const_class_storage->name,
-                    ...array_values($const_class_storage->parent_classes),
-                    ...array_values($const_class_storage->class_implements),
-                ],
-                $const_name,
-            );
-
-            if ($builtin_message !== null) {
+            if ($const_storage?->deprecated) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
-                        $builtin_message,
+                        'Constant ' . $const_id . ' is deprecated',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
+            } elseif (!$const_class_storage->user_defined) {
+                $builtin_message = PhpDeprecations::getClassConstantMessage(
+                    [
+                        $const_class_storage->name,
+                        ...array_values($const_class_storage->parent_classes),
+                        ...array_values($const_class_storage->class_implements),
+                    ],
+                    $const_name,
+                );
+
+                if ($builtin_message !== null) {
+                    IssueBuffer::maybeAdd(
+                        new DeprecatedConstant(
+                            $builtin_message,
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
             }
         }
 

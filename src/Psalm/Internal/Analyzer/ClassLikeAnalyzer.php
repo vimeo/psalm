@@ -26,6 +26,7 @@ use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\DeprecatedClass;
+use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\InternalClass;
@@ -351,6 +352,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     /**
      * Reports a reference to a class deprecated or internal to other code, from outside that class
      *
+     * @param bool $uses_class false when the reference only names the class (`Foo::class`), which, like a type,
+     *                         does not use code internal to another namespace
      * @return bool whether the class is deprecated and referenced from outside it
      */
     public static function checkClassReferenceProhibitions(
@@ -359,6 +362,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         ClassLikeStorage $storage,
         string $fq_class_name,
         CodeLocation $code_location,
+        bool $uses_class = true,
     ): bool {
         if (strtolower($fq_class_name) === strtolower($context->self ?? '')) {
             return false;
@@ -366,11 +370,17 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         if ($storage->deprecated) {
             IssueBuffer::maybeAdd(
-                new DeprecatedClass(
-                    'Class ' . $fq_class_name . ' is marked as deprecated',
-                    $code_location,
-                    $fq_class_name,
-                ),
+                $storage->is_interface
+                    ? new DeprecatedInterface(
+                        'Interface ' . $fq_class_name . ' is marked as deprecated',
+                        $code_location,
+                        $fq_class_name,
+                    )
+                    : new DeprecatedClass(
+                        'Class ' . $fq_class_name . ' is marked as deprecated',
+                        $code_location,
+                        $fq_class_name,
+                    ),
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
@@ -378,7 +388,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
 
         // the initializations pass analyzes the code again
-        if (!$context->collect_initializations
+        if ($uses_class
+            && !$context->collect_initializations
             && !NamespaceAnalyzer::isWithinAny($caller_identifier, $storage->internal)
         ) {
             IssueBuffer::maybeAdd(
