@@ -55,6 +55,7 @@ use function rmdir;
 use function serialize;
 use function sprintf;
 use function str_contains;
+use function str_ends_with;
 use function str_repeat;
 use function str_replace;
 use function stream_select;
@@ -304,6 +305,63 @@ final class PsalmMcpEndToEndTest extends PsalmEndToEndTestCase
         } finally {
             @unlink($thing);
             @rmdir(dirname($thing));
+            file_put_contents(self::$tmpDir . '/composer.json', $composer_json);
+            $this->dumpAutoload();
+        }
+    }
+
+    /**
+     * A project with its own, older copy of a dependency of Psalm: Composer keys the files of the autoload by package
+     * and path, so once the project's autoloader included its copy of danog/ipc's functions, Psalm's autoloader skips
+     * its own, and the project's connect(), without $serializer, stood in for Psalm's in the server
+     */
+    public function testTheServerUsesItsOwnDependenciesNotThoseOfTheProject(): void
+    {
+        $this->initPsalm();
+
+        $identifier = null;
+        /** @var array<string, string> $files */
+        $files = require __DIR__ . '/../../vendor/composer/autoload_files.php';
+        foreach ($files as $key => $path) {
+            if (str_ends_with(strtr($path, '\\', '/'), '/danog/ipc/lib/functions.php')) {
+                $identifier = $key;
+            }
+        }
+        $this->assertNotNull($identifier, 'danog/ipc is no longer a dependency of Psalm');
+
+        $composer_json = (string) file_get_contents(self::$tmpDir . '/composer.json');
+        $ipc = self::$tmpDir . '/lib/ipc.php';
+
+        try {
+            mkdir(dirname($ipc));
+            file_put_contents($ipc, <<<PHP
+            <?php
+            namespace Amp\Ipc;
+
+            use Amp\Cancellation;
+            use LogicException;
+
+            \$GLOBALS['__composer_autoload_files']['$identifier'] = true;
+
+            function connect(string \$uri, ?Cancellation \$cancellation = null): never
+            {
+                throw new LogicException('The connect() of the project was called');
+            }
+
+            PHP);
+            file_put_contents(self::$tmpDir . '/composer.json', str_replace(
+                '"psr-4": {',
+                '"files": ["lib/ipc.php"], "psr-4": {',
+                $composer_json,
+            ));
+            $this->dumpAutoload();
+            $this->startServer();
+
+            $output = $this->callTool('psalm_check', ['paths' => ['src']]);
+            $this->assertStringContainsString('InvalidReturnType - src/FileWithErrors.php:5:', $output);
+        } finally {
+            @unlink($ipc);
+            @rmdir(dirname($ipc));
             file_put_contents(self::$tmpDir . '/composer.json', $composer_json);
             $this->dumpAutoload();
         }
