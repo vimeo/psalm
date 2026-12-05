@@ -1949,16 +1949,38 @@ final class ArrayAccessTest extends TestCase
                         return "foo";
                     }
 
+                    /** @param "foo"|"bar" $k */
+                    function changeKey(string &$k): bool {
+                        $k = "foo";
+
+                        return true;
+                    }
+
                     /**
                      * @param array{foo: ?string, bar: int} $a
                      * @param "foo"|"bar" $k
                      * @return list<mixed>
                      */
                     function f(array $a, string $k): array {
-                        $reassigned = $written = "";
+                        $reassigned = $written = $reassigned_in_another_conjunct = $by_ref_in_another_conjunct = "";
+                        $by_ref_in_a_nested_condition = "";
 
                         if ($a[$k] !== null && ($k = getKey()) === "foo") {
                             $reassigned = $a[$k];
+                        }
+
+                        if ($a[$k] !== null && ($k = getKey()) && $k === "foo") {
+                            $reassigned_in_another_conjunct = $a[$k];
+                        }
+
+                        if ($a[$k] !== null && changeKey($k) && $k === "foo") {
+                            $by_ref_in_another_conjunct = $a[$k];
+                        }
+
+                        if ($a[$k] !== null) {
+                            if (changeKey($k) && $k === "foo") {
+                                $by_ref_in_a_nested_condition = $a[$k];
+                            }
                         }
 
                         if ($a[$k] !== null) {
@@ -1971,9 +1993,90 @@ final class ArrayAccessTest extends TestCase
 
                         /** @psalm-check-type-exact $reassigned = null|string */;
                         /** @psalm-check-type-exact $written = \'\'|null */;
+                        /** @psalm-check-type-exact $reassigned_in_another_conjunct = null|string */;
+                        /** @psalm-check-type-exact $by_ref_in_another_conjunct = null|string */;
+                        /** @psalm-check-type-exact $by_ref_in_a_nested_condition = null|string */;
 
-                        return [$reassigned, $written];
+                        return [
+                            $reassigned,
+                            $written,
+                            $reassigned_in_another_conjunct,
+                            $by_ref_in_another_conjunct,
+                            $by_ref_in_a_nested_condition,
+                        ];
                     }',
+            ],
+            'checkOfAnOffsetSaysNothingOnceAnOperandAfterItReassignsTheIndex' => [
+                'code' => '<?php
+                    /** @return "foo"|"bar" */
+                    function getKey(): string {
+                        return "foo";
+                    }
+
+                    /** @param "foo"|"bar" $k */
+                    function changeKey(string &$k): bool {
+                        $k = "foo";
+
+                        return true;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function assigned(array $a, string $k): bool {
+                        return $a[$k] !== null && ($k = getKey()) && $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function byRef(array $a, string $k): bool {
+                        return $a[$k] !== null && changeKey($k) && $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function elseOfAnOr(array $a, string $k): bool {
+                        if ($a[$k] === null || !changeKey($k)) {
+                            return false;
+                        }
+
+                        return $a[$k] === null;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function laterCase(array $a, string $k): bool {
+                        switch (true) {
+                            case $a[$k] === null:
+                                return false;
+                            case changeKey($k):
+                                return $a[$k] === null;
+                        }
+
+                        return false;
+                    }
+
+                    /**
+                     * @param array{foo: ?string, bar: int} $a
+                     * @param "foo"|"bar" $k
+                     */
+                    function byRefInAnAssignedCallOfAnEnclosingCondition(array $a, string $k): bool {
+                        if ($a[$k] !== null) {
+                            return ($changed = changeKey($k)) && $a[$k] === null;
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'offsetOfAShapeIsRecomputedWhenTheIndexIsNarrowed' => [
                 'code' => '<?php

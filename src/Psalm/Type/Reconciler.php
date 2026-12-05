@@ -1295,10 +1295,9 @@ class Reconciler
      * what was known before still holds for the narrowed index, within what the shape holds at those keys. Null when
      * that can't be told.
      *
-     * @internal
      * @param array<string, Union> $types
      */
-    public static function getOffsetTypeAfterNarrowingIndex(
+    private static function getOffsetTypeAfterNarrowingIndex(
         Codebase $codebase,
         string $var_id,
         string $narrowed_var_id,
@@ -1347,6 +1346,32 @@ class Reconciler
         }
 
         return Type::intersectUnionTypes($known_type, Type::combineUnionTypeArray($value_types, $codebase), $codebase);
+    }
+
+    /**
+     * Updates $var_id, which depends on $narrowed_var_id, after the narrowing of a branch condition: it keeps what is
+     * known of an offset whose index was narrowed (see getOffsetTypeAfterNarrowingIndex()), and is forgotten otherwise
+     *
+     * @internal
+     */
+    public static function updateDependentVarOfBranch(
+        Codebase $codebase,
+        Context $branch_context,
+        string $var_id,
+        string $narrowed_var_id,
+    ): void {
+        $offset_type = self::getOffsetTypeAfterNarrowingIndex(
+            $codebase,
+            $var_id,
+            $narrowed_var_id,
+            $branch_context->vars_in_scope,
+        );
+
+        if ($offset_type !== null) {
+            $branch_context->vars_in_scope[$var_id] = $offset_type;
+        } else {
+            $branch_context->removePossibleReference($var_id);
+        }
     }
 
     /**

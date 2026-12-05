@@ -139,18 +139,12 @@ final class ElseAnalyzer
                             $var_id,
                         )
                     ) {
-                        $offset_type = Reconciler::getOffsetTypeAfterNarrowingIndex(
+                        Reconciler::updateDependentVarOfBranch(
                             $statements_analyzer->getCodebase(),
+                            $else_context,
                             $var_id,
                             $changed_var_id,
-                            $else_context->vars_in_scope,
                         );
-
-                        if ($offset_type !== null) {
-                            $else_context->vars_in_scope[$var_id] = $offset_type;
-                        } else {
-                            $else_context->removePossibleReference($var_id);
-                        }
                     }
                 }
             }
