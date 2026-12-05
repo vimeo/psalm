@@ -12,12 +12,17 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\IsGreaterThan;
+use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Storage\Assertion\IsLessThan;
+use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
@@ -37,6 +42,7 @@ use Psalm\Type\Atomic\TString;
 
 use function array_map;
 use function implode;
+use function intdiv;
 use function json_encode;
 use function preg_match;
 use function range;
@@ -359,6 +365,74 @@ final class AlgebraTest extends TestCase
 
         $this->assertCount(1, $simplified_formula);
         $this->assertSame('$b', (string)$simplified_formula[0]);
+    }
+
+    public function testSimplifyCNFKeepsAFormulaOfTheMostCombinations(): void
+    {
+        $this->assertCount(
+            Algebra::MAX_COMBINATIONS,
+            Algebra::simplifyCNF(self::truthyVariables(Algebra::MAX_COMBINATIONS)),
+        );
+    }
+
+    public function testSimplifyCNFGivesUpOnAFormulaOfMoreCombinations(): void
+    {
+        $this->assertCount(0, Algebra::simplifyCNF(self::truthyVariables(Algebra::MAX_COMBINATIONS + 1)));
+    }
+
+    public function testCombinationLimitStaysWhereSimplifyCnfTakesSeconds(): void
+    {
+        $this->assertLessThanOrEqual(
+            65_536,
+            Algebra::MAX_COMBINATIONS,
+            'simplifyCNF() took seconds on the formula of 65,536 clauses of https://psalm.dev/r/216f362ea6, and many'
+                . ' minutes with one more clause',
+        );
+    }
+
+    public function testElseifOfSixteenClassComparisonsReachesNoCap(): void
+    {
+        // https://psalm.dev/r/216f362ea6 used to make a formula of 2^16 clauses
+        $classes = array_map(static fn(int $i): string => 'C' . $i, range(1, 16));
+        $declarations = array_map(static fn(string $class): string => 'class ' . $class . ' {}', $classes);
+        $comparisons = array_map(static fn(string $class): string => '$type === ' . $class . '::class', $classes);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                ' . implode("\n", $declarations) . '
+
+                function f(string $type): void {
+                    if ($type === "1") {
+                    } elseif (' . implode(' || ', $comparisons) . ') {
+                    }
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame([], $result['caps']);
+    }
+
+    /**
+     * @return list<Clause>
+     * @psalm-pure
+     */
+    private static function truthyVariables(int $count): array
+    {
+        return array_map(
+            static fn(int $i): Clause => new Clause(['$v' . $i => ['!falsy' => new Truthy()]], 1, $i),
+            range(1, $count),
+        );
     }
 
     public function testGroupImpossibilities(): void
@@ -769,6 +843,44 @@ final class AlgebraTest extends TestCase
             ],
             ['$a is not int(1)'],
         ];
+
+        yield 'clause containing another one by its last variable is redundant' => [
+            [
+                ['$b' => [new IsIsset()]],
+                ['$a' => [new IsType(new TInt())], '$b' => [new IsIsset()]],
+            ],
+            ['$b is isset'],
+        ];
+
+        yield 'clause containing another one by its last assertion of a variable is redundant' => [
+            [
+                ['$a' => [new IsType(new TString())]],
+                ['$a' => [new IsType(new TInt()), new IsType(new TString())]],
+            ],
+            ['$a is string'],
+        ];
+
+        yield 'resolvent between clauses on one variable is redundant' => [
+            [
+                ['$a' => [new Truthy()], '$b' => [new Truthy()]],
+                ['$c' => [new Truthy()]],
+                ['$a' => [new Falsy()], '$d' => [new Truthy()]],
+                ['$e' => [new IsNotIdentical(new TLiteralInt(1))]],
+                ['$b' => [new Truthy()], '$d' => [new Truthy()]],
+                ['$e' => [new IsNotIdentical(new TLiteralInt(2))]],
+            ],
+            ['($a) || ($b)', '$c', '(!$a) || ($d)', '$e is not int(1)', '$e is not int(2)'],
+        ];
+
+        yield 'chain of values a variable is not' => [
+            [
+                ['$a' => [new IsNotIdentical(new TLiteralInt(1))]],
+                ['$a' => [new IsNotIdentical(new TLiteralInt(2))]],
+                ['$a' => [new IsNotIdentical(new TLiteralInt(3))]],
+                ['$a' => [new IsIdentical(new TLiteralInt(2)), new IsIdentical(new TLiteralInt(4))]],
+            ],
+            ['$a is not int(1)', '$a is not int(2)', '$a is not int(3)', '$a is int(4)'],
+        ];
     }
 
     public function testCombineOredClausesKeepsNumericKeys(): void
@@ -782,6 +894,114 @@ final class AlgebraTest extends TestCase
         $this->assertClausesAreKeyedByAssertionString($clauses);
         $this->assertSame(['($a is 5) || ($a is 7)'], self::clauseStrings($clauses));
         $this->assertTrue($clauses[0]->contains(self::clause(['$a' => [new IsType(new TLiteralInt(7))]])));
+    }
+
+    public function testCombineOredClausesGivesUpOnMorePairsThanSimplifyCnfHandles(): void
+    {
+        $clauses = Algebra::combineOredClauses(
+            self::clausesOfVars('$a', 100),
+            self::clausesOfVars('$b', intdiv(Algebra::MAX_COMBINATIONS, 100) + 1),
+            3,
+        );
+
+        $this->assertCount(1, $clauses);
+        $this->assertTrue($clauses[0]->wedge);
+    }
+
+    public function testCombineOredClausesCombinesAsManyPairsAsSimplifyCnfHandles(): void
+    {
+        $clauses = Algebra::combineOredClauses(
+            self::clausesOfVars('$a', 100),
+            self::clausesOfVars('$b', intdiv(Algebra::MAX_COMBINATIONS, 100)),
+            3,
+        );
+
+        $this->assertCount(Algebra::MAX_COMBINATIONS, $clauses);
+        $this->assertFalse($clauses[0]->wedge);
+    }
+
+    /**
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    private static function clausesOfVars(string $prefix, int $count): array
+    {
+        return array_map(
+            static fn(int $i): Clause => self::clause([$prefix . $i => [new IsType(new TInt())]]),
+            range(1, $count),
+        );
+    }
+
+    #[DataProvider('providerBoundsOredTogether')]
+    public function testCombineOredClausesDropsBoundsThatCoverEveryNumber(
+        Assertion $left,
+        Assertion $right,
+        bool $covers_every_number,
+    ): void {
+        $clauses = Algebra::combineOredClauses(
+            [self::clause(['$a' => [$left]], 1)],
+            [self::clause(['$a' => [$right], '$b' => [new IsType(new TInt())]], 2)],
+            3,
+        );
+
+        $this->assertCount($covers_every_number ? 0 : 1, $clauses);
+    }
+
+    /**
+     * @return iterable<string, array{Assertion, Assertion, bool}>
+     * @psalm-pure
+     */
+    public static function providerBoundsOredTogether(): iterable
+    {
+        yield 'overlapping' => [new IsGreaterThanOrEqualTo(10), new IsLessThanOrEqualTo(40), true];
+        yield 'overlapping, strict' => [new IsGreaterThan(0), new IsLessThan(21), true];
+        yield 'meeting, one inclusive' => [new IsGreaterThan(20), new IsLessThanOrEqualTo(20), true];
+        yield 'meeting, both inclusive' => [new IsGreaterThanOrEqualTo(20), new IsLessThanOrEqualTo(20), true];
+        yield 'meeting, both strict' => [new IsGreaterThan(20), new IsLessThan(20), false];
+        yield 'next to each other' => [new IsGreaterThanOrEqualTo(21), new IsLessThanOrEqualTo(20), false];
+        yield 'apart' => [new IsLessThan(10), new IsGreaterThan(20), false];
+        yield 'both lower' => [new IsGreaterThan(10), new IsGreaterThanOrEqualTo(40), false];
+        yield 'null is less than 3' => [new IsGreaterThanOrEqualTo(-5), new IsLessThan(3), true];
+        yield 'null is neither greater than -1 nor less than 0' => [new IsGreaterThan(-1), new IsLessThan(0), false];
+        yield 'null is neither at least -1 nor less than 0' => [
+            new IsGreaterThanOrEqualTo(-1),
+            new IsLessThan(0),
+            false,
+        ];
+        yield 'true is neither greater than 19 nor less than 21' => [new IsGreaterThan(19), new IsLessThan(21), false];
+        yield 'true is neither greater than -5 nor at most 0' => [new IsGreaterThan(-5), new IsLessThanOrEqualTo(0), false];
+    }
+
+    public function testFormulaOfOredRangesHasOneClausePerGap(): void
+    {
+        $stmt = StatementsProvider::parseStatements(
+            '<?php $x >= 50 && $x <= 60 || $x >= 10 && $x <= 20 || $x >= 30 && $x <= 40;',
+            7_04_00,
+        )[0];
+
+        $this->assertInstanceOf(PhpParser\Node\Stmt\Expression::class, $stmt);
+
+        $file_analyzer = new FileAnalyzer($this->project_analyzer, 'somefile.php', 'somefile.php');
+        $file_analyzer->context = new Context();
+        $statements_analyzer = new StatementsAnalyzer($file_analyzer, new NodeDataProvider(), false);
+
+        $clauses = FormulaGenerator::getFormula(
+            spl_object_id($stmt->expr),
+            spl_object_id($stmt->expr),
+            $stmt->expr,
+            null,
+            $statements_analyzer,
+        );
+
+        $this->assertSame(
+            [
+                '($x is not <50) || ($x is not <10) || ($x is not <30)',
+                '($x is not <50) || ($x is not >20) || ($x is not <30)',
+                '($x is not <50) || ($x is not >20) || ($x is not >40)',
+                '($x is not >60) || ($x is not >20) || ($x is not >40)',
+            ],
+            self::clauseStrings($clauses),
+        );
     }
 
     public function testFormulaOfUnknownExpressionIsKeyedByAssertionString(): void

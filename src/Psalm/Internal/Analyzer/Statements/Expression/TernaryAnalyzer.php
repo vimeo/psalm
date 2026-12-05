@@ -159,9 +159,7 @@ final class TernaryAnalyzer
             ];
         }
 
-        $t_else_context->clauses = Algebra::simplifyCNF(
-            [...$t_else_context->clauses, ...$if_scope->negated_clauses],
-        );
+        $t_else_context->clauses = $if_scope->addNegatedClauses($t_else_context->clauses);
 
         $changed_var_ids = [];
 
@@ -559,7 +557,19 @@ final class TernaryAnalyzer
         }
 
         if ($lhs_type && ($stmt_else_type = $statements_analyzer->node_data->getType($stmt->else))) {
-            if ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysFalsy()) {
+            if ($stmt_cond_type !== null && $stmt_cond_type->isFromTypeVariable()) {
+                // its type doesn't tell which of them the value is
+                $stmt_type = match (true) {
+                    $stmt_cond_type->isAlwaysFalsy() => $stmt_else_type,
+                    $stmt_cond_type->isAlwaysTruthy() => $lhs_type,
+                    default => Type::combineUnionTypes($lhs_type, $stmt_else_type),
+                };
+                $stmt_type = $stmt_type->addParentNodes([
+                    ...($stmt->if ? $lhs_type : $stmt_cond_type)->parent_nodes,
+                    ...$stmt_else_type->parent_nodes,
+                ]);
+                $statements_analyzer->node_data->setType($stmt, $stmt_type->setFromTypeVariable(true));
+            } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysFalsy()) {
                 $statements_analyzer->node_data->setType($stmt, $stmt_else_type);
             } elseif ($stmt_cond_type !== null && $stmt_cond_type->isAlwaysTruthy()) {
                 $statements_analyzer->node_data->setType($stmt, $lhs_type);
