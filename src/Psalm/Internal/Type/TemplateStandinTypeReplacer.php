@@ -104,6 +104,18 @@ final class TemplateStandinTypeReplacer
             $depth,
         );
     }
+
+    /**
+     * @psalm-pure
+     */
+    private static function holdsATemplate(Atomic $atomic_type): bool
+    {
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverseArray([$atomic_type]);
+
+        return $template_collector->getTemplateTypes() !== [];
+    }
+
     /**
      * This replaces template types in unions with standins (normally the template as type)
      *
@@ -133,6 +145,7 @@ final class TemplateStandinTypeReplacer
         // input atoms that share a key with a union atom are matched by that atom, so they
         // never become part of the type inferred for the other atoms, e.g. `null` for `T|null`
         $other_input_type = $input_type;
+        $matched_input_type = null;
 
         if ($input_type && !$input_type->isSingleAtomic()) {
             $new_input_type = $input_type->getBuilder();
@@ -195,6 +208,7 @@ final class TemplateStandinTypeReplacer
                     return $union_type;
                 }
 
+                $matched_input_type = $input_type;
                 $input_type = $other_input_type;
             }
         }
@@ -218,6 +232,21 @@ final class TemplateStandinTypeReplacer
         foreach ($original_atomic_types as $key => $atomic_type) {
             $matches_input_key = $input_type && $input_type->hasType($key);
             $atomic_input_type = $matches_input_key ? $input_type : $other_input_type;
+            $bound_counts = null;
+
+            // an atom holding the template (`list<T>` of `T|list<T>`) takes the input atoms of its kind, and binds the
+            // template beside the bare one, not deeper than it: `list<int>|string` binds `int|string`
+            if ($matched_input_type !== null
+                && !$atomic_type instanceof TTemplateParam
+                && $matched_input_type->hasType($key)
+                && self::holdsATemplate($atomic_type)
+            ) {
+                $atomic_input_type = $matched_input_type;
+                $bound_counts = array_map(
+                    static fn(array $bounds_by_class): array => array_map('count', $bounds_by_class),
+                    $template_result->lower_bounds,
+                );
+            }
 
             if ($atomic_input_type
                 && $atomic_type instanceof TTemplateParam
@@ -253,6 +282,18 @@ final class TemplateStandinTypeReplacer
                 count($original_atomic_types) === 1,
                 $had_template,
             )];
+
+            if ($bound_counts !== null) {
+                foreach ($template_result->lower_bounds as $template_name => $bounds_by_class) {
+                    foreach ($bounds_by_class as $defining_class => $bounds) {
+                        foreach ($bounds as $offset => $bound) {
+                            if ($offset >= ($bound_counts[$template_name][$defining_class] ?? 0)) {
+                                $bound->appearance_depth = $depth;
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // the result keeps the parent nodes: this also runs on argument types, whose data flow must survive

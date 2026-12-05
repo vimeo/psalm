@@ -2892,6 +2892,54 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateOrListOfItBindsTheItemsOfAListArgumentBesideTheOtherAtoms' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|list<T> $m
+                     * @return T
+                     */
+                    function h(mixed $m): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|array<string, T> $m
+                     * @return T
+                     */
+                    function k(mixed $m): mixed {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|null $m
+                     * @return T
+                     */
+                    function n(mixed $m): mixed {
+                        throw new Exception();
+                    }
+
+                    /** @var list<int>|string $v */
+                    $v = [];
+                    $e = h($v);
+
+                    /** @var array<string, int>|bool $w */
+                    $w = [];
+                    $f = k($w);
+
+                    /** @var int|null $x */
+                    $x = null;
+                    $g = n($x);',
+                'assertions' => [
+                    '$e===' => 'int|string',
+                    '$f===' => 'bool|int',
+                    '$g===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'keepScalarBoundsForTemplateOrListUnion' => [
                 'code' => '<?php
                     /**
