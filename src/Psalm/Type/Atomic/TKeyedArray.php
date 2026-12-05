@@ -304,11 +304,28 @@ final class TKeyedArray extends Atomic
         if ($this->isNonEmpty()) {
             return $this;
         }
-        if ($this->disjoint_shapes_beside_empty !== null) {
-            $non_empty = TypeCombiner::combine($this->disjoint_shapes_beside_empty)->getAtomicTypes()['array'] ?? null;
-            if ($non_empty instanceof self) {
-                return $non_empty;
+        $shapes = $this->disjoint_shapes_beside_empty;
+        if ($shapes !== null) {
+            if (count($shapes) === 1) {
+                return $shapes[0];
             }
+
+            // the empty array adds no value: only the keys every shape has become required
+            $properties = $this->properties;
+            foreach ($properties as $key => $property) {
+                foreach ($shapes as $shape) {
+                    if ($shape->properties[$key]->possibly_undefined ?? true) {
+                        continue 2;
+                    }
+                }
+                $properties[$key] = $property->setPossiblyUndefined(false);
+            }
+
+            $cloned = clone $this;
+            $cloned->properties = $properties;
+            $cloned->disjoint_shapes = $shapes;
+            $cloned->disjoint_shapes_beside_empty = null;
+            return $cloned;
         }
         $cloned = clone $this;
         $cloned->disjoint_shapes = null;

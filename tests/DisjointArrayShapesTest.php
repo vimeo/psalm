@@ -2071,7 +2071,7 @@ final class DisjointArrayShapesTest extends TestCase
                     '$y===' => 'array{a?: int}|array{b: string}',
                 ],
             ],
-            'emptyArrayIsReplacedWhenItIsOverwritten' => [
+            'emptyArrayAssignedFirstStaysBesideTheShapes' => [
                 'code' => '<?php
                     $x = [];
                     if (rand(0, 1)) {
@@ -2081,6 +2081,15 @@ final class DisjointArrayShapesTest extends TestCase
                     }',
                 'assertions' => [
                     '$x===' => 'array<never, never>|array{a: 1, b: \'x\'}|array{c: true}',
+                ],
+            ],
+            'emptyArrayOfTheItemsIsKeptWhenAnEmptyArrayIsOverwritten' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}|array{}> */
+                    $l = [];
+                    $m = array_merge($l, $l);',
+                'assertions' => [
+                    '$m===' => 'list<array{a?: int, b?: string}>',
                 ],
             ],
             'arraysOfAShapeBesideTheEmptyArrayAreAccepted' => [

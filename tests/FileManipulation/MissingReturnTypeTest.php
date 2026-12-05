@@ -907,7 +907,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     /**
                      * @return int[]
                      *
-                     * @psalm-return array{a?: 1, b?: 2}
+                     * @psalm-return array<never, never>|array{a: 1, b: 2}
                      */
                     function foo(): array {
                         if (rand(0, 1)) {

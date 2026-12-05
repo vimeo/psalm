@@ -199,10 +199,13 @@ final class TypeCombiner
                     && $type->refines_native_array;
             }
 
-            // the shapes of an array that may be empty are combined with the empty array, as the arrays it is made of
-            $members = $type instanceof TKeyedArray && $type->disjoint_shapes_beside_empty !== null
-                ? $type->getDisjointMembers()
-                : [$type];
+            // the shapes of an array that may be empty are combined with the empty array, as the arrays it is made of;
+            // the empty array overwritten is that of a new array, never one this array may be
+            $members = $type instanceof TKeyedArray
+                && $type->disjoint_shapes_beside_empty !== null
+                && !$overwrite_empty_array
+                    ? $type->getDisjointMembers()
+                    : [$type];
 
             foreach ($members as $member) {
                 /** @psalm-suppress ImpureMethodCall */
@@ -2940,9 +2943,7 @@ final class TypeCombiner
                 ) {
                     if (!$combination->array_type_params || $overwrite_empty_array) {
                         $objectlike = $objectlike->setDisjointShapes($combination->objectlike_shapes);
-                    } elseif ($combination->array_type_params[0]->isNever()
-                        && $combination->array_type_params[1]->isNever()
-                    ) {
+                    } elseif ($combination->array_type_params[0]->isNever()) {
                         $objectlike = self::setDisjointShapesBesideEmpty($objectlike, $combination->objectlike_shapes);
                     }
                 }
