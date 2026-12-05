@@ -732,6 +732,25 @@ final class TKeyedArray extends Atomic
         bool $add_lower_bound = false,
         int $depth = 0,
     ): self|TArray {
+        if ($this->disjoint_shapes !== null) {
+            $shapes = [];
+            foreach ($this->disjoint_shapes as $shape) {
+                $shapes[] = $shape->replaceTemplateTypesWithStandins(
+                    $template_result,
+                    $codebase,
+                    $statements_analyzer,
+                    $input_type,
+                    $input_arg_offset,
+                    $calling_class,
+                    $calling_function,
+                    $replace,
+                    $add_lower_bound,
+                    $depth,
+                );
+            }
+            return $this->combineDisjointShapes($shapes, $codebase);
+        }
+
         if ($input_type instanceof TKeyedArray
             && $input_type->is_list
             && $input_type->isSealed()
@@ -847,6 +866,14 @@ final class TKeyedArray extends Atomic
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): self|TArray {
+        if ($this->disjoint_shapes !== null) {
+            $shapes = [];
+            foreach ($this->disjoint_shapes as $shape) {
+                $shapes[] = $shape->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+            }
+            return $this->combineDisjointShapes($shapes, $codebase);
+        }
+
         $properties = $this->properties;
         foreach ($properties as $offset => $property) {
             $properties[$offset] = TemplateInferredTypeReplacer::replace(
@@ -882,6 +909,24 @@ final class TKeyedArray extends Atomic
             return $cloned;
         }
         return $this;
+    }
+
+    /**
+     * The union of the disjoint shapes once each one is replaced: shapes that became the same or fit in one shape
+     * are combined
+     *
+     * @param non-empty-list<TKeyedArray|TArray> $shapes
+     */
+    private function combineDisjointShapes(array $shapes, ?Codebase $codebase): self|TArray
+    {
+        if ($shapes === $this->disjoint_shapes) {
+            return $this;
+        }
+
+        $combined = TypeCombiner::combine($shapes, $codebase)->getSingleAtomic();
+        assert($combined instanceof self || $combined instanceof TArray);
+
+        return $combined;
     }
 
     /**
