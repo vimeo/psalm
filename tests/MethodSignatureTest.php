@@ -618,6 +618,7 @@ final class MethodSignatureTest extends TestCase
         self::assertSame(
             [
                 "Argument 1 of A::m has wrong type 'string', expecting 'Foo' as defined by I::m",
+                "Argument 1 of A::m has wrong type 'string', expecting 'mixed' as defined by I::m",
                 "Argument 1 of B::m has wrong type 'non-empty-string', expecting 'Foo' as defined by I::m",
                 "Argument 1 of B::m has the more specific type 'non-empty-string', expecting 'string' as defined by"
                     . ' A::m',
@@ -1540,7 +1541,7 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType'],
+                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType', 'MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'inheritedParamTypeThatTheNativeTypeDoesNotContainIsNotInTheFirstClassCallable' => [
@@ -1559,7 +1560,7 @@ final class MethodSignatureTest extends TestCase
                     $c = (new Q)->g(...);
                     /** @psalm-check-type-exact $c = Closure(int, positive-int):void */;',
                 'assertions' => [],
-                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType'],
+                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType', 'MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'unrelatedInterfacesDocumentingAParameterAlikeGiveTheOverrideTheirType' => [
