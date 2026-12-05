@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
@@ -24,10 +25,14 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_column;
 use function array_keys;
+use function array_map;
 use function array_reverse;
+use function array_slice;
 use function ini_get;
 use function ini_set;
+use function range;
 
 final class TypeCombinationTest extends TestCase
 {
@@ -71,6 +76,32 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('non-empty-string', TypeCombiner::combine([...$words, new TLiteralString('0')])->getId());
         $this->assertSame('string', TypeCombiner::combine([new TLiteralString(''), ...$words])->getId());
         $this->assertSame('string', TypeCombiner::combine([...$words, new TLiteralString('')])->getId());
+    }
+
+    public function testCombiningCountsTheLiteralLimitOnceForEachKindItWidens(): void
+    {
+        $ints = array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i), range(1, 513));
+        $strings = array_map(static fn(int $i): TLiteralString => new TLiteralString('s' . $i), range(1, 513));
+        $floats = array_map(static fn(int $i): TLiteralFloat => new TLiteralFloat((float) $i + 0.5), range(1, 513));
+
+        Collector::start(null, []);
+
+        try {
+            $this->assertTrue(TypeCombiner::combine([new TLiteralInt(1), ...array_slice($ints, 1, 511)])->allIntLiterals());
+            $this->assertSame('int<0, max>', TypeCombiner::combine($ints)->getId());
+            $this->assertSame('non-falsy-string', TypeCombiner::combine($strings)->getId());
+            $this->assertSame('float', TypeCombiner::combine($floats)->getId());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            ['literals.combine.float' => 1, 'literals.combine.int' => 1, 'literals.combine.string' => 1],
+            array_column($result['caps'], 'count', 'name'),
+        );
     }
 
     public function testCombiningALiteralAlreadyHeldKeepsTheLiteralsAndMergesTheFlags(): void

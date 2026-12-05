@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
@@ -1521,6 +1522,8 @@ final class ArithmeticOpAnalyzer
 
         // as many literals as Type::combineUnionTypes() keeps: beyond that, the operation gives an int
         if (count($values) > TypeCombiner::LITERAL_LIMIT) {
+            Perf\Collector::cap('literals.bitwise');
+
             return null;
         }
 

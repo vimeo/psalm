@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Psalm\Exception\ComplicatedExpressionException;
+use Psalm\Internal\Perf;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
@@ -97,6 +98,8 @@ final class Algebra
         $clause_count = count($clauses);
 
         if ($clause_count > self::MAX_CLAUSES) {
+            Perf\Collector::cap('algebra.simplify_cnf.too_many_clauses');
+
             return [];
         }
 
@@ -119,6 +122,8 @@ final class Algebra
             }
 
             if ($all_has_unknown) {
+                Perf\Collector::cap('algebra.simplify_cnf.unknown_clauses');
+
                 return $clauses;
             }
         }
@@ -286,6 +291,10 @@ final class Algebra
         }
 
         $clause_count = count($simplified_clauses);
+
+        if ($clause_count >= 256) {
+            Perf\Collector::cap('algebra.simplify_cnf.no_resolution_pass');
+        }
 
         // simplify (A || X) && (!A || Y) && (X || Y)
         // to
@@ -591,6 +600,8 @@ final class Algebra
             $complexity_upper_bound *= $i;
 
             if ($complexity_upper_bound > 20_000) {
+                Perf\Collector::cap('algebra.group_impossibilities.upper_bound');
+
                 throw new ComplicatedExpressionException();
             }
         }
@@ -696,6 +707,8 @@ final class Algebra
                         ++$complexity;
 
                         if ($complexity > 20_000) {
+                            Perf\Collector::cap('algebra.group_impossibilities.complexity');
+
                             throw new ComplicatedExpressionException();
                         }
                     }
@@ -721,6 +734,8 @@ final class Algebra
     ): array {
         // each pair of clauses makes a clause, and simplifyCNF() gives up on more than MAX_CLAUSES of them
         if (count($left_clauses) * count($right_clauses) > self::MAX_CLAUSES) {
+            Perf\Collector::cap('algebra.combine_ored_clauses');
+
             return [new Clause([], $conditional_object_id, $conditional_object_id, true)];
         }
 

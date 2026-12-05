@@ -214,6 +214,13 @@ final class StatementsProvider
             $existing_statements_copy = null;
 
             if ($existing_statements !== null
+                && $existing_file_contents !== null
+                && abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000
+            ) {
+                Perf\Collector::cap('parser.partial_reparse_size');
+            }
+
+            if ($existing_statements !== null
                 && $existing_file_contents  !== null
                 && abs(strlen($existing_file_contents) - strlen($file_contents)) < 5_000
             ) {
@@ -226,6 +233,7 @@ final class StatementsProvider
                     /** @var list<PhpParser\Node\Stmt> */
                     $existing_statements_copy = $traverser->traverse($existing_statements);
                 } else {
+                    Perf\Collector::cap('parser.partial_reparse_changes');
                     $file_changes = null;
                 }
             }

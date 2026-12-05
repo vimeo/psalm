@@ -8,6 +8,7 @@ use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\Perf;
 
 use function abs;
 use function str_starts_with;
@@ -140,6 +141,10 @@ final class VariableUseGraph extends DataFlowGraph
             $sources = $new_child_nodes;
         }
 
+        if ($sources !== []) {
+            Perf\Collector::cap('variable_use_graph.depth');
+        }
+
         return $sources !== [];
     }
 
@@ -188,6 +193,7 @@ final class VariableUseGraph extends DataFlowGraph
 
         if ($child_nodes) {
             $origin_locations = [];
+            Perf\Collector::cap('variable_use_graph.depth');
         }
 
         $this->origin_locations_by_id[$assignment_node->id] = $origin_locations;

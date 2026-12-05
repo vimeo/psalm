@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
@@ -648,6 +649,10 @@ final class ArrayAnalyzer
             ) {
                 $array_creation_info->property_types[$item_key_value] = $item_value_type;
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
                 $array_creation_info->addItemKeyTypes($key_type);
                 $array_creation_info->addItemValueTypes($item_value_type);
@@ -658,6 +663,10 @@ final class ArrayAnalyzer
             ) {
                 $array_creation_info->property_types[$item_key_value] = Type::getMixed();
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
                 $array_creation_info->addItemKeyTypes($key_type);
                 $array_creation_info->item_value_atomic_types[] = new TMixed();
