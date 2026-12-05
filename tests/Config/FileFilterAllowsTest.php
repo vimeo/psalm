@@ -36,6 +36,11 @@ final class FileFilterAllowsTest extends BaseTestCase
         yield 'the directory itself without a trailing separator' => ["{$ds}project{$ds}src", false, false];
         yield 'other separator after the directory' => ["{$ds}project{$ds}src{$other}A.php", false, false];
         yield 'directory configured with slashes' => ["/project/lib{$ds}A.php", false, true];
+        yield 'file in the shortest directory' => ["{$ds}r{$ds}A.php", false, true];
+        yield 'file next to the shortest directory' => ["{$ds}rr{$ds}A.php", false, false];
+        yield 'file in the longest directory' => ["{$ds}deep{$ds}a{$ds}b{$ds}c{$ds}A.php", false, true];
+        yield 'file deeper than the longest directory' => ["{$ds}deep{$ds}a{$ds}b{$ds}c{$ds}d{$ds}e{$ds}A.php", false, true];
+        yield 'file in a parent of the longest directory' => ["{$ds}deep{$ds}a{$ds}b{$ds}A.php", false, false];
         yield 'listed file' => ["{$ds}project{$ds}bin{$ds}run.php", false, true];
         yield 'listed file in another case' => ["{$ds}Project{$ds}BIN{$ds}Run.php", false, true];
         yield 'listed file in another case, case-sensitive' => ["{$ds}Project{$ds}BIN{$ds}Run.php", true, false];
@@ -89,6 +94,8 @@ final class FileFilterAllowsTest extends BaseTestCase
         $filter = new FileFilter($inclusive);
         $filter->addDirectory("{$ds}project{$ds}src{$ds}");
         $filter->addDirectory('/project/lib');
+        $filter->addDirectory("{$ds}r");
+        $filter->addDirectory("{$ds}deep{$ds}a{$ds}b{$ds}c");
         $filter->addFile("{$ds}project{$ds}bin{$ds}run.php");
 
         return $filter;

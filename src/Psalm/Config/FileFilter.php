@@ -26,6 +26,8 @@ use function in_array;
 use function is_dir;
 use function is_iterable;
 use function is_string;
+use function max;
+use function min;
 use function preg_match;
 use function preg_replace;
 use function preg_split;
@@ -36,6 +38,7 @@ use function set_error_handler;
 use function str_contains;
 use function str_replace;
 use function stripos;
+use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -44,6 +47,7 @@ use const DIRECTORY_SEPARATOR;
 use const E_WARNING;
 use const GLOB_NOSORT;
 use const GLOB_ONLYDIR;
+use const PHP_INT_MAX;
 
 /**
  * @psalm-consistent-constructor
@@ -129,6 +133,10 @@ class FileFilter
      * @var array<string, true>
      */
     private array $directory_set_lowercase = [];
+
+    private int $min_directory_length = PHP_INT_MAX;
+
+    private int $max_directory_length = 0;
 
     /**
      * @psalm-mutation-free
@@ -564,34 +572,58 @@ class FileFilter
 
         if ($case_sensitive) {
             $listed = isset($this->file_set[$file_name])
-                || self::isInDirectories($file_name, $this->directory_set);
+                || self::isInDirectories(
+                    $file_name,
+                    $this->directory_set,
+                    $this->min_directory_length,
+                    $this->max_directory_length,
+                    false,
+                );
         } else {
-            $file_name = strtolower($file_name);
-            $listed = isset($this->file_set_lowercase[$file_name])
-                || self::isInDirectories($file_name, $this->directory_set_lowercase);
+            $listed = ($this->file_set_lowercase && isset($this->file_set_lowercase[strtolower($file_name)]))
+                || self::isInDirectories(
+                    $file_name,
+                    $this->directory_set_lowercase,
+                    $this->min_directory_length,
+                    $this->max_directory_length,
+                    true,
+                );
         }
 
         return $listed === $this->inclusive;
     }
 
     /**
-     * Directories end with a separator, so only the prefixes of the path that end with one can match.
+     * Directories end with a separator, so only the prefixes of the path that end with one, and are as long as
+     * some directory, can match.
      *
      * @param array<string, true> $directories
      * @psalm-pure
      */
-    private static function isInDirectories(string $file_name, array $directories): bool
-    {
+    private static function isInDirectories(
+        string $file_name,
+        array $directories,
+        int $min_length,
+        int $max_length,
+        bool $lowercase,
+    ): bool {
         if (!$directories) {
             return false;
         }
 
-        $offset = 0;
+        $last_offset = min($max_length, strlen($file_name)) - 1;
+        $offset = $min_length - 1;
 
-        while (($offset = strpos($file_name, DIRECTORY_SEPARATOR, $offset)) !== false) {
-            ++$offset;
+        while ($offset <= $last_offset) {
+            $offset = strpos($file_name, DIRECTORY_SEPARATOR, $offset);
 
-            if (isset($directories[substr($file_name, 0, $offset)])) {
+            if ($offset === false || $offset > $last_offset) {
+                return false;
+            }
+
+            $prefix = substr($file_name, 0, ++$offset);
+
+            if (isset($directories[$lowercase ? strtolower($prefix) : $prefix])) {
                 return true;
             }
         }
@@ -707,6 +739,8 @@ class FileFilter
         $this->directories[] = $dir_name;
         $this->directory_set[$dir_name] = true;
         $this->directory_set_lowercase[strtolower($dir_name)] = true;
+        $this->min_directory_length = min($this->min_directory_length, strlen($dir_name));
+        $this->max_directory_length = max($this->max_directory_length, strlen($dir_name));
     }
 
     /**
