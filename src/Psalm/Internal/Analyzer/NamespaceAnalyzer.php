@@ -10,6 +10,7 @@ use PhpParser;
 use PhpParser\Node\Stmt\Namespace_;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -52,8 +53,28 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         $this->namespace_name = $this->namespace->name ? $this->namespace->name->toString() : '';
     }
 
-    public function collectAnalyzableInformation(bool $analyze_statements): void
-    {
+    /** whether a return of the file in the namespace is taken, so that nothing after it runs */
+    public bool $ends_file = false;
+
+    /**
+     * The class-likes the file has declared up to the end of the namespace (see
+     * ExpressionResolver::enterConditional())
+     *
+     * @var array<lowercase-string, 'class'|'interface'|'enum'>
+     */
+    public array $declared_classlikes = [];
+
+    /**
+     * @param bool $after_taken_file_return whether the namespace follows a return of the file that is taken (see
+     *     ExpressionResolver::isTakenFileReturnGuard()): only what PHP declares when it compiles the file is there
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes what the file has declared
+     *     before the namespace
+     */
+    public function collectAnalyzableInformation(
+        bool $analyze_statements,
+        bool $after_taken_file_return = false,
+        array $declared_classlikes = [],
+    ): void {
         $leftover_stmts = [];
 
         if (!isset(self::$public_namespace_constants[strtolower($this->namespace_name)])) {
@@ -63,6 +84,10 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         $codebase = $this->getCodebase();
 
         foreach ($this->namespace->stmts as $stmt) {
+            if ($after_taken_file_return && !self::isDeclaredWhenCompiled($stmt)) {
+                continue;
+            }
+
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
                 $leftover_stmts[] = $stmt;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
@@ -119,7 +144,19 @@ final class NamespaceAnalyzer extends SourceAnalyzer
 
                 $leftover_stmts[] = $stmt;
             }
+
+            $after_taken_file_return = $after_taken_file_return
+                || ExpressionResolver::isTakenFileReturnGuard(
+                    $codebase,
+                    $this->getFilePath(),
+                    $stmt,
+                    $declared_classlikes,
+                );
+            $declared_classlikes = self::addDeclaredClassLike($declared_classlikes, $stmt, $this->namespace_name);
         }
+
+        $this->ends_file = $after_taken_file_return;
+        $this->declared_classlikes = $declared_classlikes;
 
         if ($leftover_stmts && $analyze_statements) {
             $statements_analyzer = new StatementsAnalyzer($this, new NodeDataProvider(), true);
@@ -173,6 +210,11 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         }
 
         $fq_class_name = Type::getFQCLNFromString($stmt->name->name, $this->getAliases());
+
+        // not scanned: declared after a return of the file that is taken
+        if (!$this->getCodebase()->classlike_storage_provider->has($fq_class_name)) {
+            return;
+        }
 
         if ($stmt instanceof PhpParser\Node\Stmt\Class_ || $stmt instanceof PhpParser\Node\Stmt\Enum_) {
             $this->source->addNamespacedClassAnalyzer(
@@ -352,5 +394,46 @@ final class NamespaceAnalyzer extends SourceAnalyzer
         }
 
         return $parts;
+    }
+
+    /**
+     * Whether PHP declares what the statement declares when it compiles the file, whether or not the statement runs
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isDeclaredWhenCompiled(PhpParser\Node\Stmt $stmt): bool
+    {
+        return $stmt instanceof PhpParser\Node\Stmt\Function_
+            || $stmt instanceof PhpParser\Node\Stmt\Use_
+            || $stmt instanceof PhpParser\Node\Stmt\GroupUse
+            || ($stmt instanceof PhpParser\Node\Stmt\ClassLike && !ExpressionResolver::isDeclaredAtRuntime($stmt));
+    }
+
+    /**
+     * @param array<lowercase-string, 'class'|'interface'|'enum'> $declared_classlikes
+     * @return array<lowercase-string, 'class'|'interface'|'enum'>
+     * @psalm-capabilities read-props
+     */
+    public static function addDeclaredClassLike(
+        array $declared_classlikes,
+        PhpParser\Node\Stmt $stmt,
+        string $namespace_name,
+    ): array {
+        if (!$stmt instanceof PhpParser\Node\Stmt\ClassLike
+            || $stmt instanceof PhpParser\Node\Stmt\Trait_
+            || $stmt->name === null
+        ) {
+            return $declared_classlikes;
+        }
+
+        $name = $namespace_name === '' ? $stmt->name->name : $namespace_name . '\\' . $stmt->name->name;
+
+        $declared_classlikes[strtolower($name)] = match (true) {
+            $stmt instanceof PhpParser\Node\Stmt\Interface_ => 'interface',
+            $stmt instanceof PhpParser\Node\Stmt\Enum_ => 'enum',
+            default => 'class',
+        };
+
+        return $declared_classlikes;
     }
 }

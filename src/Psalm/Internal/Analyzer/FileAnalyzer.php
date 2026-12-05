@@ -16,6 +16,7 @@ use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -333,8 +334,17 @@ class FileAnalyzer extends SourceAnalyzer
     public function populateCheckers(array $stmts, bool $analyze_namespace_statements = true): array
     {
         $leftover_stmts = [];
+        $after_taken_file_return = false;
+        $declared_classlikes = [];
 
         foreach ($stmts as $stmt) {
+            if ($after_taken_file_return
+                && !$stmt instanceof PhpParser\Node\Stmt\Namespace_
+                && !NamespaceAnalyzer::isDeclaredWhenCompiled($stmt)
+            ) {
+                continue;
+            }
+
             if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
                 $leftover_stmts[] = $stmt;
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
@@ -343,7 +353,13 @@ class FileAnalyzer extends SourceAnalyzer
                 $namespace_name = $stmt->name ? $stmt->name->toString() : '';
 
                 $namespace_analyzer = new NamespaceAnalyzer($stmt, $this);
-                $namespace_analyzer->collectAnalyzableInformation($analyze_namespace_statements);
+                $namespace_analyzer->collectAnalyzableInformation(
+                    $analyze_namespace_statements,
+                    $after_taken_file_return,
+                    $declared_classlikes,
+                );
+                $after_taken_file_return = $namespace_analyzer->ends_file;
+                $declared_classlikes = $namespace_analyzer->declared_classlikes;
 
                 $this->namespace_aliased_classes[$namespace_name] = $namespace_analyzer->getAliases()->uses;
                 $this->namespace_aliased_classes_flipped[$namespace_name] =
@@ -379,7 +395,17 @@ class FileAnalyzer extends SourceAnalyzer
                 }
 
                 $leftover_stmts[] = $stmt;
+
+                $after_taken_file_return = $after_taken_file_return
+                    || ExpressionResolver::isTakenFileReturnGuard(
+                        $this->codebase,
+                        $this->file_path,
+                        $stmt,
+                        $declared_classlikes,
+                    );
             }
+
+            $declared_classlikes = NamespaceAnalyzer::addDeclaredClassLike($declared_classlikes, $stmt, '');
         }
 
         return $leftover_stmts;

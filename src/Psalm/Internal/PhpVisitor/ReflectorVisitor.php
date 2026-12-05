@@ -86,6 +86,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
     private ?int $skip_if_descendants = null;
 
+    /** the depth of the conditions, loops, switches and tries the scanner is inside of */
+    private int $nested_statements_depth = 0;
+
+    /** whether the scanner is after a top-level `if (!interface_exists(X::class)) { return; }` that is taken */
+    private bool $after_taken_file_return = false;
+
+    /** @var array<int, true> the class-likes after a taken return of the file that PHP never declares */
+    private array $undeclared_classlikes = [];
+
     /**
      * How many statements that may not run (an `if`, a loop, a `switch` or a `try`) enclose the node
      */
@@ -132,6 +141,21 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         if (self::mayNotRun($node)) {
             $this->conditional_depth++;
+        }
+
+        if (self::nestsStatements($node)) {
+            $this->nested_statements_depth++;
+        }
+
+        if ($this->after_taken_file_return
+            && $node instanceof PhpParser\Node\Stmt\ClassLike
+            && !$this->classlike_node_scanners
+            && !$this->functionlike_node_scanners
+            && ExpressionResolver::isDeclaredAtRuntime($node)
+        ) {
+            $this->undeclared_classlikes[spl_object_id($node)] = true;
+
+            return PhpParser\NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }
 
         foreach ($node->getComments() as $comment) {
@@ -948,6 +972,28 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->conditional_depth--;
         }
 
+        if (self::nestsStatements($node)) {
+            $this->nested_statements_depth--;
+
+            if ($this->nested_statements_depth === 0
+                && !$this->functionlike_node_scanners
+                && !$this->classlike_node_scanners
+                && $node instanceof PhpParser\Node\Stmt
+                && ExpressionResolver::isTakenFileReturnGuard(
+                    $this->codebase,
+                    $this->file_path,
+                    $node,
+                    $this->declared_classlikes,
+                )
+            ) {
+                $this->after_taken_file_return = true;
+            }
+        }
+
+        if (isset($this->undeclared_classlikes[spl_object_id($node)])) {
+            return null;
+        }
+
         if ($node instanceof PhpParser\Node\Stmt\Namespace_) {
             if (!$this->file_storage->aliases) {
                 throw new UnexpectedValueException('File storage liases should not be null');
@@ -1112,5 +1158,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->file_storage->type_aliases = $this->type_aliases;
 
         return null;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function nestsStatements(PhpParser\Node $node): bool
+    {
+        return self::mayNotRun($node) || $node instanceof PhpParser\Node\Stmt\Block;
     }
 }
