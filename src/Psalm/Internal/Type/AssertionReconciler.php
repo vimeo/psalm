@@ -1401,6 +1401,30 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * What a key-of<T> or value-of<T> is compared loosely as when it has nothing in common with the existing type: the
+     * bound of its keys or values, which PHP may juggle into an equal value (`1 == '1'`)
+     */
+    private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): Atomic
+    {
+        if (!$new_type_part instanceof TTemplateKeyOf && !$new_type_part instanceof TTemplateValueOf) {
+            return $new_type_part;
+        }
+
+        $bound = $new_type_part instanceof TTemplateKeyOf
+            ? TKeyOf::getArrayKeyType($new_type_part->as)
+            : TValueOf::getValueType($new_type_part->as, $codebase);
+
+        if ($bound === null
+            || !$bound->isSingleAtomic()
+            || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null
+        ) {
+            return $new_type_part;
+        }
+
+        return $bound->getSingleAtomic();
+    }
+
+    /**
      * Refines the type, keeping for a loose comparison the parts that PHP juggles into an equal value
      *
      * @param   string[]    $suppressed_issues
@@ -1419,7 +1443,13 @@ final class AssertionReconciler extends Reconciler
         int &$failed_reconciliation,
     ): Union {
         $juggled_type = $assertion instanceof IsLooselyEqual
-            ? self::refineLooseEquality($statements_analyzer, $assertion, $new_type_part, $existing_var_type, $negated)
+            ? self::refineLooseEquality(
+                $statements_analyzer,
+                $assertion,
+                self::getJuggledBound($statements_analyzer->getCodebase(), $new_type_part, $existing_var_type),
+                $existing_var_type,
+                $negated,
+            )
             : null;
 
         if ($juggled_type === null) {
