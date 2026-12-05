@@ -384,10 +384,7 @@ final class KeyedArrayComparator
         TypeComparisonResult $split_comparison,
         int $splits_left,
     ): bool {
-        if ($splits_left === 0
-            || $input_shape->is_list
-            || (count($input_shape->properties) < 2 && !$container_holds_empty)
-        ) {
+        if ($splits_left === 0 || (count($input_shape->properties) < 2 && !$container_holds_empty)) {
             return false;
         }
 
@@ -408,10 +405,21 @@ final class KeyedArrayComparator
                 continue;
             }
 
-            $properties = $input_shape->properties;
-            $properties[$key] = $property->setPossiblyUndefined(false);
-            $with_key = $input_shape->setProperties($properties);
-            unset($properties[$key]);
+            // a list that has an item has those before it, and one that lacks it has none after it
+            $with_properties = [];
+            $properties = [];
+            foreach ($input_shape->properties as $other_key => $other_property) {
+                if ($other_key === $key || ($input_shape->is_list && $other_key < $key)) {
+                    $with_properties[$other_key] = $other_property->setPossiblyUndefined(false);
+                } else {
+                    $with_properties[$other_key] = $other_property;
+                }
+
+                if ($other_key !== $key && (!$input_shape->is_list || $other_key < $key)) {
+                    $properties[$other_key] = $other_property;
+                }
+            }
+            $with_key = $input_shape->setProperties($with_properties);
             if ($properties) {
                 $parts = [$with_key, $input_shape->setProperties($properties)];
             } elseif ($container_holds_empty) {
