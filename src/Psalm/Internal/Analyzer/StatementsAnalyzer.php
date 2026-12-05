@@ -1610,8 +1610,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * objects. The analysis itself keeps reading `$this->node_data`, where the
      * variables stay live so later calls can still constrain them.
      *
-     * `$this->node_data` is swapped out (and back) around speculative analyses:
-     * while it is, a view of the current provider is built on every call.
+     * When `$this->node_data` is replaced, a view of the current provider is
+     * built on every call.
      *
      * @psalm-mutation-free
      */

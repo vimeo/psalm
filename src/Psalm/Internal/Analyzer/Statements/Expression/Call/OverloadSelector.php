@@ -95,14 +95,16 @@ final class OverloadSelector
 
         $types = [];
 
-        foreach ($args as $arg) {
-            ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $trial_context);
-            $types[] = $statements_analyzer->node_data->getType($arg->value);
+        try {
+            foreach ($args as $arg) {
+                ExpressionAnalyzer::analyze($statements_analyzer, $arg->value, $trial_context);
+                $types[] = $statements_analyzer->node_data->getType($arg->value);
+            }
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data->rollbackTrial();
         }
-
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
-        $statements_analyzer->node_data->rollbackTrial();
 
         return $types;
     }

@@ -598,10 +598,14 @@ final class TryAnalyzer
                 if ($partially_assigned_var_ids !== []) {
                     $statements_analyzer->node_data->startTrial();
                     IssueBuffer::startRecording();
-                    $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
-                    IssueBuffer::clearRecordingLevel();
-                    IssueBuffer::stopRecording();
-                    $statements_analyzer->node_data->rollbackTrial();
+
+                    try {
+                        $statements_analyzer->analyze($stmt->finally->stmts, $post_try_context);
+                    } finally {
+                        IssueBuffer::clearRecordingLevel();
+                        IssueBuffer::stopRecording();
+                        $statements_analyzer->node_data->rollbackTrial();
+                    }
                 }
 
                 // the code after the try runs after the finally

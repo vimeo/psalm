@@ -422,42 +422,44 @@ final class IfAnalyzer
         $statements_analyzer->node_data->startTrial();
         IssueBuffer::startRecording();
 
-        foreach ($exprs as $expr) {
-            if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
-                $fake_not = new VirtualBooleanOr(
-                    self::negateExpr($expr->left),
-                    self::negateExpr($expr->right),
+        try {
+            foreach ($exprs as $expr) {
+                if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd) {
+                    $fake_not = new VirtualBooleanOr(
+                        self::negateExpr($expr->left),
+                        self::negateExpr($expr->right),
+                        $expr->getAttributes(),
+                    );
+                } else {
+                    $fake_not = self::negateExpr($expr);
+                }
+
+                $fake_negated_expr = new VirtualFuncCall(
+                    new VirtualFullyQualified('assert'),
+                    [new VirtualArg(
+                        $fake_not,
+                        false,
+                        false,
+                        $expr->getAttributes(),
+                    )],
                     $expr->getAttributes(),
                 );
-            } else {
-                $fake_not = self::negateExpr($expr);
+
+                $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
+
+                ExpressionAnalyzer::analyze(
+                    $statements_analyzer,
+                    $fake_negated_expr,
+                    $post_leaving_if_context,
+                );
+
+                $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
             }
-
-            $fake_negated_expr = new VirtualFuncCall(
-                new VirtualFullyQualified('assert'),
-                [new VirtualArg(
-                    $fake_not,
-                    false,
-                    false,
-                    $expr->getAttributes(),
-                )],
-                $expr->getAttributes(),
-            );
-
-            $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
-
-            ExpressionAnalyzer::analyze(
-                $statements_analyzer,
-                $fake_negated_expr,
-                $post_leaving_if_context,
-            );
-
-            $post_leaving_if_context->inside_negation = !$post_leaving_if_context->inside_negation;
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data->rollbackTrial();
         }
-
-        IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
-        $statements_analyzer->node_data->rollbackTrial();
 
         foreach ($assigned_in_conditional_var_ids as $var_id => $_) {
             if (isset($post_leaving_if_context->vars_in_scope[$var_id])) {

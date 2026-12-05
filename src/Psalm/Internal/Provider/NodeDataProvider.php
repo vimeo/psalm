@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use Closure;
 use Override;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
@@ -96,9 +97,9 @@ final class NodeDataProvider implements NodeTypeProvider
     public bool $cache_assertions = true;
 
     /**
-     * What a trial analysis overwrote, with whether it was set and its value: see startTrial()
+     * What restores each entry a trial analysis overwrote: see startTrial()
      *
-     * @var list<array{SplObjectStorage<object, mixed>, object, bool, mixed}>|null
+     * @var list<Closure(): void>|null
      */
     private ?array $trial_log = null;
 
@@ -132,6 +133,8 @@ final class NodeDataProvider implements NodeTypeProvider
     /**
      * Starts a trial analysis: what is written until rollbackTrial() is undone then, so that analysing nodes again
      * in another context leaves what their real analysis recorded
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function startTrial(): void
     {
@@ -148,25 +151,31 @@ final class NodeDataProvider implements NodeTypeProvider
         }
 
         for ($i = count($this->trial_log) - 1; $i >= $start; $i--) {
-            [$storage, $node, $was_set, $value] = $this->trial_log[$i];
-
-            if ($was_set) {
-                $storage[$node] = $value;
-            } else {
-                unset($storage[$node]);
-            }
+            ($this->trial_log[$i])();
         }
 
         $this->trial_log = $this->trial_starts === [] ? null : array_slice($this->trial_log, 0, $start);
     }
 
     /**
-     * @param SplObjectStorage<object, mixed> $storage
+     * @template TNode of object
+     * @template TValue
+     * @param SplObjectStorage<TNode, TValue> $storage
+     * @param TNode $node
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function logWrite(SplObjectStorage $storage, object $node): void
     {
-        $was_set = $storage->offsetExists($node);
-        $this->trial_log[] = [$storage, $node, $was_set, $was_set ? $storage[$node] : null];
+        if ($storage->offsetExists($node)) {
+            $value = $storage[$node];
+            $this->trial_log[] = static function () use ($storage, $node, $value): void {
+                $storage[$node] = $value;
+            };
+        } else {
+            $this->trial_log[] = static function () use ($storage, $node): void {
+                unset($storage[$node]);
+            };
+        }
     }
 
     /**
