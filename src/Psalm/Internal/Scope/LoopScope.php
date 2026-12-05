@@ -32,6 +32,11 @@ final class LoopScope
     public bool $iterations_are_closure_calls = false;
 
     /**
+     * Where the code that runs before every run of the statements of the loop starts
+     */
+    public ?int $body_start = null;
+
+    /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
      *
      * @var array<string, int>

@@ -2814,6 +2814,207 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfACapturedObjectThatAClosurePassedToACallbackFunctionWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        preg_replace_callback("#x#", static function (array $m) use ($o): string {
+                            $o->vars[] = "x";
+                            return "";
+                        }, "x");
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatACalledClosureWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            $o->vars = ["x"];
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunction' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        $state->vars = [];
+                        preg_replace_callback("#x#", $state->getVars, $s);
+                        if ($state->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunctionInALoop' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function f(array $items): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        foreach ($items as $item) {
+                            $state->vars = [];
+                            preg_replace_callback("#x#", $state->getVars, $item);
+                            if ($state->vars) {
+                                echo "written";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfACastObjectHeldByAPropertyThatACallWrites' => [
+                'code' => '<?php
+                    /** @param object{a: stdClass} $o */
+                    function w(object $o): void {
+                        $o->a->b = 5;
+                    }
+
+                    function f(): void {
+                        $o = (object) ["a" => (object) ["b" => 0]];
+                        $o->a->b = 1;
+                        w($o);
+                        if ($o->a->b === 1) {
+                            echo "unchanged";
+                        }
+                    }',
+            ],
+            'propertyOfACastObjectHeldByAPropertyThatACallInABranchWrites' => [
+                'code' => '<?php
+                    /** @param object{a: stdClass} $o */
+                    function w(object $o): void {
+                        $o->a->b = 5;
+                    }
+
+                    function f(bool $b): void {
+                        $o = (object) ["a" => (object) ["b" => 0]];
+                        $o->a->b = 1;
+                        if ($b) {
+                            w($o);
+                        }
+                        if ($o->a->b === 1) {
+                            echo "unchanged";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenCalled' => [
+                'code' => '<?php
+                    function f(): void {
+                        $state = (object) ["vars" => []];
+                        $state->write = static function () use ($state): void {
+                            $state->vars = ["x"];
+                        };
+                        $state->vars = [];
+                        ($state->write)();
+                        if ($state->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosurePassedToAMethodWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    final class Runner {
+                        /** @param callable(): void $callback */
+                        public function run(callable $callback): void {
+                            $callback();
+                        }
+                    }
+
+                    function f(State $o, Runner $runner): void {
+                        $o->vars = [];
+                        $runner->run(static function () use ($o): void {
+                            $o->vars[] = "x";
+                        });
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAnArrowFunctionWrites' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = fn(): array => $o->vars = ["x"];
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosurePassesToAWriter' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function add(State $state): void {
+                        $state->vars[] = "x";
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            add($o);
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedObjectThatAClosureCallsAWritingMethodOn' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+
+                        public function add(string $var): void {
+                            $this->vars[] = $var;
+                        }
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function () use ($o): void {
+                            $o->add("x");
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
             'assigningAPropertyKeepsTheClausesAfterOneOnAnItemOfIt' => [
                 'code' => '<?php
                     final class C {
@@ -3139,6 +3340,62 @@ final class RedundantConditionTest extends TestCase
                         assert(!!$p);
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'propertyOfACapturedObjectThatAClosureOnlyReadsStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $read = static function () use ($o): int {
+                            return count($o->vars);
+                        };
+                        $read();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'propertyOfAnObjectShadowedByAnArrowFunctionParameterStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = fn(State $o): array => $o->vars = ["x"];
+                        $write(new State());
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'propertyOfAnObjectThatAClosureDoesNotCaptureStaysNarrowed' => [
+                'code' => '<?php
+                    final class State {
+                        /** @var list<string> */
+                        public array $vars = [];
+                    }
+
+                    function f(State $o): void {
+                        $o->vars = [];
+                        $write = static function (): void {
+                            $o = new State();
+                            $o->vars = ["x"];
+                        };
+                        $write();
+                        if ($o->vars) {
+                            echo "written";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'redundantCoalesceOnCallNamesTheLeftOperand' => [
                 'code' => '<?php

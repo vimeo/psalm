@@ -215,6 +215,55 @@ final class FormulaGenerator
             return $clauses;
         }
 
+        // `$a xor $b` is `($a || $b) && (!$a || !$b)`; both sides always run, unlike those of `||`
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
+            && !self::getAssignedVarIds($conditional->left, $this_class_name, self::getNodeData($source))
+            && !self::getAssignedVarIds($conditional->right, $this_class_name, self::getNodeData($source))
+        ) {
+            $and_expr = new VirtualBooleanAnd(
+                new VirtualBooleanOr($conditional->left, $conditional->right, $conditional->getAttributes()),
+                new VirtualBooleanOr(
+                    new VirtualBooleanNot($conditional->left, $conditional->left->getAttributes()),
+                    new VirtualBooleanNot($conditional->right, $conditional->right->getAttributes()),
+                    $conditional->getAttributes(),
+                ),
+                $conditional->getAttributes(),
+            );
+
+            // a long chain doubles the clauses with each operand: it then asserts nothing, as before
+            try {
+                $xor_clauses = self::getFormula(
+                    $conditional_object_id,
+                    $conditional_object_id,
+                    $and_expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            } catch (ComplicatedExpressionException) {
+                $xor_clauses = null;
+            }
+
+            if ($xor_clauses !== null) {
+                // the halves of the expansion are no conditions of their own: one that is already known doesn't make
+                // the xor redundant
+                return array_map(
+                    static fn(Clause $clause): Clause => new Clause(
+                        $clause->possibilities,
+                        $clause->creating_conditional_id,
+                        $clause->creating_object_id,
+                        $clause->wedge,
+                        $clause->reconcilable,
+                        true,
+                        $clause->redefined_vars,
+                    ),
+                    $xor_clauses,
+                );
+            }
+        }
+
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
@@ -232,7 +281,8 @@ final class FormulaGenerator
                 return $bool_comparison_clauses;
             }
 
-            $nullsafe_expansion = self::expandNullsafePropertyNullComparison($conditional, $source);
+            $nullsafe_expansion = self::expandNullsafePropertyNullComparison($conditional, $source)
+                ?? self::expandNullsafeChainNullComparison($conditional, $this_class_name, $source);
 
             if ($nullsafe_expansion !== null) {
                 return self::getFormula(
@@ -1062,6 +1112,96 @@ final class FormulaGenerator
     }
 
     /**
+     * The clauses of a condition without what they say of an offset or a property of a variable that is mixed in
+     * $context, which isn't tracked (see Clause::forgetItemsOfMixedVars()), unless a clause of the condition is about
+     * the variable itself (`is_array($a) && isset($a["k"])`). As for an `if`, whose body gets what the right side of an
+     * `&&` condition sees (see AndAnalyzer), an `&&` condition keeps them.
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    public static function forgetItemsOfMixedVarsOf(
+        array $clauses,
+        PhpParser\Node\Expr $conditional,
+        Context $context,
+        int $conditional_object_id,
+    ): array {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return $clauses;
+        }
+
+        $mixed_vars = self::getMixedVarsNotInClauses($clauses, $context);
+
+        if ($mixed_vars === []) {
+            return $clauses;
+        }
+
+        return array_map(
+            static fn(Clause $clause): Clause => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id),
+            $clauses,
+        );
+    }
+
+    /**
+     * The variables that are mixed in $context and that no clause is about, with whether each may be unset
+     *
+     * @param list<Clause> $clauses
+     * @return array<string, bool>
+     * @psalm-capabilities read-props
+     */
+    private static function getMixedVarsNotInClauses(array $clauses, Context $context): array
+    {
+        $mixed_vars = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if ($type->isMixed()) {
+                $mixed_vars[$var_id] = $type->possibly_undefined || $type->possibly_undefined_from_try;
+            }
+        }
+
+        foreach ($clauses as $clause) {
+            $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
+        }
+
+        return $mixed_vars;
+    }
+
+    /**
+     * Where the negation of a condition only holds if a mixed variable that may be unset is set
+     * (`while (!isset($a["k"]))`), clauses saying it is set, for a condition forgetItemsOfMixedVarsOf() was applied to
+     *
+     * @param list<Clause> $clauses the clauses of the condition, with those on mixed variables
+     * @return list<Clause>
+     */
+    public static function getNegatedSetMixedVarClausesOf(
+        array $clauses,
+        PhpParser\Node\Expr $conditional,
+        Context $context,
+        int $conditional_object_id,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): array {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return [];
+        }
+
+        return self::getNegatedSetMixedVarClauses(
+            $clauses,
+            self::getMixedVarsNotInClauses($clauses, $context),
+            $conditional,
+            $conditional_object_id,
+            $context->self,
+            $source,
+            $codebase,
+        );
+    }
+
+    /**
      * Where the negation of a condition only holds if a mixed variable that may be unset is set
      * (`if (!isset($a["k"])) return;`), clauses saying it is set: the negation of a clause on its offset is otherwise
      * unknown
@@ -1750,6 +1890,103 @@ final class FormulaGenerator
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
             ? new VirtualBooleanOr($receiver_comparison, $property_comparison, $attributes)
             : new VirtualBooleanAnd($receiver_comparison, $property_comparison, $attributes);
+    }
+
+    /**
+     * A chain with several `?->` that is null only by short-circuiting (`$a?->b?->c()`) is null exactly when the
+     * receiver of its last `?->` is (`$a?->b`), which is expanded in turn. With a single `?->`, AssertionFinder asserts
+     * on its receiver.
+     */
+    private static function expandNullsafeChainNullComparison(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr {
+        if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && !$conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+        ) {
+            return null;
+        }
+
+        if (self::isNullLiteral($conditional->right)) {
+            $chain = $conditional->left;
+            $null_operand = $conditional->right;
+            $chain_is_left = true;
+        } elseif (self::isNullLiteral($conditional->left)) {
+            $chain = $conditional->right;
+            $null_operand = $conditional->left;
+            $chain_is_left = false;
+        } else {
+            return null;
+        }
+
+        if ($chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || NullsafeChainState::of($chain) !== NullsafeChainState::ShortCircuit
+        ) {
+            return null;
+        }
+
+        $receiver = null;
+        $nullsafe_links = 0;
+        $calls = [];
+        $link = $chain;
+
+        while ($link instanceof PhpParser\Node\Expr\PropertyFetch
+            || $link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $link instanceof PhpParser\Node\Expr\MethodCall
+            || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            if ($link instanceof PhpParser\Node\Expr\MethodCall
+                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $calls[] = $link;
+            }
+
+            if ($link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $nullsafe_links++;
+                $receiver ??= $link->var;
+            }
+
+            $link = $link->var;
+        }
+
+        if ($receiver === null || $nullsafe_links < 2) {
+            return null;
+        }
+
+        $receiver_id = ExpressionIdentifier::getExtendedVarId(
+            self::withoutNullsafeFetches($receiver),
+            $this_class_name,
+            $source,
+        );
+
+        if ($receiver_id === null) {
+            return null;
+        }
+
+        // an argument that writes a receiver of the chain (`$a?->b?->c($a = null)`) changes what it is
+        foreach ($calls as $call) {
+            if (self::argumentsMayReassign(
+                $call,
+                $receiver_id,
+                $this_class_name,
+                $source,
+                self::getNodeData($source),
+            )) {
+                return null;
+            }
+        }
+
+        $traverser = new PhpParser\NodeTraverser(new PhpParser\NodeVisitor\CloningVisitor());
+        $receiver = $traverser->traverse([$receiver])[0] ?? null;
+
+        if (!$receiver instanceof PhpParser\Node\Expr) {
+            return null;
+        }
+
+        return self::createComparison($conditional, $receiver, $null_operand, $chain_is_left);
     }
 
     /**

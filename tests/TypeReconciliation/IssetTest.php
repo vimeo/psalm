@@ -9,11 +9,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
@@ -148,6 +150,34 @@ final class IssetTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testIssetOfANestedFetchAsOneAlternativeDoesNotSetAnOffsetWhoseValueIsNever(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{id?: never, ...<string, string>} $m */
+                function f(array $m): ?string {
+                    if (isset($m["id"]["x"]) || $m["id"]["x"] === null) {
+                        return $m["id"];
+                    }
+
+                    return "none";
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertContains(
+            'PossiblyUndefinedArrayOffset 5:32',
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * Taint analysis tracks an offset the negation of `isset()` removes, which changes only the data flow of the
      * array in the implicit else: the array keeps its type from before the if, as without taint analysis.
@@ -221,6 +251,18 @@ final class IssetTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'coalesceOfAnOptionalOffsetWhoseValueIsNever' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        return $m["id"] ?? "none";
+                    }
+
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function other(array $m): string {
+                        return $m["id"][0] ?? "none";
+                    }',
+            ],
             'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
                 'code' => '<?php
                     final class R {
@@ -735,6 +777,129 @@ final class IssetTest extends TestCase
                     $item = ($data["item"] ?? null) !== null ? ($data["item"] ?? null) : new Item();',
                 'assertions' => [
                     '$item===' => 'Item',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsAPossiblyUndefinedVariable' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f() {
+                        return 1;
+                    }
+                    if (rand(0, 1)) {
+                        $a = f();
+                    }
+                    $string = is_string($a ?? null) ? $a : "";',
+                'assertions' => [
+                    '$string===' => 'string',
+                ],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsAPropertyOfANullableProperty' => [
+                'code' => '<?php
+                    final class X {
+                        public ?Y $y = null;
+                    }
+
+                    final class Y {
+                        /** @var X|array<X>|scalar|null */
+                        public $z = [];
+                    }
+
+                    /** @return array<X> */
+                    function f(X $x): array {
+                        if (!is_array($x->y->z ?? null)) {
+                            return [];
+                        }
+                        return $x->y->z;
+                    }',
+            ],
+            'negatedIsTypeCheckOfACoalesceToNullNarrowsTheOffset' => [
+                'code' => '<?php
+                    /** @param array{k?: int|string} $a */
+                    function f(array $a): int {
+                        if (!is_int($a["k"] ?? null)) {
+                            throw new Exception();
+                        }
+                        return $a["k"];
+                    }',
+            ],
+            'isNullCheckOfACoalesceToNullIsNotIsset' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f() {
+                        return 1;
+                    }
+                    if (rand(0, 1)) {
+                        $a = f();
+                    }
+                    $value = is_null($a ?? null) ? 0 : $a;',
+                'assertions' => [
+                    '$value===' => 'int|string',
+                ],
+            ],
+            'instanceofCheckOfACoalesceToNullNarrowsTheOffset' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<array-key, mixed> $a */
+                    function f(array $a): A {
+                        if (is_string($a[0] ?? null)) {
+                            return new A();
+                        } elseif (($a[0] ?? null) instanceof A) {
+                            return $a[0];
+                        }
+                        throw new Exception();
+                    }',
+            ],
+            'instanceofCheckOfACoalesceToNullOfInstancesIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        public ?A $a = null;
+
+                        public function f(): A {
+                            return ($this->a ?? null) instanceof A ? $this->a : $this;
+                        }
+                    }',
+            ],
+            'isTypeCheckOfACoalesceToNullOfValuesOfTheTypeIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function offset(array $a): string {
+                        return is_string($a["k"] ?? null) ? $a["k"] : "";
+                    }
+
+                    /** @param array{k?: string} $a */
+                    function shapeOffset(array $a): string {
+                        return is_string($a["k"] ?? null) ? $a["k"] : "";
+                    }
+
+                    final class A {
+                        public ?string $s = null;
+
+                        public function property(): string {
+                            return is_string($this->s ?? null) ? $this->s : "";
+                        }
+                    }
+
+                    /** @param list<int>|null $l */
+                    function nullable(?array $l): int {
+                        return is_array($l ?? null) ? count($l) : 0;
+                    }
+
+                    function nullableCountable(?array $l): int {
+                        return is_countable($l ?? null) ? count($l) : 0;
+                    }
+
+                    /** @param array<string, list<int>> $a */
+                    function countableOffset(array $a): int {
+                        return is_countable($a["k"] ?? null) ? count($a["k"]) : 0;
+                    }
+
+                    if (rand(0, 1)) {
+                        $b = "x";
+                    }
+                    $string = is_string($b ?? null) ? $b : "";',
+                'assertions' => [
+                    '$string===' => '\'\'|\'x\'',
                 ],
             ],
             'coalesceOfASetNonNullVariableIsTheVariable' => [
@@ -2691,6 +2856,20 @@ final class IssetTest extends TestCase
                         echo $foo->bar->baz;
                     }',
             ],
+            'identicalOfAPropertyNarrowsTheObjectShape' => [
+                'code' => '<?php
+                    /** @param object{p: ?object{q: string}} $o */
+                    function f(object $o): void {
+                        if ($o->p->q === "x") {
+                            /** @psalm-check-type-exact $o = object{p: object{q: "x"}} */
+                        }
+                        if ($o->p->q !== "") {
+                            /** @psalm-check-type-exact $o = object{p: null|object{q: non-empty-string}} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullPropertyFetch'],
+            ],
             'issetRemovesNullFromTheBoundOfATemplateProperty' => [
                 'code' => '<?php
                     interface Item {
@@ -3117,6 +3296,27 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'issetModeStillHoldsAroundTheNameOfAVariableVariable' => [
+                'code' => '<?php
+                    function isDefined(string $n): bool {
+                        return isset(${$n});
+                    }
+
+                    function offsets(string $n): mixed {
+                        return ${$n}["k"]["l"] ?? 1;
+                    }
+
+                    function guardedName(): mixed {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return ${$n ?? "y"} ?? 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'issetOfDynamicOffsetSetsPossiblyUndefinedMixedVariable' => [
                 'code' => '<?php
@@ -3739,6 +3939,80 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'issetAsOneAlternativeOfAClauseDoesNotSetAnOffsetWhoseValueIsNever' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (isset($m["id"]) || !array_key_exists("id", $m)) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'issetOfAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (isset($m["id"])) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'issetOfAFetchNestedInAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (isset($m["id"][0])) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'issetOfAPropertyOfAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (isset($m["id"]->x)) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+                'error_levels' => ['NullPropertyFetch'],
+            ],
+            'arrayKeyExistsOfAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (array_key_exists("id", $m)) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'nonEmptyFetchNestedInAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
+                'code' => '<?php
+                    /** @param array{id?: never, ...<string, string>} $m */
+                    function f(array $m): string {
+                        if (!empty($m["id"]["x"])) {
+                            return $m["id"];
+                        }
+
+                        return "none";
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
             'receiverOfACallUnderAFetchInIssetIsRead' => [ // #14999
                 'code' => '<?php
                     final class R {
@@ -4036,6 +4310,52 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'issetOfAVariableVariableReadsTheName' => [
+                'code' => '<?php
+                    function f(): bool {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return isset(${$n});
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'emptyOfAVariableVariableReadsTheName' => [
+                'code' => '<?php
+                    function f(): bool {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return empty(${$n});
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'coalesceOnAnOffsetOfAVariableVariableReadsTheName' => [
+                'code' => '<?php
+                    function f(): mixed {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return ${$n}["k"] ?? 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANestedVariableVariableReadsTheInnermostName' => [
+                'code' => '<?php
+                    function f(): bool {
+                        if (rand(0, 1)) {
+                            $n = "x";
+                        }
+
+                        return isset(${${$n}});
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
             'coalesceOnAFetchFromANullsafeCallKeepsDynamicNameIssues' => [
                 'code' => '<?php

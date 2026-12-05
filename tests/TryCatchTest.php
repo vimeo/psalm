@@ -13,6 +13,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 
+use const DIRECTORY_SEPARATOR;
+
 final class TryCatchTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -1642,6 +1644,25 @@ final class TryCatchTest extends TestCase
                         echo $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'returnInAFinallyBlockReturnsWhatTheTryCanLeave' => [
+                'code' => '<?php
+                    function f(bool $b) {
+                        $x = "a";
+
+                        try {
+                            $x = 1;
+                        } finally {
+                            if ($b) {
+                                $x = 2.0;
+                            }
+
+                            return $x;
+                        }
+                    }',
+                'error_message' => "MissingReturnType - src" . DIRECTORY_SEPARATOR
+                    . "somefile.php:2:30 - Method f does not have a return type, expecting 'a'|1",
+                'error_levels' => ['DeprecatedSyntax'],
             ],
             'variableAssignedInAConditionOfAFinallyBlockOnlyIsPossiblyUndefinedAfterTheTry' => [
                 'code' => '<?php

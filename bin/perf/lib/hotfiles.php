@@ -206,14 +206,16 @@ function profileCaps(array $profile): ?array
 
 /**
  * Informational "caps" block: a collapsed table of the thresholds reached on some project, with the counts of each
- * project (`base → head` when they differ, the head count alone when base did not count them), the cap reached
- * most on head first.
+ * project (`base → head` when they differ, the head count alone when base did not count them). The caps whose count
+ * changed on some project come first, and the projects where it changed lead their row; then the cap reached most on
+ * head first.
  *
  * @param array<string, array{base: ?array<string, int>, head: ?array<string, int>}> $caps by project
  */
 function renderCaps(array $caps): string
 {
     $rows = [];
+    $compared = false;
     foreach ($caps as $project => $sides) {
         // a head that counted none has nothing to compare
         if ($sides['head'] === null) {
@@ -224,8 +226,11 @@ function renderCaps(array $caps): string
             $base = $sides['base'] === null ? null : $sides['base'][$name] ?? 0;
             $head = $sides['head'][$name] ?? 0;
             $rows[$name]['head'] = ($rows[$name]['head'] ?? 0) + $head;
+            $rows[$name]['changed'] = ($rows[$name]['changed'] ?? false) || ($base !== null && $base !== $head);
             $rows[$name]['projects'][$project] = [$base, $head];
         }
+
+        $compared = $compared || $sides['base'] !== null;
     }
 
     if ($rows === []) {
@@ -234,8 +239,10 @@ function renderCaps(array $caps): string
 
     uksort(
         $rows,
-        static fn(string $a, string $b): int => [$rows[$b]['head'], $a] <=> [$rows[$a]['head'], $b],
+        static fn(string $a, string $b): int => [$rows[$b]['changed'], $rows[$b]['head'], $a]
+            <=> [$rows[$a]['changed'], $rows[$a]['head'], $b],
     );
+    $changed = count(array_filter($rows, static fn(array $row): bool => $row['changed']));
 
     $lines = [];
     $size = 0;
@@ -243,7 +250,8 @@ function renderCaps(array $caps): string
     foreach ($rows as $name => $row) {
         uasort(
             $row['projects'],
-            static fn(array $a, array $b): int => max($b[0] ?? 0, $b[1]) <=> max($a[0] ?? 0, $a[1]),
+            static fn(array $a, array $b): int => [$b[0] !== null && $b[0] !== $b[1], max($b[0] ?? 0, $b[1])]
+                <=> [$a[0] !== null && $a[0] !== $a[1], max($a[0] ?? 0, $a[1])],
         );
         $cells = [];
         foreach (array_slice($row['projects'], 0, CAPS_PROJECTS_PER_ROW, true) as $project => [$base, $head]) {
@@ -264,9 +272,14 @@ function renderCaps(array $caps): string
         $lines[] = $line;
     }
 
-    return sprintf("\n<details><summary>Caps: %d thresholds reached</summary>\n\n", count($rows))
-        . 'Times each threshold that cuts an analysis short was reached, in the profiled run of each side '
-        . "(docs/running_psalm/performance.md). Informational, never changes the result.\n\n"
+    return sprintf(
+        "\n<details><summary>Caps: %d thresholds reached%s</summary>\n\n",
+        count($rows),
+        $compared ? ', ' . ($changed === 0 ? 'none' : $changed) . ' changed from base' : '',
+    )
+        . 'Times Psalm cut an analysis short and knows less because a threshold was reached, in the profiled run of '
+        . 'each side (docs/running_psalm/performance.md); the caps that changed from base come first. '
+        . "Informational, never changes the verdict.\n\n"
         . "| Cap | head total | base → head by project |\n|:--|--:|:--|\n"
         . implode("\n", $lines) . "\n"
         . ($omitted > 0 ? "\n{$omitted} cap(s) omitted for size; see summary.json in the artifact.\n" : '')
@@ -388,7 +401,7 @@ function renderHotFilesBlock(array $hot): string
         implode(', ', array_slice($names, 0, 5)) . ($count > 5 ? ', …' : ''),
     ) . sprintf(
         'Up to %d files per project whose analysis CPU grew by at least %.1f s and %.0f %%, most grown first, '
-        . 'with the CPU of the scan stages, analysis.files and taint. Informational, never changes the result. '
+        . 'with the CPU of the scan stages, analysis.files and taint. Informational, never changes the verdict. '
         . 'Profiles of both sides are in the `perf-report` artifact (`profiles/`); open them at '
         . "https://psalm.dev/profile/.\n\n",
         HOT_FILES_PER_PROJECT,

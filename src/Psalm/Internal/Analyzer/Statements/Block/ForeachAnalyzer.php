@@ -517,6 +517,7 @@ final class ForeachAnalyzer
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
 
         $loop_scope = new LoopScope($foreach_context, $context);
+        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
 
         $loop_scope->protected_var_ids = $context->protected_var_ids;
 
@@ -2531,10 +2532,6 @@ final class ForeachAnalyzer
         Context $context,
         string $method_name,
     ): ?Union {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $fake_method_call = new VirtualMethodCall(
             $foreach_expr,
             new VirtualIdentifier($method_name, $foreach_expr->getAttributes()),
@@ -2570,8 +2567,6 @@ final class ForeachAnalyzer
         $statements_analyzer->removeSuppressedIssues($added_suppressions);
 
         $iterator_class_type = $statements_analyzer->node_data->getType($fake_method_call) ?? null;
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         return $iterator_class_type;
     }

@@ -966,6 +966,21 @@ final class TypeAlgebraTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'orOperandRepeatingOnlyAnInArrayConditionIsNoParadox' => [
+                'code' => '<?php
+                    /** @param list<string> $allowed */
+                    function f(string $a, array $allowed, ?int $b): void {
+                        if (!in_array($a, $allowed, true)) {
+                            return;
+                        }
+                        if (!in_array($a, $allowed, true) || $b === null) {
+                            echo "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'matchingAnotherPatternThatRemovesTheSameTaintsIsADifferentCondition' => [
                 'code' => '<?php
                     function f(string $value): int {
@@ -1131,7 +1146,7 @@ final class TypeAlgebraTest extends TestCase
                      */
                     function f(array $x, array $row, array $failure): void {
                         if ($x === $row || $x === $failure) {
-                            /** @psalm-check-type-exact $x = array{error?: string, id?: int} */
+                            /** @psalm-check-type-exact $x = array{error: string}|array{id: int} */
                             echo "identical";
                         }
                     }',
@@ -5552,6 +5567,56 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction'],
             ],
+            'arrayIsKeptWhenAnOffsetOfAnItemIsWrittenWhereTheItemCannotBe' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<int<0, max>, list{"", int}> $t
+                     * @param int<0, max> $i
+                     */
+                    function f(array $t, int $i): void {
+                        if ($t[$i][0] !== "") {
+                            $t[$i][0] = "g";
+                        }
+                        $item = $t[$i];
+                        /** @psalm-check-type-exact $t = non-empty-array<int<0, max>, list{"", int}> */
+                        /** @psalm-check-type-exact $item = list{"", int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+            ],
+            'offsetOfAnEmptyArrayIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = [];
+                        if (isset($a["k"])) {}
+                        $a["k"]["y"] = 1;
+                        /** @psalm-check-type-exact $a = array{k: array{y: 1}} */
+                    }',
+            ],
+            'offsetThatIsNotSetIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"])) {
+                            if (rand(0, 1)) {
+                                $a["k"]["y"] = 1;
+                            }
+                            /** @psalm-check-type-exact $a = array{k?: array{y: 1}|null, ...<string, mixed>} */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'offsetThatDoesNotExistIsCreatedByAWriteToItsItem' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, string>> $a */
+                    function f(array $a): void {
+                        if (!isset($a["k"]["n"]) && !array_key_exists("k", $a)) {
+                            $a["k"]["x"] = "y";
+                            /** @psalm-check-type-exact $a = array{k: array{x: "y"}, ...<string, array<string, string>>} */
+                        }
+                    }',
+            ],
             'variableIsKeptWhenAnOffsetIsWrittenWhereItCannotBe' => [
                 'code' => '<?php
                     /** @param array{x: int} $a */
@@ -6386,6 +6451,119 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'xorNarrowsBothOperandsInTheBranchesThatFollow' => [
+                'code' => '<?php
+                    interface Runner {
+                        public function run(): void;
+                    }
+
+                    function process(object $a, object $b): void {
+                        if ($a instanceof Runner xor $b instanceof Runner) {
+                            return;
+                        }
+
+                        if ($a instanceof Runner) {
+                            $b->run();
+                        }
+                    }
+
+                    function bothOrNone(?string $a, ?int $b): int {
+                        if ($a === null xor $b === null) {
+                            return 0;
+                        }
+
+                        if ($a === null) {
+                            return 1;
+                        }
+
+                        return strlen($a) + $b;
+                    }',
+            ],
+            'xorNarrowsTheOtherOperandInsideItsBranch' => [
+                'code' => '<?php
+                    /** @return true */
+                    function onlyOne(bool $a, bool $b): bool {
+                        if ($a xor $b) {
+                            if ($a) {
+                                return !$b;
+                            }
+
+                            return $b;
+                        }
+
+                        return true;
+                    }
+
+                    /** @return true */
+                    function negated(bool $a, bool $b): bool {
+                        if (!($a xor $b)) {
+                            return true;
+                        }
+
+                        return $a ? !$b : $b;
+                    }',
+            ],
+            'xorWithAnAssignmentInAnOperandKeepsBothTypes' => [
+                'code' => '<?php
+                    function f(bool $c, ?string $s): string {
+                        if ($c xor ($t = $s) !== null) {
+                            return $t ?? "a";
+                        }
+
+                        return $t ?? "b";
+                    }',
+            ],
+            'xorChainOfSixOperandsIsAnalysed' => [
+                'code' => '<?php
+                    function chain6(bool $a, bool $b, bool $c, bool $d, bool $e, bool $f): int {
+                        if ($a xor $b xor $c xor $d xor $e xor $f) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'xorOfOperandsWhoseDisjunctionIsKnownIsNotRedundant' => [
+                'code' => '<?php
+                    function wp(string $element): string {
+                        $noopen  = !str_contains($element, "[");
+                        $noclose = !str_contains($element, "]");
+                        if ($noopen || $noclose) {
+                            if ($noopen xor $noclose) {
+                                return "stray";
+                            }
+                            return "none";
+                        }
+                        return "both";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'xorOfTwoChecksOfOneVariableNarrowsIt' => [
+                'code' => '<?php
+                    /** @return int|string */
+                    function f(int|string|bool $x) {
+                        if (is_int($x) xor is_string($x)) {
+                            return $x;
+                        }
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'xorOfOperandsWhoseNegatedDisjunctionIsKnownIsNotRedundant' => [
+                'code' => '<?php
+                    function negatedSide(bool $a, bool $b): string {
+                        if (!$a || !$b) {
+                            if ($a xor $b) {
+                                return "one";
+                            }
+                            return "none";
+                        }
+                        return "both";
+                    }',
             ],
             'boolVarNarrowingKeptAfterUnrelatedReassignmentInElseifCondition' => [
                 'code' => '<?php
@@ -8774,6 +8952,20 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:46',
+            ],
+            'xorTrueOperandMakesTheOtherOneFalse' => [
+                'code' => '<?php
+                    /** @return true */
+                    function f(bool $a, bool $b): bool {
+                        if ($a xor $b) {
+                            if ($a) {
+                                return $b;
+                            }
+                        }
+
+                        return true;
+                    }',
+                'error_message' => 'FalsableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40',
             ],
             'boolVarNarrowingDroppedAfterReferenceAssignment' => [
                 'code' => '<?php

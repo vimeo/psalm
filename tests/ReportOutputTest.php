@@ -18,6 +18,7 @@ use Psalm\Report\ReportOptions;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
+use function assert;
 use function file_get_contents;
 use function ini_set;
 use function json_decode;
@@ -861,8 +862,7 @@ final class ReportOutputTest extends TestCase
             ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.checkstyle.xml'])[0],
         );
         $this->assertStringNotContainsString('<b', $checkstyle_output);
-        $checkstyle = new DOMDocument();
-        $this->assertTrue($checkstyle->loadXML($checkstyle_output));
+        $checkstyle = self::loadXml($checkstyle_output);
         $error = $checkstyle->getElementsByTagName('error')->item(0);
         $this->assertNotNull($error);
         $this->assertSame('InvalidDocblock: ' . $message, $error->getAttribute('message'));
@@ -872,8 +872,7 @@ final class ReportOutputTest extends TestCase
             ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.junit.xml'])[0],
         );
         $this->assertStringNotContainsString('<b', $junit_output);
-        $junit = new DOMDocument();
-        $this->assertTrue($junit->loadXML($junit_output));
+        $junit = self::loadXml($junit_output);
         $failure = $junit->getElementsByTagName('failure')->item(0);
         $this->assertNotNull($failure);
         $this->assertStringContainsString('message: ' . $message . "\n", $failure->textContent);
@@ -884,8 +883,7 @@ final class ReportOutputTest extends TestCase
             ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.xml'])[0],
         );
         $this->assertStringNotContainsString('<b', $xml_output);
-        $xml = new DOMDocument();
-        $this->assertTrue($xml->loadXML($xml_output));
+        $xml = self::loadXml($xml_output);
         $this->assertSame($message, $xml->getElementsByTagName('message')->item(0)?->textContent);
         $this->assertSame($snippet, $xml->getElementsByTagName('snippet')->item(0)?->textContent);
     }
@@ -916,11 +914,10 @@ final class ReportOutputTest extends TestCase
             ],
         ];
 
-        $checkstyle = new DOMDocument();
-        $this->assertTrue($checkstyle->loadXML(IssueBuffer::getOutput(
+        $checkstyle = self::loadXml(IssueBuffer::getOutput(
             $issues_data,
             ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.checkstyle.xml'])[0],
-        )));
+        ));
         $this->assertSame(
             "some\u{FFFD}file.php",
             $checkstyle->getElementsByTagName('file')->item(0)?->getAttribute('name'),
@@ -930,11 +927,10 @@ final class ReportOutputTest extends TestCase
             $checkstyle->getElementsByTagName('error')->item(0)?->getAttribute('message'),
         );
 
-        $junit = new DOMDocument();
-        $this->assertTrue($junit->loadXML(IssueBuffer::getOutput(
+        $junit = self::loadXml(IssueBuffer::getOutput(
             $issues_data,
             ProjectAnalyzer::getFileReportOptions([__DIR__ . '/test-report.junit.xml'])[0],
-        )));
+        ));
         $this->assertSame(
             "some\u{FFFD}file.php",
             $junit->getElementsByTagName('testsuite')->item(0)?->getAttribute('name'),
@@ -989,16 +985,14 @@ final class ReportOutputTest extends TestCase
             ini_set('default_charset', (string) $default_charset);
         }
 
-        $checkstyle = new DOMDocument();
-        $this->assertTrue($checkstyle->loadXML($checkstyle_output));
+        $checkstyle = self::loadXml($checkstyle_output);
         $this->assertSame($file_name, $checkstyle->getElementsByTagName('file')->item(0)?->getAttribute('name'));
         $this->assertSame(
             'InvalidDocblock: Invalid type пример',
             $checkstyle->getElementsByTagName('error')->item(0)?->getAttribute('message'),
         );
 
-        $junit = new DOMDocument();
-        $this->assertTrue($junit->loadXML($junit_output));
+        $junit = self::loadXml($junit_output);
         $this->assertSame($file_name, $junit->getElementsByTagName('testsuite')->item(0)?->getAttribute('name'));
         $this->assertStringContainsString(
             "message: Invalid type пример\n",
@@ -1100,5 +1094,14 @@ final class ReportOutputTest extends TestCase
     private function toUnixLineEndings(string $output): string
     {
         return (string) preg_replace('~\r\n?~', "\n", $output);
+    }
+
+    private static function loadXml(string $xml): DOMDocument
+    {
+        assert($xml !== '');
+        $document = new DOMDocument();
+        self::assertTrue($document->loadXML($xml));
+
+        return $document;
     }
 }

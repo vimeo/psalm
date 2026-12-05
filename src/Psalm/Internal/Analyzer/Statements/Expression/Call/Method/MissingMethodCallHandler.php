@@ -389,8 +389,6 @@ final class MissingMethodCallHandler
             $stmt->getArgs(),
         );
 
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         return new AtomicCallContext(
             new MethodIdentifier($fq_class_name, '__call'),
             [
