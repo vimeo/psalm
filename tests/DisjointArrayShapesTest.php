@@ -1323,7 +1323,7 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'array{a?: int, type: \'a\'}|array{b?: non-falsy-string, type: \'b\'}',
                 ],
             ],
-            'arrayFilterOfAShapeOfFalsyValuesIsTheEmptyArray' => [
+            'arrayFilterOfAShapeThatBecomesEmptyMakesTheOtherKeysOptional' => [
                 'code' => '<?php
                     /** @return array{a: 0}|array{b: 1} */
                     function f(): array {
