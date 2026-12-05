@@ -2329,15 +2329,27 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $reaching = $this->getNodesReachingGeneratorSentNodes($reverse);
 
+        // What the searches of all the sends share. Node id => its unspecialized id and its specialization key
+        $split = [];
+        // node id => its origins in $reverse that are in $reaching, in the same order => the specialization key of the
+        // call whose body the search leaves through its arguments there, or null
+        $origins = [];
+        // The call stacks entered through their returns, interned. Stack id => the specialization key of the call
+        // entered last, the stack without it, its number of calls. 0 is the empty stack.
+        $stack_keys = [''];
+        $stack_parents = [0];
+        $stack_depths = [0];
+        // stack id => specialization key => the id of the stack with that call entered last
+        $stack_children = [];
+
         foreach ($this->generator_sends as $send_id => $generator_ids) {
             ksort($generator_ids);
 
             $send_node = $this->table->decode($send_id, $this->nodes[$send_id]);
 
-            // [node id, specialization keys of the calls entered through their returns, innermost last, those keys
-            // joined by "\0"]
+            // [node id, stack id]
             $queue = [];
-            // node id => joined specialization keys => true
+            // node id => stack id => true
             $visited = [];
             $stacks_per_node = [];
             $searched = [];
@@ -2347,15 +2359,15 @@ final class TaintFlowGraph extends DataFlowGraph
                     continue;
                 }
 
-                $queue[] = [$generator_id, [], ''];
-                $visited[$generator_id][''] = true;
+                $queue[] = [$generator_id, 0];
+                $visited[$generator_id][0] = true;
             }
 
             while ($queue) {
-                [$id, $calls, $calls_key] = array_pop($queue);
+                [$id, $stack] = array_pop($queue);
                 $searched[$id] = true;
 
-                [$unspecialized_id, $specialization_key] = self::splitSpecializedId($id);
+                [$unspecialized_id, $specialization_key] = $split[$id] ??= self::splitSpecializedId($id);
 
                 if (isset($this->generator_sent_nodes[$unspecialized_id])) {
                     $new_predecessors = $this->linkGeneratorSend(
@@ -2365,71 +2377,86 @@ final class TaintFlowGraph extends DataFlowGraph
                         $specialization_key,
                     );
 
+                    // the origins of what the generator receives may have changed
+                    $received_id = $this->generator_sent_nodes[$unspecialized_id]->id;
+                    unset($origins[$received_id]);
+
+                    if ($specialization_key !== null) {
+                        unset($origins[$received_id . self::SPECIALIZATION_SEPARATOR . $specialization_key]);
+                    }
+
                     foreach ($new_predecessors as $linked_id => $from_id) {
                         // reached from $linked_id with any of its call stacks: any call matches
-                        if (isset($searched[$linked_id]) && !isset($visited[$from_id][''])) {
-                            $visited[$from_id][''] = true;
+                        if (isset($searched[$linked_id]) && !isset($visited[$from_id][0])) {
+                            $visited[$from_id][0] = true;
                             $stacks_per_node[$from_id] = ($stacks_per_node[$from_id] ?? 0) + 1;
-                            $queue[] = [$from_id, [], ''];
+                            $queue[] = [$from_id, 0];
                         }
                     }
 
                     continue;
                 }
 
-                $call_prefix = $specialization_key === null ? $id . self::SPECIALIZATION_SEPARATOR : null;
+                if (!isset($origins[$id])) {
+                    $origins[$id] = [];
+                    $call_prefix = $specialization_key === null ? $id . self::SPECIALIZATION_SEPARATOR : null;
 
-                foreach ($reverse[$id] ?? [] as $from_id => $_) {
-                    if (!isset($reaching[$from_id])) {
-                        // a specialization linked during the walk isn't in $reaching
-                        $separator = strpos($from_id, self::SPECIALIZATION_SEPARATOR);
+                    foreach ($reverse[$id] ?? [] as $from_id => $_) {
+                        if (!isset($reaching[$from_id])) {
+                            // a specialization linked during the walk isn't in $reaching
+                            $separator = strpos($from_id, self::SPECIALIZATION_SEPARATOR);
 
-                        if ($separator === false || !isset($reaching[substr($from_id, 0, $separator)])) {
-                            continue;
+                            if ($separator === false || !isset($reaching[substr($from_id, 0, $separator)])) {
+                                continue;
+                            }
                         }
-                    }
 
-                    $from_calls = $calls;
-                    $from_key = $calls_key;
+                        $origins[$id][$from_id] = $call_prefix !== null && str_starts_with($from_id, $call_prefix)
+                            ? substr($from_id, strlen($call_prefix))
+                            : null;
+                    }
+                }
+
+                foreach ($origins[$id] as $from_id => $left_call) {
+                    $from_stack = $stack;
 
                     if ($specialization_key !== null && $from_id === $unspecialized_id) {
                         // into the body of a call through its return
-                        $from_calls[] = $specialization_key;
-
-                        if (count($from_calls) > self::GENERATOR_SEND_CALL_DEPTH) {
+                        if ($stack_depths[$stack] >= self::GENERATOR_SEND_CALL_DEPTH) {
                             // too deep (recursion): any call matches
-                            $from_calls = [];
-                            $from_key = '';
+                            $from_stack = 0;
+                        } elseif (isset($stack_children[$stack][$specialization_key])) {
+                            $from_stack = $stack_children[$stack][$specialization_key];
                         } else {
-                            $from_key = $calls === [] ? $specialization_key : $calls_key . "\0" . $specialization_key;
+                            $from_stack = count($stack_keys);
+                            $stack_keys[] = $specialization_key;
+                            $stack_parents[] = $stack;
+                            $stack_depths[] = $stack_depths[$stack] + 1;
+                            $stack_children[$stack][$specialization_key] = $from_stack;
                         }
-                    } elseif ($call_prefix !== null && str_starts_with($from_id, $call_prefix)) {
-                        // out of a body through the arguments of a call: the one entered, if any
-                        $from_specialization_key = substr($from_id, strlen($call_prefix));
-
-                        if ($from_calls && end($from_calls) !== $from_specialization_key) {
+                    } elseif ($left_call !== null && $stack !== 0) {
+                        // out of a body through the arguments of a call: the one entered
+                        if ($stack_keys[$stack] !== $left_call) {
                             continue;
                         }
 
-                        array_pop($from_calls);
-                        $from_key = implode("\0", $from_calls);
+                        $from_stack = $stack_parents[$stack];
                     }
 
-                    if (!isset($visited[$from_id][$from_key])
+                    if (!isset($visited[$from_id][$from_stack])
                         && ($stacks_per_node[$from_id] ?? 0) >= self::GENERATOR_SEND_STACKS
                     ) {
                         // a new call stack at a node with too many: any call matches
-                        $from_calls = [];
-                        $from_key = '';
+                        $from_stack = 0;
                     }
 
-                    if (isset($visited[$from_id][$from_key])) {
+                    if (isset($visited[$from_id][$from_stack])) {
                         continue;
                     }
 
-                    $visited[$from_id][$from_key] = true;
+                    $visited[$from_id][$from_stack] = true;
                     $stacks_per_node[$from_id] = ($stacks_per_node[$from_id] ?? 0) + 1;
-                    $queue[] = [$from_id, $from_calls, $from_key];
+                    $queue[] = [$from_id, $from_stack];
                 }
             }
         }
