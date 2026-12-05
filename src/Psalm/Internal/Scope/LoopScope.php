@@ -18,7 +18,18 @@ use function str_contains;
  */
 final class LoopScope
 {
+    /**
+     * Set on the loop that the calls of a closure capturing variables by reference are analysed as: a call that
+     * returns or throws ends an iteration, and the next call starts from there
+     */
+    public const CLOSURE_CALLS_ATTRIBUTE = 'psalmClosureCalls';
+
     public int $iteration_count = 0;
+
+    /**
+     * Whether the iterations are the calls of a closure (see CLOSURE_CALLS_ATTRIBUTE)
+     */
+    public bool $iterations_are_closure_calls = false;
 
     /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
