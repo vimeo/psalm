@@ -16,6 +16,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\TaintKind;
 use ReflectionClass;
+use ReflectionClassConstant;
 use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionProperty;
@@ -697,6 +698,7 @@ final class TaintFlowGraphTest extends TestCase
         $location = CodeLocation::fromCompactState('/a/b.php', 'b.php', 10, 100, 120, $state);
         $this->assertSame($state, $location->getCompactState());
     }
+
     /**
      * Every property but the file, raw offsets, raw line number and previous location goes in the compact state, in
      * the order of the declarations, once it differs from its value in a location made of those alone.
@@ -705,7 +707,10 @@ final class TaintFlowGraphTest extends TestCase
     {
         $kept = ['file_path', 'file_name', 'raw_line_number', 'raw_file_start', 'raw_file_end', 'previous_location'];
 
-        foreach ([CodeLocation::class, Raw::class] as $class) {
+        /** @var array<class-string<CodeLocation>, true> $classes */
+        $classes = (new ReflectionClassConstant(CodeLocation::class, 'COMPACT_CLASSES'))->getValue();
+
+        foreach ($classes as $class => $_) {
             $location = CodeLocation::fromCompactState(
                 '/a/b.php',
                 'b.php',
@@ -717,7 +722,15 @@ final class TaintFlowGraphTest extends TestCase
             $expected = $class === CodeLocation::class ? [] : ['class' => $class];
             $this->assertSame($expected, $location->getCompactState());
 
-            foreach ((new ReflectionClass(CodeLocation::class))->getProperties() as $index => $property) {
+            // The private properties of CodeLocation, then those a subclass declares
+            $properties = (new ReflectionClass(CodeLocation::class))->getProperties();
+            foreach ((new ReflectionClass($class))->getProperties() as $property) {
+                if ($property->getDeclaringClass()->getName() !== CodeLocation::class) {
+                    $properties[] = $property;
+                }
+            }
+
+            foreach ($properties as $index => $property) {
                 $name = $property->getName();
                 if ($property->isStatic() || in_array($name, $kept, true)) {
                     continue;
