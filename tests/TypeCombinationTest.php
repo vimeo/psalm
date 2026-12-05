@@ -87,7 +87,7 @@ final class TypeCombinationTest extends TestCase
         Collector::start(null, []);
 
         try {
-            $this->assertTrue(TypeCombiner::combine([$ints[0], ...array_slice($ints, 1, 511)])->allIntLiterals());
+            $this->assertTrue(TypeCombiner::combine([new TLiteralInt(1), ...array_slice($ints, 1, 511)])->allIntLiterals());
             $this->assertSame('int<0, max>', TypeCombiner::combine($ints)->getId());
             $this->assertSame('non-falsy-string', TypeCombiner::combine($strings)->getId());
             $this->assertSame('float', TypeCombiner::combine($floats)->getId());
