@@ -420,6 +420,29 @@ final class InheritedConstructorInitializationsTest extends TestCase
             ],
         ];
 
+        yield 'methodTakenFromAMixinOfTheSubclass' => [
+            '<?php
+            class Helper {
+                public function setUp(): void {}
+            }
+            abstract class Base {
+                /** @var string */
+                protected $a;
+                public function __construct() {
+                    $this->setUp();
+                }
+            }
+            /** @mixin Helper */
+            class WithMixin extends Base {}
+            class WithoutMixin extends Base {}',
+            [
+                'UndefinedMethod:9 Method Base::setUp does not exist',
+                'PropertyNotSetInConstructor:7 Property Base::$a',
+                'PropertyNotSetInConstructor:13 Property WithMixin::$a',
+                'PropertyNotSetInConstructor:14 Property WithoutMixin::$a',
+            ],
+        ];
+
         yield 'methodCalledByACast' => [
             '<?php
             abstract class Base {
