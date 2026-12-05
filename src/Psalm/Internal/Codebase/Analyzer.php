@@ -1486,7 +1486,7 @@ final class Analyzer
 
         $progress->debug('Analyzing ' . $file_analyzer->getFilePath() . "\n");
 
-        $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart() : null;
+        $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart($file_path, $file_name) : null;
 
         $file_analyzer->analyze();
         $file_analyzer->context = null;

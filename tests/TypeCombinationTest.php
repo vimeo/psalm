@@ -5,12 +5,19 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 
+use function array_column;
+use function array_map;
 use function array_reverse;
+use function range;
 
 final class TypeCombinationTest extends TestCase
 {
@@ -39,6 +46,32 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame(
             $expected,
             TypeCombiner::combine(array_reverse($converted_types))->getId(),
+        );
+    }
+
+    public function testCombiningCountsTheLiteralLimitOnceForEachKindItWidens(): void
+    {
+        $ints = array_map(static fn(int $i): TLiteralInt => new TLiteralInt($i), range(1, 500));
+        $strings = array_map(static fn(int $i): TLiteralString => new TLiteralString('s' . $i), range(1, 501));
+        $floats = array_map(static fn(int $i): TLiteralFloat => new TLiteralFloat((float) $i + 0.5), range(1, 501));
+
+        Collector::start(null, []);
+
+        try {
+            $this->assertTrue(TypeCombiner::combine($ints)->allIntLiterals());
+            $this->assertFalse(TypeCombiner::combine([...$ints, new TLiteralInt(501)])->allIntLiterals());
+            $this->assertFalse(TypeCombiner::combine($strings)->allStringLiterals());
+            $this->assertSame('float', TypeCombiner::combine($floats)->getId());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotNull($result);
+        $this->assertSame(
+            ['literals.combine.float' => 1, 'literals.combine.int' => 1, 'literals.combine.string' => 1],
+            array_column($result['caps'], 'count', 'name'),
         );
     }
 
