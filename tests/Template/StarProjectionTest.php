@@ -4179,6 +4179,38 @@ final class StarProjectionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'starProjectionReadOfAReceiverKeepsAnArgumentWhoseBoundTakesAnotherArgument' => [
+                'code' => '<?php
+                    abstract class Model {}
+                    final class OtherModel extends Model {}
+
+                    /**
+                     * @template A
+                     * @template B of Closure(A): void
+                     */
+                    final class Pair {
+                        /** @return B */
+                        public function second(): Closure {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @template TModel of Model */
+                    final class ModelCollection {
+                        /** @return Pair<TModel, Closure(TModel): void> */
+                        public function pair(): Pair {
+                            throw new Exception();
+                        }
+                    }
+
+                    /** @param ModelCollection<*> $star */
+                    function f(ModelCollection $star): void {
+                        $star->pair()->second()(new OtherModel());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:49 - Argument 1 expects never, but OtherModel provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'starProjectionIterationKeepsAnIteratorReadTheBoundDoesNotContain' => [
                 'code' => '<?php
                     abstract class Model {}

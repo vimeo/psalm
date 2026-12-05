@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
@@ -71,9 +70,8 @@ final class StarProjection
 
     /**
      * The generic object $read, which $declared was replaced into with the bindings of a receiver, with a `*` for
-     * each `covariant X` argument that mentions a template the receiver bound to a `*` when X contains the bound of
-     * its template (`ModelCollection<*>`, not `ModelCollection<covariant Model>`): the `*` holds that bound, no less
-     * than X
+     * each `covariant X` argument that mentions a template the receiver bound to a `*` when X is the bound of its
+     * template with the other arguments applied (`ModelCollection<*>`, not `ModelCollection<covariant Model>`)
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -119,7 +117,7 @@ final class StarProjection
                 $codebase,
             );
 
-            if (UnionTypeComparator::isContainedBy($codebase, $bound, $read->type_params[$offset])) {
+            if ($bound->getId() === $read->type_params[$offset]->getId()) {
                 $type_params[$offset] = Type::getMixed();
                 $projections[$offset] = TypeArgumentProjection::Star;
             }
@@ -127,7 +125,7 @@ final class StarProjection
 
         return $projections === $read->getProjections()
             ? $read
-            : $read->setHeldTypes($type_params)->setProjections($projections);
+            : $read->setHeldTypes(array_values($type_params))->setProjections($projections);
     }
 
     /**
