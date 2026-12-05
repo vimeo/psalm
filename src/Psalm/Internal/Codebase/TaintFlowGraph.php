@@ -1640,7 +1640,7 @@ final class TaintFlowGraph extends DataFlowGraph
     public function connectSinksAndSources(Progress $progress): void
     {
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
-        Perf\Collector::step('taint.prepare');
+        Perf\Collector::step('taint.prepare.sort');
 
         // the graph is dumped in the same order whichever order the analysis of the files added it in
         ksort($this->forward_edges);
@@ -1649,15 +1649,20 @@ final class TaintFlowGraph extends DataFlowGraph
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
 
+        Perf\Collector::step('taint.prepare.despecialize');
         $this->despecializeImpureCalls($codebase);
 
         if ($this->generator_sends) {
+            Perf\Collector::step('taint.prepare.reverse_edges');
             $reverse = $this->getReverseEdges();
+            Perf\Collector::step('taint.prepare.generator_sends');
             $this->linkGeneratorSends($reverse);
             unset($reverse);
         }
 
         $this->connectTimingComparisons($codebase->getInputTaints());
+
+        Perf\Collector::step('taint.prepare.specializations');
 
         // Remove all specializations without an outgoing edge
         foreach ($this->specializations as $k => &$map) {
@@ -1714,11 +1719,10 @@ final class TaintFlowGraph extends DataFlowGraph
      *
      * Removes the paths only secrets take, such as those of hashes, where no secret can reach: a path from a node
      * keeps its specializations (see connectSinksAndSources()), which changes how flows of user input leave them.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function connectTimingComparisons(int $input_taints): void
     {
+        Perf\Collector::step('taint.prepare.secrets_reach');
         $reached = $this->getNodesSecretsMayReach();
 
         // in the same order whichever order the analysis of the files added them in
@@ -1748,12 +1752,16 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
+        Perf\Collector::step('taint.prepare.follow_secrets');
         $compared_hashes = $operands_of_nodes === [] ? [] : $this->followSecrets($operands_of_nodes);
 
+        Perf\Collector::step('taint.prepare.timing_sinks');
         $incoming = $compared_hashes !== [] && $this->hasETags() ? $this->getIncomingPaths() : null;
 
         // the paths only secrets take were followed above
+        Perf\Collector::step('taint.prepare.secret_paths');
         $this->removePathsOfSecrets($reached);
+        Perf\Collector::step('taint.prepare.timing_sinks');
 
         foreach ($compared_hashes as [$operand, $hash]) {
             $comparison = $this->getComparison($operand);
