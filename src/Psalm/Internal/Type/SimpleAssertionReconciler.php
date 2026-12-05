@@ -87,11 +87,14 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_is_list;
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_push;
 use function array_reverse;
+use function array_slice;
 use function array_values;
 use function assert;
 use function count;
@@ -715,6 +718,74 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * The arrays of a sealed shape that have exactly $count items: one shape for each set of its optional keys that
+     * are then defined, the others removed.
+     *
+     * @param positive-int $count
+     * @return list<Atomic>
+     */
+    private static function getSealedShapesWithCount(TKeyedArray $shape, int $count): array
+    {
+        $required_properties = [];
+        $optional_properties = [];
+        foreach ($shape->properties as $key => $property) {
+            if ($property->possibly_undefined) {
+                $optional_properties[$key] = $property->setPossiblyUndefined(false);
+            } else {
+                $required_properties[$key] = $property;
+            }
+        }
+
+        $missing_count = $count - count($required_properties);
+        if ($missing_count < 0 || $missing_count > count($optional_properties)) {
+            return [];
+        }
+
+        if ($shape->is_list) {
+            return [$shape->setProperties(array_slice($required_properties + $optional_properties, 0, $count))];
+        }
+
+        // each set of $missing_count optional keys, built key by key from those that can still reach that size
+        $key_sets = [[]];
+        $remaining_count = count($optional_properties);
+        foreach (array_keys($optional_properties) as $key) {
+            $remaining_count--;
+            $new_key_sets = [];
+            foreach ($key_sets as $key_set) {
+                if (count($key_set) < $missing_count) {
+                    $new_key_sets[] = $key_set + [$key => true];
+                }
+                if (count($key_set) + $remaining_count >= $missing_count) {
+                    $new_key_sets[] = $key_set;
+                }
+            }
+            $key_sets = $new_key_sets;
+
+            // more shapes than are kept apart combine back into one
+            if (count($key_sets) > TypeCombiner::MAX_DISJOINT_SHAPES) {
+                Perf\Collector::cap('shapes.disjoint');
+
+                return [$required_properties ? $shape : $shape->setNonEmpty()];
+            }
+        }
+
+        $shapes = [];
+        foreach ($key_sets as $key_set) {
+            $properties = [];
+            foreach ($shape->properties as $key => $property) {
+                if (isset($required_properties[$key])) {
+                    $properties[$key] = $property;
+                } elseif (isset($key_set[$key])) {
+                    $properties[$key] = $optional_properties[$key];
+                }
+            }
+            $shapes[] = $shape->setProperties($properties);
+        }
+
+        return $shapes;
+    }
+
+    /**
      * @param NonEmptyCountable|HasAtLeastCount $assertion
      * @param   string[]  $suppressed_issues
      */
@@ -911,33 +982,16 @@ final class SimpleAssertionReconciler extends Reconciler
                     $existing_var_type->removeType('array');
                     $redundant = false;
                 } elseif ($array_atomic_type->fallback_params === null) {
-                    if ($assertion->count === $prop_min_count) {
+                    if ($assertion->count === $prop_min_count && $prop_min_count === $prop_max_count) {
                         // Redundant
                         $redundant = true;
-                    } elseif ($assertion->count > $prop_max_count) {
-                        // Impossible
-                        $existing_var_type->removeType('array');
-                        $redundant = false;
-                    } elseif ($assertion->count === $prop_max_count) {
-                        $redundant = false;
-                        $existing_var_type->removeType('array');
-                        $existing_var_type->addType($array_atomic_type->setProperties(
-                            array_map(
-                                static fn(Union $union) => $union->setPossiblyUndefined(false),
-                                $array_atomic_type->properties,
-                            ),
-                        ));
-                    } elseif ($array_atomic_type->is_list) {
-                        $redundant = false;
-                        $properties = $array_atomic_type->properties;
-                        for ($x = $prop_min_count; $x < $assertion->count; $x++) {
-                            $properties[$x] = $properties[$x]->setPossiblyUndefined(false);
-                        }
-                        $array_atomic_type = $array_atomic_type->setProperties($properties);
-                        $existing_var_type->removeType('array');
-                        $existing_var_type->addType($array_atomic_type);
                     } else {
                         $redundant = false;
+                        $existing_var_type->removeType('array');
+                        $shapes = self::getSealedShapesWithCount($array_atomic_type, $assertion->count);
+                        if ($shapes) {
+                            $existing_var_type->addType(TypeCombiner::combine($shapes, $codebase)->getSingleAtomic());
+                        }
                     }
                 } else {
                     if ($array_atomic_type->is_list) {
@@ -961,9 +1015,24 @@ final class SimpleAssertionReconciler extends Reconciler
                         );
                         $existing_var_type->removeType('array');
                         $existing_var_type->addType($array_atomic_type);
-                    } elseif ($prop_max_count === $prop_min_count && $prop_max_count === $assertion->count) {
-                        $existing_var_type->removeType('array');
-                        $existing_var_type->addType($array_atomic_type->makeSealed());
+                    } else {
+                        $redundant = false;
+                        $required_properties = array_filter(
+                            $array_atomic_type->properties,
+                            static fn(Union $property): bool => !$property->possibly_undefined,
+                        );
+
+                        if (count($required_properties) === $assertion->count) {
+                            // the required keys are all the items
+                            $shape = $array_atomic_type->setProperties($required_properties);
+                            $existing_var_type->removeType('array');
+                            $existing_var_type->addType(
+                                $shape instanceof TKeyedArray ? $shape->makeSealed() : $shape,
+                            );
+                        } elseif (!$required_properties) {
+                            $existing_var_type->removeType('array');
+                            $existing_var_type->addType($array_atomic_type->setNonEmpty());
+                        }
                     }
                 }
             }
