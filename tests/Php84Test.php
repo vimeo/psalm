@@ -207,6 +207,55 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'backedPropertyWithSetHookIsReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value = null {
+                            set(mixed $v) { $this->value = $v; }
+                        }
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyWithGetHookIsReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            get => $this->stored;
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsWritable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->value = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'magicMethodConstantsInAPropertyHook' => [
                 'code' => '<?php
                     namespace N;
@@ -466,6 +515,23 @@ final class Php84Test extends TestCase
                         $tags->value = 5;
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualSetOnlyPropertyIsNotReadable' => [
+                'code' => '<?php
+                    final class Box {
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    function readIt(Box $b): mixed {
+                        return $b->value;
+                    }',
+                'error_message' => 'InaccessibleProperty',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
