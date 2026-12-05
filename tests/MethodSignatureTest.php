@@ -2669,7 +2669,39 @@ final class MethodSignatureTest extends TestCase
                     final class Y extends X {
                         public function run(Foo $a, iterable $b): void {}
                     }',
-                'error_message' => "Argument 1 of N\\Y::run has wrong type '\\N\\Foo', expecting '?\\N\\Foo' as defined by N\\X::run",
+                'error_message' => "Argument 1 of N\\Y::run has wrong type 'N\\Foo', expecting '?N\\Foo' as defined by N\\X::run",
+            ],
+            'mismatchOfAStaticReturnTypeIsReportedWithTheTypesAsDeclared' => [
+                'code' => '<?php
+                    namespace N;
+
+                    abstract class A {
+                        abstract public function make(): static;
+                    }
+
+                    class B extends A {
+                        public function make(): self { return $this; }
+                    }',
+                'error_message' => "Method N\\B::make with return type 'self' is different to return type 'static'"
+                    . ' of inherited method N\\A::make',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingReturnTypeOfAStaticReturnTypeIsReportedWithTheTypeAsDeclared' => [
+                'code' => '<?php
+                    namespace N;
+
+                    abstract class A {
+                        abstract public function make(): static;
+                    }
+
+                    class B extends A {
+                        /** @psalm-suppress MissingReturnType */
+                        public function make() { return $this; }
+                    }',
+                'error_message' => "Method N\\B::make has no return type, but inherited method N\\A::make declares 'static",
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'overrideWithAConditionalReturnOnAParameterTakesTheInheritedTypeOnly' => [
                 'code' => '<?php

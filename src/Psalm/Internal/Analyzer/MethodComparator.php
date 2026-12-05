@@ -55,6 +55,7 @@ use function array_values;
 use function count;
 use function implode;
 use function in_array;
+use function preg_replace;
 use function reset;
 use function serialize;
 use function str_starts_with;
@@ -1610,6 +1611,8 @@ final class MethodComparator
             }
         }
 
+        $declared_guide_signature_return_type = $guide_signature_return_type;
+
         $guide_signature_return_type = TypeExpander::expandUnion(
             $codebase,
             $guide_signature_return_type,
@@ -1652,14 +1655,22 @@ final class MethodComparator
                 ));
 
         if (!$is_contained_by) {
-            $message = $implementer_signature_return_type === null
+            // the types as declared, where `static` and `self` are not resolved yet
+            $guide_declared_return_type = self::getNativeTypeId(
+                $codebase,
+                $declared_guide_signature_return_type,
+                $guide_classlike_storage->name,
+            );
+            $message = $implementer_method_storage->signature_return_type === null
                 ? 'Method ' . $cased_implementer_method_id . ' has no return type, but inherited method '
-                    . $cased_guide_method_id . ' declares \''
-                    . self::getNativeTypeId($codebase, $guide_signature_return_type) . '\''
+                    . $cased_guide_method_id . ' declares \'' . $guide_declared_return_type . '\''
                 : 'Method ' . $cased_implementer_method_id . ' with return type \''
-                    . self::getNativeTypeId($codebase, $implementer_signature_return_type)
-                    . '\' is different to return type \''
-                    . self::getNativeTypeId($codebase, $guide_signature_return_type)
+                    . self::getNativeTypeId(
+                        $codebase,
+                        $implementer_method_storage->signature_return_type,
+                        $implementer_classlike_storage->name,
+                    )
+                    . '\' is different to return type \'' . $guide_declared_return_type
                     . '\' of inherited method ' . $cased_guide_method_id;
 
             if ($codebase->analysis_php_version_id >= 8_00_00
@@ -1962,17 +1973,22 @@ final class MethodComparator
     }
 
     /**
-     * A type of a signature as it is declared (`array|string`), or else its id
+     * A type of a signature as it is declared (`array|string`, `static` of the class `$this_class`), class names
+     * without a leading backslash, or else its id
      *
      * @psalm-mutation-free
      */
-    private static function getNativeTypeId(Codebase $codebase, ?Union $type): string
+    private static function getNativeTypeId(Codebase $codebase, ?Union $type, ?string $this_class = null): string
     {
         if ($type === null) {
             return '';
         }
 
-        return $type->toPhpString(null, [], null, $codebase->analysis_php_version_id) ?? $type->getId();
+        $php_string = $type->toPhpString(null, [], $this_class, $codebase->analysis_php_version_id);
+
+        return $php_string === null
+            ? $type->getId()
+            : (string) preg_replace('/(^|[|&(?])\\\\/', '$1', $php_string);
     }
 
     /**
