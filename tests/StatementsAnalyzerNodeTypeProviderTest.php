@@ -41,6 +41,8 @@ final class StatementsAnalyzerNodeTypeProviderTest extends TestCase
         $statements_analyzer->node_data = new NodeDataProvider();
         $statements_analyzer->node_data->setType($expr, Type::getString());
 
+        $this->assertSame('int', $provider->getType($expr)?->getId());
+
         $swapped_provider = $statements_analyzer->getNodeTypeProvider();
 
         $this->assertNotSame($provider, $swapped_provider);
@@ -66,6 +68,6 @@ final class StatementsAnalyzerNodeTypeProviderTest extends TestCase
 
         $statements_analyzer->node_data->setType($expr, Type::getInt());
 
-        $this->assertSame('int', $statements_analyzer->getNodeTypeProvider()->getType($expr)?->getId());
+        $this->assertSame('int', $provider->getType($expr)?->getId());
     }
 }
