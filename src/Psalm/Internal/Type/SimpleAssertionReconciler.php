@@ -2854,7 +2854,13 @@ final class SimpleAssertionReconciler extends Reconciler
     private static function getCallableArray(Codebase $codebase, TArray|TKeyedArray $type): ?TKeyedArray
     {
         if ($type instanceof TArray) {
-            if (Type::intersectUnionTypes($type->type_params[0], Type::getInt(), $codebase) === null) {
+            if (Type::intersectUnionTypes($type->type_params[0], Type::getInt(), $codebase) === null
+                && Type::intersectUnionTypes(
+                    self::withTemplatesAsTheirBounds($type->type_params[0]),
+                    Type::getInt(),
+                    $codebase,
+                ) === null
+            ) {
                 return null;
             }
 
@@ -2901,13 +2907,22 @@ final class SimpleAssertionReconciler extends Reconciler
 
         foreach ($callable_array->properties as $offset => $property) {
             $value = $offset === 0 ? $values[0] : $values[1];
+            $name_property = $offset === 0
+                ? new Union([new TObject(), new TNonEmptyString()])
+                : Type::getNonEmptyString();
+
+            // a template is narrowed by what it is bounded by only when it does not intersect as it is
             $item = Type::intersectUnionTypes($value, $property, $codebase)
                 // e.g. a literal-string, which may be the name of a class though Psalm has no type for both
+                ?? Type::intersectUnionTypes($value, $name_property, $codebase)
                 ?? Type::intersectUnionTypes(
-                    $value,
-                    $offset === 0
-                        ? new Union([new TObject(), new TNonEmptyString()])
-                        : Type::getNonEmptyString(),
+                    self::withTemplatesAsTheirBounds($value),
+                    $property,
+                    $codebase,
+                )
+                ?? Type::intersectUnionTypes(
+                    self::withTemplatesAsTheirBounds($value),
+                    $name_property,
                     $codebase,
                 );
 
@@ -3485,6 +3500,30 @@ final class SimpleAssertionReconciler extends Reconciler
             && !$type instanceof TDependentGetClass
             && !$type instanceof TDependentGetType
             && !$type instanceof TDependentGetDebugType;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function withTemplatesAsTheirBounds(Union $type): Union
+    {
+        if (!$type->hasTemplate()) {
+            return $type;
+        }
+
+        $atomic_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                foreach (self::getTemplateBound($atomic_type)->getAtomicTypes() as $bound_atomic_type) {
+                    $atomic_types[] = $bound_atomic_type;
+                }
+            } else {
+                $atomic_types[] = $atomic_type;
+            }
+        }
+
+        return $type->setTypes($atomic_types);
     }
 
     /**

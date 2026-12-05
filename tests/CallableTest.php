@@ -155,6 +155,53 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isCallableOfAnArrayOfTemplatesIsACallableArray' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @param array<TKey, TValue> $a
+                     */
+                    function ofMixed(array $a): void {
+                        if (is_callable($a)) {
+                            /** @psalm-check-type-exact $a = callable-array{0: class-string|object, 1: non-empty-string} */;
+                        }
+                    }
+
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue of string
+                     * @param array<TKey, TValue> $a
+                     */
+                    function ofBounded(array $a): void {
+                        if (is_callable($a)) {
+                            /** @psalm-check-type-exact $a = callable-array{0: class-string, 1: non-empty-string} */;
+                        }
+                    }
+
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     * @param iterable<TKey, TValue> $i
+                     */
+                    function ofIterable(iterable $i): void {
+                        if (is_callable($i)) {
+                            echo "callable";
+                        }
+                    }',
+            ],
+            'isCallableOfAnArrayOfAnObjectTemplateOrAStringKeepsTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array<int, T|string> $a
+                     */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            /** @psalm-check-type-exact $a = callable-array{0: T|class-string, 1: non-empty-string} */;
+                        }
+                    }',
+            ],
             'callOfACallableArrayOrMethodStringReturnsWhatTheMethodReturns' => [
                 'code' => '<?php
                     final class A {
@@ -5319,6 +5366,19 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'isCallableOfAnArrayWhoseKeysAreTemplatesBoundByStringIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of string
+                     * @param array<TKey, int> $a
+                     */
+                    function f(array $a): void {
+                        if (is_callable($a)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'callOfACallableArrayOfSeveralKnownMethodNamesChargesEachOfThem' => [
                 'code' => '<?php
                     final class A {
