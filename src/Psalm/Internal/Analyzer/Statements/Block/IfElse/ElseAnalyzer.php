@@ -69,13 +69,13 @@ final class ElseAnalyzer
             if (!$else
                 && $if_cond !== null
                 && $reconciliation !== null
-                && $else_types === $if_scope->negated_types
-                && $reconciliation[0] === $else_context->vars_in_scope
-                && $reconciliation[1] === $else_context->references_in_scope
-                && $reconciliation[2] === $else_context->inside_loop
-                && $reconciliation[3] === $outer_context->check_variables
+                && $reconciliation[0] === $else_types
+                && $reconciliation[1] === $else_context->vars_in_scope
+                && $reconciliation[2] === $else_context->references_in_scope
+                && $reconciliation[3] === $else_context->inside_loop
+                && $reconciliation[4] === $outer_context->check_variables
             ) {
-                [, , , , $else_context->vars_in_scope, $else_context->references_in_scope, $changed_var_ids] =
+                [, , , , , $else_context->vars_in_scope, $else_context->references_in_scope, $changed_var_ids] =
                     $reconciliation;
             } else {
                 $changed_var_ids = [];

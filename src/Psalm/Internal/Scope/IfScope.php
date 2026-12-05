@@ -135,11 +135,12 @@ final class IfScope
     private ?array $clauses_with_negated_clauses = null;
 
     /**
-     * The negated types reconciled into the context after the condition, before the if is analysed: the variables,
-     * references, inside_loop and check_variables of that context, then the reconciled variables, references and
-     * changed var ids
+     * The negated types reconciled into the context after the condition, before the if is analysed: those types, the
+     * variables, references, inside_loop and check_variables of that context, then the reconciled variables,
+     * references and changed var ids
      *
      * @var array{
+     *     array<string, list<array<int, Assertion>>>,
      *     array<string, Union>,
      *     array<string, string>,
      *     bool,

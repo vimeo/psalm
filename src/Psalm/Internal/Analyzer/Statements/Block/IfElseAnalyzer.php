@@ -199,6 +199,7 @@ final class IfElseAnalyzer
             // data flow the if body gave it, so it is reconciled again
             if (!array_diff_key($temp_else_context->vars_in_scope, $post_if_context->vars_in_scope)) {
                 $if_scope->negated_types_reconciliation = [
+                    $if_scope->negated_types,
                     $post_if_context->vars_in_scope,
                     $post_if_context->references_in_scope,
                     $context->inside_loop,
