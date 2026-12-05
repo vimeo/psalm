@@ -73,6 +73,64 @@ final class FileScannerTest extends TestCase
         self::assertArrayHasKey('foo\\bar\\globaldocclass', $file_storage->referenced_classlikes);
     }
 
+    public function testClassAliasesDefinesAndGlobalsOfOneFile(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            namespace Foo;
+
+            class A {}
+
+            class_alias(A::class, "Foo\\\\B");
+            define("FIRST", 1);
+            \define("SECOND", 2);
+
+            function f(): void {
+                global $declared;
+                $GLOBALS["fetched"] = 1;
+                class_alias("Foo\\\\A", "Foo\\\\C");
+                define("THIRD", 3);
+            }');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertSame(['foo\\b' => true, 'foo\\c' => true], $file_storage->possible_class_aliases);
+        self::assertFalse($file_storage->has_dynamic_class_alias);
+        self::assertSame(['first' => 1, 'second' => 1, 'third' => 1], $file_storage->declared_constants);
+        self::assertFalse($file_storage->has_dynamic_define);
+        self::assertSame(['declared' => true, 'fetched' => true], $file_storage->global_variables);
+        self::assertFalse($file_storage->has_dynamic_global);
+    }
+
+    public function testDynamicClassAliasDefineAndGlobalsOfOneFile(): void
+    {
+        $file_provider = new FakeFileProvider();
+        $codebase = new Codebase(
+            new TestConfig(),
+            new Providers($file_provider),
+        );
+
+        $file_provider->registerFile('/dir/file.php', '<?php
+            $alias = "class_alias";
+            $definer = define(...);
+            extract($GLOBALS);');
+
+        $file_scanner = new FileScanner('/dir/file.php', 'file.php', true);
+        $file_storage = new FileStorage('/dir/file.php');
+        $file_scanner->scan($codebase, $file_storage);
+
+        self::assertTrue($file_storage->has_dynamic_class_alias);
+        self::assertTrue($file_storage->has_dynamic_define);
+        self::assertTrue($file_storage->has_dynamic_global);
+    }
+
     /**
      * @return iterable<string, list{Config, string, FileStorage}>
      */
