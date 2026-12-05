@@ -225,6 +225,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
         public NodeDataProvider $node_data,
         private readonly bool $root_scope,
     ) {
+        $this->file_path = $source->getFilePath();
+        $this->file_name = $source->getFileName();
         $this->file_analyzer = $source->getFileAnalyzer();
         $this->codebase = $source->getCodebase();
 

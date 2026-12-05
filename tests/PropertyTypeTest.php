@@ -1003,6 +1003,44 @@ final class PropertyTypeTest extends TestCase
         self::assertSame(['UndefinedDocblockClass src' . DIRECTORY_SEPARATOR . 'parent.php:7'], $issues);
     }
 
+    /**
+     * A parameter type naming a missing class makes the regular analysis of a constructor skip its body, but the pass
+     * that collects the properties it initialises reports the issues of the body.
+     */
+    public function testSkippedBodyOfAConstructorThatAssignsItsPropertiesFirstIsAnalysed(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            abstract class Base {
+                public function __construct(int $level) {}
+            }
+
+            final class Handler extends Base {
+                private string $name;
+
+                public function __construct(Client $client, string $level) {
+                    $this->name = "handler";
+                    parent::__construct($level);
+                }
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ':' . $issue->line_from;
+        }
+
+        sort($issues);
+
+        self::assertSame(['InvalidScalarArgument:11', 'UndefinedClass:9'], $issues);
+    }
+
     public function testCodeAfterAnInvalidStaticPropertyAssignmentIsAnalyzed(): void
     {
         $this->testConfig->throw_exception = false;
@@ -3302,6 +3340,57 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'constructorAssignsSomePropertiesFirstAndAPrivateMethodTheOthers' => [
+                'code' => '<?php
+                    final class A {
+                        private string $a;
+                        private int $b;
+
+                        public function __construct(string $a) {
+                            $this->a = $a;
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->b = strlen($this->a);
+                        }
+                    }',
+            ],
+            'constructorAssignsAPrivatePropertyOfATraitFirst' => [
+                'code' => '<?php
+                    trait T {
+                        private string $a;
+                    }
+
+                    final class A {
+                        use T;
+
+                        private int $b;
+
+                        public function __construct(string $a, int $b) {
+                            $this->a = $a;
+                            $this->b = $b;
+                        }
+                    }',
+            ],
+            'constructorAssignsPropertiesFromAStaticFactoryFirst' => [
+                'code' => '<?php
+                    final class Factory {
+                        public static function make(): int {
+                            return 5;
+                        }
+                    }
+
+                    final class A {
+                        private int $a;
+                        private int $b;
+
+                        public function __construct() {
+                            $this->a = Factory::make();
+                            $this->b = Factory::make() * 2;
+                        }
+                    }',
+            ],
             'propertySetInNestedPrivateMethod' => [
                 'code' => '<?php
                     class A {
@@ -3409,6 +3498,20 @@ final class PropertyTypeTest extends TestCase
 
                     class A {
                         use T;
+                    }',
+            ],
+            'traitConstructorAssignsThePropertiesOfTheClassFirst' => [
+                'code' => '<?php
+                    trait T {
+                        public function __construct(string $a) {
+                            $this->a = $a;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private string $a;
                     }',
             ],
             'abstractClassWithNoConstructor' => [
@@ -4778,6 +4881,27 @@ final class PropertyTypeTest extends TestCase
 
                     class ChildClass extends ParentClassDefinesVar {
                         public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+            ],
+            'childConstructorAssignsItsPropertyFirstThenCallsTheParentConstructor' => [
+                'code' => '<?php
+                    class ParentClass {
+                        private int $p;
+                        protected int $q;
+
+                        public function __construct() {
+                            $this->p = 1;
+                            $this->q = 2;
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        private string $c;
+
+                        public function __construct(string $c) {
+                            $this->c = $c;
                             parent::__construct();
                         }
                     }',
@@ -8482,6 +8606,19 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty',
             ],
+            'uninitializedPropertyReadWhereAnotherIsAssignedFirst' => [
+                'code' => '<?php
+                    final class A {
+                        private int $b;
+                        private string $a;
+
+                        public function __construct(string $a) {
+                            $this->b = strlen($this->a);
+                            $this->a = $a;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
             'possiblyNullArg' => [
                 'code' => '<?php
                     class A {
@@ -8543,6 +8680,86 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyAssignedFirstThenUnsetInConstructor' => [
+                'code' => '<?php
+                    final class A {
+                        private bool $foo;
+
+                        public function __construct() {
+                            $this->foo = true;
+                            unset($this->foo);
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'untypedPropertyAssignedFirstReadInAPrivateMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    final class Logger {
+                        public function log(string $m): void { echo $m; }
+                    }
+
+                    final class Service {
+                        /** @psalm-suppress MissingPropertyType */
+                        private $logger;
+
+                        public function __construct(Logger $logger) {
+                            $this->logger = $logger;
+                            $this->boot();
+                        }
+
+                        private function boot(): void {
+                            $this->logger->log("booted");
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:16',
+                'error_levels' => ['MixedMethodCall'],
+            ],
+            'untypedPrivatePropertyOfTheParentReadInAFinalMethodTheConstructorCalls' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @psalm-suppress MissingPropertyType */
+                        private $legacy;
+
+                        public function __construct() {
+                            $this->legacy = "legacy";
+                        }
+
+                        final protected function boot(): void {
+                            echo $this->legacy;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        private int $n;
+
+                        public function __construct(int $n) {
+                            $this->n = $n;
+                            parent::__construct();
+                            $this->boot();
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'childConstructorAssignsItsPropertyFirstWithoutCallingTheParentConstructor' => [
+                'code' => '<?php
+                    class ParentClass {
+                        protected int $p;
+
+                        public function __construct() {
+                            $this->p = 1;
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        private string $c;
+
+                        public function __construct(string $c) {
+                            $this->c = $c;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
             ],
             'promotedPropertyNotSetInExtendedConstructor' => [
                 'code' => '<?php
