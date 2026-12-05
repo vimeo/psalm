@@ -1152,7 +1152,7 @@ final class ArgumentAnalyzer
     ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
 
-        if ($param_type->hasMixed()) {
+        if ($param_type->hasUnconstrainedMixed()) {
             if ($codebase->infer_types_from_usage
                 && !$param_type->from_docblock
                 && !$param_type->had_template
@@ -1219,7 +1219,14 @@ final class ArgumentAnalyzer
 
         $input_type_is_bound = $input_type !== $unbound_input_type;
 
-        if ($input_type->hasMixed()) {
+        // a non-empty-mixed argument for a non-empty-mixed parameter is not a mixed one
+        $non_empty_mixed_fits = $input_type->hasMixed()
+            && $param_type->hasMixed()
+            && !$input_type->hasUnconstrainedMixed()
+            && !$param_type->hasUnconstrainedMixed()
+            && UnionTypeComparator::isContainedBy($codebase, $input_type, $param_type);
+
+        if ($input_type->hasMixed() && !$non_empty_mixed_fits) {
             $statements_analyzer->countMixed($context, true);
 
             IssueBuffer::maybeAdd(
@@ -2080,7 +2087,7 @@ final class ArgumentAnalyzer
         bool $unpack,
         ?Atomic $unpacked_atomic_array,
     ): void {
-        if ($param_type->hasMixed()) {
+        if ($param_type->hasUnconstrainedMixed()) {
             return;
         }
 
