@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\DataFlow;
 
 use Override;
-use Psalm\Internal\Codebase\TaintFlowGraph;
 
 /**
  * @internal
@@ -53,19 +52,5 @@ final class RecordedNodeOperation extends RecordedOperation
     public function getFingerprint(): string
     {
         return $this->kind . "\0" . $this->node->getFingerprint();
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     */
-    #[Override]
-    public function replay(TaintFlowGraph $graph): void
-    {
-        match ($this->kind) {
-            self::NODE => $graph->addNode($this->node),
-            self::SOURCE => $graph->addSource($this->node),
-            self::SINK => $graph->addSink($this->node),
-            self::SHARED => $graph->addSharedState($this->node),
-        };
     }
 }

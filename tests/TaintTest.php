@@ -482,6 +482,9 @@ final class TaintTest extends TestCase
                 return ['Feed'];
             }
 
+            /**
+             * @psalm-pure
+             */
             #[Override]
             public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
             {

@@ -393,7 +393,7 @@ final class TaintFlowGraph extends DataFlowGraph
      *
      * @var list<RecordedOperation>|false|null
      */
-    private ?array $recording = null;
+    private array|false|null $recording = null;
 
     /**
      * @psalm-capabilities read-props
@@ -442,7 +442,26 @@ final class TaintFlowGraph extends DataFlowGraph
         $interrupted = $this->startRecording(false);
 
         foreach ($operations as $operation) {
-            $operation->replay($this);
+            if ($operation instanceof RecordedNodeOperation) {
+                match ($operation->kind) {
+                    RecordedNodeOperation::NODE => $this->addNode($operation->node),
+                    RecordedNodeOperation::SOURCE => $this->addSource($operation->node),
+                    RecordedNodeOperation::SINK => $this->addSink($operation->node),
+                    RecordedNodeOperation::SHARED => $this->addSharedState($operation->node),
+                };
+            } elseif ($operation instanceof RecordedPathOperation) {
+                $this->addPath(
+                    $operation->from,
+                    $operation->to,
+                    $operation->path_type,
+                    $operation->added_taints,
+                    $operation->removed_taints,
+                    $operation->position_removed_taints,
+                    $operation->restored_taints,
+                );
+            } elseif ($operation instanceof RecordedSpeculativeCall) {
+                $this->addSpeculativeCall($operation->specialization_key, $operation->function_node_id);
+            }
         }
 
         $this->stopRecording($interrupted);

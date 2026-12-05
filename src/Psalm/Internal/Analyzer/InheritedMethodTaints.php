@@ -311,6 +311,7 @@ final class InheritedMethodTaints
      *     calls: list<array{MethodIdentifier, bool}>,
      *     members: UsedMembers|null,
      * } $recording
+     * @param lowercase-string $method_id_lc
      */
     private static function keepRecording(
         Codebase $codebase,
@@ -427,6 +428,8 @@ final class InheritedMethodTaints
     /**
      * The classes $class_storage extends, and whether it is final: what the body sets on a property of `$this` and
      * reads of it also goes through the classes between $class_storage and the class declaring the property
+     *
+     * @psalm-capabilities read-props
      */
     private static function getAncestry(ClassLikeStorage $class_storage): string
     {
@@ -680,7 +683,7 @@ final class InheritedMethodTaints
     /**
      * @param list<array{MethodIdentifier, bool}> $calls
      * @return list<string>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getCallIds(array $calls): array
     {

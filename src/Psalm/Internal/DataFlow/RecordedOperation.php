@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\DataFlow;
 
-use Psalm\Internal\Codebase\TaintFlowGraph;
-
 /**
  * What the analysis added to a taint graph while it was recorded (see TaintFlowGraph::startRecording())
  *
@@ -33,9 +31,4 @@ abstract class RecordedOperation
      * @psalm-mutation-free
      */
     abstract public function getFingerprint(): string;
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     */
-    abstract public function replay(TaintFlowGraph $graph): void;
 }

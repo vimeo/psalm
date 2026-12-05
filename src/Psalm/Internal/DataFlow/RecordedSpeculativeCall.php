@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\DataFlow;
 
 use Override;
-use Psalm\Internal\Codebase\TaintFlowGraph;
 
 /**
  * A call whose taint nodes are specialized to its call site on the condition that the function turns out pure (see
@@ -54,14 +53,5 @@ final class RecordedSpeculativeCall extends RecordedOperation
     public function getFingerprint(): string
     {
         return "speculative\0" . $this->specialization_key . "\0" . $this->function_node_id;
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     */
-    #[Override]
-    public function replay(TaintFlowGraph $graph): void
-    {
-        $graph->addSpeculativeCall($this->specialization_key, $this->function_node_id);
     }
 }

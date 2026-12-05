@@ -1092,8 +1092,8 @@ final class DataFlowNode implements Stringable
     {
         return (string) preg_replace_callback(
             self::getClassRegex($from_class),
-            /** @param array{0: string} $match */
-            static fn(array $match): string => $match[0] === $from_class ? $to_class : strtolower($to_class),
+            /** @param array<string> $match */
+            static fn(array $match): string => ($match[0] ?? '') === $from_class ? $to_class : strtolower($to_class),
             $text,
         );
     }

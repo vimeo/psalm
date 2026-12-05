@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\DataFlow;
 
 use Override;
-use Psalm\Internal\Codebase\TaintFlowGraph;
 
 use function implode;
 
@@ -73,22 +72,5 @@ final class RecordedPathOperation extends RecordedOperation
             $this->position_removed_taints,
             $this->restored_taints,
         ]);
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     */
-    #[Override]
-    public function replay(TaintFlowGraph $graph): void
-    {
-        $graph->addPath(
-            $this->from,
-            $this->to,
-            $this->path_type,
-            $this->added_taints,
-            $this->removed_taints,
-            $this->position_removed_taints,
-            $this->restored_taints,
-        );
     }
 }
