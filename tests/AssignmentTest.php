@@ -292,6 +292,32 @@ final class AssignmentTest extends TestCase
                         break;
                     }
                     return $value;
+                }
+
+                /** @param list $a */
+                function checkedUnderANullGuard(array $a): int {
+                    $value = $a[0];
+                    if ($value !== null) {
+                        if (!is_numeric($value)) {
+                            throw new RuntimeException();
+                        }
+                        return (int) $value;
+                    }
+                    return 0;
+                }
+
+                /** @param list $a */
+                function doLeftBeforeTheCheck(array $a): string {
+                    $value = $a[0];
+                    do {
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                        if (!is_string($value)) {
+                            throw new RuntimeException();
+                        }
+                    } while (rand(0, 1));
+                    return (string) $value;
                 }',
         );
 
@@ -306,7 +332,7 @@ final class AssignmentTest extends TestCase
         );
 
         // the variable stays mixed when the code around the if may not run it, or a catch leaves it before the check
-        self::assertSame([4, 15, 26, 65, 74, 119, 143, 161], $lines);
+        self::assertSame([4, 15, 26, 65, 74, 119, 143, 161, 194], $lines);
     }
 
     public function testEveryMixedAssignmentReachingTheIfThatTypesTheVariableIsNotReported(): void
@@ -389,6 +415,32 @@ final class AssignmentTest extends TestCase
                     return $value;
                 }
 
+                /** @param list $a */
+                function elseIfsWithAnAssert(array $a): string {
+                    $value = $a[0];
+                    if ($value === 1) {
+                        $name = "one";
+                    } elseif ($value === 2) {
+                        $name = "two";
+                    } else {
+                        assert($value === 3);
+                        $name = "three";
+                    }
+                    return $name;
+                }
+
+                /** @param list $a */
+                function checkedTwice(array $a): string {
+                    $value = $a[0];
+                    if (!is_numeric($value)) {
+                        $value = $a[1];
+                    }
+                    if (!is_numeric($value)) {
+                        $value = 100;
+                    }
+                    return (string) $value;
+                }
+
                 /** @psalm-assert string $v */
                 function assertString($v): void {}
 
@@ -456,7 +508,7 @@ final class AssignmentTest extends TestCase
         );
 
         // only the assignments used as mixed before an if checks them
-        self::assertSame([62, 64, 101], $lines);
+        self::assertSame([62, 64, 127], $lines);
     }
 
     /**

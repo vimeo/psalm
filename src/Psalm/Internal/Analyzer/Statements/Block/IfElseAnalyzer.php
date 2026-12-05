@@ -521,7 +521,7 @@ final class IfElseAnalyzer
         }
 
         // `if (!is_string($a)) { $a = ""; }`: the condition types the mixed variable where it is false, and the if
-        // assigns it where it is true
+        // assigns it again where it is true, so what it held before is typed whatever the if assigns
         if (!$stmt->else && !$stmt->elseifs) {
             $typed_vars = [];
 
@@ -531,7 +531,7 @@ final class IfElseAnalyzer
                     && isset($context->vars_in_scope[$var_id], $else_context->vars_in_scope[$var_id])
                     && !$else_context->vars_in_scope[$var_id]->hasMixed()
                 ) {
-                    $typed_vars[$var_id] = $context->vars_in_scope[$var_id];
+                    $typed_vars[$var_id] = $else_context->vars_in_scope[$var_id];
                 }
             }
 

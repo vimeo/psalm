@@ -111,13 +111,7 @@ final class TryAnalyzer
         $outer_finally_scope = $context->finally_scope;
         $context->finally_scope = $try_context->finally_scope;
 
-        // without a catch, the code after the try only runs once the whole body has run
-        if ($statements_analyzer->analyze(
-            $stmt->stmts,
-            $context,
-            null,
-            $stmt->catches ? null : $statements_analyzer->getBlockStart(),
-        ) === false) {
+        if ($statements_analyzer->analyze($stmt->stmts, $context) === false) {
             return false;
         }
 

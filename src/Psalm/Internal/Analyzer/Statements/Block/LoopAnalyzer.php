@@ -1256,10 +1256,8 @@ final class LoopAnalyzer
         }
 
         $loop_scope = new LoopScope($for_context, $context);
-        // what the conditions assign runs before every run of the statements, which a loop without them always enters
-        $loop_scope->body_start = $pre_conditions && !$while_true
-            ? $pre_conditions[0]->getStartFilePos()
-            : $statements_analyzer->getBlockStart();
+        // what the conditions assign runs before every run of the statements
+        $loop_scope->body_start = $pre_conditions && !$while_true ? $pre_conditions[0]->getStartFilePos() : null;
 
         $loop_scope->protected_var_ids = array_merge(
             $assigned_var_ids,

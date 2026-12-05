@@ -83,7 +83,6 @@ use UnexpectedValueException;
 use function array_change_key_case;
 use function array_column;
 use function array_combine;
-use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_search;
@@ -192,6 +191,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * Where the statements being analysed start: the code before them may not run them
      */
     private int $block_start = 0;
+
+    /**
+     * The assignments made before the statements being analysed that a check in them typed, by offset
+     *
+     * @var array<int, string>
+     */
+    private array $outer_mixed_assignments = [];
 
     /**
      * The first statement of a method guarding the instances of a class with `@psalm-cli-only-instances`, or of a
@@ -350,6 +356,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     throw $e;
                 }
 
+                if ($this->outer_mixed_assignments) {
+                    $this->removeOuterMixedAssignments($context);
+                }
+
                 if ($stmt === $this->cli_instance_guard) {
                     $this->cli_instance_guarded = CliOutput::isNarrowedToCli($context);
                 }
@@ -384,6 +394,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         } finally {
             $this->depth--;
             $this->block_start = $outer_block_start;
+
+            if ($this->depth === 0) {
+                $this->outer_mixed_assignments = [];
+            }
         }
     }
 
@@ -1472,14 +1486,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-mutation-free
-     */
-    public function getBlockStart(): int
-    {
-        return $this->block_start;
-    }
-
-    /**
      * The offsets of the assignments whose value the variable may hold
      *
      * @return list<int>
@@ -1499,8 +1505,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The mixed variable is typed from here on: the assignments whose value it holds are not reported, unless they
-     * were made before the statements being analysed, which they may not reach
+     * The mixed variable is typed from here on: the assignments whose value it holds are not reported. One made before
+     * the statements being analysed may reach the code after them another way: it is only not reported if the
+     * variable is no longer mixed after the statement around them
      */
     public function removeMixedAssignments(Context $context, string $var_id): void
     {
@@ -1510,18 +1517,37 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return;
         }
 
-        $assignment_offsets = array_filter(
-            self::getAssignmentOffsets($context, $var_id) ?: [$first_appearance->raw_file_start],
-            fn(int $offset): bool => $offset >= $this->block_start,
-        );
+        foreach (self::getAssignmentOffsets($context, $var_id) ?: [$first_appearance->raw_file_start] as $offset) {
+            if ($offset >= $this->block_start) {
+                $this->removeMixedAssignment($context, $offset);
+            } else {
+                $this->outer_mixed_assignments[$offset] = $var_id;
+            }
+        }
+    }
 
-        foreach ($assignment_offsets as $offset) {
-            if ($this->shouldCountMixed($context)) {
-                $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
+    private function removeOuterMixedAssignments(Context $context): void
+    {
+        foreach ($this->outer_mixed_assignments as $offset => $var_id) {
+            if ($offset < $this->block_start) {
+                continue;
             }
 
-            IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset);
+            unset($this->outer_mixed_assignments[$offset]);
+
+            if (isset($context->vars_in_scope[$var_id]) && !$context->vars_in_scope[$var_id]->hasMixed()) {
+                $this->removeMixedAssignment($context, $offset);
+            }
         }
+    }
+
+    private function removeMixedAssignment(Context $context, int $offset): void
+    {
+        if ($this->shouldCountMixed($context)) {
+            $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
+        }
+
+        IssueBuffer::remove($this->getFilePath(), 'MixedAssignment', $offset);
     }
 
     /**
