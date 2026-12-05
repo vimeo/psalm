@@ -3137,30 +3137,80 @@ class Reconciler
     }
 
     /**
-     * Whether the type has a list that would be spelled out up to an offset past the size of a shaped array.
+     * The shape with the type of the offset, a list with the items up to the offset. Null for a list spelled out up
+     * to an offset past the size of a shaped array.
      *
-     * @param list<int|string> $offsets
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function hasAListTooShortFor(?Union $type, array $offsets): bool
-    {
-        if ($type === null) {
-            return false;
+    private static function setOffsetOfShape(
+        TKeyedArray $shape,
+        int|string $offset,
+        Union $offset_type,
+        bool $is_one_of_several_keys,
+        bool $offset_is_set,
+        ?int $last_list_offset_set,
+    ): ?TKeyedArray {
+        $properties = $shape->properties;
+
+        // only one of the keys the offset can be holds what the assertion says, and which one is not known: the
+        // items it may be keep the types they have
+        if (!$is_one_of_several_keys) {
+            $properties[$offset] = $offset_type;
+        } elseif (!isset($properties[$offset])) {
+            // a list has the item at the smallest key whichever key the offset is
+            $properties[$offset] = $shape->is_list
+                && $shape->fallback_params
+                && $last_list_offset_set !== null
+                && ArrayAnalyzer::getLiteralArrayKeyInt($offset) === $last_list_offset_set
+                ? $shape->fallback_params[1]
+                : $offset_type;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TKeyedArray || !$atomic_type->is_list) {
-                continue;
-            }
+        if (!$shape->is_list) {
+            return $shape->setProperties($properties);
+        }
 
-            foreach ($offsets as $offset) {
-                $int_offset = ArrayAnalyzer::getLiteralArrayKeyInt($offset);
-                if ($int_offset !== false && $int_offset > Config::getInstance()->max_shaped_array_size) {
-                    return true;
+        $int_offset = ArrayAnalyzer::getLiteralArrayKeyInt($offset);
+
+        if ($int_offset !== false && $int_offset > Config::getInstance()->max_shaped_array_size) {
+            return null;
+        }
+
+        if ($offset_is_set && $last_list_offset_set !== null) {
+            for ($x = 0; $x <= $last_list_offset_set; $x++) {
+                if (isset($properties[$x]) && $properties[$x]->possibly_undefined) {
+                    $properties[$x] = $properties[$x]->isNever()
+                        && $shape->fallback_params
+                        ? $shape->fallback_params[1]
+                        : $properties[$x]->setPossiblyUndefined(false);
                 }
             }
         }
 
-        return false;
+        if ($int_offset !== false && ($int_offset === 0 || isset($properties[$int_offset - 1]))) {
+            return $shape->setProperties($properties);
+        }
+
+        if ($shape->fallback_params && $int_offset !== false) {
+            $fallback = $shape->fallback_params[1];
+            for ($x = 0; $x < $int_offset; $x++) {
+                $properties[$x] ??= $fallback->setPossiblyUndefined(
+                    $last_list_offset_set === null || $x > $last_list_offset_set,
+                );
+            }
+            ksort($properties);
+
+            return $shape->setProperties($properties);
+        }
+
+        // This should actually be a paradox
+        return TKeyedArray::make(
+            $properties,
+            null,
+            $shape->fallback_params,
+            false,
+            $shape->from_docblock,
+        );
     }
 
     /**
@@ -3206,10 +3256,6 @@ class Reconciler
         }
 
         $base_key = implode('', $key_parts);
-
-        if (self::hasAListTooShortFor($existing_types[$base_key] ?? null, $array_key_offsets)) {
-            return;
-        }
 
         // a list that has an offset has all the offsets before it: when the offset can be several keys, a list has
         // all the offsets up to the smallest one it can have
@@ -3324,63 +3370,17 @@ class Reconciler
                         } elseif ($base_atomic_type instanceof TClassStringMap) {
                             // do nothing
                         } elseif (!$shape_is_impossible) {
-                            $properties = $base_atomic_type->properties;
+                            $base_atomic_type = self::setOffsetOfShape(
+                                $base_atomic_type,
+                                $array_key_offset,
+                                $offset_type,
+                                count($array_key_offsets) > 1,
+                                $offset_is_set,
+                                $last_list_offset_set,
+                            );
 
-                            // only one of the keys the offset can be holds what the assertion says, and which one is
-                            // not known: the items it may be keep the types they have
-                            if (count($array_key_offsets) === 1) {
-                                $properties[$array_key_offset] = $offset_type;
-                            } elseif (!isset($properties[$array_key_offset])) {
-                                // a list has the item at the smallest key whichever key the offset is
-                                $properties[$array_key_offset] = $base_atomic_type->is_list
-                                    && $base_atomic_type->fallback_params
-                                    && $last_list_offset_set !== null
-                                    && ArrayAnalyzer::getLiteralArrayKeyInt($array_key_offset) === $last_list_offset_set
-                                    ? $base_atomic_type->fallback_params[1]
-                                    : $result_type;
-                            }
-
-                            if ($base_atomic_type->is_list && $offset_is_set && $last_list_offset_set !== null) {
-                                for ($x = 0; $x <= $last_list_offset_set; $x++) {
-                                    if (isset($properties[$x]) && $properties[$x]->possibly_undefined) {
-                                        $properties[$x] = $properties[$x]->isNever()
-                                            && $base_atomic_type->fallback_params
-                                            ? $base_atomic_type->fallback_params[1]
-                                            : $properties[$x]->setPossiblyUndefined(false);
-                                    }
-                                }
-                            }
-
-                            if ($base_atomic_type->is_list
-                            && (($int_array_key_offset = ArrayAnalyzer::getLiteralArrayKeyInt($array_key_offset))
-                                    === false
-                                || ($int_array_key_offset
-                                    && !isset($properties[$int_array_key_offset - 1])
-                                )
-                            )
-                            ) {
-                                if ($base_atomic_type->fallback_params
-                                    && ArrayAnalyzer::getLiteralArrayKeyInt($array_key_offset) !== false) {
-                                    $fallback = $base_atomic_type->fallback_params[1];
-                                    for ($x = 0; $x < $array_key_offset; $x++) {
-                                        $properties[$x] ??= $fallback->setPossiblyUndefined(
-                                            $last_list_offset_set === null || $x > $last_list_offset_set,
-                                        );
-                                    }
-                                    ksort($properties);
-                                    $base_atomic_type = $base_atomic_type->setProperties($properties);
-                                } else {
-                                    // This should actually be a paradox
-                                    $base_atomic_type = TKeyedArray::make(
-                                        $properties,
-                                        null,
-                                        $base_atomic_type->fallback_params,
-                                        false,
-                                        $base_atomic_type->from_docblock,
-                                    );
-                                }
-                            } else {
-                                $base_atomic_type = $base_atomic_type->setProperties($properties);
+                            if ($base_atomic_type === null) {
+                                continue;
                             }
                         }
 
