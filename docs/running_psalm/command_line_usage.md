@@ -104,7 +104,10 @@ Keep the project cache directory between runs. The first `--diff` run performs a
 cache. Psalm also checks the whole project when the file inventory, global declarations, or tracked external
 inputs change, or a usable snapshot is unavailable.
 
-The default is a full analysis. `--diff` falls back to a full analysis with taint, project-wide unused
+Taint analysis uses a separate diff cache. If files change, Psalm updates the affected contributions to the
+taint graph and recomputes diagnostics and traces from the combined graph.
+
+The default is a full analysis. `--diff` falls back to a full analysis with project-wide unused
 code checks, custom file analyzers, custom autoloaders other than the active Composer autoloader, or
 when a plugin requests a full run. Plugins can declare extra inputs through
 [`IncrementalAnalysisPluginInterface`](plugins/authoring_plugins.md#incremental-analysis).

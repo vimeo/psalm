@@ -17,7 +17,8 @@ of a bamarni-bin tool), use it wherever this skill says `vendor/bin/psalm`, with
 
 Use `--diff` for warm whole-project checks with compatible plugins. Plugins can declare external files
 and state through `IncrementalAnalysisPluginInterface`. Compare with a full `--no-diff` check when
-changing project inputs or investigating a difference in diagnostics.
+changing project inputs or investigating a difference in diagnostics. For taint analysis, `--diff` reuses
+unchanged graph fragments and reports flows from the combined graph.
 
 1. **Baseline.** Run the whole project once, with the report in the directory
    `php -r "echo sys_get_temp_dir();"` prints:

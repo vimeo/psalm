@@ -23,6 +23,9 @@ use Psalm\Internal\Codebase\MutationLevelResolver;
  *     declarations: string,
  *     storage_hash?: string,
  *     state?: string,
+ *     taint_files?: array<string, string>,
+ *     cli_methods?: array<string, true>,
+ *     custom_taints?: array{count: int, custom: array<int, string>, map: array<string, int>},
  *     issue_handlers?: IssueHandlerUses,
  *     file_issue_handlers?: array<string, IssueHandlerUses>,
  * }

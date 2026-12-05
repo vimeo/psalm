@@ -899,7 +899,7 @@ final class IssueBuffer
                     . ':' . $issue->column_from
                     . ' ' . ($issue->dupe_key ?? $issue->message);
 
-                if (!self::alreadyEmitted($emitted_key)) {
+                if ($issue->taint_trace !== null || !self::alreadyEmitted($emitted_key)) {
                     $added = self::addIssueData($file_path, $issue);
                     if ($added && $count_fixable && $issue->is_fixable) {
                         self::addFixableIssue($issue->type);

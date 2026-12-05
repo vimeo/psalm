@@ -26,6 +26,7 @@ use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\ProjectCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Provider\TaintAnalysisCacheProvider;
 use Psalm\Issue\ClassMustBeFinal;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
@@ -550,18 +551,20 @@ final class ProjectAnalyzer
         $external_inputs_match = $previous !== null && $this->analysis_start_snapshot !== null
             && $previous['external'] === $this->analysis_start_snapshot['external']
             && ($previous['state'] ?? '') === $this->analysis_state_fingerprint;
+        $taint_mapping_matches = $this->codebase->taint_flow_graph === null
+            || ($previous['custom_taints'] ?? null) === $this->codebase->exportCustomTaints();
         if ($diff_session !== null) {
             // Scanner hooks can change storage without changing the source file.
             // Without verifiable inputs, reuse parser results but rebuild scanner storage.
             $inputs_hash = $diff_session->generation;
-            if ($this->analysis_start_snapshot !== null) {
+            if ($this->analysis_start_snapshot !== null && $taint_mapping_matches) {
                 $inputs_hash = ($external_inputs_match ? ($previous['storage_hash'] ?? null) : null)
                     ?? hash('xxh128', serialize([
                         $this->analysis_start_snapshot['external'],
                         $this->analysis_state_fingerprint,
                     ]));
-                $this->analysis_storage_hash = $inputs_hash;
             }
+            $this->analysis_storage_hash = $inputs_hash;
 
             $this->codebase->file_storage_provider->cache?->setAnalysisInputsHash($inputs_hash);
             $this->classlike_storage_provider->cache?->setAnalysisInputsHash($inputs_hash);
@@ -569,6 +572,7 @@ final class ProjectAnalyzer
 
         if ($reference_cache && $previous !== null && $this->analysis_start_snapshot !== null
             && $external_inputs_match
+            && $taint_mapping_matches
             && (!$analyzer->track_issue_handler_suppressions
                 || isset($previous['issue_handlers'], $previous['file_issue_handlers']))
             && $this->project_cache_provider?->canDiffFiles()
@@ -593,6 +597,24 @@ final class ProjectAnalyzer
             }
             $this->progress->finish();
             return;
+        }
+
+        if ($this->analysis_start_snapshot !== null && $diff_session !== null
+            && $this->codebase->taint_flow_graph !== null
+        ) {
+            $analyzer->taint_cache = new TaintAnalysisCacheProvider($this->config);
+            $analyzer->taint_cache_version = $diff_session->generation;
+            $analyzer->taint_file_versions = $previous['taint_files'] ?? [];
+            if ($diff_files !== null) {
+                foreach ($project_files as $file) {
+                    if (!isset($analyzer->taint_file_versions[$file])
+                        || !$analyzer->taint_cache->has($file, $analyzer->taint_file_versions[$file])
+                    ) {
+                        $diff_files = null;
+                        break;
+                    }
+                }
+            }
         }
 
         // The parser and reference caches may be changed even if this run never reaches finish().
@@ -682,9 +704,36 @@ final class ProjectAnalyzer
             $analyzer->cached_issue_handler_uses = $previous['file_issue_handlers'] ?? [];
         }
 
-        $this->codebase->inferred_cli_methods = $this->codebase->taint_flow_graph !== null && !$this->codebase->diff_run
-            ? CliOutputCallGraph::infer($this->codebase, $project_files)
-            : [];
+        $this->codebase->inferred_cli_methods = $this->codebase->taint_flow_graph === null ? []
+            : CliOutputCallGraph::infer(
+                $this->codebase,
+                $project_files,
+                $analyzer->taint_cache,
+                $this->analysis_start_snapshot['project'] ?? [],
+            );
+
+        if ($this->codebase->diff_run && $analyzer->taint_cache !== null) {
+            $previous_cli = $previous['cli_methods'] ?? [];
+            $current_cli = $this->codebase->inferred_cli_methods;
+            $changed_cli = array_diff_key($previous_cli, $current_cli) + array_diff_key($current_cli, $previous_cli);
+            $affected = [];
+            foreach ($changed_cli as $method => $_) {
+                [$class] = explode('::', $method, 2);
+                if ($this->classlike_storage_provider->has($class)) {
+                    $location = $this->classlike_storage_provider->get($class)->location;
+                    if ($location !== null && isset($project_files[$location->file_path])) {
+                        $affected[$location->file_path] = $location->file_path;
+                    }
+                }
+            }
+            if ($affected !== []) {
+                // Project declarations have already been loaded, including those of unchanged files.
+                $analyzer->addFilesToAnalyze(array_intersect_key(
+                    $this->getReferencedFilesFromDiff(array_values($affected)),
+                    $project_files,
+                ));
+            }
+        }
 
         $this->progress->startPhase(Phase::ANALYSIS, $this->threads);
 
@@ -1482,6 +1531,11 @@ final class ProjectAnalyzer
             'state' => $this->analysis_state_fingerprint,
             'issue_handlers' => $this->analysis_issue_handlers,
             'file_issue_handlers' => $this->codebase->analyzer->file_issue_handler_uses,
+            ...($this->codebase->analyzer->taint_cache === null ? [] : [
+                'taint_files' => $this->codebase->analyzer->taint_file_versions,
+                'cli_methods' => $this->codebase->inferred_cli_methods,
+                'custom_taints' => $this->codebase->exportCustomTaints(),
+            ]),
             ...($this->analysis_storage_hash === null ? [] : ['storage_hash' => $this->analysis_storage_hash]),
         ]);
     }

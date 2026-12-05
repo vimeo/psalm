@@ -17,6 +17,7 @@ use function glob;
 use function hash;
 use function in_array;
 use function json_decode;
+use function realpath;
 use function touch;
 use function trim;
 use function unlink;
@@ -305,6 +306,113 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame($report, $this->runDiffProfile(true, 2, $next));
     }
 
+    public function testTaintDiffRecomputesCrossFileDiagnosticTraces(): void
+    {
+        $this->configureProject();
+        $source = self::$tmpDir . '/src/FileWithErrors.php';
+        $this->writeTaintSource($source, "(string) \$_GET['value']");
+        file_put_contents(self::$tmpDir . '/src/Sink.php', '<?php echo DiffInput::get();');
+        file_put_contents(self::$tmpDir . '/src/Unchanged.php', '<?php function untouched(): int { return 1; }');
+
+        $full = $this->runDiffProfile(false, 3, taint: true, threads: 2);
+        $this->assertStringContainsString('TaintedHtml', $full);
+        $this->assertSame($full, $this->runDiffProfile(true, 3, taint: true, threads: 2));
+        $this->assertSame($full, $this->runDiffProfile(true, 0, taint: true, threads: 2));
+
+        $this->writeTaintSource($source, "'safe'");
+        $safe = $this->runDiffProfile(true, 2, taint: true, threads: 2);
+        $this->assertStringNotContainsString('TaintedHtml', $safe);
+        $this->assertSame($this->runDiffProfile(false, 3, taint: true, threads: 2), $safe);
+
+        $this->writeTaintSource($source, "(string) \$_GET['value']");
+        $this->assertSame($full, $this->runDiffProfile(true, 2, taint: true, threads: 2));
+
+        $sink = realpath(self::$tmpDir . '/src/Sink.php');
+        $this->assertIsString($sink);
+        $fragments = glob(self::$tmpDir . '/cache/*/taint-diff/taint_files/*/' . hash('xxh128', $sink));
+        $this->assertIsArray($fragments);
+        $this->assertCount(1, $fragments);
+        unlink($fragments[0]);
+        $this->assertSame($full, $this->runDiffProfile(true, 0, taint: true, threads: 2));
+        $this->writeTaintSource($source, "'safe'");
+        $this->assertSame($safe, $this->runDiffProfile(true, 3, taint: true, threads: 2));
+    }
+
+    private function writeTaintSource(string $file, string $expression): void
+    {
+        file_put_contents($file, "<?php final class DiffInput { public static function get(): string { return $expression; } }");
+    }
+
+    public function testTaintDiffInvalidatesCliOutputWhenAWebCallerAppears(): void
+    {
+        $this->configureProject();
+        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', <<<'PHP_SOURCE'
+            <?php
+            final class DiffCommand {
+                /** @psalm-cli-only */
+                public static function run(): void { DiffReporter::show(); }
+            }
+            PHP_SOURCE);
+        file_put_contents(self::$tmpDir . '/src/Reporter.php', <<<'PHP_SOURCE'
+            <?php
+            final class DiffReporter {
+                public static function show(): void { echo (string) $_GET['name']; }
+            }
+            PHP_SOURCE);
+        file_put_contents(self::$tmpDir . '/src/Unchanged.php', '<?php function unrelated(): int { return 1; }');
+        $entry = self::$tmpDir . '/src/Web.php';
+        file_put_contents($entry, '<?php');
+
+        $cli = $this->runDiffProfile(true, 4, taint: true);
+        $this->assertSame($cli, $this->runDiffProfile(false, 4, taint: true));
+        $this->assertStringNotContainsString('TaintedHtml', $cli);
+        file_put_contents($entry, '<?php DiffReporter::show();');
+        $web = $this->runDiffProfile(true, 3, taint: true);
+        $this->assertStringContainsString('TaintedHtml', $web);
+        $this->assertSame($web, $this->runDiffProfile(false, 4, taint: true));
+
+        file_put_contents($entry, '<?php');
+        $this->assertSame($cli, $this->runDiffProfile(true, 3, taint: true));
+    }
+
+    public function testTaintDiffResolvesCachedFactoryCallsAgainstNewSignatures(): void
+    {
+        $this->configureProject();
+        file_put_contents(self::$tmpDir . '/src/FileWithErrors.php', <<<'PHP_SOURCE'
+            <?php
+            final class DiffCommand {
+                /** @psalm-cli-only */
+                public static function run(): void { DiffFactory::create()->show(); }
+            }
+            PHP_SOURCE);
+        file_put_contents(self::$tmpDir . '/src/Alpha.php', <<<'PHP_SOURCE'
+            <?php
+            final class Alpha {
+                public function show(): void { echo (string) $_GET['alpha']; }
+            }
+            PHP_SOURCE);
+        file_put_contents(self::$tmpDir . '/src/Beta.php', <<<'PHP_SOURCE'
+            <?php
+            final class Beta {
+                public function show(): void { echo (string) $_GET['beta']; }
+            }
+            PHP_SOURCE);
+        file_put_contents(self::$tmpDir . '/src/Unchanged.php', '<?php function unrelated(): int { return 1; }');
+        $factory = self::$tmpDir . '/src/Factory.php';
+        file_put_contents($factory, '<?php final class DiffFactory { public static function create(): Alpha {
+            return new Alpha();
+        } }');
+
+        $alpha_cli = $this->runDiffProfile(true, 5, taint: true);
+        file_put_contents($factory, '<?php final class DiffFactory { public static function create(): Beta {
+            return new Beta();
+        } }');
+
+        $beta_cli = $this->runDiffProfile(true, 4, taint: true);
+        $this->assertNotSame($alpha_cli, $beta_cli);
+        $this->assertSame($beta_cli, $this->runDiffProfile(false, 5, taint: true));
+    }
+
     private function configureProject(string $plugins = ''): void
     {
         file_put_contents(
@@ -315,18 +423,24 @@ final class PsalmDiffEndToEndTest extends PsalmEndToEndTestCase
     }
 
     /** @param array<string, string> $env */
-    private function runDiffProfile(bool $diff, int $expected_files, array $env = []): string
-    {
+    private function runDiffProfile(
+        bool $diff,
+        int $expected_files,
+        array $env = [],
+        bool $taint = false,
+        int $threads = 1,
+    ): string {
         $profile = self::$tmpDir . '/diff-profile.json';
         $process = self::newProcess([
             PHP_BINARY,
             $this->psalm,
             '--no-progress',
-            '--threads=1',
+            '--threads=' . $threads,
             '--scan-threads=1',
             '--output-format=json',
             '--profile=' . $profile,
             $diff ? '--diff' : '--no-diff',
+            ...($taint ? ['--taint-analysis'] : []),
         ], self::$tmpDir, self::agentEnvVarsToUnset() + $env);
         $status = $process->run();
         $this->assertContains($status, [0, 2], $process->getErrorOutput());

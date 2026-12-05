@@ -34,6 +34,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
+use Psalm\Internal\Provider\TaintAnalysisCacheProvider;
 use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
@@ -46,6 +47,7 @@ use UnexpectedValueException;
 
 use function Amp\Future\await;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
 use function array_keys;
@@ -174,6 +176,12 @@ final class Analyzer
      * @var array<string, array<int, IssueData>>
      */
     private array $existing_issues = [];
+
+    public ?TaintAnalysisCacheProvider $taint_cache = null;
+    public string $taint_cache_version = '';
+
+    /** @var array<string, string> */
+    public array $taint_file_versions = [];
 
     public bool $track_issue_handler_suppressions = false;
 
@@ -334,6 +342,14 @@ final class Analyzer
 
         if ($codebase->taint_flow_graph) {
             Perf\Collector::stage('taint');
+            if ($this->taint_cache !== null) {
+                $recomputed = array_fill_keys(array_keys($this->files_to_analyze), $this->taint_cache_version);
+                $this->taint_file_versions = $recomputed + ($codebase->diff_run ? $this->taint_file_versions : []);
+                ksort($this->taint_file_versions);
+                foreach ($this->taint_file_versions as $file => $version) {
+                    $codebase->taint_flow_graph->addGraph($this->taint_cache->load($file, $version));
+                }
+            }
             $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
         }
 
@@ -641,6 +657,16 @@ final class Analyzer
                 // A selected file is reanalyzed in full, even if it contains unchanged methods.
                 $this->analyzed_methods = array_diff_key($this->analyzed_methods, $this->files_to_analyze);
                 $this->existing_issues = array_diff_key($this->existing_issues, $this->files_to_analyze);
+                if ($this->taint_cache !== null) {
+                    // Taint diagnostics are attributed to sinks and are rebuilt from the combined graph.
+                    foreach ($this->existing_issues as $file => $issues) {
+                        $this->existing_issues[$file] = array_filter(
+                            $issues,
+                            static fn(IssueData $issue): bool => $issue->taint_trace === null,
+                        );
+                        $file_reference_provider->clearExistingIssuesForFile($file);
+                    }
+                }
                 $file_maps = array_diff_key($file_maps, $this->files_to_analyze);
             }
 
@@ -1829,11 +1855,21 @@ final class Analyzer
 
         $perf_start = Perf\Collector::$enabled ? Perf\Collector::fileStart($file_path, $file_name) : null;
 
+        $previous_graph = $codebase->taint_flow_graph;
+        if ($analyzer->taint_cache !== null) {
+            $codebase->taint_flow_graph = new TaintFlowGraph();
+        }
         try {
             $file_analyzer->analyze();
         } catch (Throwable $e) {
             CrashContext::recordFile($e, 'analysing', $file_path);
             throw $e;
+        } finally {
+            $file_graph = $codebase->taint_flow_graph;
+            $codebase->taint_flow_graph = $previous_graph;
+        }
+        if ($analyzer->taint_cache !== null && $file_graph !== null) {
+            $analyzer->taint_cache->save($file_path, $analyzer->taint_cache_version, $file_graph);
         }
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();

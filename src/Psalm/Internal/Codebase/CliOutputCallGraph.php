@@ -24,6 +24,7 @@ use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\TaintAnalysisCacheProvider;
 use Psalm\Type\Atomic\TNamedObject;
 
 use function array_diff_key;
@@ -34,6 +35,7 @@ use function assert;
 use function count;
 use function explode;
 use function is_array;
+use function is_int;
 use function ltrim;
 use function str_contains;
 use function str_starts_with;
@@ -42,6 +44,9 @@ use function strtolower;
 /**
  * Finds methods reachable from declared CLI methods and from no other project entry point.
  *
+ * @psalm-type Receiver = array{class: string, requires_final: bool, factories: list<lowercase-string>}
+ * @psalm-type Call = array{caller: string|int, receiver: Receiver, method: lowercase-string, callable: bool}
+ * @psalm-type Facts = array{calls: list<Call>, ambiguous: array<string, true>}
  * @internal
  */
 final class CliOutputCallGraph
@@ -73,10 +78,15 @@ final class CliOutputCallGraph
 
     /**
      * @param array<string, string> $files
+     * @param array<string, string> $hashes
      * @return array<string, true>
      */
-    public static function infer(Codebase $codebase, array $files): array
-    {
+    public static function infer(
+        Codebase $codebase,
+        array $files,
+        ?TaintAnalysisCacheProvider $cache = null,
+        array $hashes = [],
+    ): array {
         $graph = new self($codebase);
         $graph->collectMethods($files);
         $graph->collectFunctions($files);
@@ -86,12 +96,29 @@ final class CliOutputCallGraph
         }
 
         foreach ($files as $file) {
-            $statements = $codebase->getStatementsForFile($file);
-            if (isset($codebase->statements_provider->getErrors()[$file])) {
-                return [];
+            $hash = $hashes[$file] ?? null;
+            $facts = $hash === null ? null : $cache?->getCliFacts($file, $hash);
+            if ($facts === null) {
+                $statements = $codebase->getStatementsForFile($file);
+                if (isset($codebase->statements_provider->getErrors()[$file])) {
+                    return [];
+                }
+
+                $facts = ['calls' => [], 'ambiguous' => []];
+                foreach ($statements as $statement) {
+                    self::scan($statement, self::UNKNOWN, self::UNKNOWN, $facts);
+                    if (isset($facts['ambiguous']['*'])) {
+                        break;
+                    }
+                }
+                if ($hash !== null) {
+                    $cache?->saveCliFacts($file, $hash, $facts);
+                }
             }
-            foreach ($statements as $statement) {
-                $graph->scan($statement, self::UNKNOWN, self::UNKNOWN, $graph->cli_functions[$file] ?? []);
+
+            $graph->ambiguous += $facts['ambiguous'];
+            foreach ($facts['calls'] as $call) {
+                $graph->recordCall($call, $graph->cli_functions[$file] ?? []);
             }
             if (isset($graph->ambiguous['*'])) {
                 return [];
@@ -194,100 +221,135 @@ final class CliOutputCallGraph
         return $reached;
     }
 
-    /** @param array<int, true> $cli_functions */
-    private function scan(Node $node, string $class, string $caller, array $cli_functions): void
+    /** @param Facts $facts */
+    private static function scan(Node $node, string $class, string|int $caller, array &$facts): void
     {
         if ($node instanceof ClassLike) {
             $class = strtolower((string) $node->getAttribute('namespacedName'));
             $caller = self::UNKNOWN;
         } elseif ($node instanceof ClassMethod && $class !== self::UNKNOWN) {
             $caller = $class . '::' . $node->name->toLowerString();
-        } elseif ($node instanceof Function_ && isset($cli_functions[$node->getStartFilePos()])) {
-            $caller = self::CLI_FUNCTION;
+        } elseif ($node instanceof Function_) {
+            $caller = $node->getStartFilePos();
         } elseif ($node instanceof FunctionLike) {
             // The declaration does not establish where a callable is invoked.
             $caller = self::UNKNOWN;
         } elseif ($node instanceof MethodCall || $node instanceof NullsafeMethodCall || $node instanceof StaticCall) {
-            $this->recordCall($node, $class, $caller);
+            $facts['calls'][] = [
+                'caller' => $caller,
+                'receiver' => self::describeReceiver($node instanceof StaticCall ? $node->class : $node->var, $class),
+                'method' => match (true) {
+                    $node->name instanceof Identifier => $node->name->toLowerString(),
+                    $node->name instanceof String_ => strtolower($node->name->value),
+                    default => '*',
+                },
+                'callable' => $node->isFirstClassCallable(),
+            ];
         } elseif ($node instanceof String_ && str_contains($node->value, '::')) {
             // A string callable might escape the scope that creates it.
-            $this->ambiguous[strtolower(ltrim($node->value, '\\'))] = true;
+            $facts['ambiguous'][strtolower(ltrim($node->value, '\\'))] = true;
         } elseif ($node instanceof Array_ && count($node->items) === 2) {
             foreach ($node->items as $item) {
                 if ($item->value instanceof String_) {
-                    $this->ambiguous['::' . strtolower($item->value->value)] = true;
+                    $facts['ambiguous']['::' . strtolower($item->value->value)] = true;
                 }
             }
         } elseif ($node instanceof Eval_) {
-            $this->ambiguous['*'] = true;
+            $facts['ambiguous']['*'] = true;
         }
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @psalm-suppress MixedAssignment PhpParser exposes its children by name. */
             $child = $node->$name;
             if ($child instanceof Node) {
-                $this->scan($child, $class, $caller, $cli_functions);
+                self::scan($child, $class, $caller, $facts);
             } elseif (is_array($child)) {
                 /** @psalm-suppress MixedAssignment PhpParser uses heterogeneous lists of children. */
                 foreach ($child as $element) {
                     if ($element instanceof Node) {
-                        $this->scan($element, $class, $caller, $cli_functions);
+                        self::scan($element, $class, $caller, $facts);
                     }
                 }
             }
         }
     }
 
-    private function recordCall(MethodCall|NullsafeMethodCall|StaticCall $call, string $class, string $caller): void
+    /**
+     * @param Call $call
+     * @param array<int, true> $cli_functions
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function recordCall(array $call, array $cli_functions): void
     {
-        $target = $this->receiverClass($call instanceof StaticCall ? $call->class : $call->var, $class);
-        $method = match (true) {
-            $call->name instanceof Identifier => $call->name->toLowerString(),
-            $call->name instanceof String_ => strtolower($call->name->value),
-            default => '*',
-        };
+        $receiver = $call['receiver'];
+        $target = $receiver['class'];
+        if ($receiver['requires_final'] && !isset($this->final_classes[$target])) {
+            $target = self::UNKNOWN;
+        }
+        foreach ($receiver['factories'] as $factory) {
+            $target = $this->factoryResultClass($target, $factory);
+        }
+
+        $method = $call['method'];
         if ($target === self::UNKNOWN && $method === '*') {
             $this->ambiguous['*'] = true;
             return;
         }
         $id = $target . '::' . $method;
-        if ($target === self::UNKNOWN || $method === '*' || $call->isFirstClassCallable()) {
+        if ($target === self::UNKNOWN || $method === '*' || $call['callable']) {
             $this->ambiguous[$id] = true;
         } elseif (isset($this->candidates[$id])) {
+            $caller = $call['caller'];
+            if (is_int($caller)) {
+                $caller = isset($cli_functions[$caller]) ? self::CLI_FUNCTION : self::UNKNOWN;
+            }
             $this->edges[$caller][$id] = true;
         }
     }
 
-    private function receiverClass(Expr|Name $receiver, string $class): string
+    /** @return Receiver */
+    private static function describeReceiver(Expr|Name $receiver, string $class): array
     {
         if ($receiver instanceof New_) {
             $receiver = $receiver->class;
         }
-        $final_scope = isset($this->final_classes[$class]);
-        return match (true) {
-            $receiver instanceof StaticCall => $this->factoryResultClass($receiver, $class),
-            $receiver instanceof Name => match ($receiver->toLowerString()) {
-                'self' => $class,
-                'static' => $final_scope ? $class : self::UNKNOWN,
+        if ($receiver instanceof StaticCall && $receiver->name instanceof Identifier
+            && !$receiver->isFirstClassCallable()
+        ) {
+            $result = self::describeReceiver($receiver->class, $class);
+            $result['factories'][] = $receiver->name->toLowerString();
+            return $result;
+        }
+
+        $target = self::UNKNOWN;
+        $requires_final = false;
+        if ($receiver instanceof Name) {
+            $name = $receiver->toLowerString();
+            $requires_final = $name === 'static';
+            $target = match ($name) {
+                'self', 'static' => $class,
                 'parent' => self::UNKNOWN,
                 default => strtolower((string) $receiver->getAttribute('resolvedName')),
-            },
-            $receiver instanceof Variable && $receiver->name === 'this' && $final_scope => $class,
-            default => self::UNKNOWN,
-        };
+            };
+        } elseif ($receiver instanceof Variable && $receiver->name === 'this') {
+            $target = $class;
+            $requires_final = true;
+        }
+
+        return ['class' => $target, 'requires_final' => $requires_final, 'factories' => []];
     }
 
-    private function factoryResultClass(StaticCall $call, string $class): string
+    /**
+     * @param lowercase-string $name
+     * @psalm-capabilities read-props
+     */
+    private function factoryResultClass(string $target, string $name): string
     {
-        if (!$call->name instanceof Identifier || $call->isFirstClassCallable()) {
-            return self::UNKNOWN;
-        }
-        $target = $this->receiverClass($call->class, $class);
         if (!isset($this->final_classes[$target])) {
             return self::UNKNOWN;
         }
         $method = $this->codebase->methods->getDeclaringMethodId(
-            new MethodIdentifier($target, $call->name->toLowerString()),
+            new MethodIdentifier($target, $name),
         );
         if ($method === null) {
             return self::UNKNOWN;
