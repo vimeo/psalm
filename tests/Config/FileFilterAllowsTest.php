@@ -18,6 +18,7 @@ use const DIRECTORY_SEPARATOR;
 final class FileFilterAllowsTest extends BaseTestCase
 {
     /**
+     * @psalm-pure
      * @return iterable<string, array{string, bool, bool}>
      */
     public static function providerPaths(): iterable
@@ -79,6 +80,9 @@ final class FileFilterAllowsTest extends BaseTestCase
         $this->assertFalse($filter->useStrictTypes($outside));
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function createFilter(bool $inclusive): FileFilter
     {
         $ds = DIRECTORY_SEPARATOR;
