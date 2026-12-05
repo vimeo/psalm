@@ -2309,6 +2309,43 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'reflectionClassOfAnEnumCaseIsThatOfItsEnum' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    final class Foo {}
+
+                    function f(Suit|Foo $either): void {
+                        $case = new ReflectionClass(Suit::Hearts);
+                        /** @psalm-check-type-exact $case = ReflectionClass<Suit> */;
+                        $cases = new ReflectionClass(rand(0, 1) ? Suit::Hearts : Suit::Spades);
+                        /** @psalm-check-type-exact $cases = ReflectionClass<Suit> */;
+                        $object = new ReflectionObject(Suit::Hearts);
+                        /** @psalm-check-type-exact $object = ReflectionObject<Suit> */;
+                        $instance = $case->newInstanceWithoutConstructor();
+
+                        if ($instance === Suit::Spades) {
+                            echo "spades";
+                        }
+
+                        $other = $object->newInstanceWithoutConstructor();
+
+                        if ($other === Suit::Spades) {
+                            echo "spades";
+                        }
+
+                        $union = new ReflectionClass($either);
+                        /** @psalm-check-type-exact $union = ReflectionClass<Foo|Suit> */;
+                        $class = new ReflectionClass(new Foo());
+                        /** @psalm-check-type-exact $class = ReflectionClass<Foo> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'reflectionClass' => [
                 'code' => '<?php
                     /**
