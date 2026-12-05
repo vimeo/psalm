@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\MagicCallTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
@@ -227,6 +228,9 @@ final class AtomicStaticCallAnalyzer
         $has_mock = $has_mock || $is_mock;
 
         if ($stmt->name instanceof PhpParser\Node\Identifier && !$is_mock) {
+            $had_existing_method = $has_existing_method;
+            $has_existing_method = false;
+
             self::handleNamedCall(
                 $statements_analyzer,
                 $stmt,
@@ -240,6 +244,12 @@ final class AtomicStaticCallAnalyzer
                 $args_analyzed,
                 $inferred_template_result,
             );
+
+            if (!$has_existing_method) {
+                self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
+            }
+
+            $has_existing_method = $has_existing_method || $had_existing_method;
         } else {
             if (!$context->ignore_variable_method) {
                 $codebase->analyzer->addMixedMemberName(
@@ -262,6 +272,11 @@ final class AtomicStaticCallAnalyzer
                 $context,
             ) === false) {
                 return;
+            }
+
+            // the name may be that of no method of the class
+            if ($stmt->name instanceof PhpParser\Node\Expr) {
+                self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
             }
         }
 
@@ -355,6 +370,16 @@ final class AtomicStaticCallAnalyzer
             false,
             $context->insideUse(),
         );
+
+        if ($naive_method_exists && !$context->collect_initializations) {
+            $codebase->methods->addUseOfRecursiveCallResult(
+                $codebase,
+                $method_id,
+                $context,
+                $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt_name) : null,
+                $statements_analyzer->getFilePath(),
+            );
+        }
 
         $fake_method_exists = false;
 
@@ -804,9 +829,11 @@ final class AtomicStaticCallAnalyzer
                 // In case of parent::xxx() call on instance method context (i.e. not static context)
                 // with nonexistent method, we try to forward to instance method call for resolve pseudo method.
 
-                // Use parent type as static type for the method call
+                // Use parent type as static type for the method call, late static as `parent::` forwards `$this`
                 $tmp_context = clone $context;
-                $tmp_context->vars_in_scope['$__tmp_parent_var__'] = new Union([$lhs_type_part]);
+                $tmp_context->vars_in_scope['$__tmp_parent_var__'] = new Union([
+                    $lhs_type_part instanceof TNamedObject ? $lhs_type_part->setIsStatic(true) : $lhs_type_part,
+                ]);
 
                 if (self::forwardCallToInstanceMethod(
                     $statements_analyzer,
@@ -843,6 +870,20 @@ final class AtomicStaticCallAnalyzer
                 return true;
             }
 
+            if ($fake_method_exists) {
+                if (!$args_analyzed && ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $args,
+                    null,
+                    null,
+                    $context,
+                ) === false) {
+                    return false;
+                }
+
+                return true;
+            }
+
             if (!$context->check_methods) {
                 if (!$args_analyzed && ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
@@ -871,6 +912,9 @@ final class AtomicStaticCallAnalyzer
                 $context->calling_method_id,
                 $with_pseudo,
                 $context,
+                // at the name, like the check of $naive_method_exists: a reference at the whole call too would list
+                // each call twice
+                new CodeLocation($statements_analyzer, $stmt_name),
             );
         } else {
             $does_method_exist = null;
@@ -1008,6 +1052,39 @@ final class AtomicStaticCallAnalyzer
             false,
             $context->insideUse(),
         );
+    }
+
+    /**
+     * A call of a method no class has may run __callStatic(), or __call() from an object of the class
+     */
+    private static function taintMagicCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        string $fq_class_name,
+        Context $context,
+    ): void {
+        $type = $statements_analyzer->node_data->getType($stmt);
+
+        // from an object of the class, PHP calls __call() if there is one
+        $forwards_this = $context->self !== null
+            && !$statements_analyzer->isStatic()
+            && (strtolower($context->self) === strtolower($fq_class_name)
+                || $statements_analyzer->getCodebase()->classExtends($context->self, $fq_class_name));
+
+        foreach ($forwards_this ? ['__call', '__callstatic'] : ['__callstatic'] as $magic_method_name) {
+            $type = MagicCallTaints::taintCall(
+                $statements_analyzer,
+                $stmt,
+                $fq_class_name,
+                $magic_method_name,
+                $type,
+                $forwards_this ? $context->vars_in_scope['$this']->parent_nodes ?? [] : [],
+            );
+        }
+
+        if ($type !== null) {
+            $statements_analyzer->node_data->setType($stmt, $type);
+        }
     }
 
     /**
@@ -1416,10 +1493,6 @@ final class AtomicStaticCallAnalyzer
         string $virtual_var_name = 'this',
         bool $always_set_node_type = false,
     ): bool {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $fake_method_call_expr = new VirtualMethodCall(
             new VirtualVariable($virtual_var_name, $stmt->class->getAttributes()),
             $stmt_name,
@@ -1446,8 +1519,6 @@ final class AtomicStaticCallAnalyzer
         $if_false_assertions = $virtual_var_name === 'this'
             ? $statements_analyzer->node_data->getIfFalseAssertions($fake_method_call_expr)
             : null;
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         if ($if_true_assertions !== null) {
             $statements_analyzer->node_data->setIfTrueAssertions($stmt, $if_true_assertions);

@@ -204,20 +204,22 @@ final class ForeachAnalyzer
                 $stmt->valueVar,
             );
         } elseif ($stmt->valueVar instanceof PhpParser\Node\Expr\List_) {
-            foreach ($stmt->valueVar->items as $list_item) {
-                if (!$list_item) {
-                    continue;
-                }
+            $safe_var_ids += AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar);
 
-                $list_item_key = $list_item->key;
-                $list_item_value = $list_item->value;
+            $list_stack = [$stmt->valueVar];
 
-                if ($list_item_value instanceof PhpParser\Node\Expr\Variable && is_string($list_item_value->name)) {
-                    $safe_var_ids['$' . $list_item_value->name] = true;
-                }
+            while ($list = array_pop($list_stack)) {
+                foreach ($list->items as $list_item) {
+                    $list_item_key = $list_item?->key;
+                    $list_item_value = $list_item?->value;
 
-                if ($list_item_key instanceof PhpParser\Node\Expr\Variable && is_string($list_item_key->name)) {
-                    $safe_var_ids['$' . $list_item_key->name] = true;
+                    if ($list_item_value instanceof PhpParser\Node\Expr\List_) {
+                        $list_stack[] = $list_item_value;
+                    }
+
+                    if ($list_item_key instanceof PhpParser\Node\Expr\Variable && is_string($list_item_key->name)) {
+                        $safe_var_ids['$' . $list_item_key->name] = true;
+                    }
                 }
             }
         }
@@ -272,6 +274,8 @@ final class ForeachAnalyzer
                     && $type_location
                     && !$var_comment->from_phpstan
                     && isset($context->vars_in_scope[$var_comment->var_id])
+                    // a possibly undefined variable is defined by the annotation
+                    && !$context->vars_in_scope[$var_comment->var_id]->possibly_undefined
                     && $context->vars_in_scope[$var_comment->var_id]->getId() === $comment_type->getId()
                     && !$comment_type->isMixed(true)
                 ) {
@@ -469,7 +473,7 @@ final class ForeachAnalyzer
         }
 
         // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
-        if ($stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)) {
+        if ($stmt->keyVar) {
             $key_type ??= Type::getMixed();
 
             AssignmentAnalyzer::analyze(
@@ -479,7 +483,9 @@ final class ForeachAnalyzer
                 $key_type,
                 $foreach_context,
                 $doc_comment,
-                ['$' . $stmt->keyVar->name => true],
+                $stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)
+                    ? ['$' . $stmt->keyVar->name => true]
+                    : [],
             );
         }
 
@@ -1298,6 +1304,34 @@ final class ForeachAnalyzer
     }
 
     /**
+     * The nodes of the values iterating over the objects of type $type gives
+     *
+     * @return array<string, DataFlowNode>
+     */
+    public static function getIterationValueNodes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Union $type,
+        Context $context,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+
+        [$key_type, $value_type] = self::taintObjectIteration($statements_analyzer, $expr, $type, null, null);
+
+        [, $value_type] = self::taintAggregateIteration(
+            $statements_analyzer,
+            $expr,
+            $type,
+            $codebase,
+            $context,
+            $key_type,
+            $value_type,
+        );
+
+        return $value_type->parent_nodes ?? [];
+    }
+
+    /**
      * The keys and values iterating over the IteratorAggregate objects of $aggregate_type gives come from the iterator
      * their getIterator() returns: what that iterator gives, and if it is an IteratorAggregate in turn, what its own
      * getIterator() returns.
@@ -1490,6 +1524,22 @@ final class ForeachAnalyzer
                 $has_valid_iterator = true;
                 $value_type = Type::combineUnionTypes($value_type, Type::getNever());
                 $key_type = Type::combineUnionTypes($key_type, Type::getNever());
+
+                // but for what its type doesn't tell
+                if ($iterator_atomic_type->isFromTypeVariable()) {
+                    $value_type = $value_type->setFromTypeVariable(true);
+                    $key_type = $key_type->setFromTypeVariable(true);
+
+                    ArrayFetchAnalyzer::taintArrayFetch(
+                        $statements_analyzer,
+                        $expr,
+                        null,
+                        $value_type,
+                        $key_type,
+                        foreach_marker: $foreach_marker,
+                    );
+                }
+
                 continue;
             }
 
@@ -2481,10 +2531,6 @@ final class ForeachAnalyzer
         Context $context,
         string $method_name,
     ): ?Union {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
         $fake_method_call = new VirtualMethodCall(
             $foreach_expr,
             new VirtualIdentifier($method_name, $foreach_expr->getAttributes()),
@@ -2520,8 +2566,6 @@ final class ForeachAnalyzer
         $statements_analyzer->removeSuppressedIssues($added_suppressions);
 
         $iterator_class_type = $statements_analyzer->node_data->getType($fake_method_call) ?? null;
-
-        $statements_analyzer->node_data = $old_data_provider;
 
         return $iterator_class_type;
     }

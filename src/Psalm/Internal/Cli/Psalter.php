@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use AssertionError;
-use Psalm\Config;
 use Psalm\Exception\UnsupportedIssueToFixException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
@@ -262,6 +261,8 @@ final class Psalter
             $config->cache_directory = null;
         }
 
+        CliUtils::initCachePhpVersion($options, $config);
+
         $config->setIncludeCollector($include_collector);
 
         if ($config->resolve_from_config_file) {
@@ -273,6 +274,22 @@ final class Psalter
 
         $threads = Psalm::getThreads($options, $config, false);
         $scanThreads = Psalm::getThreads($options, $config, true);
+
+        $plugins = [];
+
+        if (isset($options['plugin'])) {
+            $plugins = $options['plugin'];
+
+            if (!is_array($plugins)) {
+                $plugins = [$plugins];
+            }
+        }
+
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
+        }
 
         if ($config->cache_directory === null) {
             $providers = new Providers(
@@ -383,21 +400,6 @@ final class Psalter
             }
 
             ParsedDocblock::addNewLineBetweenAnnotations($doc_block_add_new_line_before_return);
-        }
-
-        $plugins = [];
-
-        if (isset($options['plugin'])) {
-            $plugins = $options['plugin'];
-
-            if (!is_array($plugins)) {
-                $plugins = [$plugins];
-            }
-        }
-
-        /** @var string $plugin_path */
-        foreach ($plugins as $plugin_path) {
-            Config::getInstance()->addPluginPath($plugin_path);
         }
 
         $find_unused_code = array_key_exists('find-unused-code', $options);

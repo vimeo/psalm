@@ -30,6 +30,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
@@ -193,6 +194,21 @@ final class IfElseAnalyzer
                             $context->include_location,
                         ) : null,
                 );
+
+            // the implicit else reconciles the same types at the same location: a variable it would add takes the
+            // data flow the if body gave it, so it is reconciled again
+            if (!array_diff_key($temp_else_context->vars_in_scope, $post_if_context->vars_in_scope)) {
+                $if_scope->negated_types_reconciliation = [
+                    $if_scope->negated_types,
+                    $post_if_context->vars_in_scope,
+                    $post_if_context->references_in_scope,
+                    $context->inside_loop,
+                    $context->check_variables,
+                    $temp_else_context->vars_in_scope,
+                    $temp_else_context->references_in_scope,
+                    $changed_var_ids,
+                ];
+            }
         }
 
         // we calculate the vars redefined in a hypothetical else statement to determine
@@ -201,8 +217,6 @@ final class IfElseAnalyzer
             $temp_else_context->getRedefinedVars($context->vars_in_scope, true),
             $changed_var_ids,
         );
-
-        $references_rebound_before = $context->references_rebound_in_blocks;
 
         // check the if
         if (IfAnalyzer::analyze(
@@ -240,9 +254,7 @@ final class IfElseAnalyzer
                 $else_rederived_var_ids,
             );
         }
-        $else_context->clauses = Algebra::simplifyCNF(
-            [...$else_context->clauses, ...$if_scope->negated_clauses],
-        );
+        $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         // check the elseifs
         foreach ($stmt->elseifs as $elseif) {
@@ -275,8 +287,6 @@ final class IfElseAnalyzer
         ) === false) {
             return false;
         }
-
-        $context->references_rebound_in_blocks = $references_rebound_before;
 
         $statements_analyzer->node_data->setImplicitElseImpossible($stmt, $if_scope->implicit_else_is_impossible);
 
@@ -399,13 +409,16 @@ final class IfElseAnalyzer
                     continue;
                 }
 
+                // the type a branch left in an offset or a property it bound to something else (assigning the variable
+                // detaches them) is not written through the old binding
+                if ((str_contains($var_id, '[') || str_contains($var_id, '->'))
+                    && self::isReboundInABranch($context, $if_scope->end_contexts, $var_id)
+                ) {
+                    $context->removePossibleReference($var_id);
+                }
+
                 $context->vars_in_scope[$var_id] = $type;
                 $if_scope->updated_vars[$var_id] = true;
-
-                // what was known of an offset or property of a variable a branch assigned is no longer true
-                if ($previous_type && isset($if_scope->reassigned_var_ids[$var_id])) {
-                    $context->removeDescendents($var_id, $previous_type, $type, $statements_analyzer);
-                }
 
                 if ($if_scope->reasonable_clauses) {
                     $if_scope->reasonable_clauses = Context::filterClauses(
@@ -507,6 +520,24 @@ final class IfElseAnalyzer
             self::addConditionallyDefinedVarClauses($context, $if_context, $if_scope, $pre_if_vars);
         }
 
+        // `if (!is_string($a)) { $a = ""; }`: the condition types the mixed variable where it is false, and the if
+        // assigns it where it is true
+        if (!$stmt->else && !$stmt->elseifs) {
+            $typed_vars = [];
+
+            foreach ($if_context->assigned_var_ids as $var_id => $assignment_position) {
+                // assigned in the if, not only before it
+                if ($assignment_position !== ($post_if_context->assigned_var_ids[$var_id] ?? null)
+                    && isset($context->vars_in_scope[$var_id], $else_context->vars_in_scope[$var_id])
+                    && !$else_context->vars_in_scope[$var_id]->hasMixed()
+                ) {
+                    $typed_vars[$var_id] = $context->vars_in_scope[$var_id];
+                }
+            }
+
+            self::removeMixedAssignmentsOfNarrowedVars($statements_analyzer, $post_if_context, $typed_vars);
+        }
+
         if (!in_array(ScopeAnalyzer::ACTION_NONE, $if_scope->final_actions, true)) {
             $context->has_returned = true;
         }
@@ -530,6 +561,35 @@ final class IfElseAnalyzer
     }
 
     /**
+     * Whether the variable, bound by reference in the context, is bound differently at the end of a branch
+     *
+     * @param list<Context> $end_contexts
+     * @psalm-mutation-free
+     */
+    private static function isReboundInABranch(Context $context, array $end_contexts, string $var_id): bool
+    {
+        $referenced_id = $context->references_in_scope[$var_id] ?? null;
+
+        if ($referenced_id === null && !($context->referenced_counts[$var_id] ?? 0)) {
+            return false;
+        }
+
+        foreach ($end_contexts as $end_context) {
+            if (($end_context->references_in_scope[$var_id] ?? null) !== $referenced_id) {
+                return true;
+            }
+
+            foreach ($context->references_in_scope as $reference_id => $id) {
+                if ($id === $var_id && ($end_context->references_in_scope[$reference_id] ?? null) !== $var_id) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether a branch that no longer has the variable forgot it since the stamps $parent_remove_vars were taken: it
      * changed something the variable depends on (its variable, a key), or forgot it after a call. A variable it unset
      * is not forgotten, nor one it only narrowed the variable of
@@ -539,10 +599,31 @@ final class IfElseAnalyzer
      */
     private static function isForgottenIn(Context $branch_context, string $var_id, array $parent_remove_vars): bool
     {
-        foreach ($branch_context->parent_remove_vars as $changed_var_id => $stamp) {
+        return self::isForgottenSince(
+            $branch_context->parent_remove_vars,
+            $parent_remove_vars,
+            $var_id,
+            isset($branch_context->vars_possibly_in_scope[$var_id]),
+        );
+    }
+
+    /**
+     * The rule of isForgottenIn() for the stamps $stamps of a way out of a branch
+     *
+     * @param array<string, int> $stamps
+     * @param array<string, int> $parent_remove_vars the stamps before the branch
+     * @psalm-pure
+     */
+    public static function isForgottenSince(
+        array $stamps,
+        array $parent_remove_vars,
+        string $var_id,
+        bool $is_possibly_in_scope,
+    ): bool {
+        foreach ($stamps as $changed_var_id => $stamp) {
             if ($stamp !== ($parent_remove_vars[$changed_var_id] ?? null)
                 && ($changed_var_id === $var_id
-                    ? isset($branch_context->vars_possibly_in_scope[$var_id])
+                    ? $is_possibly_in_scope
                     : preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-}]/', $var_id) === 1)
             ) {
                 return true;
@@ -682,7 +763,7 @@ final class IfElseAnalyzer
                 IssueBuffer::remove(
                     $statements_analyzer->getFilePath(),
                     'MixedAssignment',
-                    $first_appearance->raw_file_start,
+                    $post_if_context->assigned_var_ids[$var_id] ?? $first_appearance->raw_file_start,
                 );
             }
         }

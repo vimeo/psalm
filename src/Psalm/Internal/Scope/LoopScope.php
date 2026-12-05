@@ -57,6 +57,14 @@ final class LoopScope
     public array $assigned_root_var_ids = [];
 
     /**
+     * The variables assigned, in the pass being analysed, a value that the loop doesn't change, with the type they
+     * were given: a variable still holding it has the value of that assignment, not one of an earlier iteration
+     *
+     * @var array<string, Union>
+     */
+    public array $pass_assigned_types = [];
+
+    /**
      * @var array<string, Union>
      */
     public array $redefined_loop_vars = [];
@@ -157,6 +165,14 @@ final class LoopScope
      * @var array<string, true>|null
      */
     public ?array $null_array_offsets_read_at_jumps = null;
+
+    /**
+     * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
+     * node) defines held where its last pass started, and the ones only possibly defined there
+     *
+     * @var array<int, array{array<string, Union>, array<string, true>}>
+     */
+    public array $inner_loop_start_vars = [];
 
     /**
      * @psalm-external-mutation-free

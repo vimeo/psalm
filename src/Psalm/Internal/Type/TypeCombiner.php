@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type;
 use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Type;
@@ -71,6 +72,7 @@ use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function assert;
@@ -90,6 +92,18 @@ use const ARRAY_FILTER_USE_BOTH;
 final class TypeCombiner
 {
     public const MAX_DISJOINT_SHAPES = 8;
+
+    /**
+     * Any greater number of literals of one kind is merged to their scalar type. 512 keeps every set of a 9-bit
+     * mask, such as capability sets.
+     */
+    public const LITERAL_LIMIT = 512;
+
+    /**
+     * The number of literals an entry of the keyed arrays holds from which combineObjectlikeEntry() gathers them:
+     * rebuilding fewer costs less than gathering them.
+     */
+    private const GATHERED_ENTRY_MIN_LITERALS = 16;
 
     /**
      * Combines the parts of a declared type. A type variable that stands for `never` until bound adds no value to a
@@ -132,19 +146,58 @@ final class TypeCombiner
         ?Codebase $codebase = null,
         bool $overwrite_empty_array = false,
         bool $allow_mixed_union = true,
-        int $literal_limit = 500,
+        int $literal_limit = self::LITERAL_LIMIT,
         bool $overwrite_array_values = true,
     ): Union {
         if (count($types) === 1) {
             return new Union([$types[0]]);
         }
 
+        $combined = self::combineUnrelated($types, $codebase) ?? self::combineRelated(
+            $types,
+            $codebase,
+            $overwrite_empty_array,
+            $allow_mixed_union,
+            $literal_limit,
+            $overwrite_array_values,
+        );
+
+        foreach ($types as $type) {
+            if ($type->isFromTypeVariable()) {
+                return $combined->setFromTypeVariable(true);
+            }
+        }
+
+        return $combined;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     * @param  non-empty-list<Atomic>    $types
+     */
+    private static function combineRelated(
+        array $types,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+        bool $allow_mixed_union,
+        int $literal_limit,
+        bool $overwrite_array_values,
+    ): Union {
         $combination = new TypeCombination();
 
         $from_docblock = false;
 
+        // whether every array combined is a shape or a list only a docblock gives over a native `array`
+        $arrays_refine_native_array = null;
+
         foreach ($types as $type) {
             $from_docblock = $from_docblock || $type->from_docblock;
+
+            if ($type instanceof TArray || $type instanceof TKeyedArray) {
+                $arrays_refine_native_array = ($arrays_refine_native_array ?? true)
+                    && $type instanceof TKeyedArray
+                    && $type->refines_native_array;
+            }
 
             /** @psalm-suppress ImpureMethodCall */
             $result = self::scrapeTypeProperties(
@@ -164,6 +217,13 @@ final class TypeCombiner
 
                 return $result;
             }
+        }
+
+        foreach ($combination->objectlike_entry_literals as $key => $literals) {
+            $combination->objectlike_entries[$key] = self::getEntryWithLiterals(
+                $combination->objectlike_entries[$key],
+                $literals,
+            );
         }
 
         if (count($combination->value_types) === 1
@@ -275,26 +335,21 @@ final class TypeCombiner
             );
         }
 
-        if ($combination->extra_types) {
-            /** @psalm-suppress PropertyTypeCoercion */
-            $combination->extra_types = self::combine(
-                array_values($combination->extra_types),
-                $codebase,
-            )->getAtomicTypes();
-        }
-
         foreach ($combination->builtin_type_params as $generic_type => $generic_type_params) {
             if ($generic_type === 'iterable') {
                 assert(count($generic_type_params) <= 2);
-                $new_types[] = new TIterable($generic_type_params, [], $from_docblock);
+                $new_types[] = new TIterable(
+                    $generic_type_params,
+                    $combination->extra_types_by_key['iterable'] ?? [],
+                    $from_docblock,
+                );
             } else {
-                /** @psalm-suppress ArgumentTypeCoercion Caused by the PropertyTypeCoercion above */
                 $generic_object = (new TGenericObject(
                     $generic_type,
                     $generic_type_params,
                     false,
                     false,
-                    $combination->extra_types,
+                    $combination->extra_types_by_key[$generic_type] ?? [],
                     $from_docblock,
                 ))->setProjections($combination->getProjections($generic_type));
                 $new_types[] = $generic_object;
@@ -305,17 +360,16 @@ final class TypeCombiner
             }
         }
 
-        foreach ($combination->object_type_params as $generic_type => $generic_type_params) {
-            $projections = $combination->getProjections($generic_type);
-            $generic_type = substr($generic_type, 0, strcspn($generic_type, '<['));
+        foreach ($combination->object_type_params as $generic_type_key => $generic_type_params) {
+            $projections = $combination->getProjections($generic_type_key);
+            $generic_type = substr($generic_type_key, 0, strcspn($generic_type_key, '<[&'));
 
-            /** @psalm-suppress ArgumentTypeCoercion Caused by the PropertyTypeCoercion above */
             $new_types[] = (new TGenericObject(
                 $generic_type,
                 $generic_type_params,
                 false,
                 false,
-                $combination->extra_types,
+                $combination->extra_types_by_key[$generic_type_key] ?? [],
                 $from_docblock,
             ))->setIsStatic(
                 $combination->object_static[$generic_type] ?? false,
@@ -328,32 +382,16 @@ final class TypeCombiner
                 foreach ($combination->strings as $k => $string) {
                     if ($string instanceof TLiteralClassString) {
                         $combination->class_string_types[$string->value] = new TNamedObject($string->value);
+                        unset($combination->class_string_kinds[$string->value]);
                         unset($combination->strings[$k]);
                     }
                 }
             }
 
-            $has_non_specific_string = isset($combination->value_types['string'])
-                && $combination->value_types['string']::class === TString::class;
-
-            if (!$has_non_specific_string) {
-                $object_type = self::combine(
-                    array_values($combination->class_string_types),
-                    $codebase,
-                );
-
-                foreach ($object_type->getAtomicTypes() as $object_atomic_type) {
-                    if ($object_atomic_type instanceof TNamedObject) {
-                        $class_type = new TClassString($object_atomic_type->value, $object_atomic_type);
-                    } elseif ($object_atomic_type instanceof TObject) {
-                        $class_type = new TClassString();
-                    } else {
-                        continue;
-                    }
-
-                    $new_types[] = $class_type->setFromDocblock($from_docblock);
-                }
-            }
+            $new_types = array_merge(
+                $new_types,
+                self::getClassStringAtomics($combination, $combination->class_string_types, $codebase, $from_docblock),
+            );
         }
 
         if ($combination->strings) {
@@ -397,9 +435,24 @@ final class TypeCombiner
             $combination->value_types += $combination->named_object_types;
         }
 
+        if (($iterable = $combination->value_types['iterable'] ?? null) instanceof TIterable) {
+            $combination->value_types['iterable'] = $iterable->setIntersectionTypes(
+                $combination->extra_types_by_key['iterable'] ?? [],
+            );
+        }
+
         [$new_types, $has_never] = self::addValueTypes($combination, $new_types, $from_docblock);
 
         $new_types = self::setIterablePurity($new_types, $combination);
+
+        if ($arrays_refine_native_array === true) {
+            $new_types = array_map(
+                static fn(Atomic $type): Atomic => $type instanceof TKeyedArray
+                    ? $type->setRefinesNativeArray(true)
+                    : $type,
+                $new_types,
+            );
+        }
 
         if (!$new_types) {
             if (!$has_never) {
@@ -428,6 +481,107 @@ final class TypeCombiner
     }
 
     /**
+     * Gives what combineRelated() gives for value types that can't merge and, with a codebase, at most one class, or
+     * null for other types
+     *
+     * @param non-empty-list<Atomic> $types
+     * @psalm-external-mutation-free
+     */
+    private static function combineUnrelated(array $types, ?Codebase $codebase): ?Union
+    {
+        $value_types = [];
+        $named_object_types = [];
+        $from_docblock = false;
+
+        foreach ($types as $type) {
+            $class = $type::class;
+            $from_docblock = $from_docblock || $type->from_docblock;
+
+            if ($type instanceof TNamedObject && $class === TNamedObject::class) {
+                if ($type->extra_types
+                    // The general combiner sets explicit_never for this legacy class name.
+                    || $type->value === 'never'
+                    || isset($value_types[$type->value])
+                ) {
+                    return null;
+                }
+
+                $existing = $named_object_types[$type->value] ?? null;
+
+                if ($existing !== null) {
+                    // combineRelated() keeps the first, with the staticness all of them share
+                    if ($existing->is_static !== $type->is_static
+                        || $existing->is_static_resolved !== $type->is_static_resolved
+                    ) {
+                        return null;
+                    }
+
+                    continue;
+                }
+
+                // with a codebase, a class drops its subclasses and an unknown class joins the value types
+                if ($codebase !== null) {
+                    if ($named_object_types !== []) {
+                        return null;
+                    }
+
+                    /** @psalm-suppress ImpureMethodCall */
+                    $class_exists = $codebase->classlikes->classOrInterfaceOrEnumExists($type->value);
+
+                    if (!$class_exists) {
+                        return null;
+                    }
+                }
+
+                $named_object_types[$type->value] = $type;
+            } elseif ($class === TString::class
+                || $class === TInt::class
+                || $class === TNull::class
+                || $class === TFalse::class
+                || $class === TBool::class
+                || $class === TFloat::class
+            ) {
+                $type_key = $type->getKey();
+
+                if (isset($named_object_types[$type_key])) {
+                    return null;
+                }
+
+                // combineRelated() keeps the last of equal types in the first one/x27s place, but the first string
+                if ($class !== TString::class || !isset($value_types[$type_key])) {
+                    $value_types[$type_key] = $type;
+                }
+            } else {
+                return null;
+            }
+        }
+
+        // `false|false` becomes a new `false`
+        if (count($value_types) === 1 && !$named_object_types && isset($value_types['false'])) {
+            return null;
+        }
+
+        if (isset($value_types['bool'])
+            && (isset($value_types['false'])
+                || isset($value_types['string'], $value_types['int'], $value_types['float']))
+        ) {
+            return null;
+        }
+
+        $new_types = [];
+        foreach ($value_types as $type) {
+            $new_types[] = $type->setFromDocblock($from_docblock);
+        }
+
+        // Keep the combiner's ordering of named objects after value types.
+        foreach ($named_object_types as $type) {
+            $new_types[] = $type->setFromDocblock($from_docblock);
+        }
+
+        return $new_types === [] ? null : new Union($new_types);
+    }
+
+    /**
      * `never` adds nothing to a union, so `void|never` stays `void` instead of becoming `null`
      *
      * @psalm-mutation-free
@@ -447,6 +601,134 @@ final class TypeCombiner
             && $combination->class_string_types === []
             && $combination->extra_types === []
             && $combination->class_string_map_names === [];
+    }
+
+    /**
+     * Combines into an entry of the keyed arrays the type another keyed array gives it.
+     *
+     * While both only hold literal strings and ints, and the entry holds many, the literals are gathered in
+     * objectlike_entry_literals and only the flags are combined: combining the literals once per array would
+     * rebuild every literal held each time. Combining the gathered literals at the end gives what combining them
+     * one array at a time gives.
+     *
+     * @psalm-external-mutation-free
+     * @psalm-suppress ImpurePropertyAssignment We're not actually mutating any external instance
+     */
+    private static function combineObjectlikeEntry(
+        TypeCombination $combination,
+        string|int $key,
+        Union $entry,
+        Union $type,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+    ): Union {
+        $literals = $combination->objectlike_entry_literals[$key] ?? null;
+        $gathering = $literals !== null;
+        // so that adding to $literals does not copy them
+        unset($combination->objectlike_entry_literals[$key]);
+
+        // combining a type with itself keeps it as it is
+        if ($entry !== $type) {
+            if (!$gathering) {
+                $literals = [[], []];
+            }
+
+            if (($gathering
+                    || (count($entry->getAtomicTypes()) >= self::GATHERED_ENTRY_MIN_LITERALS
+                        && self::gatherLiterals($literals, $entry)))
+                && self::gatherLiterals($literals, $type)
+            ) {
+                if (!$gathering) {
+                    $from_docblock = false;
+                    foreach ($entry->getAtomicTypes() as $atomic) {
+                        $from_docblock = $from_docblock || $atomic->from_docblock;
+                    }
+
+                    // the literals of the entry are in $literals: a single one stands for them while flags combine
+                    $entry = self::setEntryTypes($entry, [new TLiteralInt(0, $from_docblock)]);
+                }
+
+                $combination->objectlike_entry_literals[$key] = $literals;
+
+                return self::setEntryTypes(
+                    Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array),
+                    $entry->getAtomicTypes(),
+                );
+            }
+        }
+
+        if ($gathering) {
+            $entry = self::getEntryWithLiterals($entry, $literals);
+        }
+
+        return Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array);
+    }
+
+    /**
+     * Adds the literals of $type to $literals as the combiner would, or returns false and leaves them as they are
+     * when $type holds something else, or flags that depend on its types, or when the literals could go past the
+     * literal limit.
+     *
+     * @param array{array<string, TLiteralString>, array<string, TLiteralInt>} $literals
+     * @psalm-external-mutation-free
+     */
+    private static function gatherLiterals(array &$literals, Union $type): bool
+    {
+        if ($type->int_mask_bits !== null || $type->failed_reconciliation) {
+            return false;
+        }
+
+        $atomics = $type->getAtomicTypes();
+
+        foreach ($atomics as $atomic) {
+            if ($atomic->from_type_variable
+                || ($atomic::class !== TLiteralString::class && $atomic::class !== TLiteralInt::class)
+            ) {
+                return false;
+            }
+        }
+
+        // refused whenever the literals could reach the limit, where the combiner widens them (for any string past
+        // it, even one it holds)
+        if (count($literals[0]) + count($atomics) > self::LITERAL_LIMIT
+            || count($literals[1]) + count($atomics) > self::LITERAL_LIMIT
+        ) {
+            return false;
+        }
+
+        foreach ($atomics as $type_key => $atomic) {
+            if ($atomic instanceof TLiteralString) {
+                $literals[0][$type_key] = $atomic;
+            } elseif ($atomic instanceof TLiteralInt) {
+                $literals[1][$type_key] = $atomic;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The entry whose literals were gathered, holding them
+     *
+     * @param array{array<string, TLiteralString>, array<string, TLiteralInt>} $literals
+     * @psalm-external-mutation-free
+     */
+    private static function getEntryWithLiterals(Union $entry, array $literals): Union
+    {
+        $atomics = [...array_values($literals[0]), ...array_values($literals[1])];
+        assert($atomics !== []);
+
+        return self::setEntryTypes($entry, self::combine($atomics)->getAtomicTypes());
+    }
+
+    /**
+     * @param non-empty-array<Atomic> $types
+     * @psalm-pure
+     */
+    private static function setEntryTypes(Union $entry, array $types): Union
+    {
+        // setTypes() takes from_docblock from the types alone
+        return $entry->setTypes($types)->setProperties(['from_docblock' => $entry->from_docblock]);
     }
 
     /**
@@ -541,6 +823,30 @@ final class TypeCombiner
         }
 
         return $new_types;
+    }
+
+    /**
+     * Keeps, of what the generic objects or iterables combined under $type_key are intersected with, only what the one
+     * combined now is too: `iterable<int, string>|iterable&Countable` is not Countable
+     *
+     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
+     * @psalm-capabilities read-props|write-props
+     */
+    private static function intersectExtraTypes(
+        TypeCombination $combination,
+        string $type_key,
+        array $extra_types,
+    ): void {
+        $existing = $combination->extra_types_by_key[$type_key] ?? null;
+
+        $combination->extra_types_by_key[$type_key] = $existing === null
+            ? $extra_types
+            : array_filter(
+                array_intersect_key($existing, $extra_types),
+                static fn(Atomic $extra_type, string $key): bool
+                    => $extra_type->getId() === $extra_types[$key]->getId(),
+                ARRAY_FILTER_USE_BOTH,
+            );
     }
 
     /**
@@ -666,6 +972,18 @@ final class TypeCombiner
             $type_key = $type->getKey();
         }
 
+        if ($type_key === 'iterable'
+            || $type_key === 'Traversable'
+            || $type_key === 'Generator'
+            || $type instanceof TGenericObject
+        ) {
+            self::intersectExtraTypes(
+                $combination,
+                $type_key,
+                $type instanceof TNamedObject || $type instanceof TIterable ? $type->extra_types : [],
+            );
+        }
+
         if ($type instanceof TIterable) {
             self::addIterablePurity($combination, $type->purity);
         } elseif ($type_key === 'iterable' && $type instanceof TGenericObject) {
@@ -691,12 +1009,18 @@ final class TypeCombiner
             }
 
             $combination->array_type_params = [];
+            self::intersectExtraTypes($combination, 'iterable', []);
         }
 
         if ($type instanceof TIterable
             && (isset($combination->named_object_types['Traversable'])
                 || isset($combination->builtin_type_params['Traversable']))
         ) {
+            self::intersectExtraTypes(
+                $combination,
+                'iterable',
+                $combination->extra_types_by_key['Traversable'] ?? [],
+            );
             // the purity of an iterable is not one of its type parameters
             $traversable_params = $combination->builtin_type_params['Traversable'] ?? null;
             self::addIterablePurity($combination, $traversable_params[2] ?? Type::getImpure());
@@ -925,9 +1249,10 @@ final class TypeCombiner
             }
 
             // only sealed shapes are kept apart: an unsealed one may hold what another says, and so may a list
-            // that can end before its last item
+            // that can end before its last item or a shape that is non-empty without a required key
             if ($type->is_callable
                 || $type->fallback_params !== null
+                || $type->is_non_empty
                 || ($type->is_list && !$type->allShapeKeysAlwaysDefined())
             ) {
                 $combination->objectlike_shapes = null;
@@ -945,7 +1270,10 @@ final class TypeCombiner
             }
 
             $existing_objectlike_entries = (bool) $combination->objectlike_entries;
-            $missing_entries = $combination->objectlike_entries;
+            // a sealed array lacking a settled key leaves it as it is
+            $missing_entries = $type->fallback_params === null
+                ? $combination->objectlike_unsettled_keys
+                : $combination->objectlike_entries;
             $combination->objectlike_sealed = $combination->objectlike_sealed
                 && $type->fallback_params === null;
 
@@ -972,7 +1300,9 @@ final class TypeCombiner
                             = !$combination->objectlike_some_sealed;
                     }
                 } else {
-                    $combination->objectlike_entries[$candidate_property_name] = Type::combineUnionTypes(
+                    $combination->objectlike_entries[$candidate_property_name] = self::combineObjectlikeEntry(
+                        $combination,
+                        $candidate_property_name,
                         $value_type,
                         $candidate_property_type,
                         $codebase,
@@ -997,7 +1327,9 @@ final class TypeCombiner
                 }
 
                 if ($value_type === null && $combination->fallbackKeyContains($candidate_property_name)) {
-                    $combination->objectlike_entries[$candidate_property_name] = Type::combineUnionTypes(
+                    $combination->objectlike_entries[$candidate_property_name] = self::combineObjectlikeEntry(
+                        $combination,
+                        $candidate_property_name,
                         $combination->objectlike_entries[$candidate_property_name],
                         $combination->objectlike_value_type,
                         $codebase,
@@ -1044,7 +1376,7 @@ final class TypeCombiner
                 );
             }
 
-            if (!$has_defined_keys) {
+            if (!$has_defined_keys && !$type->is_non_empty) {
                 $combination->array_always_filled = false;
             }
 
@@ -1075,12 +1407,18 @@ final class TypeCombiner
                 $combination->objectlike_some_sealed = true;
             }
 
+            if ($type->is_list) {
+                $combination->objectlike_some_list = true;
+            }
+
             if ($type->fallback_params) {
                 foreach ($missing_entries as $k => $_) {
                     if (!$combination->fallbackKeyContains($k)) {
                         continue;
                     }
-                    $combination->objectlike_entries[$k] =  Type::combineUnionTypes(
+                    $combination->objectlike_entries[$k] = self::combineObjectlikeEntry(
+                        $combination,
+                        $k,
                         $combination->objectlike_entries[$k],
                         $type->fallback_params[1],
                         $codebase,
@@ -1090,6 +1428,19 @@ final class TypeCombiner
                             $combination->objectlike_entries[$k],
                         ),
                     );
+                }
+            }
+
+            foreach ([$type->properties, $missing_entries] as $changed_entries) {
+                foreach ($changed_entries as $k => $_) {
+                    if ($combination->objectlike_entries[$k]->possibly_undefined
+                        && (!$combination->objectlike_same_fallback_key
+                            || ($combination->objectlike_missing_keys[$k] ?? true) === false)
+                    ) {
+                        unset($combination->objectlike_unsettled_keys[$k]);
+                    } else {
+                        $combination->objectlike_unsettled_keys[$k] = true;
+                    }
                 }
             }
 
@@ -1313,6 +1664,10 @@ final class TypeCombiner
                 if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
                     $combination->floats[$type_key] = $type;
                 } else {
+                    if ($combination->floats !== null) {
+                        Perf\Collector::cap('literals.combine.float');
+                    }
+
                     $combination->floats = null;
                     $combination->value_types['float'] = new TFloat();
                 }
@@ -1340,6 +1695,8 @@ final class TypeCombiner
                 unset($combination->value_types['string']);
             } elseif (!empty($combination->objectlike_entries) && $combination->all_arrays_callable) {
                 $combination->objectlike_entries = [];
+                $combination->objectlike_entry_literals = [];
+                $combination->objectlike_unsettled_keys = [];
             } else {
                 foreach ($combination->value_types as $key => $value_type) {
                     if ($value_type instanceof TCallableObject) {
@@ -1372,6 +1729,120 @@ final class TypeCombiner
         }
 
         return $non_falsy ? new TNonFalsyString() : new TNonEmptyString();
+    }
+
+    /**
+     * Rebuilds the class-string members of a combination from the bounds collected in `class_string_types`.
+     *
+     * @param non-empty-array<string, TNamedObject|TObject> $class_string_types
+     * @return list<TClassString>
+     * @psalm-external-mutation-free
+     */
+    private static function getClassStringAtomics(
+        TypeCombination $combination,
+        array $class_string_types,
+        ?Codebase $codebase,
+        bool $from_docblock,
+    ): array {
+        $has_non_specific_string = isset($combination->value_types['string'])
+            && $combination->value_types['string']::class === TString::class;
+
+        if ($has_non_specific_string) {
+            return [];
+        }
+
+        $object_type = self::combine(
+            array_values($class_string_types),
+            $codebase,
+        );
+
+        if ($combination->class_string_kinds !== []) {
+            return self::getKindAwareClassStringAtomics(
+                $combination,
+                $class_string_types,
+                $object_type,
+                $from_docblock,
+            );
+        }
+
+        $class_strings = [];
+
+        foreach ($object_type->getAtomicTypes() as $object_atomic_type) {
+            if ($object_atomic_type instanceof TNamedObject) {
+                $class_type = new TClassString($object_atomic_type->value, $object_atomic_type);
+            } elseif ($object_atomic_type instanceof TObject) {
+                $class_type = new TClassString();
+            } else {
+                continue;
+            }
+
+            $class_strings[] = $class_type->setFromDocblock($from_docblock);
+        }
+
+        return $class_strings;
+    }
+
+    /**
+     * Like the plain rebuild, but keeps `interface-string` / `enum-string` where every merged class-string has it.
+     *
+     * @param non-empty-array<string, TNamedObject|TObject> $class_string_types
+     * @return list<TClassString>
+     * @psalm-capabilities read-props
+     */
+    private static function getKindAwareClassStringAtomics(
+        TypeCombination $combination,
+        array $class_string_types,
+        Union $object_type,
+        bool $from_docblock,
+    ): array {
+        $members = [];
+        $result_keys = [];
+        foreach ($object_type->getAtomicTypes() as $object_atomic_type) {
+            if ($object_atomic_type instanceof TNamedObject) {
+                $kind_key = $object_atomic_type->value;
+            } elseif ($object_atomic_type instanceof TObject) {
+                $kind_key = 'object';
+            } else {
+                continue;
+            }
+
+            $members[] = [$kind_key, $object_atomic_type];
+            $result_keys[$kind_key] = true;
+        }
+
+        // bounds absorbed into a wider member constrain every member
+        $absorbed_is_interface = true;
+        $absorbed_is_enum = true;
+        foreach ($class_string_types as $key => $_) {
+            if (!isset($result_keys[$key])) {
+                $kind = $combination->class_string_kinds[$key] ?? [false, false];
+                $absorbed_is_interface = $absorbed_is_interface && $kind[0];
+                $absorbed_is_enum = $absorbed_is_enum && $kind[1];
+            }
+        }
+
+        $class_strings = [];
+
+        foreach ($members as [$kind_key, $object_atomic_type]) {
+            // a kind survives only if every class-string merged into this member has it
+            $kind = $combination->class_string_kinds[$kind_key] ?? [false, false];
+            $is_interface = $absorbed_is_interface && $kind[0];
+            $is_enum = $absorbed_is_enum && $kind[1];
+
+            $class_type = $object_atomic_type instanceof TNamedObject
+                ? new TClassString(
+                    $object_atomic_type->value,
+                    $object_atomic_type,
+                    false,
+                    $is_interface,
+                    $is_enum,
+                )
+                : new TClassString('object', null, false, $is_interface, $is_enum);
+
+            $class_strings[] = $class_type->setFromDocblock($from_docblock);
+        }
+
+        return $class_strings;
     }
 
     private static function scrapeStringProperties(
@@ -1414,6 +1885,28 @@ final class TypeCombiner
         if ($type instanceof TTemplateParamClass) {
             $combination->value_types[$type_key] = $type;
         } elseif ($type instanceof TClassString) {
+            $kind_key = $type->as_type ? $type->as : 'object';
+
+            // only non-plain kinds are recorded; an absent key is a plain class-string
+            if (!$type->is_interface && !$type->is_enum) {
+                if (isset($combination->class_string_kinds[$kind_key])) {
+                    unset($combination->class_string_kinds[$kind_key]);
+                }
+            } elseif (isset($combination->class_string_kinds[$kind_key])) {
+                $existing_kind = $combination->class_string_kinds[$kind_key];
+                $is_interface = $existing_kind[0] && $type->is_interface;
+                $is_enum = $existing_kind[1] && $type->is_enum;
+
+                if ($is_interface || $is_enum) {
+                    $combination->class_string_kinds[$kind_key] = [$is_interface, $is_enum];
+                } else {
+                    unset($combination->class_string_kinds[$kind_key]);
+                }
+            } elseif (!isset($combination->class_string_types[$kind_key])) {
+                // not seen before (the key is added below), so nothing plain to preserve
+                $combination->class_string_kinds[$kind_key] = [$type->is_interface, $type->is_enum];
+            }
+
             if (!$type->as_type) {
                 $combination->class_string_types['object'] = new TObject();
             } else {
@@ -1445,6 +1938,7 @@ final class TypeCombiner
                 && $combination->strings !== null
             ) {
                 // too many literals to keep beside a (non-)decimal-int-string: they all join it
+                Perf\Collector::cap('literals.combine.string');
                 $literals = $combination->strings;
                 $literals[$type_key] = $type;
                 $combination->strings = null;
@@ -1457,6 +1951,11 @@ final class TypeCombiner
 
                 $literals = $combination->strings ?? [];
                 $had_literals = $combination->strings !== null;
+
+                if ($had_literals) {
+                    Perf\Collector::cap('literals.combine.string');
+                }
+
                 $combination->strings = null;
 
                 if (isset($combination->value_types['string'])
@@ -1499,8 +1998,10 @@ final class TypeCombiner
                         $first_class = array_keys($mutual)[0];
 
                         $combination->class_string_types[$first_class] = new TNamedObject($first_class);
+                        unset($combination->class_string_kinds[$first_class]);
                     } else {
                         $combination->class_string_types['object'] = new TObject();
+                        unset($combination->class_string_kinds['object']);
                     }
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TNonspecificLiteralString
@@ -1655,86 +2156,7 @@ final class TypeCombiner
                 if ($type::class === TString::class) {
                     $combination->value_types['string'] = $type;
                 } elseif ($combination->value_types['string']::class !== $type::class) {
-                    if ($type instanceof TString
-                        && $combination->value_types['string'] instanceof TString
-                        && (StringRefinement::isCombinedRefinement($type)
-                            || StringRefinement::isCombinedRefinement($combination->value_types['string']))
-                    ) {
-                        $combination->value_types['string'] = self::combineRefinedStrings(
-                            $combination->value_types['string'],
-                            $type,
-                        );
-                    } elseif ($type instanceof TString
-                        && $combination->value_types['string'] instanceof TString
-                        && ($type instanceof TDecimalIntString
-                            || $type instanceof TNonDecimalIntString
-                            || $combination->value_types['string'] instanceof TDecimalIntString
-                            || $combination->value_types['string'] instanceof TNonDecimalIntString)
-                    ) {
-                        $combination->value_types['string'] = self::combineDecimalIntString(
-                            $combination->value_types['string'],
-                            $type,
-                        );
-                    } elseif ($type::class === TNonEmptyString::class
-                        && $combination->value_types['string']::class === TNumericString::class
-                    ) {
-                        $combination->value_types['string'] = $type;
-                    } elseif ($type::class === TNumericString::class
-                        && $combination->value_types['string']::class === TNonEmptyString::class
-                    ) {
-                        // do nothing
-                    } elseif ($type::class === TNonEmptyString::class
-                        && $combination->value_types['string']::class === TNonFalsyString::class
-                    ) {
-                        $combination->value_types['string'] = $type;
-                    } elseif ($type::class === TNonFalsyString::class
-                        && $combination->value_types['string']::class === TNonEmptyString::class
-                    ) {
-                        // do nothing
-                    } elseif ((($type::class === TNumericString::class
-                                && $combination->value_types['string']::class === TNonFalsyString::class)
-                            || ($type::class === TNonFalsyString::class
-                                && $combination->value_types['string']::class === TNumericString::class))
-                    ) {
-                        // 'abc' isn't numeric, and '0' is numeric but falsy
-                        $combination->value_types['string'] = new TNonEmptyString();
-                    } elseif (($type::class === TNonEmptyString::class
-                            || $type::class === TNonFalsyString::class)
-                        && $combination->value_types['string']::class === TNonEmptyLowercaseString::class
-                    ) {
-                        $combination->value_types['string'] = new TNonEmptyString();
-                    } elseif (($combination->value_types['string']::class === TNonEmptyString::class
-                            || $combination->value_types['string']::class === TNonFalsyString::class)
-                        && $type::class === TNonEmptyLowercaseString::class
-                    ) {
-                        $combination->value_types['string'] = new TNonEmptyString();
-                    } elseif ($type::class === TLowercaseString::class
-                        && $combination->value_types['string']::class === TNonEmptyLowercaseString::class
-                    ) {
-                        $combination->value_types['string'] = $type;
-                    } elseif ($combination->value_types['string']::class === TLowercaseString::class
-                        && $type::class === TNonEmptyLowercaseString::class
-                    ) {
-                        //no-change
-                    } elseif ($combination->value_types['string']::class
-                            === TNonEmptyNonspecificLiteralString::class
-                        && $type instanceof TNonEmptyString
-                    ) {
-                        $combination->value_types['string'] = new TNonEmptyString();
-                    } elseif ($type::class === TNonEmptyNonspecificLiteralString::class
-                        && (
-                            $combination->value_types['string'] instanceof TNonEmptyString
-                            || $combination->value_types['string'] instanceof TNonspecificLiteralString
-                        )
-                    ) {
-                        // do nothing
-                    } elseif ($type::class === TNonspecificLiteralString::class
-                        && $combination->value_types['string']::class === TNonEmptyNonspecificLiteralString::class
-                    ) {
-                        $combination->value_types['string'] = $type;
-                    } else {
-                        $combination->value_types['string'] = new TString();
-                    }
+                    self::combineDifferentStringTypes($combination, $combination->value_types['string'], $type);
                 } else {
                     // the literals beside this string type were placed when it was first added
                     return;
@@ -1759,8 +2181,100 @@ final class TypeCombiner
     }
 
     /**
-     * The narrowest string type containing both types, when either is only modelled by its refinements: the
-     * refinements both types have
+     * Combines a type of the string key with the one already there, of another class (see scrapeStringProperties())
+     */
+    private static function combineDifferentStringTypes(
+        TypeCombination $combination,
+        Atomic $kept,
+        Atomic $type,
+    ): void {
+        if ($type instanceof TString
+            && $kept instanceof TString
+            && (StringRefinement::isCombinedRefinement($type)
+                || StringRefinement::isCombinedRefinement($kept))
+        ) {
+            $combination->value_types['string'] = self::combineRefinedStrings(
+                $kept,
+                $type,
+            );
+        } elseif ($type instanceof TString
+            && $kept instanceof TString
+            && ($type instanceof TDecimalIntString
+                || $type instanceof TNonDecimalIntString
+                || $kept instanceof TDecimalIntString
+                || $kept instanceof TNonDecimalIntString)
+        ) {
+            $combination->value_types['string'] = self::combineDecimalIntString(
+                $kept,
+                $type,
+            );
+        } elseif ($type::class === TNonEmptyString::class
+            && $kept::class === TNumericString::class
+        ) {
+            $combination->value_types['string'] = $type;
+        } elseif ($type::class === TNumericString::class
+            && $kept::class === TNonEmptyString::class
+        ) {
+            // do nothing
+        } elseif ($type::class === TNonEmptyString::class
+            && $kept::class === TNonFalsyString::class
+        ) {
+            $combination->value_types['string'] = $type;
+        } elseif ($type::class === TNonFalsyString::class
+            && $kept::class === TNonEmptyString::class
+        ) {
+            // do nothing
+        } elseif ((($type::class === TNumericString::class
+                    && $kept::class === TNonFalsyString::class)
+                || ($type::class === TNonFalsyString::class
+                    && $kept::class === TNumericString::class))
+        ) {
+            // 'abc' isn't numeric, and '0' is numeric but falsy
+            $combination->value_types['string'] = new TNonEmptyString();
+        } elseif (($type::class === TNonEmptyString::class
+                || $type::class === TNonFalsyString::class)
+            && $kept::class === TNonEmptyLowercaseString::class
+        ) {
+            $combination->value_types['string'] = new TNonEmptyString();
+        } elseif (($kept::class === TNonEmptyString::class
+                || $kept::class === TNonFalsyString::class)
+            && $type::class === TNonEmptyLowercaseString::class
+        ) {
+            $combination->value_types['string'] = new TNonEmptyString();
+        } elseif ($type::class === TLowercaseString::class
+            && $kept::class === TNonEmptyLowercaseString::class
+        ) {
+            $combination->value_types['string'] = $type;
+        } elseif ($kept::class === TLowercaseString::class
+            && $type::class === TNonEmptyLowercaseString::class
+        ) {
+            //no-change
+        } elseif ($kept::class === TNonEmptyNonspecificLiteralString::class
+            && $type instanceof TNonEmptyString
+        ) {
+            $combination->value_types['string'] = new TNonEmptyString();
+        } elseif ($type::class === TNonEmptyNonspecificLiteralString::class
+            && (
+                $kept::class === TNonEmptyString::class
+                || $kept instanceof TNonspecificLiteralString
+            )
+        ) {
+            // do nothing
+        } elseif ($type::class === TNonspecificLiteralString::class
+            && $kept::class === TNonEmptyNonspecificLiteralString::class
+        ) {
+            $combination->value_types['string'] = $type;
+        } else {
+            // the refinements both types have, e.g. non-empty for a letter and a numeric-string
+            $combination->value_types['string'] = $kept instanceof TString && $type instanceof TString
+                ? self::combineRefinedStrings($kept, $type)
+                : new TString();
+        }
+    }
+
+    /**
+     * The narrowest string type containing both types that its refinements can tell: the refinements both types
+     * have, none for a type that has no refinements (a dependent or trait string)
      *
      * @psalm-pure
      */
@@ -1869,7 +2383,13 @@ final class TypeCombiner
         }
 
         if ($type instanceof TLiteralInt) {
-            $is_below_limit = $combination->ints !== null && count($combination->ints) < $literal_limit;
+            // a literal already combined adds nothing
+            $is_below_limit = $combination->ints !== null
+                && (isset($combination->ints[$type_key]) || count($combination->ints) < $literal_limit);
+            if (!$is_below_limit && $combination->ints !== null) {
+                Perf\Collector::cap('literals.combine.int');
+            }
+
             $combination->ints[$type_key] = $type;
 
             if (!$is_below_limit) {
@@ -2054,7 +2574,13 @@ final class TypeCombiner
 
         $shapes[] = $shape;
 
-        return count($shapes) > self::MAX_DISJOINT_SHAPES ? null : $shapes;
+        if (count($shapes) > self::MAX_DISJOINT_SHAPES) {
+            Perf\Collector::cap('shapes.disjoint');
+
+            return null;
+        }
+
+        return $shapes;
     }
 
     /**
@@ -2067,12 +2593,20 @@ final class TypeCombiner
             return false;
         }
 
+        if (($container->is_callable && !$input->is_callable)
+            || ($container->is_non_empty && !$input->isNonEmpty())
+        ) {
+            return false;
+        }
+
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null
                 || ($input_property->possibly_undefined && !$container_property->possibly_undefined)
                 || ($input_property->getId() !== $container_property->getId()
-                    && (!$codebase || !self::propertyHoldsProperty($container_property, $input_property, $codebase)))
+                    && !($codebase
+                        ? self::propertyHoldsProperty($container_property, $input_property, $codebase)
+                        : self::propertyHasTypesOfProperty($container_property, $input_property)))
             ) {
                 return false;
             }
@@ -2080,6 +2614,47 @@ final class TypeCombiner
 
         foreach ($container->properties as $key => $container_property) {
             if (!isset($input->properties[$key]) && !$container_property->possibly_undefined) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether $container holds $input without looking at classes: it has each of its types, the sealed shapes of $input
+     * held by those of $container
+     */
+    private static function propertyHasTypesOfProperty(Union $container, Union $input): bool
+    {
+        $container_types = $container->getAtomicTypes();
+
+        foreach ($input->getAtomicTypes() as $key => $input_type) {
+            $container_type = $container_types[$key] ?? null;
+
+            if ($container_type === null) {
+                return false;
+            }
+
+            if ($container_type->getId() === $input_type->getId()) {
+                continue;
+            }
+
+            if (!$container_type instanceof TKeyedArray
+                || !$input_type instanceof TKeyedArray
+                || $container_type->fallback_params !== null
+                || $input_type->fallback_params !== null
+            ) {
+                return false;
+            }
+
+            foreach ($input_type->getDisjointShapes() as $input_shape) {
+                foreach ($container_type->getDisjointShapes() as $container_shape) {
+                    if (self::shapeHoldsShape($container_shape, $input_shape, null)) {
+                        continue 2;
+                    }
+                }
+
                 return false;
             }
         }
@@ -2192,6 +2767,53 @@ final class TypeCombiner
     }
 
     /**
+     * A non-empty list and another shape each hold some key, but none that both hold, and the result is still never
+     * empty: no shape says that, so a generic non-empty array does. Only when every entry is already covered by the
+     * generic key and value types, otherwise the key and value association would be lost. Shapes without a list keep
+     * their optional keys.
+     */
+    private static function getFilledArrayOfOptionalEntries(
+        TypeCombination $combination,
+        ?Union $fallback_key_type,
+        ?Union $fallback_value_type,
+        bool $from_docblock,
+    ): ?Atomic {
+        if (!$combination->array_always_filled
+            || !$combination->objectlike_some_list
+            || $fallback_key_type === null
+            || $fallback_value_type === null
+        ) {
+            return null;
+        }
+
+        $key_type = $fallback_key_type;
+        $value_type = $fallback_value_type;
+        foreach ($combination->objectlike_entries as $property_name => $property_type) {
+            if (!$property_type->possibly_undefined) {
+                return null;
+            }
+
+            $entry_key_type = new Union([
+                is_int($property_name)
+                    ? new TLiteralInt($property_name, $from_docblock)
+                    : Type::getAtomicStringFromLiteral($property_name, $from_docblock),
+            ]);
+            $entry_value_type = $property_type->setPossiblyUndefined(false);
+
+            // an entry that the generic type does not already cover would lose its key and value association
+            if (Type::combineUnionTypes($key_type, $entry_key_type)->getId() !== $key_type->getId()
+                || Type::combineUnionTypes($value_type, $entry_value_type)->getId() !== $value_type->getId()
+            ) {
+                return null;
+            }
+        }
+
+        return $combination->all_arrays_lists
+            ? Type::getNonEmptyListAtomic($value_type, $from_docblock)
+            : new TNonEmptyArray([$key_type, $value_type], null, null, 'non-empty-array', $from_docblock);
+    }
+
+    /**
      * @return list<Atomic>
      */
     private static function handleKeyedArrayEntries(
@@ -2272,7 +2894,18 @@ final class TypeCombiner
 
                 $sealed = $combination->objectlike_sealed;
 
-                if ($combination->all_arrays_callable) {
+                $filled_array = !$sealed && !$combination->all_arrays_callable
+                    ? self::getFilledArrayOfOptionalEntries(
+                        $combination,
+                        $fallback_key_type,
+                        $fallback_value_type,
+                        $from_docblock,
+                    )
+                    : null;
+
+                if ($filled_array !== null) {
+                    $objectlike = $filled_array;
+                } elseif ($combination->all_arrays_callable) {
                     $objectlike = TKeyedArray::makeCallable(
                         $combination->objectlike_entries,
                         null,
@@ -2297,6 +2930,10 @@ final class TypeCombiner
                     && !$combination->all_arrays_callable
                 ) {
                     $objectlike = $objectlike->setDisjointShapes($combination->objectlike_shapes);
+                }
+
+                if ($objectlike instanceof TKeyedArray && $combination->array_always_filled) {
+                    $objectlike = $objectlike->setNonEmpty();
                 }
 
                 $new_types[] = $objectlike;
@@ -2344,7 +2981,7 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                     true,
-                    500,
+                    self::LITERAL_LIMIT,
                     false,
                 );
 
@@ -2364,7 +3001,7 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                     true,
-                    500,
+                    self::LITERAL_LIMIT,
                     false,
                 );
             }

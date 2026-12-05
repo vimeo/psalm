@@ -47,6 +47,12 @@ use function strtolower;
  */
 final class StaticPropertyFetchAnalyzer
 {
+    /**
+     * Marks the fetch while it is analysed as the target of an assignment, which reports a property that is not
+     * defined. `.=` and `++` read the same node, so the mark is removed afterwards
+     */
+    public const ASSIGNMENT_TARGET_ATTRIBUTE = 'psalmStaticPropertyAssignmentTarget';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
@@ -103,6 +109,8 @@ final class StaticPropertyFetchAnalyzer
                 return true;
             }
 
+            ConstFetchAnalyzer::checkClassDeclaredLater($statements_analyzer, $context, $stmt, $fq_class_name, null);
+
             if ($context->check_classes
                 && !ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class)
             ) {
@@ -149,13 +157,19 @@ final class StaticPropertyFetchAnalyzer
 
             $context->inside_general_use = true;
 
+            // the name is read even in isset mode
+            $was_inside_isset = $context->inside_isset;
+            $context->inside_isset = false;
+
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
                 $context->inside_general_use = $was_inside_general_use;
+                $context->inside_isset = $was_inside_isset;
 
                 return false;
             }
 
             $context->inside_general_use = $was_inside_general_use;
+            $context->inside_isset = $was_inside_isset;
 
             if (($stmt_name_type = $statements_analyzer->node_data->getType($stmt->name))
                 && $stmt_name_type->isSingleStringLiteral()
@@ -304,7 +318,11 @@ final class StaticPropertyFetchAnalyzer
                 : null,
         )
         ) {
-            if ($context->inside_isset || !$context->check_classes) {
+            // the assignment reports the property that is not defined
+            if ($context->inside_isset
+                || !$context->check_classes
+                || $stmt->getAttribute(self::ASSIGNMENT_TARGET_ATTRIBUTE) === true
+            ) {
                 return true;
             }
 
@@ -537,15 +555,11 @@ final class StaticPropertyFetchAnalyzer
 
         $stmt_class_type = $statements_analyzer->node_data->getType($stmt_class) ?? Type::getMixed();
 
-        $old_data_provider = $statements_analyzer->node_data;
-
         $stmt_type = null;
 
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             // The literal fast-path below otherwise bypasses the strict string-class policy.
             if ($class_atomic_type::class === TLiteralString::class
                 && !$codebase->config->allow_string_standin_for_class
@@ -634,8 +648,6 @@ final class StaticPropertyFetchAnalyzer
             $stmt_type = $stmt_type
                 ? Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase)
                 : $fake_stmt_type;
-
-            $statements_analyzer->node_data = $old_data_provider;
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);

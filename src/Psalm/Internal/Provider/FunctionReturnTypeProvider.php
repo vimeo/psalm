@@ -12,6 +12,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayChunkReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayColumnReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayCombineReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayDiffKeyReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFillKeysReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFillReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFilterReturnTypeProvider;
@@ -100,6 +101,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(ArrayFindReturnTypeProvider::class);
         $this->registerClass(ArrayFirstLastReturnTypeProvider::class);
         $this->registerClass(ArrayIntersectKeyReturnTypeProvider::class);
+        $this->registerClass(ArrayDiffKeyReturnTypeProvider::class);
         $this->registerClass(ArrayKeyFirstLastReturnTypeProvider::class);
         $this->registerClass(ArrayMapReturnTypeProvider::class);
         $this->registerClass(ArrayMergeReturnTypeProvider::class);
@@ -208,10 +210,34 @@ final class FunctionReturnTypeProvider
             $return_type = $function_handler($event);
 
             if ($return_type) {
-                return $return_type;
+                return self::markProvidedType($statements_source, $stmt, $return_type);
             }
         }
 
         return null;
+    }
+
+    /**
+     * What a provider makes of the types of the arguments is not all the value can be if they aren't either; a number
+     * the function returns is one whatever they are, or comes from them
+     */
+    private static function markProvidedType(
+        StatementsSource $statements_source,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Union $provided_type,
+    ): Union {
+        if ($stmt->isFirstClassCallable()) {
+            return $provided_type;
+        }
+
+        foreach ($stmt->getArgs() as $arg) {
+            $arg_type = $statements_source->getNodeTypeProvider()->getType($arg->value);
+
+            if ($arg_type?->containsFromTypeVariable() === true) {
+                return $provided_type->setFromTypeVariable(true, false);
+            }
+        }
+
+        return $provided_type;
     }
 }

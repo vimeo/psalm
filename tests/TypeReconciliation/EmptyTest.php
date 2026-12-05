@@ -945,6 +945,275 @@ final class EmptyTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'UndefinedGlobalVariable'],
             ],
+            'notEmptyOffsetWithoutIdDefinesArrayInLoop' => [
+                'code' => '<?php
+                    /** @var list<array{string, string, string}> $menu */
+                    $menu = $GLOBALS["m"];
+                    foreach ($menu as $data) {
+                        if (empty($submenu[$data[2]])) {
+                            continue;
+                        }
+                        $old_parent = $data[2];
+                        $new_parent = $data[1];
+                        foreach ($submenu[$old_parent] as $index => $_) {
+                            $submenu[$new_parent][$index] = 1;
+                        }
+                    }',
+            ],
+            'emptyOffsetWithoutIdThenReturnDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => [1]];
+                        }
+                        if (empty($a[$d[0]])) {
+                            return;
+                        }
+                        foreach ($a[$d[0]] as $_) {}
+                    }',
+            ],
+            'notEmptyOffsetWithoutIdDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => [1]];
+                        }
+                        if (!empty($a[$d[0]])) {
+                            foreach ($a[$d[0]] as $_) {}
+                        }
+                    }',
+            ],
+            'emptyOffsetWithoutIdDefinesArrayInElse' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => [1]];
+                        }
+                        if (empty($a[$d[0]])) {
+                            echo "empty";
+                        } else {
+                            foreach ($a[$d[0]] as $_) {}
+                        }
+                    }',
+            ],
+            'emptyOffsetWithoutIdInOrThenReturnDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d, bool $b): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => [1]];
+                        }
+                        if (empty($a[$d[0]]) || $b) {
+                            return;
+                        }
+                        foreach ($a[$d[0]] as $_) {}
+                    }',
+            ],
+            'emptyNestedOffsetWithoutIdThenReturnDefinesArrays' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = ["k" => [$d[0] => 1]];
+                        }
+                        if (empty($a["k"][$d[0]])) {
+                            return 0;
+                        }
+                        return count($a["k"]);
+                    }',
+            ],
+            'notEmptyOffsetWithoutIdOfNullablePropertyDefinesIt' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, true>|null */
+                        public ?array $a = null;
+
+                        /** @param array{string} $d */
+                        public function f(array $d): int {
+                            if (empty($this->a[$d[0]])) {
+                                return 0;
+                            }
+                            return count($this->a);
+                        }
+                    }',
+            ],
+            'emptyOffsetWithoutIdIdenticalToFalseDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (empty($a[$d[0]]) === false) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
+            'falseIdenticalToEmptyOffsetWithoutIdDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (false === empty($a[$d[0]])) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
+            'emptyOffsetWithoutIdNotIdenticalToTrueDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => 1];
+                        }
+                        if (empty($a[$d[0]]) !== true) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+            ],
+            'notEmptyOffsetWithoutIdInWhileConditionDefinesArray' => [
+                'code' => '<?php
+                    /** @param array{string} $d */
+                    function f(array $d): void {
+                        if (rand(0, 1)) {
+                            $a = [$d[0] => [1]];
+                        }
+                        while (!empty($a[$d[0]])) {
+                            foreach ($a[$d[0]] as $_) {}
+                            break;
+                        }
+                    }',
+            ],
+            'unsealedShapeWithOnlyOptionalKeysIsNonEmptyWhenCountedOrTruthy' => [
+                'code' => '<?php
+                    /** @return array{a?: int, ...<string, string>} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    $a = f();
+                    $b = f();
+                    $c = f();
+                    $d = f();
+                    if (!count($a) || !$b || empty($c) || count($d) < 3) {
+                        exit;
+                    }
+                    $n = count($a);',
+                'assertions' => [
+                    '$a===' => 'non-empty-array{a?: int, ...<string, string>}',
+                    '$b===' => 'non-empty-array{a?: int, ...<string, string>}',
+                    '$c===' => 'non-empty-array{a?: int, ...<string, string>}',
+                    '$d===' => 'non-empty-array{a?: int, ...<string, string>}',
+                    '$n===' => 'int<1, max>',
+                ],
+            ],
+            'countedUnsealedShapeWithOnlyOptionalKeysIsANonEmptyArray' => [
+                'code' => '<?php
+                    /** @param non-empty-array $x */
+                    function test(array $x): array {
+                        return $x;
+                    }
+
+                    function setup(ReflectionFunction $closure): void {
+                        $statics = [];
+
+                        if ($v = $closure->getClosureThis()) {
+                            $statics = ["this" => $v];
+                        }
+
+                        $statics = $statics + $closure->getStaticVariables();
+
+                        if (\count($statics)) {
+                            test($statics);
+                        }
+                        if ($statics) {
+                            test($statics);
+                        }
+                    }',
+            ],
+            'unsettingAKeyOfANonEmptyUnsealedShapeMakesItPossiblyEmpty' => [
+                'code' => '<?php
+                    /** @return non-empty-array{a?: int, b?: int, ...<string, string>} */
+                    function f(): array {
+                        return ["c" => "c"];
+                    }
+
+                    $x = f();
+                    unset($x["a"]);',
+                'assertions' => [
+                    '$x===' => 'array{b?: int, ...<string, string>}',
+                ],
+            ],
+            'notIssetKeyOfANonEmptySealedShapeLeavesTheOtherKey' => [
+                'code' => '<?php
+                    /** @return non-empty-array{a?: int, b?: int, c?: int} */
+                    function f(): array {
+                        return ["c" => 1];
+                    }
+
+                    $x = f();
+                    $y = f();
+                    if (isset($x["a"])) {
+                        exit;
+                    }
+                    if (isset($y["a"]) || isset($y["b"])) {
+                        exit;
+                    }',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{b?: int, c?: int}',
+                    '$y===' => 'array{c: int}',
+                ],
+            ],
+            'appendToAShapeWithOnlyOptionalKeysMadeNonEmptyKeepsItNonEmpty' => [
+                'code' => '<?php
+                    /** @return array{a?: int, b?: int, ...<string, string>} */
+                    function f(): array {
+                        return [];
+                    }
+
+                    /** @return array{a?: int, b?: int} */
+                    function g(): array {
+                        return [];
+                    }
+
+                    $x = f();
+                    $y = g();
+                    if (!$x || !$y) {
+                        exit;
+                    }
+                    $x[] = "z";
+                    $y[] = "z";',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<int|string, int|string>',
+                    '$y===' => "non-empty-array{a?: int, b?: int, ...<int<0, max>, 'z'>}",
+                ],
+            ],
+            'writeUnderTheLoopKeyOfAShapeWithOnlyOptionalKeysLeavesItsOtherKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{imports?: list<string>, services?: array<string, mixed>, ...<string, array{services?: array<string, mixed>}>} $config
+                     * @return array{imports?: list<string>, services?: array<string, mixed>, ...<string, array{services?: array<string, mixed>}>}
+                     */
+                    function f(array $config): array {
+                        foreach ($config as $key => $value) {
+                            if (str_starts_with($key, "when@") && is_array($value["services"] ?? null)) {
+                                $config[$key]["services"] = ["x" => 1];
+                            }
+                        }
+                        return $config;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -984,6 +1253,46 @@ final class EmptyTest extends TestCase
                 'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:27 - Cannot access array value on mixed variable $p',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'shapeWithOtherKeysThanANonEmptyShapeIsNotOne' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: int, b?: int} $x */
+                    function takesNonEmpty(array $x): void {}
+
+                    /** @param array{c?: int} $x */
+                    function f(array $x): void {
+                        takesNonEmpty($x);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'countOfAShapeWithOnlyOptionalKeysMadeNonEmptyIsRedundant' => [
+                'code' => '<?php
+                    /** @param array{a?: int, ...<string, string>} $x */
+                    function f(array $x): void {
+                        if ($x) {
+                            if (count($x) > 0) {}
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'unsealedShapeWithOnlyOptionalKeysIsNotANonEmptyOne' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: int, ...<string, string>} $x */
+                    function takesNonEmpty(array $x): void {}
+
+                    /** @param array{a?: int, ...<string, string>} $x */
+                    function f(array $x): void {
+                        takesNonEmpty($x);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'falsyNonEmptyUnsealedShapeIsImpossible' => [
+                'code' => '<?php
+                    /** @param non-empty-array{a?: int, ...<string, string>} $x */
+                    function f(array $x): void {
+                        if (!$x) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'emptyOnDefinedBool' => [
                 'code' => '<?php
@@ -1279,6 +1588,20 @@ final class EmptyTest extends TestCase
                     assert(isset($a["a"]));
                     if (empty($a["a"])) {}',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'emptyOffsetWithoutIdKeepsArrayPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{string, string} $d */
+                    function f(array $d): int {
+                        if (rand(0, 1)) {
+                            $a = [$d[1] => 1];
+                        }
+                        if (empty($a[$d[0]])) {
+                            return count($a);
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
             ],
         ];
     }
