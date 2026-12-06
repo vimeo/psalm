@@ -524,6 +524,47 @@ final class MatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'matchOfATestIsAnalysedOnceAndNarrowsThroughAnyCallAndDefaultArm' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert-if-true string $s */
+                        public static function isString(mixed $s): bool {
+                            return is_string($s);
+                        }
+                    }
+
+                    function viaStaticCall(mixed $s): int {
+                        return match (Check::isString($s)) {
+                            true => strlen($s),
+                            false => 0,
+                        };
+                    }
+
+                    function viaComparisonWithDefault(?string $s): int {
+                        return match ($s === null) {
+                            false => strlen($s),
+                            default => 0,
+                        };
+                    }
+
+                    /** @template T of string */
+                    final class App {
+                        /**
+                         * @psalm-if-this-is App<"idle">
+                         * @psalm-this-out App<"started">
+                         */
+                        public function start(): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @var App<"idle"> */
+                    $app = new App();
+                    $x = match (!$app->start()) { true => 1, default => 0 };',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -534,6 +575,15 @@ final class MatchTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'matchOfANonBooleanTestKeepsTheExhaustivenessCheck' => [
+                'code' => '<?php
+                    function f(?bool $v): int {
+                        return match ($v ?? 1) { false => 0 };
+                    }',
+                'error_message' => 'UnhandledMatchCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'matchFalseArmDoesNotNarrowTheOtherCases' => [
                 'code' => '<?php
                     function f(int|string $x): int {
