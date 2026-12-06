@@ -366,6 +366,7 @@ class Reconciler
                 && !$result_type->isNullable()
                 && !$result_type->hasMixed()
                 && ($receiver_end = strrpos($key, '->')) !== false
+                && strpbrk(substr($key, $receiver_end), '[]') === false
                 && (!isset($types_before_reconciling[substr($key, 0, $receiver_end)])
                     || $types_before_reconciling[substr($key, 0, $receiver_end)]->isNullable())
             ) {

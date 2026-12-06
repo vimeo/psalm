@@ -563,6 +563,33 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
+            'arrayKeyExistsOfAKeyThatReadsAProperty' => [
+                'code' => '<?php
+                    final class Row {
+                        public string $type = "";
+                    }
+
+                    /**
+                     * @param list<Row> $rows
+                     * @return array<string, int>
+                     */
+                    function countTypes(array $rows): array {
+                        $counts = [];
+
+                        foreach ($rows as $row) {
+                            if (array_key_exists($row->type, $counts)) {
+                                $counts[$row->type]++;
+                            } else {
+                                $counts[$row->type] = 1;
+                            }
+                        }
+
+                        return $counts;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedIssetAlternativeAddsOptionalOffset' => [
                 'code' => '<?php
                     function getArray(): array {

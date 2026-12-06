@@ -223,7 +223,7 @@ final class NullsafeAnalyzer
     }
 
     /**
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     private static function isPureOperand(?PhpParser\Node $operand): bool
     {
