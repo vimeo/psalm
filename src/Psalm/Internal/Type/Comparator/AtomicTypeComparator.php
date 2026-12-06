@@ -1343,6 +1343,17 @@ final class AtomicTypeComparator
             }
         }
 
+        // an array whose keys could be 0 and 1 and whose values could be strings can be a callable array
+        foreach ([[$type1_part, $type2_part], [$type2_part, $type1_part]] as [$array_part, $callable_part]) {
+            if ($array_part instanceof TArray
+                && $callable_part instanceof TCallable
+                && ($array_part->type_params[1]->hasString() || $array_part->type_params[1]->hasMixed())
+                && CallableTypeComparator::canKeysBeCallableArrayKeys($array_part)
+            ) {
+                return true;
+            }
+        }
+
         $first_comparison_result = new TypeComparisonResult();
         $second_comparison_result = new TypeComparisonResult();
 

@@ -271,8 +271,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                 }
                                 $generic_properties[$key] = $type;
                             } else {
-                                $was_possibly_undefined = $generic_properties[$key]->possibly_undefined
-                                    || $unpacking_possibly_empty;
+                                $was_possibly_undefined = $generic_properties[$key]->possibly_undefined;
 
                                 $generic_properties[$key] = Type::combineUnionTypes(
                                     $generic_properties[$key],
