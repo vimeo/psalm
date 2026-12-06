@@ -567,6 +567,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $property_storage,
                 $context,
                 $receiver_type !== null && $receiver_type->reference_free && $receiver_type->allow_mutations,
+                true,
             );
         }
     }
