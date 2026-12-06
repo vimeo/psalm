@@ -235,8 +235,8 @@ final class TemplateStandinTypeReplacer
             if ($atomic_input_type
                 && $atomic_type instanceof TTemplateParamClass
                 && count($original_atomic_types) > 1
+                && ($bound_class_strings = self::getBoundClassStrings($atomic_type, $template_result)) !== null
             ) {
-                $bounded_class_string = new TClassString($atomic_type->as, $atomic_type->as_type);
                 // a bare template takes what its bound takes
                 $other_atomic_types = [];
 
@@ -246,7 +246,10 @@ final class TemplateStandinTypeReplacer
                     }
 
                     if ($other_atomic_type instanceof TTemplateParam) {
-                        $other_atomic_types = [...$other_atomic_types, ...$other_atomic_type->as->getAtomicTypes()];
+                        $other_atomic_types = [
+                            ...$other_atomic_types,
+                            ...array_values($other_atomic_type->as->getAtomicTypes()),
+                        ];
                     } else {
                         $other_atomic_types[] = $other_atomic_type;
                     }
@@ -255,7 +258,7 @@ final class TemplateStandinTypeReplacer
                 $bounded_input_type = $atomic_input_type->getBuilder();
 
                 foreach ($atomic_input_type->getAtomicTypes() as $input_key => $input_atomic_type) {
-                    if (!AtomicTypeComparator::isContainedBy($codebase, $input_atomic_type, $bounded_class_string)
+                    if (!self::isContainedByAny($codebase, $input_atomic_type, $bound_class_strings)
                         && self::isContainedByAny($codebase, $input_atomic_type, $other_atomic_types)
                     ) {
                         $bounded_input_type->removeType($input_key);
@@ -320,6 +323,44 @@ final class TemplateStandinTypeReplacer
         }
 
         return $union_type;
+    }
+
+    /**
+     * The class strings of every member of the declared bound of `T` in `class-string<T>`, or null when the bound
+     * holds a template yet to be inferred (`T of Box<U>`) or is not a class
+     *
+     * @return ?list<TClassString>
+     */
+    private static function getBoundClassStrings(
+        TTemplateParamClass $atomic_type,
+        TemplateResult $template_result,
+    ): ?array {
+        $bound = $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class] ?? null;
+
+        if ($bound === null) {
+            return null;
+        }
+
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverse($bound);
+
+        if ($template_collector->getTemplateTypes()) {
+            return null;
+        }
+
+        $class_strings = [];
+
+        foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
+            if ($bound_atomic_type instanceof TNamedObject) {
+                $class_strings[] = new TClassString($bound_atomic_type->value, $bound_atomic_type);
+            } elseif ($bound_atomic_type instanceof TObject) {
+                $class_strings[] = new TClassString();
+            } else {
+                return null;
+            }
+        }
+
+        return $class_strings;
     }
 
     /**

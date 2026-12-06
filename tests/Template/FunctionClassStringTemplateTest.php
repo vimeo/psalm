@@ -557,6 +557,51 @@ final class FunctionClassStringTemplateTest extends TestCase
                     '$either===' => 'list<Impl>',
                 ],
             ],
+            'classStringInsideAUnionBoundTakenByStringStillBinds' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    final class Bc implements B {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    $inside = f(Bc::class);',
+                'assertions' => [
+                    '$inside===' => 'list<Bc>',
+                ],
+            ],
+            'classStringOfABoundWithANestedTemplateTakenByStringStillBinds' => [
+                'code' => '<?php
+                    final class Payload {}
+
+                    /** @template X of object */
+                    final class Box {}
+
+                    /**
+                     * @template U of object
+                     * @template T of Box<U>
+                     * @param class-string<T>|string $id
+                     * @return list{list<T>, list<U>}
+                     */
+                    function f(string $id): array {
+                        return [[], []];
+                    }
+
+                    /** @var class-string<Box<Payload>> $class_string */
+                    $class_string = Box::class;
+
+                    $inside = f($class_string);',
+                'assertions' => [
+                    '$inside===' => 'list{list<Box<Payload>>, list<Payload>}',
+                ],
+            ],
             'classStringOutsideTheBoundOfANonFinalClassTakenByStringBindsNothing' => [
                 'code' => '<?php
                     interface I {}
