@@ -1696,7 +1696,11 @@ final class Context
      */
     public function releaseKeysBoundToList(string $list_var_id): void
     {
-        if (!isset($this->list_key_bound_lists[$list_var_id])) {
+        // a key taken in a nested scope (an if branch, a loop that breaks) reaches this one without being recorded
+        // here: an array may have it
+        if (!isset($this->list_key_bound_lists[$list_var_id])
+            && !($this->vars_in_scope[$list_var_id] ?? null)?->hasArray()
+        ) {
             return;
         }
 
