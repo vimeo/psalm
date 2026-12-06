@@ -1261,6 +1261,55 @@ final class TypeTest extends TestCase
                         return false;
                     }',
             ],
+            'identicalShapesWithDisjointOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, b?: int} $a
+                     * @param array{a?: string, b?: int} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{b?: int} */
+                            /** @psalm-check-type-exact $b = array{b?: int} */
+                        }
+                    }',
+            ],
+            'identicalShapesWithOnlyDisjointOptionalKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int} $a
+                     * @param array{a?: string} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array<never, never> */
+                        }
+                    }',
+            ],
+            'identicalShapesWithFallbackKeepTheirDisjointOptionalKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int, ...<string, int|string>} $a
+                     * @param array{a?: string, ...<string, int|string>} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = array{a?: int, ...<string, int|string>} */
+                        }
+                    }',
+            ],
+            'identicalListsWithDisjointOptionalKeyStayLists' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, 1?: int} $a
+                     * @param list{0?: string, 1?: int} $b
+                     */
+                    function foo(array $a, array $b): void {
+                        if ($a === $b) {
+                            /** @psalm-check-type-exact $a = list{0?: int, 1?: int} */
+                        }
+                    }',
+            ],
             'isIntOnUnaryPlus' => [
                 'code' => '<?php
                     $a = +"5";

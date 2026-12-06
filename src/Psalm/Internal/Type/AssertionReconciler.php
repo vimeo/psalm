@@ -1833,6 +1833,7 @@ final class AssertionReconciler extends Reconciler
         bool &$any_scalar_type_match_found,
     ): ?Atomic {
         $properties = [];
+        $dropped_key = false;
 
         foreach ($array_1->properties + $array_2->properties as $key => $_) {
             $property_1 = self::getKeyedArrayProperty($codebase, $array_1, $key);
@@ -1842,6 +1843,8 @@ final class AssertionReconciler extends Reconciler
                 if (($property_1 ?? $property_2)?->possibly_undefined === false) {
                     return null;
                 }
+
+                $dropped_key = true;
 
                 continue;
             }
@@ -1853,6 +1856,8 @@ final class AssertionReconciler extends Reconciler
                     return null;
                 }
 
+                $dropped_key = true;
+
                 continue;
             }
 
@@ -1861,36 +1866,41 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
+        $is_list = $array_1->is_list && $array_2->is_list;
         $fallback_params = null;
 
         if ($array_1->fallback_params !== null && $array_2->fallback_params !== null) {
-            $fallback_key = self::filterTypeWithAnother(
-                $codebase,
-                $array_1->fallback_params[0],
-                $array_2->fallback_params[0],
-                $any_scalar_type_match_found,
-            );
-            $fallback_value = self::filterTypeWithAnother(
-                $codebase,
-                $array_1->fallback_params[1],
-                $array_2->fallback_params[1],
-                $any_scalar_type_match_found,
-            );
+            [$key_1, $value_1] = $array_1->fallback_params;
+            [$key_2, $value_2] = $array_2->fallback_params;
+
+            $fallback_key = self::filterTypeWithAnother($codebase, $key_1, $key_2, $any_scalar_type_match_found);
+            $fallback_value = self::filterTypeWithAnother($codebase, $value_1, $value_2, $any_scalar_type_match_found);
 
             if ($fallback_key !== null && $fallback_value !== null) {
                 $fallback_params = [$fallback_key, $fallback_value];
             }
         }
 
-        if ($properties === [] && $fallback_params === null) {
+        // A fallback or a list would allow again the keys dropped above
+        if ($dropped_key && ($fallback_params !== null || $array_1->is_list || $array_2->is_list)) {
             return null;
+        }
+
+        if ($properties === []) {
+            if ($fallback_params === null) {
+                return Type::getEmptyArrayAtomic();
+            }
+
+            return $is_list
+                ? Type::getListAtomic($fallback_params[1])
+                : new TArray($fallback_params);
         }
 
         return TKeyedArray::make(
             $properties,
             $array_1->class_strings,
             $fallback_params,
-            $array_1->is_list && $array_2->is_list,
+            $is_list,
             $array_1->from_docblock && $array_2->from_docblock,
         );
     }
