@@ -303,6 +303,25 @@ final class SwitchTypeTest extends TestCase
                         if (isset($s) && $s === 1) {}
                     }',
             ],
+            'continueTargetingALoopFromASwitchIsNotReported' => [
+                'code' => '<?php
+                    while (rand(0, 1)) {
+                        foreach ([1, 2] as $i) {
+                            switch ($i) {
+                                case 1:
+                                    foreach ([3, 4] as $j) {
+                                        if ($j === 3) {
+                                            continue;
+                                        }
+                                    }
+
+                                    continue 2;
+                                case 2:
+                                    continue 3;
+                            }
+                        }
+                    }',
+            ],
             'switchOnNumericStringsComparesThemAsNumbers' => [
                 'code' => '<?php
                     /** @param "01"|"1"|"x" $a */
@@ -620,7 +639,7 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [
                     '$q===' => '1|2|3',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
                 'php_version' => '7.4',
             ],
             'continueTargetingTheOutermostOfThreeSwitchesLeavesIt' => [
@@ -651,7 +670,7 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [
                     '$q===' => '1|2|3|4',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
                 'php_version' => '7.4',
             ],
             'continueTargetingAnOuterSwitchInALoopLeavesTheSwitchNotTheLoop' => [
@@ -677,7 +696,7 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [
                     '$r===' => '1|2|3',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
                 'php_version' => '7.4',
             ],
             'continueTwoFromASwitchInANestedLoopContinuesTheInnerLoop' => [
@@ -716,6 +735,7 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [
                     '$r===' => '1|2',
                 ],
+                'ignored_issues' => ['ContinueTargetingSwitch'],
             ],
             'propertyACaseForgetsByNarrowingItsObjectIsNotPossiblyUndefinedAfterTheSwitch' => [
                 'code' => '<?php
@@ -1798,6 +1818,7 @@ final class SwitchTypeTest extends TestCase
                             echo "two\n";
                             continue;
                     }',
+                'ignored_issues' => ['ContinueTargetingSwitch'],
             ],
             'defaultAboveCase' => [
                 'code' => '<?php
@@ -2988,6 +3009,41 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'continueTargetingASwitchInALoop' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $i) {
+                        switch ($i) {
+                            case 1:
+                                continue;
+                        }
+
+                        echo $i;
+                    }',
+                'error_message' => 'ContinueTargetingSwitch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - "continue" targeting switch is equivalent to "break". Did you mean to use "continue 2',
+            ],
+            'continueTargetingASwitchOutsideALoop' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        switch ($s) {
+                            case "A":
+                                continue;
+                        }
+                    }',
+                'error_message' => 'ContinueTargetingSwitch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - "continue" targeting switch is equivalent to "break',
+            ],
+            'continueTwoTargetingAnOuterSwitch' => [
+                'code' => '<?php
+                    foreach ([1, 2] as $i) {
+                        switch ($i) {
+                            case 1:
+                                switch ($i) {
+                                    case 1:
+                                        continue 2;
+                                }
+                        }
+                    }',
+                'error_message' => 'ContinueTargetingSwitch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:41 - "continue 2" targeting switch is equivalent to "break 2". Did you mean to use "continue 3',
+            ],
             'caseWritingADynamicKeyOfTheArrayForgetsTheNarrowedOffset' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $a */
@@ -3395,6 +3451,7 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:38',
+                'error_levels' => ['ContinueTargetingSwitch'],
             ],
             'varFromCaseThatThrowsOrBreaksTwoIsUndefinedAfterNestedSwitch' => [
                 'code' => '<?php

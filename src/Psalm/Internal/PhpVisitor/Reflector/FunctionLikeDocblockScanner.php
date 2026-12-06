@@ -81,6 +81,7 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function ltrim;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -2388,6 +2389,14 @@ final class FunctionLikeDocblockScanner
             }
         }
 
+        $storage->template_types = self::boundTemplatesBySignature(
+            $storage->template_types,
+            $storage->params,
+            $storage->signature_return_type,
+            $docblock_info,
+            'fn-' . strtolower($cased_function_id),
+        );
+
         // a bound read another template before that template's own bound was final
         for ($pass = count($dependent_bounds); $pass > 0; $pass--) {
             $settled = true;
@@ -2448,6 +2457,84 @@ final class FunctionLikeDocblockScanner
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
 
         return array_merge($template_types ?: [], $storage->template_types);
+    }
+
+    /**
+     * A template without bound nor default can only hold values of the native type of the parameters it types,
+     * when it types them alone and they share one native type, and a value it returns has the native return type
+     *
+     * @psalm-capabilities read-props
+     * @param array<string, non-empty-array<string, Union>> $template_types
+     * @param list<FunctionLikeParameter> $params
+     * @return array<string, non-empty-array<string, Union>>
+     */
+    private static function boundTemplatesBySignature(
+        array $template_types,
+        array $params,
+        ?Union $signature_return_type,
+        FunctionDocblockComment $docblock_info,
+        string $defining_id,
+    ): array {
+        $signature_params = [];
+
+        foreach ($params as $param) {
+            $signature_params[$param->name] = $param;
+        }
+
+        $return_bound = $docblock_info->return_type !== null
+            && $signature_return_type !== null
+            && !$signature_return_type->by_ref
+            && !$signature_return_type->isVoid()
+            && !$signature_return_type->isNever()
+            && !$signature_return_type->isMixed()
+            // the class `static` stands for depends on the call
+            && !$signature_return_type->hasStaticObject()
+            ? $signature_return_type
+            : null;
+
+        foreach ($template_types as $template_name => $bounds) {
+            if (!isset($bounds[$defining_id])
+                || !$bounds[$defining_id]->isVanillaMixed()
+                || isset($docblock_info->template_defaults[$template_name])
+            ) {
+                continue;
+            }
+
+            $template_regex = '/(?<![\w\\\\$-])' . preg_quote($template_name, '/') . '(?![\w\\\\-])/';
+            $bound = null;
+
+            foreach ($docblock_info->params as $docblock_param) {
+                if (!preg_match($template_regex, $docblock_param['type'])) {
+                    continue;
+                }
+
+                $param = $signature_params[ltrim($docblock_param['name'], '.$')] ?? null;
+
+                if (trim($docblock_param['type']) !== $template_name
+                    || $param === null
+                    || $param->signature_type === null
+                    || ($bound !== null && $bound->getId() !== $param->signature_type->getId())
+                ) {
+                    $bound = null;
+                    break;
+                }
+
+                $bound = $param->signature_type;
+            }
+
+            if ($bound === null
+                && $return_bound !== null
+                && trim((string) $docblock_info->return_type) === $template_name
+            ) {
+                $bound = $return_bound;
+            }
+
+            if ($bound !== null && !$bound->isMixed()) {
+                $template_types[$template_name][$defining_id] = $bound;
+            }
+        }
+
+        return $template_types;
     }
 
     private static function handleUnexpectedTags(

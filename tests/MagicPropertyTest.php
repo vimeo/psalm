@@ -2290,6 +2290,71 @@ final class MagicPropertyTest extends TestCase
                     '$d' => 'B|null',
                 ],
             ],
+            'magicPropertyReadAfterAWriteOfAValueItCannotBeReadAsIsTheReadType' => [
+                'code' => '<?php
+                    /**
+                     * @property-write array|string $foo
+                     * @property-read string $foo
+                     * @property ?string $bar
+                     */
+                    final class M {
+                        public function __get(string $n): mixed {
+                            return "";
+                        }
+
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    $m = new M();
+                    $m->foo = [];
+                    $converted = $m->foo;
+                    $m->foo = "x";
+                    $kept = $m->foo;
+                    $m->bar = "y";
+                    $narrowed = $m->bar;',
+                'assertions' => [
+                    '$converted===' => 'string',
+                    '$kept===' => "'x'",
+                    '$narrowed===' => "'y'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicPropertyOfAGenericClassReadAfterAWriteOfAValueItCannotBeReadAsIsTheLocalizedReadType' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property-read T $foo
+                     * @property-write T|int $foo
+                     */
+                    final class G {
+                        /** @return mixed */
+                        public function __get(string $n) {
+                            return null;
+                        }
+
+                        /** @param mixed $v */
+                        public function __set(string $n, $v): void {}
+                    }
+
+                    /** @param G<string> $g */
+                    function f(G $g): string {
+                        $g->foo = 1;
+                        $a = $g->foo;
+
+                        return $a;
+                    }
+
+                    /** @param G<string> $g */
+                    function plain(G $g): string {
+                        $b = $g->foo;
+
+                        return $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
