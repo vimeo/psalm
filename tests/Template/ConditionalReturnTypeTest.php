@@ -3238,6 +3238,65 @@ final class ConditionalReturnTypeTest extends TestCase
                     PHP,
                 'assertions' => ['$value===' => "'no'"],
             ],
+            'iterableArgumentResolvesThroughTheArrayAndTraversableBranches' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @param array<TKey, TValue>|Traversable<TKey, TValue>|scalar $input
+                     * @return ($input is array<TKey, TValue> ? array<TKey, TValue> : ($input is Traversable<TKey, TValue> ? array<TKey, TValue> : array<int, mixed>))
+                     */
+                    function to_array(mixed $input): array { return []; }
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param iterable<K, V> $it
+                     * @return array<K, V>
+                     */
+                    function f(iterable $it): array {
+                        return to_array($it);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'iterableArgumentWhoseKeysCantBeArrayKeysIsOnlyTheEmptyArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is non-empty-array ? "ne" : "other")
+                     */
+                    function nonEmptyOr(mixed $x): string { throw new Exception(); }
+                    /** @return iterable<object, string> */
+                    function source(): iterable { return []; }
+                    $value = nonEmptyOr(source());
+                    PHP,
+                'assertions' => ['$value===' => "'other'"],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'iterableArgumentOfAnArrayConditionalIsATraversableInTheElseBranch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return (T is array ? "array" : T)
+                     */
+                    function arrayOr(mixed $x): mixed { throw new Exception(); }
+                    /** @return iterable<int, string> */
+                    function source(): iterable { return []; }
+                    $value = arrayOr(source());
+                    PHP,
+                'assertions' => ['$value===' => "'array'|Traversable<int, string>"],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'overlapAlongsideFalseCandidate' => [
                 'code' => <<<'PHP'
                     <?php

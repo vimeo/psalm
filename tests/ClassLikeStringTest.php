@@ -795,6 +795,43 @@ final class ClassLikeStringTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'classStringOfStaticOnATemplateReceiverIsOfTheTemplate' => [
+                'code' => '<?php
+                    class P {
+                        /** @return class-string<static> */
+                        public function cls(): string { return static::class; }
+                    }
+
+                    final class F {
+                        /** @return class-string<static> */
+                        public function cls(): string { return static::class; }
+                    }
+
+                    /**
+                     * @template T of P
+                     * @template U of F
+                     */
+                    final class Box {
+                        /**
+                         * @param T $t
+                         * @param U $u
+                         */
+                        public function __construct(private P $t, private F $u) {}
+
+                        /** @return class-string<T> */
+                        public function cls(): string {
+                            return $this->t->cls();
+                        }
+
+                        /** @return class-string<U> */
+                        public function finalCls(): string {
+                            return $this->u->cls();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
             'staticInAStaticCallNamingAClassIsThatClass' => [
                 'code' => '<?php
                     class Foo {
@@ -1881,6 +1918,35 @@ final class ClassLikeStringTest extends TestCase
                     '$r' => 'class-string<A>',
                 ],
             ],
+            'classStringOfUnionTypeParameterAcceptsEveryClassOfTheBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /**
+                     * @template T as A|B
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    /** @template T as A|B */
+                    final class Box {
+                        /** @param class-string<T> $class */
+                        public function __construct(public string $class) {}
+                    }
+
+                    $r = test(B::class);
+                    $box = new Box(B::class);',
+                'assertions' => [
+                    '$r===' => 'class-string<B>',
+                    '$box' => 'Box<B>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringOfAClassTemplateWithAUnionBound' => [
                 'code' => '<?php
                     final class A {}
@@ -1959,6 +2025,46 @@ final class ClassLikeStringTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classStringOfUnionTypeParameterRejectsAClassOutsideTheBound' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+                    final class C {}
+
+                    /**
+                     * @template T as A|B
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    test(C::class);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:26 - Argument 1 of test expects class-string<A>|class-string<B>, but C::class provided',
+            ],
+            'numericStringIsNeverAClassString' => [
+                'code' => '<?php
+                    /** @param class-string $x */
+                    function takesClassString($x): void {}
+
+                    /** @param numeric-string $v */
+                    function f($v): void {
+                        takesClassString($v);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:42 - Argument 1 of takesClassString expects class-string, but numeric-string provided',
+            ],
+            'traitStringIsNeverANumericString' => [
+                'code' => '<?php
+                    /** @param numeric-string $x */
+                    function takesNumericString($x): void {}
+
+                    /** @param trait-string $v */
+                    function f($v): void {
+                        takesNumericString($v);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44 - Argument 1 of takesNumericString expects numeric-string, but trait-string provided',
+            ],
             'templateClassStringIsNeverAClassThatDoesNotExist' => [
                 'code' => '<?php
                     /**
