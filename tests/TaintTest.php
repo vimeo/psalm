@@ -93,9 +93,9 @@ final class TaintTest extends TestCase
             }
 
             final class Validator {
-                public static function make(string $value, string $pattern): self { return new self(); }
+                public ?string $error = null; public static function make(string $value, string $pattern): self { return new self(); }
                 public static function check(string $value, string $pattern): Violations { return new Violations(); }
-                public function fails(): bool { return false; }
+                /** @psalm-assert-if-false null $this->error */ public function fails(): bool { return false; }
                 public function passes(): bool { return true; }
             }
 

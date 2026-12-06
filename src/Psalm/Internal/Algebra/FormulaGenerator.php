@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
@@ -1373,7 +1374,10 @@ final class FormulaGenerator
 
         $if_false_assertions = $source->node_data->getIfFalseAssertions($conditional);
 
-        return $if_false_assertions !== null && $if_false_assertions !== [];
+        // the result of a validation says what the validated value matches instead (see AssertionFinder)
+        return $if_false_assertions !== null
+            && $if_false_assertions !== []
+            && TaintValidations::getAssertions($source, $conditional) === [];
     }
 
     /**
