@@ -64,6 +64,7 @@ use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NestedAssertions;
@@ -334,7 +335,7 @@ class Reconciler
                 && $has_isset
                 && $result_type
                 && !$result_type->ignore_isset
-                && self::hasReceiverUnsetBeforeReconciling($key, $types_before_reconciling)
+                && self::hasReceiverUnsetBeforeReconciling($key, $types_before_reconciling, $new_types)
             ) {
                 $result_type = $result_type->setProperties(['ignore_isset' => true]);
             }
@@ -2309,11 +2310,18 @@ class Reconciler
      * Whether a receiver along a key (`$a` and `$a->b` of `$a->b->c`) could be null or undefined before the
      * reconciliation
      *
+     * Only a receiver that nothing but the isset() itself asserts counts: another clause of the condition
+     * (`is_object($a) && isset($a->b)`) narrowing it makes the isset of the property redundant for real.
+     *
      * @param array<string, Union> $types_before_reconciling
+     * @param array<string, list<non-empty-list<Assertion>>> $new_types
      * @psalm-pure
      */
-    private static function hasReceiverUnsetBeforeReconciling(string $key, array $types_before_reconciling): bool
-    {
+    private static function hasReceiverUnsetBeforeReconciling(
+        string $key,
+        array $types_before_reconciling,
+        array $new_types,
+    ): bool {
         $offset = 0;
 
         while (($position = strpos($key, '->', $offset)) !== false) {
@@ -2323,12 +2331,41 @@ class Reconciler
             if (isset($types_before_reconciling[$receiver])
                 && ($types_before_reconciling[$receiver]->isNullable()
                     || $types_before_reconciling[$receiver]->possibly_undefined)
+                && self::isOnlyAssertedByIsset($new_types[$receiver] ?? [])
             ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * @param list<non-empty-list<Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function isOnlyAssertedByIsset(array $assertions): bool
+    {
+        if ($assertions === []) {
+            return false;
+        }
+
+        foreach ($assertions as $and_group) {
+            foreach ($and_group as $assertion) {
+                if ($assertion instanceof IsIsset || $assertion instanceof IsEqualIsset) {
+                    continue;
+                }
+
+                // the receiver of a nullsafe fetch is not null where the property is set
+                if ($assertion instanceof IsNotType && $assertion->type instanceof TNull) {
+                    continue;
+                }
+
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

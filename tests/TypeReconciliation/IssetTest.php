@@ -287,6 +287,20 @@ final class IssetTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'issetOfAPropertyThroughANullablePropertyReceiverIsNotRedundant' => [ // #15725
+                'code' => '<?php
+                    final class Node {
+                        public string $x = "";
+                    }
+
+                    final class Holder {
+                        public ?Node $nullableProp = null;
+
+                        public function has(): bool {
+                            return isset($this->nullableProp->x);
+                        }
+                    }',
+            ],
             'variableANullsafeCallIsMadeOnIsReadInIssetMode' => [ // #14999
                 'code' => '<?php
                     final class R {
@@ -4049,6 +4063,30 @@ final class IssetTest extends TestCase
                 'error_message' => 'RedundantCondition',
                 'error_levels' => ['TypeDoesNotContainNull'],
                 'php_version' => '8.0',
+            ],
+            'issetOfAPropertyIsRedundantWhenAnotherClauseNarrowsTheReceiver' => [ // #15725
+                'code' => '<?php
+                    final class P {
+                        /** @var string */
+                        public $filter = "";
+                    }
+
+                    function f(?P $post): void {
+                        if (is_object($post) && isset($post->filter)) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'issetOfAPropertyIsRedundantWhenANegatedInstanceofNarrowsTheReceiver' => [ // #15725
+                'code' => '<?php
+                    final class P {
+                        /** @var string */
+                        public $filter = "";
+                    }
+
+                    function g(?P $post): void {
+                        if (!$post instanceof P || !isset($post->filter)) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'receiverOfACallUnderAFetchInIssetIsRead' => [ // #14999
                 'code' => '<?php
