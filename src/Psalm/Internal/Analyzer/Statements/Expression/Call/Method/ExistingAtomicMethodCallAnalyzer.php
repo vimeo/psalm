@@ -127,6 +127,13 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($fq_class_name === 'Closure' && $method_name_lc === '__invoke') {
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
             $fake_function_call = new VirtualFuncCall(
                 $stmt->var,
                 $args,
@@ -149,6 +156,13 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             && !$args[0]->unpack
             && $args[0]->name === null
         ) {
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
             return self::analyzeClosureCall($statements_analyzer, $stmt, $args, $context);
         }
 
@@ -357,6 +371,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $name_location,
                 $statements_analyzer->getSuppressedIssues(),
                 $stmt_name->name,
+            );
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
             );
         } else {
             MethodCallProhibitionAnalyzer::analyze(

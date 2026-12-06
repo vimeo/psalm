@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodVisibilityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -779,6 +780,17 @@ final class NewAnalyzer extends CallAnalyzer
         );
 
         CliOutput::checkInstantiation($statements_analyzer, $context, $storage, $stmt);
+
+        $constructor_id = new MethodIdentifier($fq_class_name, '__construct');
+
+        if ($statements_analyzer->getCodebase()->methodExists($constructor_id)) {
+            MethodCallProhibitionAnalyzer::checkForbidden(
+                $statements_analyzer,
+                $constructor_id,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
