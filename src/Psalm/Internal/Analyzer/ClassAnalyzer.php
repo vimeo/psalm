@@ -46,6 +46,7 @@ use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedTrait;
 use Psalm\Issue\DuplicateEnumCaseValue;
+use Psalm\Issue\DuplicateProperty;
 use Psalm\Issue\ExtensionRequirementViolation;
 use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementationRequirementViolation;
@@ -113,6 +114,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -124,13 +126,17 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function preg_quote;
 use function preg_replace;
 use function reset;
+use function sort;
 use function str_replace;
+use function str_starts_with;
 use function strpos;
 use function strtolower;
 use function substr;
 use function substr_count;
+use function var_export;
 
 /**
  * @internal
@@ -490,6 +496,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $storage->suppressed_issues + $this->getSuppressedIssues(),
         );
 
+        $this->checkOwnPropertiesOfUsedTraits();
+
         self::addContextProperties(
             $this,
             $storage,
@@ -797,6 +805,178 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 new FileManipulation($idx, $idx, "#[\\Override]\n", true),
             ]);
         }
+    }
+
+    private function checkOwnPropertiesOfUsedTraits(): void
+    {
+        self::checkPropertiesOfUsedTraits($this, $this->storage);
+    }
+
+    /**
+     * PHP refuses a class that declares a property one of its traits declares too, or that uses two traits declaring
+     * the same property, unless the declarations are the same. A property the parent declares is overridden by the
+     * traits as by the class, with a default value of its own
+     */
+    public static function checkPropertiesOfUsedTraits(StatementsSource $source, ClassLikeStorage $storage): void
+    {
+        if (!$storage->user_defined || !$storage->used_traits || !$storage->location) {
+            return;
+        }
+
+        $codebase = $source->getCodebase();
+        $declarations = [];
+
+        foreach ($storage->properties as $property_name => $property_storage) {
+            if (strtolower($storage->declaring_property_ids[$property_name] ?? '') === strtolower($storage->name)) {
+                $declarations[$property_name][$storage->name] = $property_storage;
+            }
+        }
+
+        foreach ($storage->used_traits as $trait_name) {
+            $trait_storage = $codebase->classlikes->getStorageFor($trait_name);
+
+            foreach ($trait_storage->declaring_property_ids ?? [] as $property_name => $declaring_trait_name) {
+                $declaring_trait_storage = $codebase->classlikes->getStorageFor($declaring_trait_name);
+
+                if ($declaring_trait_storage?->is_trait
+                    && isset($declaring_trait_storage->properties[$property_name])
+                ) {
+                    $declarations[$property_name][$declaring_trait_storage->name]
+                        ??= $declaring_trait_storage->properties[$property_name];
+                }
+            }
+        }
+
+        foreach ($declarations as $property_name => $property_declarations) {
+            $first_name = array_key_first($property_declarations);
+            $first_declaration = $property_declarations[$first_name];
+            unset($property_declarations[$first_name]);
+
+            foreach ($property_declarations as $other_name => $other_declaration) {
+                $difference = self::getPropertyDeclarationDifference(
+                    $first_declaration,
+                    $other_declaration,
+                    $storage->name,
+                );
+
+                if ($difference === null) {
+                    continue;
+                }
+
+                IssueBuffer::maybeAdd(
+                    new DuplicateProperty(
+                        $first_name . ' and ' . $other_name . ' define the same property ($' . $property_name
+                            . ') in the composition of ' . $storage->name . ', with a different ' . $difference,
+                        $first_name === $storage->name && $first_declaration->location
+                            ? $first_declaration->location
+                            : $storage->location,
+                        $storage->name . '::$' . $property_name,
+                    ),
+                    $storage->suppressed_issues + $source->getSuppressedIssues(),
+                );
+
+                break;
+            }
+        }
+    }
+
+    /**
+     * What makes two declarations of a property differ for PHP, when a class is composed of both
+     *
+     * @psalm-mutation-free
+     */
+    private static function getPropertyDeclarationDifference(
+        PropertyStorage $first,
+        PropertyStorage $second,
+        string $composing_class_name,
+    ): ?string {
+        if ((bool) $first->is_static !== (bool) $second->is_static) {
+            return 'static modifier';
+        }
+
+        if ($first->visibility !== $second->visibility) {
+            return 'visibility';
+        }
+
+        if ($first->native_readonly !== $second->native_readonly) {
+            return 'readonly modifier';
+        }
+
+        if (($first->signature_type === null) !== ($second->signature_type === null)) {
+            return 'type';
+        }
+
+        // `self` stands for the class composed of the declarations, whichever of them names it
+        if ($first->signature_type !== null
+            && $second->signature_type !== null
+            && self::getSignatureTypeIdsWithSelf($first->signature_type, $composing_class_name)
+                !== self::getSignatureTypeIdsWithSelf($second->signature_type, $composing_class_name)
+        ) {
+            return 'type';
+        }
+
+        if ($first->signature_type !== null
+            && ($first->has_default && !$first->is_promoted) !== ($second->has_default && !$second->is_promoted)
+        ) {
+            return 'default value';
+        }
+
+        $first_default = self::getLiteralPropertyDefault($first);
+        $second_default = self::getLiteralPropertyDefault($second);
+
+        return $first_default !== null && $second_default !== null && $first_default !== $second_default
+            ? 'default value'
+            : null;
+    }
+
+    /**
+     * The default value of a property when it is a literal: any other expression is not evaluated
+     *
+     * @psalm-mutation-free
+     */
+    private static function getLiteralPropertyDefault(PropertyStorage $property_storage): ?string
+    {
+        // a promoted property has no default value of its own: the one of the param is not compared
+        if ($property_storage->is_promoted || !$property_storage->has_default) {
+            // declaring no default value for a property without a type is declaring null
+            return $property_storage->signature_type === null ? 'null' : null;
+        }
+
+        $default = $property_storage->literal_default;
+
+        // PHP converts an int default to float only when the type accepts float but not int
+        if ($default !== null
+            && str_starts_with($default, 'i:')
+            && $property_storage->signature_type
+            && $property_storage->signature_type->hasFloat()
+            && !$property_storage->signature_type->hasInt()
+            && !$property_storage->signature_type->hasMixed()
+        ) {
+            return 'f:' . var_export((float) substr($default, 2), true);
+        }
+
+        return $default;
+    }
+
+    /**
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getSignatureTypeIdsWithSelf(Union $type, string $class_name): array
+    {
+        $ids = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $ids[] = strtolower((string) preg_replace(
+                '/(?<![\\\\\w])' . preg_quote($class_name, '/') . '(?![\\\\\w])/i',
+                'self',
+                $atomic_type->getId(),
+            ));
+        }
+
+        sort($ids);
+
+        return $ids;
     }
 
     public static function addContextProperties(

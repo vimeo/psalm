@@ -24,6 +24,113 @@ final class TraitTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testPropertyDeclaredDifferentlyByAClassAndItsTraitIsReported(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                interface Logger {}
+                trait LoggerAware { protected readonly Logger $logger; }
+                final class WithReadonly {
+                    use LoggerAware;
+                    public function __construct(protected Logger $logger) {}
+                }
+                trait WithInt { protected int $x = 1; }
+                final class OtherType { use WithInt; protected string $x = 'a'; }
+                trait NoDefault { protected ?int $y; }
+                final class OtherDefault { use NoDefault; protected ?int $y = 2; }
+                trait IsProtected { protected int $z = 1; }
+                final class OtherVisibility { use IsProtected; public int $z = 1; }
+                trait IsStatic { protected static int $s = 1; }
+                final class NotStatic { use IsStatic; protected int $s = 1; }
+                trait First { protected int $a = 1; }
+                trait Second { protected string $a = 'x'; }
+                final class TwoTraits { use First, Second; }
+                trait Inner { protected int $n = 1; }
+                trait Outer { use Inner; }
+                final class ThroughATrait { use Outer; protected string $n = 'x'; }
+                trait WithOne { protected int $d = 1; protected array $list = [1, 2]; protected $untyped; }
+                final class OtherValue { use WithOne; protected int $d = 2; }
+                final class OtherOrder { use WithOne; protected array $list = [2, 1]; }
+                final class NotNull { use WithOne; protected $untyped = 1; }
+                trait PrivateInt { private int $p = 1; }
+                trait PrivateString { private string $p = 'x'; }
+                final class TwoPrivate { use PrivateInt, PrivateString; }
+                class NotATrait { public int $q = 1; }
+                final class UsesAClass { use NotATrait; public int $q = 1; }
+                trait PartA { protected int $pa = 1; }
+                trait PartB { protected string $pa = 'x'; }
+                trait PartAB { use PartA, PartB; }
+                final class UsesPartAB { use PartAB; }
+                trait Used { protected int $u = 1; }
+                trait Redeclares { use Used; protected string $u = 'x'; }
+                trait Numbers { public $int = 1; public $float = 1.0; public int|float $either = 1; }
+                final class OtherNumbers { use Numbers; public $int = 1.0; public $float = 1; public int|float $either = 1.0; }
+                trait Big { public int $big = 100000000000001; }
+                final class OtherBig { use Big; public int $big = 100000000000002; }
+                trait Untyped { protected $promoted = 1; }
+                final class Promoted { use Untyped; public function __construct(protected $promoted = 1) {} }
+                PHP,
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // PHP: "WithReadonly and LoggerAware define the same property ($logger) in the composition of WithReadonly.
+        // However, the definition differs and is considered incompatible."
+        self::assertSame(
+            [
+                'PartA and PartB define the same property ($pa) in the composition of PartAB, with a different type',
+                'Redeclares and Used define the same property ($u) in the composition of Redeclares, with a'
+                    . ' different type',
+                'WithReadonly and LoggerAware define the same property ($logger) in the composition of WithReadonly,'
+                    . ' with a different readonly modifier',
+                'OtherType and WithInt define the same property ($x) in the composition of OtherType, with a'
+                    . ' different type',
+                'OtherDefault and NoDefault define the same property ($y) in the composition of OtherDefault, with a'
+                    . ' different default value',
+                'OtherVisibility and IsProtected define the same property ($z) in the composition of'
+                    . ' OtherVisibility, with a different visibility',
+                'NotStatic and IsStatic define the same property ($s) in the composition of NotStatic, with a'
+                    . ' different static modifier',
+                'First and Second define the same property ($a) in the composition of TwoTraits, with a different'
+                    . ' type',
+                'ThroughATrait and Inner define the same property ($n) in the composition of ThroughATrait, with a'
+                    . ' different type',
+                'OtherValue and WithOne define the same property ($d) in the composition of OtherValue, with a'
+                    . ' different default value',
+                'OtherOrder and WithOne define the same property ($list) in the composition of OtherOrder, with a'
+                    . ' different default value',
+                'NotNull and WithOne define the same property ($untyped) in the composition of NotNull, with a'
+                    . ' different default value',
+                'PrivateInt and PrivateString define the same property ($p) in the composition of TwoPrivate, with'
+                    . ' a different type',
+                'OtherNumbers and Numbers define the same property ($int) in the composition of OtherNumbers, with a'
+                    . ' different default value',
+                'OtherNumbers and Numbers define the same property ($float) in the composition of OtherNumbers, with a'
+                    . ' different default value',
+                'OtherNumbers and Numbers define the same property ($either) in the composition of OtherNumbers, with'
+                    . ' a different default value',
+                'OtherBig and Big define the same property ($big) in the composition of OtherBig, with a different'
+                    . ' default value',
+                'Promoted and Untyped define the same property ($promoted) in the composition of Promoted, with a'
+                    . ' different default value',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'DuplicateProperty',
+                )),
+            ),
+        );
+    }
+
     public function testAnAliasOfATraitConstantIsReportedAndDefinesNothing(): void
     {
         $this->project_analyzer->setPhpVersion('8.2', 'tests');
@@ -256,6 +363,65 @@ final class TraitTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertyDeclaredTheSameWayByAClassAndItsTrait' => [ // #11506
+                'code' => '<?php
+                    trait T {
+                        protected ?self $self = null;
+                        protected int $promoted;
+                        protected $untyped;
+                        public private(set) int $set = 1;
+                        /** @var int */
+                        protected $documented = 1;
+                        protected ?int $nullable = null;
+                        protected int $same = 1;
+                        protected array $list = [1, "k" => "v"];
+                        protected int $constant = PHP_INT_SIZE;
+                        protected int $computed = 1 + 1;
+                        protected bool $bool = TRUE;
+                        protected float $float = 1;
+                    }
+
+                    final class C {
+                        use T;
+                        protected ?self $self = null;
+                        protected $untyped = null;
+                        public int $set = 1;
+                        /** @var int */
+                        protected $documented = 1;
+                        protected int|null $nullable = null;
+                        protected int $same = 1;
+                        protected array $list = [1, "k" => "v"];
+                        protected int $constant = PHP_INT_SIZE;
+                        protected int $computed = 2;
+                        protected bool $bool = true;
+                        protected float $float = 1.0;
+                        public function __construct(protected int $promoted = 5) {}
+                    }
+
+                    class Base { public int $b = 1; }
+                    trait OfTheChild { public int $b = 2; }
+                    final class Child extends Base { use OfTheChild; }
+
+                    trait OfTheParent { protected int $p = 1; }
+                    class Par { use OfTheParent; }
+                    final class Chi extends Par { protected int $p = 2; }
+
+                    trait One { protected int $t = 1; }
+                    trait Two { protected int $t = 1; }
+                    final class Both { use One, Two; }
+
+                    class Value {}
+                    trait OfValue { public ?Value $v = null; protected ?Shape $s = null; protected int $zero = 0; }
+                    final class Shape {
+                        use OfValue;
+                        public ?value $v = null;
+                        protected ?self $s = null;
+                        protected int $zero = -0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType', 'InvalidClass'],
+                'php_version' => '8.4',
+            ],
             'ownMethodOfATraitIsUsedInsteadOfTheMethodItAdaptsFromAnotherTrait' => [
                 'code' => '<?php
                     trait T {

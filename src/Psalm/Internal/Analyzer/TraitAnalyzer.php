@@ -120,6 +120,8 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
             $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues(),
         );
 
+        ClassAnalyzer::checkPropertiesOfUsedTraits($statements_analyzer, $storage);
+
         self::checkMixins(
             $statements_analyzer,
             $storage,

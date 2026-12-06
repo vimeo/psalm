@@ -83,6 +83,11 @@ final class PropertyStorage implements HasAttributesInterface
     public bool $has_default = false;
 
     /**
+     * The default value when it is a literal, written the same way for the same value for PHP (`===`)
+     */
+    public ?string $literal_default = null;
+
+    /**
      * Whether the running PHP declares a native type of the property of a reflected builtin class that isn't recorded,
      * as the PHP version analysed is older
      */
