@@ -654,7 +654,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         && (!($atomic_type instanceof TLiteralInt
                                 || $atomic_type instanceof TLiteralString
                                 || $atomic_type instanceof TLiteralFloat)
-                            || $statements_analyzer->getCodebase()->analysis_php_version_id < 80000
+                            || $statements_analyzer->getCodebase()->analysis_php_version_id < 80_000
                             || $atomic_type->value == $assertion_type->value))
                     || ($assertion_type instanceof TLiteralString
                         && SimpleAssertionReconciler::canBeStringableObject(
