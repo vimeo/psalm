@@ -14,6 +14,8 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
+use const PHP_INT_MAX;
+
 /**
  * @internal
  */
@@ -52,6 +54,8 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
             && $first_arg_type->isSingleIntLiteral()
             && $second_arg_type->isSingleIntLiteral()
             && $second_arg_type->getSingleIntLiteral()->value <= $codebase->config->max_shaped_array_size
+            && $first_arg_type->getSingleIntLiteral()->value
+                <= PHP_INT_MAX - $second_arg_type->getSingleIntLiteral()->value
         ) {
             $first_arg_type = $first_arg_type->getSingleIntLiteral()->value;
             $second_arg_type = $second_arg_type->getSingleIntLiteral()->value;
@@ -105,6 +109,10 @@ final class ArrayFillReturnTypeProvider implements FunctionReturnTypeProviderInt
             if ($first_arg_type
                 && $first_arg_type->isSingleIntLiteral()
                 && $second_arg_type->isSingleIntLiteral()
+                && ($first_arg_type->getSingleIntLiteral()->value >= 0
+                    || $codebase->analysis_php_version_id >= 8_00_00)
+                && $first_arg_type->getSingleIntLiteral()->value
+                    <= PHP_INT_MAX - $second_arg_type->getSingleIntLiteral()->value + 1
             ) {
                 return new Union([
                     new TNonEmptyArray([

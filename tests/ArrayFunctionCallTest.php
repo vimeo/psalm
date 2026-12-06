@@ -2886,6 +2886,27 @@ final class ArrayFunctionCallTest extends TestCase
                     '$b===' => 'non-empty-array<int<5, 105>, 0>',
                 ],
             ],
+            'arrayFillAboveMaxShapedArraySizeBoundary' => [
+                'code' => '<?php
+                    $a = array_fill(1, 100, 0);
+                    $b = array_fill(1, 101, 0);
+                    $c = array_fill(PHP_INT_MAX, 101, 0);
+                ',
+                'assertions' => [
+                    '$b===' => 'non-empty-array<int<1, 101>, 0>',
+                    '$c===' => 'non-empty-array<int, 0>',
+                ],
+            ],
+            'arrayFillAboveMaxShapedArraySizeNegativeStartPhp7' => [
+                'code' => '<?php
+                    $a = array_fill(-5, 101, 0);
+                ',
+                'assertions' => [
+                    '$a===' => 'non-empty-array<int, 0>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'arrayReduceOverElementsThatAreMixedOrString' => [
                 'code' => '<?php
                     function join_all(mixed $other): string {
