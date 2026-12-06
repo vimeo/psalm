@@ -4497,14 +4497,20 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'getClassMethodsCanBeNullBeforePhp8' => [
+            'getClassMethodsBeforePhp8IsNullableOnlyForAClassName' => [
                 'code' => '<?php
                     class A {}
 
                     $a = get_class_methods(new A);
+                    /** @var class-string $s */
+                    $b = get_class_methods($s);
+                    /** @var object $o */
+                    $c = get_class_methods($o);
                 ',
                 'assertions' => [
-                    '$a===' => 'list<non-falsy-string>|null',
+                    '$a===' => 'list<non-falsy-string>',
+                    '$b===' => 'list<non-falsy-string>|null',
+                    '$c===' => 'list<non-falsy-string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '7.4',
