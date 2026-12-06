@@ -457,13 +457,15 @@ final class FormulaGenerator
                 );
             }
 
+            $compared_bool = self::getComparedBool($conditional->expr, $source);
+
             $conditional_call_clauses = self::getConditionalCallFormula(
                 $conditional_object_id,
                 spl_object_id($conditional->expr),
-                $conditional->expr,
+                $compared_bool[0] ?? $conditional->expr,
                 $this_class_name,
                 $source,
-                true,
+                !($compared_bool[1] ?? false),
             );
 
             if ($conditional_call_clauses !== null) {

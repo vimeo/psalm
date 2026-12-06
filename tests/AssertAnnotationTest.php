@@ -3263,6 +3263,14 @@ final class AssertAnnotationTest extends TestCase
                         }
 
                         return strlen($s);
+                    }
+
+                    function g(?string $s, ?int $i): int {
+                        if (!(hasString($s, $i) === true)) {
+                            return $i;
+                        }
+
+                        return strlen($s);
                     }',
             ],
             'assertIfTrueAndAssertIfFalseInBooleanOr' => [
@@ -7020,6 +7028,25 @@ final class AssertAnnotationTest extends TestCase
                     function f(?int $a, ?int $b): int {
                         if ($r = anySet($a, $b)) {
                             return $a;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
+            'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheAssignedCallIsTrue' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-false null $a
+                     * @psalm-assert-if-false null $b
+                     */
+                    function anySet(?int $a, ?int $b): bool {
+                        return $a !== null || $b !== null;
+                    }
+
+                    function f(?int $b): int {
+                        if ($r = anySet(rand(0, 1) ? 1 : null, $b)) {
+                            return $b;
                         }
 
                         return 0;

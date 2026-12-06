@@ -251,8 +251,10 @@ final class AssertionFinder
                     : null;
 
             // only the first assertions are nested, and those that negate `@psalm-assert-if-false` ones only hold
-            // where it is the only one
-            if ($call_assertions !== null && ($call_assertions[0] !== [] || count($call_assertions[1]) !== 1)) {
+            // where it is the only tag
+            if ($call_assertions !== null
+                && ($call_assertions[0] !== [] || !$call_assertions[3] || count($call_assertions[1]) !== 1)
+            ) {
                 $candidate_if_types = $call_assertions[0];
             } else {
                 $candidate_if_types = $inside_conditional
