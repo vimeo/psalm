@@ -2817,6 +2817,26 @@ final class MagicPropertyTest extends TestCase
                         /** @psalm-check-type-exact $p = ?C */
                     }',
             ],
+            'magicPropertyIsForgottenAfterABuiltinMethodWritingPropertiesOfASubclass' => [
+                'code' => '<?php
+                    /** @property ?SimpleXMLElement $p */
+                    final class Document extends SimpleXMLElement {
+                        public int $n = 0;
+                    }
+
+                    function t(Document $d): void {
+                        if ($d->p === null) {
+                            return;
+                        }
+
+                        $d->addChild("a");
+                        $p = $d->p;
+                        /** @psalm-check-type-exact $p = ?SimpleXMLElement */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
         ];
     }
 

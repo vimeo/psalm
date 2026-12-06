@@ -973,7 +973,7 @@ final class MethodCallPurityAnalyzer
                         $result,
                         $lhs_var_id,
                         $class_storage,
-                        $method_storage->this_property_mutations,
+                        $this_property_mutations,
                     );
                 }
             }
