@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ImmutableAnnotationTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -174,11 +176,19 @@ final class ImmutableAnnotationTest extends TestCase
                 ],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison', 'MissingPureAnnotation'],
             ],
-            'SKIPPED-noMissing' => [ // #13925
+            'noMissing' => [
                 'code' => '<?php
                     /** @psalm-immutable */
                     abstract class test {
                         abstract public function somePure(int $a) : int;
+                    }',
+            ],
+            'noMissingWithClassCapabilities' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-props|write-this-props */
+                    abstract class test {
+                        abstract public function some(int $a) : int;
+                        abstract protected static function someStatic(int $a) : int;
                     }',
             ],
             'immutableClassGenerating' => [
@@ -388,6 +398,8 @@ final class ImmutableAnnotationTest extends TestCase
                             return $this->data;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedInterface'],
             ],
             'allowPropertyAssignmentInMagicUnserialize' => [
                 'code' => '<?php
@@ -947,11 +959,38 @@ final class ImmutableAnnotationTest extends TestCase
                     }',
                 'error_message' => 'MissingAbstractPureAnnotation',
             ],
+            'mustBePureWhenOnlyTheImplementerIsAnnotated' => [
+                'code' => '<?php
+                    interface test {
+                        public function somePure(int $a) : int;
+                    }
+
+                    /** @psalm-immutable */
+                    abstract class impl implements test {}',
+                'error_message' => 'MissingAbstractPureAnnotation',
+            ],
+            'mustBePureWhenOnlyTheTraitUserIsAnnotated' => [
+                'code' => '<?php
+                    /** @psalm-mutable */
+                    trait T {
+                        abstract public function ok(int $a) : int;
+                    }
+
+                    trait U {
+                        abstract public function somePure(int $a) : int;
+                    }
+
+                    /** @psalm-mutable */
+                    abstract class test {
+                        use T;
+                        use U;
+                    }',
+                'error_message' => 'MissingAbstractPureAnnotation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:50',
+            ],
             'mustBeImmutableLikeInterfaces' => [
                 'code' => '<?php
                     /** @psalm-immutable */
                     interface SomethingImmutable {
-                        /** @psalm-suppress MissingAbstractPureAnnotation */
                         public function someInteger() : int;
                     }
 

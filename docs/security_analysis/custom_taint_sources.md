@@ -46,17 +46,73 @@ function show(QueryInput $input): void {
 }
 ```
 
-All that a PSR-7 message holds is a source: the methods of `Psr\Http\Message\ServerRequestInterface`,
-`ResponseInterface`, `UriInterface`, `StreamInterface` and `UploadedFileInterface`, and of the classes implementing them.
-Server params are only sources where the client sends them, as with `$_SERVER`:
+An override that returns no input, like a request class that a queue fills with the values its own code gave, opts
+out with `@psalm-taint-source none`. The methods overriding it opt out too, unless they have a `@psalm-taint-source`
+of their own. A call through the parent type is still a source, and what the override's body returns is still followed.
 
 ```php
 <?php
-function handle(Psr\Http\Message\ServerRequestInterface $request): void {
-    echo (string) $request->getUri()->getQuery(); // TaintedHtml
-    echo (string) ($request->getServerParams()["HTTP_REFERER"] ?? ""); // TaintedHtml
-    echo (string) ($request->getServerParams()["DOCUMENT_ROOT"] ?? ""); // no issue
+abstract class Request {
+    /** @psalm-taint-source input */
+    abstract public function get(string $name): string;
 }
+
+final class QueuedRequest extends Request {
+    /** @param array<string, string> $vars */
+    public function __construct(private array $vars) {}
+
+    /** @psalm-taint-source none */
+    public function get(string $name): string {
+        return $this->vars[$name] ?? '';
+    }
+}
+
+function show(QueuedRequest $request): void {
+    echo $request->get('page'); // no issue
+}
+```
+
+### Conditional sources
+
+Like in [conditional sinks](custom_taint_sinks.md#conditional-sinks), the taint type can be a conditional type on the
+parameters. Psalm resolves it with the arguments of each call. If the arguments don't decide the condition, the call
+returns the taints of both branches.
+
+```php
+<?php // --taint-analysis
+
+final class Config {
+    /** @psalm-taint-source ($key is 'salt' ? 'secret_key' : null) */
+    public static function get(string $key): string { return ''; }
+}
+
+function check(string $key): void {
+    $given = (string) $_GET['hash'];
+
+    Config::get('salt') === $given; // TaintedTimingComparison
+    Config::get('name') === $given; // no issue
+    Config::get($key) === $given;   // TaintedTimingComparison: $key may be 'salt'
+}
+```
+
+### Class constants
+
+If a class hardcodes a secret in a constant, add `@psalm-taint-source` to the constant. The same works for the cases of
+a backed enum:
+
+```php
+<?php // --taint-analysis
+
+final class Signer {
+    /** @psalm-taint-source secret_key */
+    private const SALT = 'MIASfjaspijf0';
+
+    public static function check(string $data, string $given): bool {
+        return hash('sha256', $data . self::SALT) === $given; // TaintedTimingComparison
+    }
+}
+
+Signer::check('id=1', (string) $_GET['sign']);
 ```
 
 ## Custom taints declared in the configuration
@@ -163,3 +219,5 @@ class TaintBadDataPlugin implements AddTaintsInterface
     }
 }
 ```
+
+The taints a handler adds make the expression a source of its own.

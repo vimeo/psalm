@@ -14,7 +14,6 @@ use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
-use Psalm\Internal\TypeVisitor\ClosureByRefUsesCollector;
 use Psalm\Issue\DuplicateParam;
 use Psalm\Issue\ImpureByReferenceAssignment;
 use Psalm\Issue\PossiblyUndefinedVariable;
@@ -89,6 +88,26 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     private readonly string $closure_id;
 
     /**
+     * Set on the initializer closure passed to `ReflectionClass::newLazyGhost()` or `resetAsLazyGhost()`
+     */
+    public const LAZY_GHOST_INITIALIZER_ATTRIBUTE = 'psalm-lazy-ghost-initializer';
+
+    /**
+     * The parameter of a lazy ghost initializer that holds the object it initializes, whose
+     * constructor the initializer may call
+     */
+    public function getInitializedObjectParam(): ?string
+    {
+        if (!$this->function->getAttribute(self::LAZY_GHOST_INITIALIZER_ATTRIBUTE)) {
+            return null;
+        }
+
+        $param = $this->function->params[0]->var ?? null;
+
+        return $param instanceof PhpParser\Node\Expr\Variable && is_string($param->name) ? $param->name : null;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     #[Override]
@@ -107,6 +126,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      * @var array<string, true>
      */
     public array $captured_by_ref_writes = [];
+
+    /**
+     * The type of this closure, which `Closure::getCurrent()` returns in its body
+     */
+    public ?TClosure $closure_type = null;
 
     /**
      * The types of the variables captured by reference where the closure body returns.
@@ -233,10 +257,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * The variables of the current scope that calling the analysed callable may write, also recorded for
-     * {@see \Psalm\Internal\Algebra\FormulaGenerator}. Passed to a call ($passed), a closure it contains or returns
-     * may be called too. What a closure captured by reference are variables of the scopes it was made in (see
-     * getByRefUseScopes()): elsewhere, a variable of the same name is taken to be one when this scope binds it by
-     * reference to a variable outside (`use (&$x)`, `global $x`, a by-reference parameter or foreach value, ...)
+     * {@see \Psalm\Internal\Algebra\FormulaGenerator}. What a closure captured by reference are variables of the
+     * scopes it was made in (see getByRefUseScopes()): elsewhere, a variable of the same name is taken to be one when
+     * this scope binds it by reference to a variable outside (`use (&$x)`, `global $x`, a by-reference parameter or
+     * foreach value, ...)
      *
      * @return array<string, true>
      */
@@ -244,28 +268,28 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $callable,
-        bool $passed,
     ): array {
         $var_ids = [];
         $scope_id = null;
-        $type = $statements_analyzer->node_data->getType($callable);
-        $closures = [];
 
-        if ($passed) {
-            $closures = ClosureByRefUsesCollector::collect($type);
-        } else {
-            foreach ($type?->getAtomicTypes() ?? [] as $atomic) {
-                if ($atomic instanceof TClosure && $atomic->byref_uses) {
-                    $closures[] = $atomic;
-                }
+        foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
+            if (!$closure instanceof TClosure || !$closure->byref_uses) {
+                continue;
             }
-        }
 
-        foreach ($closures as $closure) {
             $scope_id ??= self::getScopeId($statements_analyzer);
 
             foreach ($closure->byref_uses as $use_name => $_) {
                 $var_id = '$' . $use_name;
+
+                // a closure analysed here records the variables it writes through the references (see
+                // FunctionLikeAnalyzer): one it only reads is left as it is by the call
+                if (isset($closure->byref_use_scopes[$use_name])
+                    && !isset($closure->byref_use_types[$use_name])
+                    && !isset($context->references_to_external_scope[$var_id])
+                ) {
+                    continue;
+                }
 
                 if (!isset($closure->byref_use_scopes[$use_name])
                     || in_array($scope_id, $closure->byref_use_scopes[$use_name], true)
@@ -279,6 +303,70 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $statements_analyzer->node_data->setVarIdsWrittenByCall($callable, $var_ids);
 
         return $var_ids;
+    }
+
+    /**
+     * After a call of the callable, the variables of analyzeVarIdsWrittenByCall() may hold what a closure leaves in
+     * them, whatever this scope assigned to them since the closure was made
+     *
+     * @param array<string, true> $var_ids
+     */
+    public static function addTypesWrittenByCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $callable,
+        array $var_ids,
+    ): void {
+        if (!$var_ids) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $types_at_call = $context->vars_in_scope;
+
+        foreach ($statements_analyzer->node_data->getType($callable)?->getAtomicTypes() ?? [] as $closure) {
+            if (!$closure instanceof TClosure) {
+                continue;
+            }
+
+            $holds_creation_types = self::holdsCreationTypes($types_at_call, $closure);
+
+            foreach ($closure->byref_use_types as $use_name => $written_type) {
+                $var_id = '$' . $use_name;
+
+                if (isset($var_ids[$var_id], $context->vars_in_scope[$var_id])) {
+                    // from these very types, with their literals, the closure leaves what it left where it was created
+                    if ($holds_creation_types) {
+                        $written_type = $closure->byref_use_creation_types[$use_name]
+                            ->setByRef($written_type->by_ref)
+                            ->setParentNodes($written_type->parent_nodes);
+                    }
+
+                    $context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                        $context->vars_in_scope[$var_id],
+                        $written_type,
+                        $codebase,
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether every variable the closure captured by reference still has the type it had once the closure was created
+     *
+     * @param array<string, Union> $types
+     * @psalm-pure
+     */
+    private static function holdsCreationTypes(array $types, TClosure $closure): bool
+    {
+        foreach ($closure->byref_use_creation_types as $use_name => $creation_type) {
+            if (!isset($types['$' . $use_name]) || $types['$' . $use_name]->getId() !== $creation_type->getId()) {
+                return false;
+            }
+        }
+
+        return $closure->byref_use_creation_types !== [];
     }
 
     /**
@@ -299,7 +387,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         if ($stmt->static
             || !$bound_this_type instanceof Union
-            || !$bound_this_type->isSingle()
+            || !$bound_this_type->isSingleAtomic()
         ) {
             return null;
         }
@@ -381,7 +469,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $widened[$atomic->getKey()] = $atomic;
         }
 
-        return $changed ? $type->setTypes($widened) : $type;
+        if (!$changed) {
+            return $type;
+        }
+
+        $widened_type = $type->setTypes($widened);
+
+        return $type->isFromTypeVariable() ? $widened_type->setFromTypeVariable(true) : $widened_type;
     }
 
     /**
@@ -460,7 +554,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         } elseif (!$statements_analyzer->isStatic() && !$closure_analyzer->isStatic()) {
             if ($context->self) {
                 $outer_this_atomic = isset($context->vars_in_scope['$this'])
-                    && $context->vars_in_scope['$this']->isSingle()
+                    && $context->vars_in_scope['$this']->isSingleAtomic()
                     ? $context->vars_in_scope['$this']->getSingleAtomic()
                     : null;
 
@@ -632,6 +726,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
+        // and with the extensions it checked
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if (str_starts_with($var_id, Context::PHP_EXTENSION_VAR_ID_PREFIX)) {
+                $use_context->vars_in_scope[$var_id] = $type;
+            }
+        }
+
         $use_context->calling_method_id = $context->calling_method_id;
         $use_context->calling_function_id = $context->calling_function_id;
         $use_context->phantom_classes = $context->phantom_classes;
@@ -644,8 +745,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             // was a reference already
             $context->vars_in_scope[$key] = $value->setByRef($was_by_ref[$key] ?? false);
 
-            // the closure may change it whenever it is called
-            $context->removeVarFromConflictingClauses($key, $context->vars_in_scope[$key], $statements_analyzer);
+            // the closure may change it whenever it is called, if it writes it
+            if (isset($closure_analyzer->captured_by_ref_writes[$key])) {
+                $context->removeVarFromConflictingClauses($key, $context->vars_in_scope[$key], $statements_analyzer);
+            }
         }
 
         // the closure writes variables it shares with this scope: when such a variable is
@@ -665,6 +768,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             if ($enclosing_closure !== null) {
                 $enclosing_closure->signalling_by_ref_capture = true;
+                $enclosing_closure->captured_by_ref_writes[$var_id] = true;
             }
 
             $statements_analyzer->signalMutation(

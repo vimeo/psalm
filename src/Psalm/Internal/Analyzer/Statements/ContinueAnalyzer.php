@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\ContinueOutsideLoop;
+use Psalm\Issue\ContinueTargetingSwitch;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 
@@ -39,15 +40,33 @@ final class ContinueAnalyzer
             );
         }
 
-        $loop_scope = $context->loop_scope;
+        [$target_index, , $target_scope] = BreakAnalyzer::getJumpTarget($context, $count);
 
-        if ($count === 2 && isset($loop_scope->loop_parent_context->loop_scope)) {
-            $loop_scope = $loop_scope->loop_parent_context->loop_scope;
+        if ($target_index >= 0 && $context->break_types[$target_index] === 'switch') {
+            // the same warning as PHP, which suggests one more level only when something encloses the switch
+            $levels = $count > 1 ? ' ' . $count : '';
+            IssueBuffer::maybeAdd(
+                new ContinueTargetingSwitch(
+                    '"continue' . $levels . '" targeting switch is equivalent to "break' . $levels . '"'
+                        . ($target_index > 0 ? '. Did you mean to use "continue ' . ($count + 1) . '"?' : ''),
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSource()->getSuppressedIssues(),
+            );
         }
 
-        if ($count === 3 && isset($loop_scope->loop_parent_context->loop_scope)) {
-            $loop_scope = $loop_scope->loop_parent_context->loop_scope;
+        // `continue N` that targets a switch leaves it like `break N`
+        if ($count > 1 && $target_index >= 0 && $context->break_types[$target_index] === 'switch') {
+            BreakAnalyzer::analyze(
+                $statements_analyzer,
+                new PhpParser\Node\Stmt\Break_($stmt->num, $stmt->getAttributes()),
+                $context,
+            );
+
+            return;
         }
+
+        $loop_scope = $target_scope ?? $context->loop_scope;
 
         if ($loop_scope === null) {
             if (!$context->break_types) {
@@ -97,7 +116,10 @@ final class ContinueAnalyzer
 
             // what the next iteration may start with in the variables the loop defines (see LoopAnalyzer)
             foreach ($context->vars_in_scope as $var => $type) {
-                if (!isset($loop_scope->loop_parent_context->vars_in_scope[$var])) {
+                // a variable possibly undefined before the loop counts as undefined, as in BreakAnalyzer
+                if (!isset($loop_scope->loop_parent_context->vars_in_scope[$var])
+                    || $loop_scope->loop_parent_context->vars_in_scope[$var]->possibly_undefined
+                ) {
                     $loop_scope->possibly_defined_loop_vars[$var] = Type::combineUnionTypes(
                         $type,
                         $loop_scope->possibly_defined_loop_vars[$var] ?? null,

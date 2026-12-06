@@ -194,7 +194,7 @@ final class SymbolLookupTest extends TestCase
             ),
         );
         $this->assertNotNull($information);
-        $this->assertSame("array<string, mixed>", $information->code);
+        $this->assertSame("array<non-empty-string, mixed>", $information->code);
         $this->assertSame('$_SESSION', $information->title);
         $this->assertNull($information->description);
 
@@ -234,7 +234,7 @@ final class SymbolLookupTest extends TestCase
             ),
         );
         $this->assertNotNull($information);
-        $this->assertSame("const APPLE string", $information->code);
+        $this->assertSame("const APPLE '🍏'", $information->code);
         $this->assertSame("APPLE", $information->title);
         $this->assertNull($information->description);
 
@@ -246,9 +246,41 @@ final class SymbolLookupTest extends TestCase
             ),
         );
         $this->assertNotNull($information);
-        $this->assertSame("const BANANA string", $information->code);
+        $this->assertSame("const BANANA '🍌'", $information->code);
         $this->assertSame("BANANA", $information->title);
         $this->assertNull($information->description);
+    }
+
+    public function testSymbolLookupOfAPromotedPropertyShowsItsDescription(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {
+                    public function __construct(
+                        /** Some description */
+                        public int $a = 0,
+                    ) {}
+                }',
+        );
+
+        new FileAnalyzer($this->project_analyzer, 'somefile.php', 'somefile.php');
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $information = $this->codebase->getMarkupContentForSymbolByReference(
+            new Reference(
+                'somefile.php',
+                'B\A::$a',
+                new Range(new Position(1, 1), new Position(1, 1)),
+            ),
+        );
+        $this->assertNotNull($information);
+        $this->assertSame('B\A::$a', $information->title);
+        $this->assertSame('Some description', $information->description);
     }
 
     public function testSimpleSymbolLocation(): void
@@ -613,6 +645,90 @@ final class SymbolLookupTest extends TestCase
         $this->assertNotNull($reference);
 
         $this->assertSame('B\AClass', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionStaticReturnType(): void
+    {
+        $config = $this->codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+                class AClass {
+                    public function make(): static {
+                        return $this;
+                    }
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(3, 47));
+        $this->assertNotNull($reference);
+
+        $this->assertSame('B\AClass', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionStaticCall(): void
+    {
+        $config = $this->codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+                class AClass {
+                    public static function make(): void {}
+
+                    public function run(): void {
+                        static::make();
+                    }
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, 27));
+        $this->assertNotNull($reference);
+
+        $this->assertSame('B\AClass', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionOfAClassWhoseStaticCallResultHasAConstantFetched(): void
+    {
+        $config = $this->codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+                class Product {
+                    const C = 1;
+                }
+                class Factory {
+                    public static function make(): Product {
+                        return new Product();
+                    }
+                }
+                echo Factory::make()::C;',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(10, 22));
+        $this->assertNotNull($reference);
+
+        $this->assertSame('B\Factory', $reference->symbol);
     }
 
     public function testGetSymbolPositionMethodWrongReturnType(): void

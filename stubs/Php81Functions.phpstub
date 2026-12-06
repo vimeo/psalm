@@ -1,0 +1,13 @@
+<?php
+
+// Signature refinements for functions that already exist on earlier PHP versions but gain a
+// parameter in PHP 8.1 (hash() takes $options). See Php80Functions.phpstub.
+
+/**
+ * @psalm-pure
+ * @psalm-flow ($data) -> return
+ * @psalm-taint-escape ($binary is true ? '~secret_key|input' : '~secret_key')
+ * @param array{seed: scalar} $options
+ * @return non-empty-string
+ */
+function hash(string $algo, string $data, bool $binary = false, array $options = []): string {}
