@@ -4001,7 +4001,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $s = new Swapped();
                     $r = $s->withIntB();',
                 'assertions' => [
-                    '$r===' => 'Swapped<int, string>&static',
+                    '$r===' => 'Swapped<int, string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4031,7 +4031,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $p = new Prefixed();
                     $r = $p->withIntB();',
                 'assertions' => [
-                    '$r===' => 'Prefixed<float, string, int>&static',
+                    '$r===' => 'Prefixed<float, string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4072,8 +4072,8 @@ final class ClassTemplateExtendsTest extends TestCase
                     $rm = $m->withIntB();
                     $rl = $l->withIntB();',
                 'assertions' => [
-                    '$rm===' => 'Mid<int, string>&static',
-                    '$rl===' => 'Leaf<int, string>&static',
+                    '$rm===' => 'Mid<int, string>',
+                    '$rl===' => 'Leaf<int, string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4101,7 +4101,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $b = new Bound();
                     $r = $b->withIntB();',
                 'assertions' => [
-                    '$r===' => 'Bound<int>&static',
+                    '$r===' => 'Bound<int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4123,7 +4123,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $b = new Base();
                     $r = $b->withIntB();',
                 'assertions' => [
-                    '$r===' => 'Base<string, int>&static',
+                    '$r===' => 'Base<string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4159,7 +4159,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $s = new Swapped();
                     $r = $s->withIntB();',
                 'assertions' => [
-                    '$r===' => 'Swapped<int, string>&static',
+                    '$r===' => 'Swapped<int, string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4189,7 +4189,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $p = new Prefixed();
                     $r = $p->withList();',
                 'assertions' => [
-                    '$r===' => 'list<Prefixed<float, string, int>&static>',
+                    '$r===' => 'list<Prefixed<float, string, int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4218,7 +4218,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $s = new Swapped();
                     $r = $s->nested();',
                 'assertions' => [
-                    '$r===' => 'Swapped<bool, Swapped<int, string>&static>&static',
+                    '$r===' => 'Swapped<bool, Swapped<int, string>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4351,7 +4351,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $c = new C();
                     $r = $c->m();',
                 'assertions' => [
-                    '$r===' => 'C<string, int>&static',
+                    '$r===' => 'C<string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4382,7 +4382,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $d = new D();
                     $r = $d->m();',
                 'assertions' => [
-                    '$r===' => 'D<int, bool>&static',
+                    '$r===' => 'D<int, bool>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4413,7 +4413,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $c = new CI();
                     $r = $c->m();',
                 'assertions' => [
-                    '$r===' => 'CI<int, stdClass>&static',
+                    '$r===' => 'CI<int, stdClass>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4486,7 +4486,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $instance = $p->withIntB(...);',
                 'assertions' => [
                     '$static===' => 'Closure[impure]():Prefixed<mixed, mixed, int>',
-                    '$instance===' => 'Closure[impure]():Prefixed<float, string, int>&static',
+                    '$instance===' => 'Closure[impure]():Prefixed<float, string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -4523,8 +4523,8 @@ final class ClassTemplateExtendsTest extends TestCase
                     $ri = $i->withIntB();
                     $rj = $j->withIntB();',
                 'assertions' => [
-                    '$ri===' => 'Impl<int, string>&static',
-                    '$rj===' => 'J<int, string>&static',
+                    '$ri===' => 'Impl<int, string>',
+                    '$rj===' => 'J<int, string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4553,7 +4553,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $s = new Swapped();
                     $r = $s->flip();',
                 'assertions' => [
-                    '$r===' => 'Swapped<string, bool>&static',
+                    '$r===' => 'Swapped<string, bool>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4618,8 +4618,8 @@ final class ClassTemplateExtendsTest extends TestCase
                     $maybe = $p->maybe();
                     $later = $p->later();',
                 'assertions' => [
-                    '$maybe===' => 'Prefixed<float, string, int>&static|null',
-                    '$later===' => 'callable[impure]():Prefixed<float, string, int>&static',
+                    '$maybe===' => 'Prefixed<float, string, int>|null',
+                    '$later===' => 'callable[impure]():Prefixed<float, string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4665,9 +4665,9 @@ final class ClassTemplateExtendsTest extends TestCase
                     $rt = $t->withIntB();
                     $rf = $f->withIntB();',
                 'assertions' => [
-                    '$rn===' => 'Nested<string>&static',
-                    '$rt===' => 'Twice<string>&static',
-                    '$rf===' => 'Fixed<int>&static',
+                    '$rn===' => 'Nested<string>',
+                    '$rt===' => 'Twice<string>',
+                    '$rf===' => 'Fixed<int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4776,8 +4776,8 @@ final class ClassTemplateExtendsTest extends TestCase
                     $q = new Prefixed();
                     $q->selfOut();',
                 'assertions' => [
-                    '$p===' => 'Prefixed<float, string, int>&static',
-                    '$q===' => 'Prefixed<float, string, int>&static',
+                    '$p===' => 'Prefixed<float, string, int>',
+                    '$q===' => 'Prefixed<float, string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4820,7 +4820,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $l = new Leaf();
                     $r = $l->same();',
                 'assertions' => [
-                    '$r===' => 'Leaf<1, 2, 3, 4>&static',
+                    '$r===' => 'Leaf<1, 2, 3, 4>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4863,7 +4863,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $r = $l->m();
                     $r->leafOnly();',
                 'assertions' => [
-                    '$r===' => 'Leaf<string, int>&static',
+                    '$r===' => 'Leaf<string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -4916,8 +4916,8 @@ final class ClassTemplateExtendsTest extends TestCase
                     $maybe = $l->maybe();
                     $maybe->leafOnly();',
                 'assertions' => [
-                    '$mixed===' => 'Leaf<string, int>&static|false',
-                    '$maybe===' => 'Leaf<string, int>&static',
+                    '$mixed===' => 'Leaf<string, int>|false',
+                    '$maybe===' => 'Leaf<string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -4944,7 +4944,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $r = (new Grand())->m();
                     $r->g();',
                 'assertions' => [
-                    '$r===' => 'Grand&static',
+                    '$r===' => 'Grand',
                 ],
                 'ignored_issues' => [],
             ],
@@ -4976,7 +4976,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     $instance = $s->make();',
                 'assertions' => [
                     '$named===' => 'Sub<int, mixed, string>',
-                    '$instance===' => 'Sub<int, string, float>&static',
+                    '$instance===' => 'Sub<int, string, float>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -5010,7 +5010,7 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     function bare(Sub $bare): void {
                         $r = $bare->make();
-                        /** @psalm-check-type-exact $r = Sub<int, mixed, mixed>&static */
+                        /** @psalm-check-type-exact $r = Sub[impure]<int, mixed, mixed> */
                         echo "";
                     }',
                 'assertions' => [
@@ -5184,7 +5184,7 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => [
                     '$array===' => 'Prefixed<mixed, int, string>',
                     '$string===' => 'Prefixed<mixed, int, string>',
-                    '$magic===' => 'Prefixed<mixed, int, string>&static',
+                    '$magic===' => 'Prefixed<mixed, int, string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',

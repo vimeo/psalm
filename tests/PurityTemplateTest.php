@@ -286,7 +286,7 @@ final class PurityTemplateTest extends TestCase
                     $s = new Sub();
                     $r = $s->withAlias();',
                 'assertions' => [
-                    '$r===' => 'Sub[pure, io]<int>&static',
+                    '$r===' => 'Sub[pure, io]<int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -317,7 +317,7 @@ final class PurityTemplateTest extends TestCase
                     $c = new C();
                     $r = $c->m();',
                 'assertions' => [
-                    '$r===' => 'C[pure, io]<int>&static',
+                    '$r===' => 'C[pure, io]<int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -347,7 +347,7 @@ final class PurityTemplateTest extends TestCase
                     $p = new Prefixed();
                     $r = $p->m();',
                 'assertions' => [
-                    '$r===' => 'Prefixed[io]<string, int>&static',
+                    '$r===' => 'Prefixed[io]<string, int>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
