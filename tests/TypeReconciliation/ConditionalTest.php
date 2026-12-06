@@ -894,6 +894,109 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'strlenAsACondition' => [
+                'code' => '<?php
+                    final class Lengths {
+                        public static function truthy(string $s): void {
+                            if (strlen($s)) {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            } else {
+                                /** @psalm-check-type-exact $s = \'\' */
+                            }
+                        }
+
+                        public static function negated(string $s): void {
+                            if (!strlen($s)) {
+                                /** @psalm-check-type-exact $s = \'\' */
+                                return;
+                            }
+
+                            /** @psalm-check-type-exact $s = non-empty-string */
+                        }
+
+                        public static function multibyte(string $s): void {
+                            if (mb_strlen($s)) {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+
+                        public static function ternary(string $s): string {
+                            return strlen($s) ? $s : "default";
+                        }
+
+                        public static function inAConjunction(string $s, bool $b): void {
+                            if ($b && strlen($s)) {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+
+                        public static function inADisjunction(string $s, bool $b): void {
+                            if ($b || strlen($s)) {
+                                /** @psalm-check-type-exact $s = string */
+                            } else {
+                                /** @psalm-check-type-exact $s = \'\' */
+                            }
+                        }
+
+                        public static function nullable(?string $s): void {
+                            // strlen(null) is 0: a null isn\'t told apart from an empty string
+                            if (strlen($s ?? "")) {
+                                /** @psalm-check-type-exact $s = string|null */
+                            }
+                        }
+
+                        /** @param non-empty-string $s */
+                        public static function arguments(string $s): void {}
+
+                        public static function call(string $s): void {
+                            if (strlen($s)) {
+                                self::arguments($s);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'multibyteLengthOfZeroIsNotAnEmptyString' => [
+                'code' => '<?php
+                    final class Lengths {
+                        public static function falsy(string $s): void {
+                            if (!mb_strlen($s, "ISO-2022-JP")) {
+                                /** @psalm-check-type-exact $s = string */
+                            } else {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+
+                        public static function equalToZero(string $s): void {
+                            if (mb_strlen($s, "ISO-2022-JP") === 0) {
+                                /** @psalm-check-type-exact $s = string */
+                            } else {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+
+                        public static function greaterThanZero(string $s): void {
+                            if (mb_strlen($s, "ISO-2022-JP") > 0) {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            } else {
+                                /** @psalm-check-type-exact $s = string */
+                            }
+                        }
+
+                        public static function singleByte(string $s): void {
+                            if (!strlen($s)) {
+                                /** @psalm-check-type-exact $s = "" */
+                            } else {
+                                /** @psalm-check-type-exact $s = non-empty-string */
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'instanceofParentNarrowsToTheParentClass' => [
                 'code' => '<?php
                     interface Shape {}
@@ -8158,6 +8261,38 @@ final class ConditionalTest extends TestCase
                     '$value' => 'int<1, max>',
                 ],
             ],
+            'intRangeNotIdenticalToMaxIntLiteralExcludesIt' => [
+                'code' => '<?php
+                    /** @param positive-int $x */
+                    function f(int $x): void {
+                        if ($x !== 9223372036854775807) {
+                            /** @psalm-check-type-exact $x = int<1, 9223372036854775806> */;
+                        } else {
+                            /** @psalm-check-type-exact $x = 9223372036854775807 */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'intRangeNotIdenticalToMinIntLiteralExcludesIt' => [
+                'code' => '<?php
+                    /** @param int<min, 0> $x */
+                    function f(int $x): void {
+                        if ($x !== -9223372036854775807 - 1) {
+                            /** @psalm-check-type-exact $x = int<-9223372036854775807, 0> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'intRangeBoundedBelowNotIdenticalToMaxIntLiteral' => [
+                'code' => '<?php
+                    /** @param int<-5, max> $x */
+                    function f(int $x): void {
+                        if ($x !== 9223372036854775807) {
+                            /** @psalm-check-type-exact $x = int<-5, 9223372036854775806> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
             'variableAssignedByAnOperandOfFiveOredOnesIsDefinedWhereTheyAreFalse' => [
                 'code' => '<?php
                     /** @return int|false */
@@ -8303,7 +8438,7 @@ final class ConditionalTest extends TestCase
                         if (1 <= mb_strlen($s)) {
                             /** @psalm-check-type-exact $s = non-empty-string */
                         } else {
-                            /** @psalm-check-type-exact $s = "" */
+                            /** @psalm-check-type-exact $s = string */
                         }
                         if (strlen($s) < 1) {
                             /** @psalm-check-type-exact $s = "" */
@@ -8311,7 +8446,7 @@ final class ConditionalTest extends TestCase
                             /** @psalm-check-type-exact $s = non-empty-string */
                         }
                         if (mb_strlen($s) <= 0) {
-                            /** @psalm-check-type-exact $s = "" */
+                            /** @psalm-check-type-exact $s = string */
                         } else {
                             /** @psalm-check-type-exact $s = non-empty-string */
                         }
@@ -8878,6 +9013,77 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'looseInequalityWithAStringOperandIsNotRedundantForOtherScalars' => [
+                'code' => '<?php
+                    function intVsString(int $id, string $input): void {
+                        if ($id != $input) {}
+                    }
+
+                    function boolVsString(bool $flag, string $input): void {
+                        if ($flag != $input) {}
+                    }
+
+                    function nullableFloatVsString(?float $n, string $input): void {
+                        if ($n != $input) {}
+                    }
+
+                    function stringableVsString(Stringable $o, string $input): void {
+                        if ($o != $input) {}
+                    }
+
+                    function literalsVsNumericString(string $s): void {
+                        $x = $s === "a" || $s === "b" ? $s : (int) $s;
+                        if ($x != "7") {}
+                    }
+
+                    function literalIntVsString(string|int $x): void {
+                        if ($x === "a" || $x === "b") {
+                            return;
+                        }
+                        if ($x != 7) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityWithAScalarOperandIsNotRedundantForObjectsAndNull' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param scalar $value */
+                    function objectVsScalar(Foo $o, $value): void {
+                        if ($o != $value) {}
+                    }
+
+                    /** @param scalar $value */
+                    function nullVsScalar(?int $n, $value): void {
+                        if ($n != $value) {}
+                    }
+
+                    function stringVsObject(string $s, object $o): void {
+                        if ($s != $o) {}
+                    }
+
+                    function intVsObject(int $i, object $o): void {
+                        if ($i != $o) {}
+                    }
+
+                    function objectVsString(object $o, string $s): void {
+                        if ($o != $s) {}
+                    }
+
+                    class WithToString { public function __toString(): string { return "a"; } }
+
+                    function toStringVsLiteral(WithToString|string $x): void {
+                        if ($x === "b") {
+                            return;
+                        }
+                        if ($x != "a") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'looseEqualityWithAnObjectKeepsBool' => [
                 'code' => '<?php
                     function boolVsObject(bool $b, stdClass $o): void {
@@ -9018,6 +9224,45 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'looseInequalityOfAnArrayWithAStringIsRedundant' => [
+                'code' => '<?php
+                    function f(array $a, string $s): void {
+                        if ($a != $s) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityOfNullWithAnObjectIsRedundant' => [
+                'code' => '<?php
+                    function f(null $n, object $o): void {
+                        if ($n != $o) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityOfAFinalClassWithoutToStringWithAStringIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    function f(Foo $o, string $s): void {
+                        if ($o != $s) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityOfLiteralsOfAnotherKindThatCannotBeEqualIsRedundant' => [
+                'code' => '<?php
+                    function f(bool $flag): void {
+                        $x = $flag ? 2 : "3";
+                        if ($x != 1) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'ctypeDigitDoesNotMakeAnIntAString' => [
                 'code' => '<?php
