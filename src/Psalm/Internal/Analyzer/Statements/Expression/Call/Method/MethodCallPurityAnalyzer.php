@@ -1094,26 +1094,28 @@ final class MethodCallPurityAnalyzer
 
             $context->forgetPropertyDescendents($mutation_var_id);
 
-            $this_property_didnt_exist = $lhs_var_id === '$this'
-                && isset($context->vars_in_scope[$mutation_var_id])
-                && !isset($class_storage->declaring_property_ids[$name]);
-
-            if ($this_property_didnt_exist) {
-                unset($context->vars_in_scope[$mutation_var_id]);
-            } elseif (!$writes_property && $existing_type !== null && $existing_type->isObjectType()) {
+            if (!$writes_property && $existing_type !== null && $existing_type->isObjectType()) {
                 // writing items or properties of an object leaves the property holding the same object
                 self::setPropertyTypeAfterCall($context, $result, $mutation_var_id, $existing_type);
-            } else {
-                $new_type = self::getDeclaredPropertyType($codebase, $class_storage, $name, $class_template_params)
-                    ?? Type::getMixed();
 
-                if (!$writes_property && $existing_type !== null) {
-                    $new_type = self::getTypeAfterItemWrites($codebase, $existing_type, $new_type);
-                }
-
-                self::setPropertyTypeAfterCall($context, $result, $mutation_var_id, $new_type);
-                $context->possibly_assigned_var_ids[$mutation_var_id] = true;
+                continue;
             }
+
+            $new_type = self::getDeclaredPropertyType($codebase, $class_storage, $name, $class_template_params);
+
+            if ($new_type === null) {
+                // a magic or pseudo property, which a fresh fetch derives the type of
+                self::resetMagicProperty($codebase, $context, $result, $class_storage, $mutation_var_id, $name);
+
+                continue;
+            }
+
+            if (!$writes_property && $existing_type !== null) {
+                $new_type = self::getTypeAfterItemWrites($codebase, $existing_type, $new_type);
+            }
+
+            self::setPropertyTypeAfterCall($context, $result, $mutation_var_id, $new_type);
+            $context->possibly_assigned_var_ids[$mutation_var_id] = true;
         }
     }
 
@@ -1153,59 +1155,75 @@ final class MethodCallPurityAnalyzer
             }
         }
 
+        foreach ($magic_properties as $property_id => $name) {
+            self::resetMagicProperty($codebase, $context, $result, $class_storage, $property_id, $name);
+        }
+    }
+
+    /**
+     * Resets what is known of a property `__get()` reads: one with a `@property` type holds that type again, one
+     * without is forgotten
+     */
+    private static function resetMagicProperty(
+        Codebase $codebase,
+        Context $context,
+        AtomicMethodCallAnalysisResult $result,
+        ClassLikeStorage $class_storage,
+        string $property_id,
+        string $name,
+    ): void {
         // the type of a property of a generic class depends on the receiver: the next fetch works it out
         $is_generic = ($class_storage->template_types ?? []) !== [];
 
+        $declared_type = $class_storage->pseudo_property_get_types['$' . $name] ?? null;
+
         // on a sealed class, one without a `@property` type is only known to exist from an `isset()`: it holds what
         // `__get()` returns, not nothing, or reading it would be reported as undefined
-        $is_sealed = $class_storage->hasSealedProperties($codebase->config);
+        $keeps_existence = $declared_type === null
+            && isset($class_storage->declaring_method_ids['__get'])
+            && $class_storage->hasSealedProperties($codebase->config);
 
-        foreach ($magic_properties as $property_id => $name) {
-            $declared_type = $class_storage->pseudo_property_get_types['$' . $name] ?? null;
-            $keeps_existence = $declared_type === null && $is_sealed;
+        if ($keeps_existence) {
+            $declared_type = self::getMagicGetReturnType($codebase, $class_storage, $is_generic);
+        }
 
-            if ($keeps_existence) {
-                $declared_type = self::getMagicGetReturnType($codebase, $class_storage, $is_generic);
+        if ($declared_type !== null && (!$is_generic || $keeps_existence)) {
+            $type_before_call = $context->vars_in_scope[$property_id] ?? null;
+
+            // the call is analysed once for each type of a receiver of several
+            if (!array_key_exists($property_id, $result->property_types_before_call)) {
+                $result->property_types_before_call[$property_id] = $type_before_call;
             }
 
-            if ($declared_type !== null && (!$is_generic || $keeps_existence)) {
-                $type_before_call = $context->vars_in_scope[$property_id] ?? null;
+            $context->forgetPropertyDescendents($property_id);
 
-                // the call is analysed once for each type of a receiver of several
-                if (!array_key_exists($property_id, $result->property_types_before_call)) {
-                    $result->property_types_before_call[$property_id] = $type_before_call;
-                }
+            $type = TypeExpander::expandUnion(
+                $codebase,
+                $declared_type,
+                $class_storage->name,
+                $class_storage->name,
+                $class_storage->parent_class,
+            );
 
-                $context->forgetPropertyDescendents($property_id);
-
-                $type = TypeExpander::expandUnion(
-                    $codebase,
-                    $declared_type,
-                    $class_storage->name,
-                    $class_storage->name,
-                    $class_storage->parent_class,
-                );
-
-                // a fetch through the var id reuses this type, so it keeps the flow of what the property held
-                if ($type_before_call !== null) {
-                    $type = $type->addParentNodes($type_before_call->parent_nodes);
-                }
-
-                // assigned rather than forgotten, so that it holds this type after the branches of a condition too
-                self::setPropertyTypeAfterCall($context, $result, $property_id, $type);
-                $context->possibly_assigned_var_ids[$property_id] = true;
-            } else {
-                $context->forgetWrittenProperty($property_id);
-
-                // of a receiver of several types, nothing is known of what the property held for the others either
-                $result->property_types_before_call[$property_id] = null;
-                unset($result->property_types_after_call[$property_id], $result->property_writer_counts[$property_id]);
+            // a fetch through the var id reuses this type, so it keeps the flow of what the property held
+            if ($type_before_call !== null) {
+                $type = $type->addParentNodes($type_before_call->parent_nodes);
             }
 
-            // the condition has no clause about what it holds now
-            if ($context->inside_conditional) {
-                $context->assigned_var_ids[$property_id] ??= 0;
-            }
+            // assigned rather than forgotten, so that it holds this type after the branches of a condition too
+            self::setPropertyTypeAfterCall($context, $result, $property_id, $type);
+            $context->possibly_assigned_var_ids[$property_id] = true;
+        } else {
+            $context->forgetWrittenProperty($property_id);
+
+            // of a receiver of several types, nothing is known of what the property held for the others either
+            $result->property_types_before_call[$property_id] = null;
+            unset($result->property_types_after_call[$property_id], $result->property_writer_counts[$property_id]);
+        }
+
+        // the condition has no clause about what it holds now
+        if ($context->inside_conditional) {
+            $context->assigned_var_ids[$property_id] ??= 0;
         }
     }
 
