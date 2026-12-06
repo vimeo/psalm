@@ -5011,6 +5011,7 @@ final class AssertionFinder
     }
 
     /**
+     * @psalm-pure
      * @param '=='|'!='|'>'|'>='|'<'|'<=' $operator
      * @return bool|null whether the comparison holds exactly when the string isn't empty (true) or is (false)
      */
@@ -5101,7 +5102,13 @@ final class AssertionFinder
             return null;
         }
 
-        $length_argument = $length_call->getArgs()[0]->value;
+        $first_argument = $length_call->getArgs()[0] ?? null;
+
+        if ($first_argument === null) {
+            return null;
+        }
+
+        $length_argument = $first_argument->value;
 
         $var_name = ExpressionIdentifier::getExtendedVarId(
             $length_argument,
