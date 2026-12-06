@@ -62,6 +62,23 @@ final class TraitTest extends TestCase
                 trait PrivateInt { private int $p = 1; }
                 trait PrivateString { private string $p = 'x'; }
                 final class TwoPrivate { use PrivateInt, PrivateString; }
+                class NotATrait { public int $q = 1; }
+                final class UsesAClass { use NotATrait; public int $q = 1; }
+                trait PartA { protected int $pa = 1; }
+                trait PartB { protected string $pa = 'x'; }
+                trait PartAB { use PartA, PartB; }
+                final class UsesPartAB { use PartAB; }
+                trait Used { protected int $u = 1; }
+                trait Redeclares { use Used; protected string $u = 'x'; }
+                class Base { public int $b = 1; private int $hidden = 1; }
+                trait OfTheChild { public string $b = ''; protected string $hidden = ''; }
+                final class Child extends Base { use OfTheChild; }
+                trait Numbers { public $int = 1; public $float = 1.0; public int|float $either = 1; }
+                final class OtherNumbers { use Numbers; public $int = 1.0; public $float = 1; public int|float $either = 1.0; }
+                trait Big { public int $big = 100000000000001; }
+                final class OtherBig { use Big; public int $big = 100000000000002; }
+                trait Untyped { protected $promoted = 1; }
+                final class Promoted { use Untyped; public function __construct(protected $promoted = 1) {} }
                 PHP,
         );
 
@@ -71,6 +88,9 @@ final class TraitTest extends TestCase
         // However, the definition differs and is considered incompatible."
         self::assertSame(
             [
+                'PartA and PartB define the same property ($pa) in the composition of PartAB, with a different type',
+                'Redeclares and Used define the same property ($u) in the composition of Redeclares, with a'
+                    . ' different type',
                 'WithReadonly and LoggerAware define the same property ($logger) in the composition of WithReadonly,'
                     . ' with a different readonly modifier',
                 'OtherType and WithInt define the same property ($x) in the composition of OtherType, with a'
@@ -93,6 +113,18 @@ final class TraitTest extends TestCase
                     . ' different default value',
                 'PrivateInt and PrivateString define the same property ($p) in the composition of TwoPrivate, with'
                     . ' a different type',
+                'Base and OfTheChild define the same property ($b) in the composition of Child, with a different'
+                    . ' type',
+                'OtherNumbers and Numbers define the same property ($int) in the composition of OtherNumbers, with a'
+                    . ' different default value',
+                'OtherNumbers and Numbers define the same property ($float) in the composition of OtherNumbers, with a'
+                    . ' different default value',
+                'OtherNumbers and Numbers define the same property ($either) in the composition of OtherNumbers, with'
+                    . ' a different default value',
+                'OtherBig and Big define the same property ($big) in the composition of OtherBig, with a different'
+                    . ' default value',
+                'Promoted and Untyped define the same property ($promoted) in the composition of Promoted, with a'
+                    . ' different default value',
             ],
             array_map(
                 static fn(IssueData $issue): string => $issue->message,
@@ -377,9 +409,18 @@ final class TraitTest extends TestCase
 
                     trait One { protected int $t = 1; }
                     trait Two { protected int $t = 1; }
-                    final class Both { use One, Two; }',
+                    final class Both { use One, Two; }
+
+                    class Value {}
+                    trait OfValue { public ?Value $v = null; protected ?Shape $s = null; protected int $zero = 0; }
+                    final class Shape {
+                        use OfValue;
+                        public ?value $v = null;
+                        protected ?self $s = null;
+                        protected int $zero = -0;
+                    }',
                 'assertions' => [],
-                'ignored_issues' => ['MissingPropertyType'],
+                'ignored_issues' => ['MissingPropertyType', 'InvalidClass'],
                 'php_version' => '8.4',
             ],
             'ownMethodOfATraitIsUsedInsteadOfTheMethodItAdaptsFromAnotherTrait' => [
