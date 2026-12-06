@@ -37,6 +37,7 @@ use ReflectionProperty;
 
 use function assert;
 use function count;
+use function is_int;
 use function is_string;
 use function strtolower;
 
@@ -495,7 +496,9 @@ final class SimpleTypeInferer
                 if ($type_part instanceof TLiteralInt
                     && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
                 ) {
-                    $new_types []= new TLiteralInt(-$type_part->value);
+                    /** @var int|float $negated */
+                    $negated = -$type_part->value;
+                    $new_types []= is_int($negated) ? new TLiteralInt($negated) : new TLiteralFloat($negated);
                 } elseif ($type_part instanceof TLiteralFloat
                     && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
                 ) {

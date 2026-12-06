@@ -2971,6 +2971,42 @@ final class ConstantTest extends TestCase
 
                     }',
             ],
+            'negatedIntMinInClassConstant' => [
+                'code' => '<?php
+                    final class A {
+                        public const MIN = -9223372036854775807 - 1;
+                        public const ABS = -self::MIN;
+                    }
+                    $abs = A::ABS;',
+                'assertions' => [
+                    '$abs' => 'float',
+                ],
+            ],
+            'negatedIntMinInGlobalConstant' => [
+                'code' => '<?php
+                    const X = -(1 << 63);
+                    $x = X;',
+                'assertions' => [
+                    '$x' => 'float',
+                ],
+            ],
+            'negatedIntMinInParamDefault' => [
+                'code' => '<?php
+                    function f(float $max = -(-9223372036854775807 - 1)): float {
+                        return $max;
+                    }',
+            ],
+            'negatedIntInClassConstantStaysInt' => [
+                'code' => '<?php
+                    final class A {
+                        public const MAX = 9223372036854775807;
+                        public const NEG = -self::MAX;
+                    }
+                    $neg = A::NEG;',
+                'assertions' => [
+                    '$neg===' => '-9223372036854775807',
+                ],
+            ],
             'classConstantReferencingEnumCase' => [
                 'code' => '<?php
                     enum E {
