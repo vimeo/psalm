@@ -602,6 +602,47 @@ final class FunctionClassStringTemplateTest extends TestCase
                     '$inside===' => 'list{list<Box<Payload>>, list<Payload>}',
                 ],
             ],
+            'classStringOutsideABoundWithANestedTemplateTakenByStringBindsNothing' => [
+                'code' => '<?php
+                    final class Other {}
+
+                    /** @template X of object */
+                    final class Box {}
+
+                    /**
+                     * @template U of object
+                     * @template T of Box<U>
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    $outside = f(Other::class);',
+                'assertions' => [
+                    '$outside===' => 'list<Box<U:fn-f as object>>',
+                ],
+            ],
+            'classStringOutsideANullableBoundTakenByStringBindsNothing' => [
+                'code' => '<?php
+                    interface I {}
+                    final class Other {}
+
+                    /**
+                     * @template T of I|null
+                     * @param class-string<T>|string $id
+                     * @return list<T>
+                     */
+                    function f(string $id): array {
+                        return [];
+                    }
+
+                    $outside = f(Other::class);',
+                'assertions' => [
+                    '$outside===' => 'list<I>',
+                ],
+            ],
             'classStringOutsideTheBoundOfANonFinalClassTakenByStringBindsNothing' => [
                 'code' => '<?php
                     interface I {}
