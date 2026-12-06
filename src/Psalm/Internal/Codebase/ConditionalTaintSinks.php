@@ -38,9 +38,11 @@ final class ConditionalTaintSinks
 
     /**
      * Makes the arguments of the call given to parameters with conditional sinks sinks of the taints their conditional
-     * types resolve to
+     * types resolve to. With $open_params, a partial application's: $args are by offset in it, and the parameters its
+     * closure's caller gives (by offset) are not known.
      *
      * @param array<array-key, Arg> $args
+     * @param array<int, true>|null $open_params
      */
     public static function taintCall(
         StatementsAnalyzer $statements_analyzer,
@@ -49,6 +51,7 @@ final class ConditionalTaintSinks
         array $args,
         string $cased_function_id,
         CodeLocation $call_location,
+        ?array $open_params = null,
     ): void {
         if ($storage->conditional_taint_sinks === []) {
             return;
@@ -56,7 +59,7 @@ final class ConditionalTaintSinks
 
         // an unpacked or unknown named argument may be given to any parameter: the conditions are not known, and any
         // argument may be given to the sink
-        $args_by_param = TaintStore::getArgsByParam($storage, $args);
+        $args_by_param = TaintStore::getArgsByParam($storage, $args, $open_params !== null);
 
         $nodes_by_param = [];
         $types_by_param = [];
@@ -81,6 +84,13 @@ final class ConditionalTaintSinks
             $nodes_by_param[$offset] = $nodes;
             // a parameter given an argument whose type isn't known has none
             $types_by_param[$offset] = $is_type_known ? $type : null;
+        }
+
+        // a parameter the closure's caller gives has no default
+        foreach ($open_params ?? [] as $offset => $_) {
+            if (!isset($nodes_by_param[$offset])) {
+                $types_by_param[$offset] = null;
+            }
         }
 
         $all_nodes = [];
