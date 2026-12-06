@@ -238,8 +238,8 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             'Destination class Ns\C already exists',
         ];
         yield 'valid mapping followed by a malformed one' => [
-            ['--rename', 'Ns\A::foo', '--to', 'Ns\A::baz', '--rename', 'Ns\B', '--to', 'Foo'],
-            'Renaming a namespaced class into the global namespace is not supported',
+            ['--rename', 'Ns\A::foo', '--to', 'Ns\A::baz', '--rename', 'Ns\B', '--to', '1Foo'],
+            'Destination for Ns\B must be a class name like Foo\Bar, got 1Foo',
         ];
         yield '--into value that is also a directory' => [
             ['--move', 'Ns\A::foo', '--into', 'src'],
@@ -372,25 +372,9 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             ['--rename', 'Ns\A::foo', '--to', 'src'],
             'Destination for Ns\A::foo must be of the form Foo\Bar::baz, got src',
         ];
-        yield 'namespaced class renamed to a directory name' => [
-            ['--rename', 'Ns\A', '--to', 'src'],
-            'Renaming a namespaced class into the global namespace is not supported',
-        ];
-        yield 'namespaced class renamed into the global namespace' => [
-            ['--rename', 'Ns\A', '--to', 'Foo'],
-            'Renaming a namespaced class into the global namespace is not supported',
-        ];
-        yield 'namespaced class renamed to a directory name with --to=' => [
-            ['--rename', 'Ns\A', '--to=src'],
-            'Renaming a namespaced class into the global namespace is not supported',
-        ];
-        yield 'namespaced class renamed into the global namespace with --to=' => [
-            ['--rename', 'Ns\A', '--to=Foo'],
-            'Renaming a namespaced class into the global namespace is not supported',
-        ];
         yield 'valid mapping followed by a malformed one' => [
-            ['--rename', 'Ns\A::foo', '--to', 'Ns\A::baz', '--rename', 'Ns\B', '--to', 'Foo'],
-            'Renaming a namespaced class into the global namespace is not supported',
+            ['--rename', 'Ns\A::foo', '--to', 'Ns\A::baz', '--rename', 'Ns\B', '--to', '1Foo'],
+            'Destination for Ns\B must be a class name like Foo\Bar, got 1Foo',
         ];
         yield 'keyword as class name' => [
             ['--rename', 'Ns\A', '--to', 'Ns\class'],
@@ -475,6 +459,14 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
 
         yield 'namespace wildcard' => [['--rename', 'Ns\*', '--to', 'Other\*'], $into_other, []];
         yield 'namespace wildcard with --move' => [['--move', 'Ns\*', '--into', 'Other'], $into_other, []];
+        yield 'class renamed into the global namespace' => [
+            ['--rename', 'Ns\A', '--to', 'Foo'],
+            [
+                'A.php' => ['class Foo'],
+                'f.php' => ['use Foo;', 'Foo::foo();'],
+            ],
+            ['A.php' => ['namespace']],
+        ];
         yield 'partial wildcard' => [
             ['--rename', 'Ns\A*', '--to', 'Other\B*'],
             [

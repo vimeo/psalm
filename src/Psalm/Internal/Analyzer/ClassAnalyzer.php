@@ -124,10 +124,13 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function preg_match;
 use function preg_replace;
 use function reset;
 use function str_replace;
+use function strlen;
 use function strpos;
+use function strripos;
 use function strtolower;
 use function substr;
 use function substr_count;
@@ -331,13 +334,32 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     if ($storage->namespace_name_location) {
                         $bounds = $storage->namespace_name_location->getSelectionBounds();
 
-                        $file_manipulations = [
-                            new FileManipulation(
-                                $bounds[0],
+                        if ($destination_ns === ''
+                            && preg_match(
+                                '/\G\s*;/',
+                                $codebase->getFileContents($this->getFilePath()),
+                                $semicolon,
+                                0,
                                 $bounds[1],
-                                $destination_ns,
-                            ),
-                        ];
+                            )
+                        ) {
+                            // the global namespace has no "namespace X;" statement
+                            $keyword_pos = (int) strripos(
+                                substr($codebase->getFileContents($this->getFilePath()), 0, $bounds[0]),
+                                'namespace',
+                            );
+                            $file_manipulations = [
+                                new FileManipulation($keyword_pos, $bounds[1] + strlen($semicolon[0]), ''),
+                            ];
+                        } else {
+                            $file_manipulations = [
+                                new FileManipulation(
+                                    $bounds[0],
+                                    $bounds[1],
+                                    $destination_ns,
+                                ),
+                            ];
+                        }
 
                         FileManipulationBuffer::add(
                             $this->getFilePath(),

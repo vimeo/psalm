@@ -176,6 +176,36 @@ final class NamespaceMoveTest extends DeferredAnalyzerTestCase
                     'Foo\*' => 'Bar\Baz\*',
                 ],
             ],
+            'moveClassIntoGlobalNamespace' => [
+                'input' => '<?php
+                    namespace Ns;
+
+                    class A {
+                        public static function foo(): void {}
+                    }',
+                'output' => '<?php
+                    
+
+                    class Foo {
+                        public static function foo(): void {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Foo',
+                ],
+            ],
+            'moveClassIntoGlobalNamespaceFromBracedNamespace' => [
+                'input' => '<?php
+                    namespace Ns {
+                        class A {}
+                    }',
+                'output' => '<?php
+                    namespace  {
+                        class Foo {}
+                    }',
+                'migrations' => [
+                    'Ns\A' => 'Foo',
+                ],
+            ],
         ];
     }
 }
