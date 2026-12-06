@@ -466,12 +466,40 @@ final class TypeParseTest extends TestCase
 
     public function testIntersectionOfTwoDifferentArrays(): void
     {
-        $this->assertSame('array{a: int, ...<string, string>}', Type::parseString('array{a: int}&array<string, string>')->getId());
+        $this->assertSame('array{a: int, ...<string, int>}', Type::parseString('array{a: int}&array<string, int>')->getId());
     }
 
     public function testIntersectionOfTwoDifferentArraysReversed(): void
     {
-        $this->assertSame('array{a: int, ...<string, string>}', Type::parseString('array<string, string>&array{a: int}')->getId());
+        $this->assertSame('array{a: int, ...<string, int>}', Type::parseString('array<string, int>&array{a: int}')->getId());
+    }
+
+    public function testIntersectionOfAGenericArrayAndAShapeWithAKeyItDoesNotAllow(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array<int, string>&array{user_id: int}');
+    }
+
+    public function testIntersectionOfAGenericArrayAndAShapeWithAValueItDoesNotAllow(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array<string, string>&array{id: int}');
+    }
+
+    public function testIntersectionOfAGenericListAndAShapeWithAStringKey(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('list<int>&array{user_id: int}');
+    }
+
+    public function testIntersectionOfAGenericListAndAShapeWithAStringKeyReversed(): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('No value has all the types of the intersection');
+        Type::parseString('array{user_id: int}&list<int>');
     }
 
     public function testIntersectionOfTKeyedArrayWithMergedProperties(): void
