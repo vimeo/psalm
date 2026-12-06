@@ -31,6 +31,7 @@ use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualEmpty;
 use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualPropertyFetch;
+use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsNotIdentical;
@@ -439,6 +440,19 @@ final class FormulaGenerator
                 );
             }
 
+            $conditional_call_clauses = self::getConditionalCallFormula(
+                $conditional_object_id,
+                spl_object_id($conditional->expr),
+                $conditional->expr,
+                $this_class_name,
+                $source,
+                true,
+            );
+
+            if ($conditional_call_clauses !== null) {
+                return $conditional_call_clauses;
+            }
+
             return Algebra::negateFormula(
                 self::getFormula(
                     $conditional_object_id,
@@ -730,6 +744,19 @@ final class FormulaGenerator
             }
         }
 
+        $conditional_call_clauses = self::getConditionalCallFormula(
+            $conditional_object_id,
+            $creating_object_id,
+            $conditional,
+            $this_class_name,
+            $source,
+            false,
+        );
+
+        if ($conditional_call_clauses !== null) {
+            return $conditional_call_clauses;
+        }
+
         $anded_assertions = null;
 
         if ($cache && $source instanceof StatementsAnalyzer) {
@@ -768,34 +795,7 @@ final class FormulaGenerator
             }
         }
 
-        $clauses = [];
-
-        foreach ($anded_assertions as $assertions) {
-            foreach ($assertions as $var => $anded_types) {
-                $redefined = false;
-
-                if ($var[0] === '=') {
-                    $var = substr($var, 1);
-                    $redefined = true;
-                }
-
-                foreach ($anded_types as $orred_types) {
-                    $mapped_orred_types = [];
-                    foreach ($orred_types as $orred_type) {
-                        $mapped_orred_types[(string)$orred_type] = $orred_type;
-                    }
-                    $clauses[] = new Clause(
-                        [$var => $mapped_orred_types],
-                        $conditional_object_id,
-                        $creating_object_id,
-                        false,
-                        true,
-                        $orred_types[0]->hasEquality(),
-                        $redefined ? [$var => true] : [],
-                    );
-                }
-            }
-        }
+        $clauses = self::getClausesOfAssertions($anded_assertions, $conditional_object_id, $creating_object_id);
 
         $truthy = new Truthy();
 
@@ -1309,6 +1309,10 @@ final class FormulaGenerator
             );
         }
 
+        if (self::isConditionalCall($conditional, $source)) {
+            return true;
+        }
+
         if (!$negated) {
             // the negation of `empty($a[$b[0]])` has clauses its formula has not
             return self::isEmptyOfOffsetWithoutId($conditional, $this_class_name, $source);
@@ -1331,6 +1335,109 @@ final class FormulaGenerator
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-assert-if-true PhpParser\Node\Expr\CallLike $conditional
+     */
+    private static function isConditionalCall(PhpParser\Node\Expr $conditional, FileSource $source): bool
+    {
+        return ($conditional instanceof PhpParser\Node\Expr\FuncCall
+                || $conditional instanceof PhpParser\Node\Expr\MethodCall
+                || $conditional instanceof PhpParser\Node\Expr\StaticCall)
+            && !$conditional->isFirstClassCallable()
+            && $source instanceof StatementsAnalyzer
+            && $source->node_data->getIfFalseAssertions($conditional);
+    }
+
+    /**
+     * The formula of a call with `@psalm-assert-if-false` assertions, or with $negated of its negation: the assertions
+     * of that side hold, and those of the other side don't all hold, except on the variables the first ones are about
+     * (`@psalm-assert-if-true string $s` with `@psalm-assert-if-false null $s`). Null for another expression.
+     *
+     * @return list<Clause>|null
+     */
+    private static function getConditionalCallFormula(
+        int $conditional_object_id,
+        int $creating_object_id,
+        PhpParser\Node\Expr $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+        bool $negated,
+    ): ?array {
+        if (!self::isConditionalCall($conditional, $source)) {
+            return null;
+        }
+
+        $assertions = AssertionFinder::getConditionalCallAssertions($conditional, $this_class_name, $source);
+
+        if ($assertions === null) {
+            return null;
+        }
+
+        [$holding, $failing] = $negated ? [$assertions[1], $assertions[0]] : $assertions;
+
+        $clauses = self::getClausesOfAssertions($holding, $conditional_object_id, $creating_object_id);
+        $failing_clauses = self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id);
+
+        if (!$failing_clauses) {
+            return $clauses ?: null;
+        }
+
+        $asserted_vars = [];
+
+        foreach ($clauses as $clause) {
+            $asserted_vars += $clause->possibilities;
+        }
+
+        foreach (Algebra::negateFormula($failing_clauses) as $clause) {
+            if ($clause->wedge || array_diff_key($clause->possibilities, $asserted_vars)) {
+                $clauses[] = $clause;
+            }
+        }
+
+        return $clauses;
+    }
+
+    /**
+     * @param list<array<string, non-empty-list<non-empty-list<Assertion>>>> $anded_assertions
+     * @return list<Clause>
+     */
+    private static function getClausesOfAssertions(
+        array $anded_assertions,
+        int $conditional_object_id,
+        int $creating_object_id,
+    ): array {
+        $clauses = [];
+
+        foreach ($anded_assertions as $assertions) {
+            foreach ($assertions as $var => $anded_types) {
+                $redefined = false;
+
+                if ($var[0] === '=') {
+                    $var = substr($var, 1);
+                    $redefined = true;
+                }
+
+                foreach ($anded_types as $orred_types) {
+                    $mapped_orred_types = [];
+                    foreach ($orred_types as $orred_type) {
+                        $mapped_orred_types[(string)$orred_type] = $orred_type;
+                    }
+                    $clauses[] = new Clause(
+                        [$var => $mapped_orred_types],
+                        $conditional_object_id,
+                        $creating_object_id,
+                        false,
+                        true,
+                        $orred_types[0]->hasEquality(),
+                        $redefined ? [$var => true] : [],
+                    );
+                }
+            }
+        }
+
+        return $clauses;
     }
 
     /**
