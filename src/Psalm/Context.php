@@ -445,6 +445,15 @@ final class Context
     public array $assigned_var_ids = [];
 
     /**
+     * The assignments of a mixed variable that reach this point through the branches of an if, leaving it mixed,
+     * while the variable is not assigned again: $assigned_var_ids still has the assignment it had after the if
+     *
+     * @internal
+     * @var array<string, array{int, list<int>}>
+     */
+    public array $branch_assigned_var_offsets = [];
+
+    /**
      * The variables the last `&&` analysed outside an if condition assigns, as its right operand leaves them: an
      * enclosing `&&` only gets what holds after the expression, which doesn't have them
      *

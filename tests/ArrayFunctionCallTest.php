@@ -2266,6 +2266,23 @@ final class ArrayFunctionCallTest extends TestCase
                         return 0;
                     }',
             ],
+            'upperCaseArrayShiftReturnsTheFirstElement' => [
+                'code' => '<?php
+                    $arr = [1, "a"];
+                    $a = ARRAY_SHIFT($arr);',
+                'assertions' => [
+                    '$a===' => '1',
+                ],
+            ],
+            'upperCaseArrayFilterTakesAMode' => [
+                'code' => '<?php
+                    /** @param array<string, int> $arr */
+                    function f(array $arr): array {
+                        return ARRAY_FILTER($arr, fn(int $v, string $k): bool => $v > 0 && $k !== "", ARRAY_FILTER_USE_BOTH);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['WrongCaseFunction'],
+            ],
             'arrayShiftFunkyTKeyedArrayList' => [
                 'code' => '<?php
                     /**
@@ -3015,6 +3032,19 @@ final class ArrayFunctionCallTest extends TestCase
                             return $carry . $value["tags"];
                         }, "");
                     }',
+            ],
+            'arrayReducePossiblyInvalidItemTypeKeepsTheResultType' => [
+                'code' => '<?php
+                    class Base {}
+                    final class Child extends Base {}
+
+                    /** @param list<Base|int> $l */
+                    function f(array $l): int {
+                        $r = array_reduce($l, fn(int $c, Child $x): int => $c, 0);
+                        return $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArgument', 'UnusedClosureParam'],
             ],
             'implodeMultiDimensionalArray' => [
                 'code' => '<?php
@@ -6666,6 +6696,19 @@ final class ArrayFunctionCallTest extends TestCase
                         1
                     );',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayReduceCarryTypeOnlyPartOfTheResultUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @return int|string
+                     */
+                    function f(array $l) {
+                        /** @return int|string */
+                        $fn = fn(int $c, int $x) => $x ? $c : "a";
+                        return array_reduce($l, $fn, 0);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'arrayPopNotNull' => [
                 'code' => '<?php

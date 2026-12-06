@@ -2606,13 +2606,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     ): void {
         $first_arg_value_id = spl_object_id($first_arg->value);
 
-        $assert_clauses = FormulaGenerator::getFormula(
-            $first_arg_value_id,
-            $first_arg_value_id,
+        $assert_clauses = FormulaGenerator::forgetItemsOfMixedVarsOf(
+            FormulaGenerator::getFormula(
+                $first_arg_value_id,
+                $first_arg_value_id,
+                $first_arg->value,
+                $context->self,
+                $statements_analyzer,
+                $codebase,
+            ),
             $first_arg->value,
-            $context->self,
-            $statements_analyzer,
-            $codebase,
+            $context,
+            $first_arg_value_id,
         );
 
         AlgebraAnalyzer::checkForParadox(
@@ -2649,21 +2654,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
 
             foreach ($changed_var_ids as $var_id => $_) {
-                $first_appearance = $statements_analyzer->getFirstAppearance($var_id);
-
-                if ($first_appearance
-                    && isset($context->vars_in_scope[$var_id])
-                    && $context->vars_in_scope[$var_id]->hasMixed()
-                ) {
-                    if ($statements_analyzer->shouldCountMixed($context)) {
-                        $codebase->analyzer->decrementMixedCount($statements_analyzer->getFilePath());
-                    }
-
-                    IssueBuffer::remove(
-                        $statements_analyzer->getFilePath(),
-                        'MixedAssignment',
-                        $first_appearance->raw_file_start,
-                    );
+                if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->hasMixed()) {
+                    $statements_analyzer->removeMixedAssignments($context, $var_id);
                 }
 
                 if (isset($op_vars_in_scope[$var_id])) {

@@ -2850,6 +2850,87 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunction' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        $state->vars = [];
+                        preg_replace_callback("#x#", $state->getVars, $s);
+                        if ($state->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenPassedToACallbackFunctionInALoop' => [
+                'code' => '<?php
+                    /** @param list<string> $items */
+                    function f(array $items): void {
+                        $state = (object) ["vars" => []];
+                        $state->getVars = static function (array $m) use ($state): string {
+                            $state->vars[] = $m[0];
+                            return "";
+                        };
+                        foreach ($items as $item) {
+                            $state->vars = [];
+                            preg_replace_callback("#x#", $state->getVars, $item);
+                            if ($state->vars) {
+                                echo "written";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfACastObjectHeldByAPropertyThatACallWrites' => [
+                'code' => '<?php
+                    /** @param object{a: stdClass} $o */
+                    function w(object $o): void {
+                        $o->a->b = 5;
+                    }
+
+                    function f(): void {
+                        $o = (object) ["a" => (object) ["b" => 0]];
+                        $o->a->b = 1;
+                        w($o);
+                        if ($o->a->b === 1) {
+                            echo "unchanged";
+                        }
+                    }',
+            ],
+            'propertyOfACastObjectHeldByAPropertyThatACallInABranchWrites' => [
+                'code' => '<?php
+                    /** @param object{a: stdClass} $o */
+                    function w(object $o): void {
+                        $o->a->b = 5;
+                    }
+
+                    function f(bool $b): void {
+                        $o = (object) ["a" => (object) ["b" => 0]];
+                        $o->a->b = 1;
+                        if ($b) {
+                            w($o);
+                        }
+                        if ($o->a->b === 1) {
+                            echo "unchanged";
+                        }
+                    }',
+            ],
+            'propertyOfACapturedCastObjectThatAClosureItHoldsWritesWhenCalled' => [
+                'code' => '<?php
+                    function f(): void {
+                        $state = (object) ["vars" => []];
+                        $state->write = static function () use ($state): void {
+                            $state->vars = ["x"];
+                        };
+                        $state->vars = [];
+                        ($state->write)();
+                        if ($state->vars) {
+                            echo "written";
+                        }
+                    }',
+            ],
             'propertyOfACapturedObjectThatAClosurePassedToAMethodWrites' => [
                 'code' => '<?php
                     final class State {

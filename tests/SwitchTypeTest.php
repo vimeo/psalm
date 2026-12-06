@@ -634,6 +634,43 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'continueTwoFromASwitchInANestedLoopContinuesTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $a */
+                    function f(array $a): void {
+                        foreach ([1, 2] as $_) {
+                            $x = null;
+                            foreach ($a as $v) {
+                                if ($x !== null) {
+                                    echo "seen";
+                                }
+                                switch ($v) {
+                                    case 1:
+                                        $x = 1;
+                                        continue 2;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'continueInASwitchInALoopLeavesTheSwitch' => [
+                'code' => '<?php
+                    $r = 0;
+                    foreach ([1, 2] as $i) {
+                        switch ($i) {
+                            case 1:
+                                $q = 1;
+                                continue;
+                            default:
+                                $q = 2;
+                        }
+
+                        $r = $q;
+                    }',
+                'assertions' => [
+                    '$r===' => '1|2',
+                ],
+            ],
             'propertyACaseForgetsByNarrowingItsObjectIsNotPossiblyUndefinedAfterTheSwitch' => [
                 'code' => '<?php
                     interface I {}
